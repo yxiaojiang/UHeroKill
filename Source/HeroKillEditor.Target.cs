@@ -24,6 +24,7 @@ public class HeroKillEditorTarget : TargetRules
 		ExtraModuleNames.AddRange(new string[]
 		{
 			"HeroKillCore",
+			"HeroKillData",
 			"HeroKill",
 			"HeroKillTests"
 		});

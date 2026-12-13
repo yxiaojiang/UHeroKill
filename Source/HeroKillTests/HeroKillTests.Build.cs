@@ -22,7 +22,8 @@ public class HeroKillTests : ModuleRules
 		{
 			"Core",
 			"Json",
-			"HeroKillCore"
+			"HeroKillCore",
+			"HeroKillData"
 		});
 	}
 }

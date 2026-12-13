@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 04**（Step 01～Step 03 均已于 2026-12-13 通过独立审核与用户验收；当前进入 Step 04）。
+> - **当前活跃焦点**：**Step 05**（Step 01～Step 04 均已于 2026-12-13 通过独立审核与用户验收；当前进入 Step 05）。
 
 ---
 
@@ -52,7 +52,7 @@
     3. 建立纯 C++ 卡牌静态定义结构体（稳定 ID、名称、主类型、子类型、使用时机、目标数上下限、基础距离限制、次数限制、可响应类型、效果序列与参数、启用标志）及牌表定义结构体（牌表 ID、版本、是否洗牌、是否允许弃牌回收、牌种+花色+点数+份数明细）。
   - **单步验收标准**：`HeroKill.S03.*` 覆盖四花色至颜色映射、`1~13` 边界合法构造、`0` 或 `14` 等越界点数拒绝、无点数比较语义隔离，以及完整构造带效果引用的卡牌与牌表静态对象。
 
-- [ ] **Step 04｜建立 `HeroKillData` 模块，实现 JSON 加载与整批原子校验（追溯原编号：04、05、07）**
+- [x] ~~**Step 04｜建立 `HeroKillData` 模块，实现 JSON 加载与整批原子校验（追溯原编号：04、05、07）**~~（2026-12-13 验收通过，CRDocs 第 3 轮 `APPROVED`）
   - **涉及路径**：`HeroKill.uproject`、`Source/HeroKill.Target.cs`、`Source/HeroKillEditor.Target.cs`、`Source/HeroKillData/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 新增 `Source/HeroKillData`（`Runtime` 模块，依赖 `HeroKillCore` 与 UE `Json`），统一通过 `FPaths::ProjectContentDir() / TEXT("GameData")` 解析静态数据目录并强制校验路径不越出 `GameData` 根目录（防路径穿越）。
