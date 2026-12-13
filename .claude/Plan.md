@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 03**（Step 01、Step 02 均已于 2026-12-13 通过 `L1` 独立审核与用户验收；当前进入 Step 03）。
+> - **当前活跃焦点**：**Step 04**（Step 01～Step 03 均已于 2026-12-13 通过独立审核与用户验收；当前进入 Step 04）。
 
 ---
 
@@ -44,7 +44,7 @@
     4. 在 `HeroKillTests` 中用 UE 内置 `Json` 模块直接读取演示夹具，验证文件可达、字段齐全、跨文件引用 ID 一致。
   - **单步验收标准**：`HeroKill.S02.*` 用例全部通过，验证四类最小 JSON 解析成功、稳定 ID 无悬空引用，后续增补正式数据无需改动顶层 Schema 结构。
 
-- [ ] **Step 03｜定义花色、颜色、点数与卡牌/牌表静态纯 C++ 模型（追溯原编号：02、03）**
+- [x] ~~**Step 03｜定义花色、颜色、点数与卡牌/牌表静态纯 C++ 模型（追溯原编号：02、03）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Cards/`、`Source/HeroKillCore/Private/Cards/`、`Source/HeroKillCore/Public/Decks/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 先定义花色枚举（黑桃、红桃、梅花、方块、无花色）、颜色枚举（红、黑、无色）及其确定性映射函数（红桃/方块→红，黑桃/梅花→黑，无花色→无色）。
