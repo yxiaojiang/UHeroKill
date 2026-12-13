@@ -19,6 +19,22 @@ bool FHeroKillPlayerState::TrySetCurrentHp(int32 NewHp, FString& OutError)
 	return true;
 }
 
+void FHeroKillPlayerState::ApplyResolutionHp(int32 NewHp, bool bRemainAliveAtZeroOrBelow)
+{
+	if (NewHp > MaxHp)
+	{
+		NewHp = MaxHp;
+	}
+	CurrentHp = NewHp;
+	if (NewHp > 0)
+	{
+		bAlive = true;
+		return;
+	}
+	// 负体力或 0 点只在濒死求救期间保持在场。死亡离场会再写一次并关掉存活标志。
+	bAlive = bRemainAliveAtZeroOrBelow;
+}
+
 bool FHeroKillPlayerState::TryAddOngoingStatus(
 	const FString& StatusId,
 	int32 StackCount,

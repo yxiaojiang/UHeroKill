@@ -6,6 +6,7 @@
 #include "Effects/HeroKillStrikePlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Effects/HeroKillDamagePlay.h"
 
 bool FHeroKillStrikePlay::MoveOne(
 	FHeroKillBattle& Battle,
@@ -140,13 +141,25 @@ bool FHeroKillStrikePlay::TryBegin(
 	Battle.StrikeDefenderSeat = DefenderSeat;
 	Battle.StrikeCardId = AttackCardId;
 	Battle.StrikeBaseDamage = BaseDamage;
+	Battle.StrikeSourceModifier = 0;
+	Battle.StrikeTargetModifier = 0;
 	Battle.StrikeResponseCardIds = ResponseCardIds;
+	Battle.StrikeRescueCardIds.Reset();
 
 	if (!Battle.TrySuspendForDecision(DefenderSeat, { TEXT("Defend"), TEXT("Pass") }, OutError))
 	{
 		return false;
 	}
 	return true;
+}
+
+bool FHeroKillStrikePlay::TryCompleteAfterDamage(FHeroKillBattle& Battle, FString& OutError)
+{
+	if (!Battle.bStrikeActive)
+	{
+		return true;
+	}
+	return FinishAttackCards(Battle, OutError);
 }
 
 bool FHeroKillStrikePlay::TryRespond(FHeroKillBattle& Battle, const FString& ChosenAction, int32 DefenseCardId, FString& OutError)
@@ -170,10 +183,21 @@ bool FHeroKillStrikePlay::TryRespond(FHeroKillBattle& Battle, const FString& Cho
 		{
 			return false;
 		}
-		const int32 NextHp = FMath::Max(0, Defender->CurrentHp - Battle.StrikeBaseDamage);
-		if (!Battle.TrySetSeatHp(DefenderSeat, NextHp, OutError))
+		// 放弃防御走同一条伤害流水线。这里不再直接扣基础伤害，避免和增减伤、濒死各算一次。
+		FHeroKillDamageRequest Damage;
+		Damage.SourceSeat = Battle.StrikeAttackerSeat;
+		Damage.TargetSeat = DefenderSeat;
+		Damage.BaseDamage = Battle.StrikeBaseDamage;
+		Damage.SourceModifier = Battle.StrikeSourceModifier;
+		Damage.TargetModifier = Battle.StrikeTargetModifier;
+		Damage.RescueCardIds = Battle.StrikeRescueCardIds;
+		if (!FHeroKillDamagePlay::Apply(Battle, Damage, OutError))
 		{
 			return false;
+		}
+		if (Battle.IsDying())
+		{
+			return true;
 		}
 		return FHeroKillStrikePlay::FinishAttackCards(Battle, OutError);
 	}

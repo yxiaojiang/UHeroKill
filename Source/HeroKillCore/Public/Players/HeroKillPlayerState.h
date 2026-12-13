@@ -69,6 +69,15 @@ struct HEROKILLCORE_API FHeroKillPlayerState
 	bool TrySetCurrentHp(int32 NewHp, FString& OutError);
 
 	/**
+	 * 写入结算中的体力。上限仍被截断，但允许暂时为负，用来表示濒死还差几点。
+	 * 参数：
+	 *   NewHp - 结算后的体力，大于上限时截到上限；
+	 *   bRemainAliveAtZeroOrBelow - 为 true 时人还在求救，不把存活标志清掉。
+	 * 返回值：无。普通的 TrySetCurrentHp 仍拒绝负数，避免外部把体力直接写成负债。
+	 */
+	void ApplyResolutionHp(int32 NewHp, bool bRemainAliveAtZeroOrBelow);
+
+	/**
 	 * 增加或叠加一条持续状态。
 	 * 参数：
 	 *   StatusId - 非空状态 ID；

@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 13**（Step 01～Step 12 已验收，当前进入 Step 13）。
+> - **当前活跃焦点**：**Step 14**（Step 01～Step 13 已验收，当前进入 Step 14）。
 
 ---
 
@@ -133,7 +133,7 @@
     2. 打通基础进攻牌（「突进/杀」类）完整流水线：校验通过 → 锁定实体底牌移入绑定当前 `EventId` 的结算区 → 向目标发出防御响应请求 → 若提交合法防御牌则抵消本次伤害（防御牌走其自身子结算入弃牌堆），若放弃防御则进入伤害结算 → 事件收尾仅将**仍在结算区且归属本 `EventId`** 的进攻底牌移入弃牌堆。
   - **单步验收标准**：`HeroKill.S12.*` 覆盖非法目标数/死人/超距离拒绝、距离加减修正边界、防御成功免伤、放弃防御扣血，以及攻防两张实体牌最终均准确落入弃牌堆。
 
-- [ ] **Step 13｜实现体力回复、伤害增减流水线、濒死暂停求救与死亡终局（追溯原编号：33、34、35、36、37）**
+- [x] ~~**Step 13｜实现体力回复、伤害增减流水线、濒死暂停求救与死亡终局（追溯原编号：33、34、35、36、37）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Private/Effects/`、`Source/HeroKillCore/Private/Battle/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. **体力回复**：回复量正数校验，回复后体力截断至该英雄当前体力上限（满血不可用纯回复牌或按卡牌条件拦截）。

@@ -164,6 +164,15 @@ public:
 	/** 事件栈深度。 */
 	int32 GetEventCount() const { return EventStack.Num(); }
 
+	/** 已经派发的「造成/受到伤害后」次数。最终伤害为 0 或人已死亡时不加。 */
+	int32 GetPostDamageDispatchCount() const { return PostDamageDispatchCount; }
+
+	/** 死亡离场真正写入终局的次数。已经有结局时不再增加。 */
+	int32 GetDeathOutcomeAssignmentCount() const { return DeathOutcomeAssignmentCount; }
+
+	/** 是否仍在濒死求救。救回或死亡离场后为 false。 */
+	bool IsDying() const { return bDyingActive; }
+
 	/**
 	 * 读取栈中的事件帧。
 	 * 参数：Index - 从栈底数起的下标。
@@ -286,6 +295,7 @@ private:
 	EHeroKillMatchOutcome EvaluateRoundEnd() const;
 
 	friend class FHeroKillStrikePlay;
+	friend class FHeroKillDamagePlay;
 
 	uint64 BattleId = 0ULL;
 	FString RuleSetId;
@@ -308,7 +318,19 @@ private:
 	int32 StrikeDefenderSeat = -1;
 	int32 StrikeCardId = 0;
 	int32 StrikeBaseDamage = 1;
+	int32 StrikeSourceModifier = 0;
+	int32 StrikeTargetModifier = 0;
 	TArray<FString> StrikeResponseCardIds;
+	TArray<FString> StrikeRescueCardIds;
+	bool bDyingActive = false;
+	int32 DyingSeat = -1;
+	int32 DyingAskSeat = -1;
+	int32 DyingConsecutivePasses = 0;
+	int32 PostDamageDispatchCount = 0;
+	int32 DeathOutcomeAssignmentCount = 0;
+	uint64 DyingEventId = 0ULL;
+	bool bDamageRootOwned = false;
+	uint64 DamageRootEventId = 0ULL;
 	uint64 NextActionSeq = 1ULL;
 	uint64 NextEventId = 1ULL;
 	uint64 NextRequestSeq = 1ULL;

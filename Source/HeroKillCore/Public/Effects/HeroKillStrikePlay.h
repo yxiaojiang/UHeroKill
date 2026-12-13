@@ -53,6 +53,13 @@ public:
 	 */
 	static bool TryRespond(FHeroKillBattle& Battle, const FString& ChosenAction, int32 DefenseCardId, FString& OutError);
 
+	/**
+	 * 伤害或濒死已经结束时，收尾仍挂在本次进攻上的牌。
+	 * 参数：Battle - 当前对局；OutError - 移牌失败原因。
+	 * 返回值：没有进行中的进攻，或进攻牌已按事件号弃掉时返回 true。
+	 */
+	static bool TryCompleteAfterDamage(FHeroKillBattle& Battle, FString& OutError);
+
 private:
 	/** 单张牌走唯一移牌入口。失败时不继续后续步骤。 */
 	static bool MoveOne(
