@@ -5,7 +5,7 @@
 - **Review Tier**　`L2`（中等级，默认）
 - **Status**　`IDLE`
 - **Current owner**　无
-- **Last decision**　2026-12-13 用户已采纳 `HK-CORE-001`（第 2 轮定稿），决定已记入 [DECISIONS.md](DECISIONS.md)，完整归档位于 [HK-CORE-001/](HK-CORE-001/STATUS.md)，详细执行清单已转入 [.claude/Plan.md](../.claude/Plan.md)
+- **Last decision**　2026-12-13 已收口 `HK-CORE-002` 第 3 轮，开发计划按 19A → 19B → Step 20 推进。[已采纳决定](DECISIONS.md) · [收口状态](HK-CORE-002/STATUS.md) · [开发计划](../.claude/Plan.md)
 - **Last updated at**　2026-12-13
 
-当前无进行中的方案评审。方向与验收走本目录，业务代码实施与差异审核走 [CRDocs](../CRDocs/STATUS.md)。
+当前无进行中的方案评审。Step 19A 的代码实施与审核按开发计划和 [CRDocs 规则](../CRDocs/README.md) 交接。

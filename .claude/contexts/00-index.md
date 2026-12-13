@@ -2,6 +2,8 @@
 
 > 按实际业务模块逐步补充上下文文档，在模块源码落盘前不预先堆砌空白文件。全局架构契约见 [`ProjectMemory.md`](../ProjectMemory.md)。
 
+当前实现基线为 Step 19。涉及 Core、Data、Tests 和 Tools 的下一批改动按 `HK-CORE-002` 的 19A、19B 分别交接。[定稿](../../PlanDocs/HK-CORE-002/PROPOSAL.md) · [开发计划](../Plan.md)
+
 | 模块名称 | 计划源码路径 | 引入步骤 | 职责范围与当前状态 | 上下文文档 |
 | :--- | :--- | :--- | :--- | :--- |
 | `HeroKillCore` | `Source/HeroKillCore/` | Step 01（已建） | 纯 C++ 规则核心（仅依赖 UE `Core`）：已落盘卡牌、随机流、七大区域、英雄、双座位对局与六阶段回合。意图、事件栈、攻防、回复、伤害、濒死、锦囊、判定、延时牌和装备替换已落盘。万分比比较器和概率流水线已落盘。漏斗和批量试验已落盘（`HeroKillFunnel`、`HeroKillNaturalBatch`）。技能注册表和出队重验队列已落盘（`HeroKillSkillRegistry`、`HeroKillSkillQueue`） | 直接读 `Source/HeroKillCore/Public/` |

@@ -1,17 +1,17 @@
-# HeroKill 详细执行计划（八阶段 36 步总清单）
+# HeroKill 详细执行计划（八阶段 38 个验收步骤）
 
-> - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
+> - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md)。在 Step 19 后增加 19A、19B，Step 20～36 沿用原编号。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 19 已验收**，按用户要求停在这里，下一步待用户发起 Step 20。
+> - **当前活跃焦点**　**Step 19 已验收，下一步为 Step 19A**，由用户交给 Antigravity 实施。19A 独立验收后进入 19B，19B 独立验收后进入 Step 20。
 
 ---
 
-## 全局单步五项硬门禁（Step 01～Step 36 每步必过）
+## 全局单步五项硬门禁（含 Step 19A、19B）
 
 1. **全中文注释契约**：所有手写 `.h` / `.cpp` / `.cs` / `.py` / `.bat` 注释一律使用中文；类/结构体/接口写明职责、依赖与生命周期边界；公开方法写明用途、参数、返回值与异常/错误码；非显性分支解释“为什么这么写”。
 2. **反上帝类与行数红线**：手写源码文件（含注释与空行，不含生成物与第三方）达 **1000 行** 触发重构预警并记录评估；**1500 行** 为绝对硬上限，超限前必须按单一职责与生命周期实质拆分，严禁机械分片或堆砌 `Utils/Helper` 垃圾桶类。
 3. **本机 UE 5.4.3 编译门禁**：通过本机 `Build.bat` 编译目标零错误，在交接记录中写明实际解析到的引擎路径、工具链版本与警告情况。
-4. **无头自动化回归门禁**：执行 `UnrealEditor-Cmd.exe <Project> -NullRHI -NoSound -Unattended -NoSplash "-ExecCmds=Automation RunTests StartsWith:HeroKill;Quit" "-ReportExportPath=<ReportDir>"`，核验进程退出码为 `0`、完成日志正常、本次 `index.json` 中预期用例全部发现（非零）且 `0` 失败、`0` 漏跑。用例统一按 `HeroKill.S<两位步骤号>.<对象ID>.<场景>` 命名。
+4. **无头自动化回归门禁**：执行 `UnrealEditor-Cmd.exe <Project> -NullRHI -NoSound -Unattended -NoSplash "-ExecCmds=Automation RunTests StartsWith:HeroKill;Quit" "-ReportExportPath=<ReportDir>"`，核验进程退出码为 `0`、完成日志正常、本次 `index.json` 中预期用例全部发现（非零）且 `0` 失败、`0` 漏跑。用例按 `HeroKill.S<步骤号>.<对象ID>.<场景>` 命名，原步骤使用两位数字，新增步骤使用 `S19A`、`S19B`。从 19B 起的每步无头回归均须发现并通过 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。
 5. **Git 洁净与代码审查门禁**：运行 `git diff --check` 与 `git diff --cached --check` 均零报错，核对 `git status` 未跟踪文件清单，确保无 `Binaries/`、`Intermediate/`、`DerivedDataCache/`、`Saved/` 等构建脏产物混入版本库；业务代码变更按 [`CRDocs/README.md`](../CRDocs/README.md) 交接审查。
 
 ---
@@ -192,7 +192,7 @@
 
 ---
 
-## 第五阶段：共用触发入口、英雄技能与全量卡牌收口（Step 19 ～ Step 22）
+## 第五阶段：对局加固、共用触发入口与全量卡牌收口（Step 19、19A、19B、20～22）
 
 - [x] ~~**Step 19｜实现技能定义加载、多来源统一注册与出队动态重验优先队列（追溯原编号：56、57、58、64）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Skills/`、`Source/HeroKillCore/Private/Skills/`、`Source/HeroKillData/`、`Source/HeroKillTests/`。
@@ -201,6 +201,34 @@
     2. 建立共用技能注册表：英雄自带技能、主印授予技能、装备技能、临时状态技能统一分配与槽位遍历无关的 `StableInstanceId`，每个来源添加一次仅注册一份实例。
     3. **确定性触发排序与双重动态重验**：同一事件时点收集候选触发器后，严格按 `阶段顺序 → 显式优先级降序 → 当前行动者起算的座次 → 稳定来源键 (Owner, SourceCategory, DefId, StableInstanceId) 升序 → 效果序号` 排序；在**触发器出队即将执行前**以及**等待玩家确认返回提交前**，强制重验「持有者仍存活、来源实例仍在位且未被禁用、目标仍合法、条件仍满足、费用与剩余限次仍充足」——若前序触发已导致角色阵亡、装备被拆、技能被禁用或次数耗尽，立即记录跳过原因并安全跳过，不扣费、不计次、不抽随机数。
   - **单步验收标准**：`HeroKill.S19.*` 验证非法技能 JSON 精准报错、单来源不重复注册、复杂同优先级多角色触发顺序 100% 稳定可复现，以及构造「前序触发拆掉后序装备 / 禁用后序技能 / 击杀后序持有者」三种联动场景验证后序出队跳过且零消耗。
+
+- [ ] **Step 19A｜统一对局行动和响应、跨挂起事件预算、装备派生与异常处理（`L2`）**
+  - **定稿与涉及路径**　[HK-CORE-002 定稿 §2](../PlanDocs/HK-CORE-002/PROPOSAL.md#L40-L86)。`Source/HeroKillCore/` 的 Battle、Turns、Events、Effects、Decks、Rules，以及 `Source/HeroKillTests/`。
+  - **实施内容**
+    1. `TryStart` 独立校验新局并原子替换。顶层命令统一检查阶段、行动座位、存活、终局、内部故障、挂起请求和事件栈。19A 正式入口使用已有的完整结算路径，根事件完成时关闭请求、清空栈并只移动仍归本事件的结算牌。只放牌或只压栈的旧入口移至测试夹具。
+    2. `TrySubmitResponse` 由调用方提交局 ID、请求序号、响应座位、动作及所选实体。预检核对请求类型、挂起帧、动作、来源手牌和白名单。预检拒绝时局面零变更，空白名单仍允许适用的 `Pass` / `Resolve`。提交后遇到不可恢复失败，记录原因、关闭请求、终止操作及封锁后续提交。无人救回时先清区和判死亡，再写入一次终局，随后停止后续询问及阶段推进。
+    3. 根操作事件预算覆盖全体子事件及所有挂起和恢复。统一分配 `EventId`，移牌追踪使用 `MoveSeq`。新事件先查预算再执行移牌、扣血或抽随机数，超限立即写 `BudgetExceeded`，保留事件链、种子、局面和输入。操作结束后下一根操作从零计数。
+    4. 开局深拷贝 Core 卡牌定义 `CardsById`。装备属性由当前装备区和定义实时派生，攻防距离校验消费实际结果。濒死请求从该快照共用已启用、允许濒死使用、含 `EFF_HEAL_HP` 的救援牌集合，覆盖杀与锦囊等伤害入口。
+    5. 判定先翻原摸牌堆顶。摸牌堆空且允许回收时，只重洗弃牌堆再翻牌。双空或禁回收缺牌时返回 `NoJudgmentCard`。用 `bStateMutated` 标记回收或摸牌已经写入的状态，与延时判定部分提交失败共用内部异常封口。同步校验开局 `bShuffle`、延时牌离区清理绑定、实际翻牌和弃置记入轮内进展、死人回复拒绝。
+  - **单步验收**　全局五项硬门禁和既有 52 项验收语义均通过，新增 `HeroKill.S19A.*` 覆盖以下场景。
+    - 新局正常开局。正式出牌收尾关闭请求并清根栈，结算牌去向正确，下一合法命令能执行。旧局、旧序号、错座位、错类型、重复提交、挂起或终局插入均拒绝，空白名单拒绝交牌且仍可放弃。
+    - 锦囊致濒死后经正式响应入口交合法救援牌，保存父事件并恰好恢复一次。无人救回时仅结算一次死亡终局。
+    - 复现响应已提交后续体失败、回收已移牌但未摸到牌、延时判定翻牌或弃置后摸牌失败。验证错误可诊断、原请求或摸牌不可二次消费，并与零变更且可重试的预检拒绝核对。
+    - 验证预算 `N` 和 `N+1`、浅栈循环、跨多次响应累计、下一根操作重置及成功运行可到 `DrawRoundLimit`。覆盖装备同槽替换、弃置、转移、死亡清区与实时攻防距离。
+    - 验证原牌顶优先且不推进洗牌流、空堆回收、五区隔离、禁回收、双空、延时牌离区后同实体重新挂载、死人回复拒绝及开局洗牌开关。
+
+- [ ] **Step 19B｜统一数据驱动派发、技能双点重验与固定种子回归（`L2`）**
+  - **前置与涉及路径**　19A 独立验收通过后启动。[HK-CORE-002 定稿 §3](../PlanDocs/HK-CORE-002/PROPOSAL.md#L90-L139)。`Source/HeroKillCore/`、`Source/HeroKillData/Private/StaticData/`、`Source/HeroKillTests/`、`Content/GameData/` 演示夹具及 `Tools/Scripts/BuildPanelServer.py`。
+  - **实施内容**
+    1. 正式出牌与 `TryCommitPlayIntent` 统一进入 `FHeroKillCardPlayDispatcher::TryPlayCard`，按局内实体 ID 找定义，根事件与结算区共用 `EventId`。覆盖 10 种既有演示牌的时机、效果、参数和实体去向，复用 19A 救援集合。抵消使用测试定义，触发型武器在本步校验装卸和基础属性，技能触发结算归 Step 22。
+    2. 弃置和转移的选牌请求支持 `Count == 1`。附带目标座位与区域候选，公开装备和判定牌可用实体 ID。暗手牌只公开盲选令牌，打开请求时内部绑定令牌与预期实体 ID，提交时复查原实体仍在该目标手牌区。其他数量、错误目标、非法区域及失效候选明确拒绝，预检失败零变更。
+    3. 按规则、卡牌、牌表和共用读取职责拆分加载器。强类型读取技能 `cost` 与效果 `params`，非法值整批拒绝并保留旧快照。技能定义深拷贝入局，按 `StableInstanceId` 读取实例实时状态、注册谓词、目标规则、费用与已用次数。每回合及整局分别仅在上限 `> 0` 时比较次数，零值和缺省整局上限表示不限。资格重验在出队和确认时各执行一次，实际扣费和累加次数归 Step 20。
+    4. 固定种子回归按定稿公式派生 30 个种子，前 20 局用测试 `MaxRounds = 12`，后 10 局用默认 `MaxRounds = 200`，每局最多 500 步。在合法推进中混入非法探针，正常终局后先追加终局操作探针再收样。输出 `NormalOutcome`、`TruncatedByStepCap`、`BudgetExceeded`、`DeadlockOrFault` 及失败复现信息。构建面板只接受带实际端口的本机 `Host`。
+  - **单步验收**　全局五项硬门禁通过，加载器按职责拆分后的各单元低于 1000 行。新增 `HeroKill.S19B.*` 并回归原有 `S15`、`S19` 等用例。
+    - 验证 10 种演示牌派发，正式出牌引发濒死后可交救援牌，错误座位和失效候选零变更，暗手牌不泄露牌面，抵消使用测试定义。分别修改 `Damage`、`DrawCount` 及跨命中边界的 `AttackRange`，断言结果随参数变化。
+    - 非法 `cost` / `params` 拒载且旧快照完好。使用先通过出队、后因局面变化而在确认时拒绝的路径，覆盖移牌、死亡、禁用、颜色不足、回合/整局上限恰耗尽。另验零值和缺省放行，每次重验前后比较即时状态以证明零扣费、零计次、零抽数。
+    - A 组 20 局在 500 步内均正常终局。B 组可单列合法截断。30 局的 `BudgetExceeded` 和 `DeadlockOrFault` 均为 0，必测探针各至少执行一次。同种子复跑的动作序列和结局一致，每步核对牌区守恒、禁止动作零变更、响应可继续、终局锁定与装备属性一致。验证本机 `Host` 放行与无效 `Host` 拒绝。
+  - **试验与内容范围**　19A、19B 使用演示夹具证明机制。正式 V1 按[清单流程](../docs/ManifestSchema.md)逐项确认并在 Step 34 验收。
 
 - [ ] **Step 20｜实现主动/被动/强制/可选先确认发动时点与双模式限次重置（追溯原编号：59、60、61、62、63）**
   - **涉及路径**：`Source/HeroKillCore/Private/Skills/`、`Source/HeroKillTests/`。
