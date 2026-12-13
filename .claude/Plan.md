@@ -1,8 +1,8 @@
 # HeroKill 详细执行计划（八阶段 36 步总清单）
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
-> - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`；整阶段全部划掉后，同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照。
-> - **当前活跃焦点**：**Step 01**（待用户下达动工指令后执行；**Step 01 测完即停，严禁未获验收擅自进入 Step 02**）。
+> - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
+> - **当前活跃焦点**：**Step 02**（Step 01 已于 2026-12-13 通过 `L1` 独立审核与用户验收；Step 02 等待用户另行授权后启动）。
 
 ---
 
@@ -18,7 +18,7 @@
 
 ## 第一阶段：UE5 工程骨架、牌组与区域守恒（Step 01 ～ Step 08）
 
-- [ ] **Step 01｜建立 UE 5.4.3 工程骨架、构建面板修复与无头测试闭环（追溯原编号：01）**【首次实施强制停点】
+- [x] ~~**Step 01｜建立 UE 5.4.3 工程骨架、构建面板修复与无头测试闭环（追溯原编号：01）**~~（2026-12-13 验收通过，CRDocs 第 3 轮 `APPROVED`）
   - **涉及路径**：`.gitignore`、`Tools/Scripts/BuildPanelServer.py`、`Tools/Scripts/*.bat`（或构建辅助脚本）、`HeroKill.uproject`、`Config/DefaultEngine.ini`、`Config/DefaultGame.ini`、`Source/HeroKill.Target.cs`、`Source/HeroKillEditor.Target.cs`、`Source/HeroKill/`、`Source/HeroKillCore/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. **Git 与忽略规则核验**：确认本地 Git 仓库及 UE5 `.gitignore` 完整覆盖 `Binaries/`、`Intermediate/`、`DerivedDataCache/`、`Saved/`、`.vs/`、`*.sln`、`__pycache__/` 及临时测试报告目录，确保编译与运行测试后工作区零生成物污染。

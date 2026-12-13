@@ -1,0 +1,29 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "{EE0914CA-4ABD-7312-EF97-09983D199F71}",
+	"Category": "",
+	"Description": "HeroKill Windows x64 离线单人卡牌游戏（UE 5.4.3）",
+	"Modules": [
+		{
+			"Name": "HeroKillCore",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "HeroKill",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "HeroKillTests",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "AndroidFileServer",
+			"Enabled": false
+		}
+	]
+}

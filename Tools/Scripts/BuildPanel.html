@@ -83,7 +83,9 @@
       <section aria-labelledby="tasks-title">
         <h2 class="section-title" id="tasks-title">可用任务 <span class="section-hint">同一时间运行一个任务</span></h2>
         <div class="actions">
-          <article class="card"><div class="card-top"><div><h3>Git 差异与空白规范检查</h3><p>在仓库根目录运行 git diff --check，用于 CRDocs 送审前门禁核验。</p></div><span class="tag">CR门禁</span></div><div class="card-actions"><span class="section-hint">git diff --check</span><button class="primary run" data-action="git-check">执行</button></div></article>
+          <article class="card"><div class="card-top"><div><h3>UE5 Editor 编译</h3><p>定位本机 UE 5.4.3 并编译 HeroKillEditor（Win64 Development），验证全工程零错误。</p></div><span class="tag">编译</span></div><div class="card-actions"><span class="section-hint">Tools\Scripts\BuildEditor.bat</span><button class="primary run" data-action="ue-build">执行</button></div></article>
+          <article class="card"><div class="card-top"><div><h3>UE5 无头自动化测试</h3><p>运行 UnrealEditor-Cmd -NullRHI 执行 StartsWith:HeroKill 用例并校验 index.json。</p></div><span class="tag">测试</span></div><div class="card-actions"><span class="section-hint">Tools\Scripts\RunHeadlessTests.bat</span><button class="primary run" data-action="ue-test">执行</button></div></article>
+          <article class="card"><div class="card-top"><div><h3>Git 差异与空白规范检查</h3><p>在仓库根目录运行 git diff --check 与 --cached 检查，用于 CRDocs 送审前门禁核验。</p></div><span class="tag">CR门禁</span></div><div class="card-actions"><span class="section-hint">Tools\Scripts\GitDiffCheck.bat</span><button class="primary run" data-action="git-check">执行</button></div></article>
         </div>
       </section>
 

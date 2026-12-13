@@ -30,15 +30,35 @@ STATE = {
 
 ACTION_LIST = [
     {
+        "key": "ue-build",
+        "name": "UE5 Editor 编译",
+        "desc": "定位本机 UE 5.4.3 并编译 HeroKillEditor（Win64 Development），验证全工程零错误。",
+        "tag": "编译",
+        "warn": False,
+        "kind": "bat",
+        "rel": "Tools/Scripts/BuildEditor.bat",
+        "confirm": False,
+    },
+    {
+        "key": "ue-test",
+        "name": "UE5 无头自动化测试",
+        "desc": "运行 UnrealEditor-Cmd -NullRHI 执行 StartsWith:HeroKill 用例并校验 index.json。",
+        "tag": "测试",
+        "warn": False,
+        "kind": "bat",
+        "rel": "Tools/Scripts/RunHeadlessTests.bat",
+        "confirm": False,
+    },
+    {
         "key": "git-check",
         "name": "Git 差异与空白规范检查",
-        "desc": "在仓库根目录运行 git diff --check，用于 CRDocs 送审前门禁核验。",
+        "desc": "在仓库根目录运行 git diff --check 与 --cached 检查，用于 CRDocs 送审前门禁核验。",
         "tag": "CR门禁",
-        "warn": false,
-        "kind": "git-check",
-        "rel": "git diff --check",
-        "confirm": false
-    }
+        "warn": False,
+        "kind": "bat",
+        "rel": "Tools/Scripts/GitDiffCheck.bat",
+        "confirm": False,
+    },
 ]
 ACTIONS = {item["key"]: item for item in ACTION_LIST}
 
@@ -64,6 +84,11 @@ def start_action(action, payload):
         raise PermissionError("此任务需要在界面中明确确认。")
 
     environment = os.environ.copy()
+    # 统一子进程与日志管道编码为 UTF-8，与各 .bat 中的 chcp 65001 及 UE -UTF8Output 对齐
+    environment["PYTHONUTF8"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
+    encoding = "utf-8"
+
     if item["kind"] == "bat":
         if os.name != "nt":
             raise RuntimeError("Windows 批处理脚本只能在 Windows 上运行。")
@@ -71,12 +96,8 @@ def start_action(action, payload):
         if not script.exists():
             raise RuntimeError(f"未找到脚本：{script}")
         command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c", "call", str(script)]
-        encoding = "mbcs"
     else:
         command = ["git", "diff", "--check"]
-        environment["PYTHONUTF8"] = "1"
-        environment["PYTHONIOENCODING"] = "utf-8"
-        encoding = "utf-8"
 
     with LOCK:
         if STATE["running"]:
