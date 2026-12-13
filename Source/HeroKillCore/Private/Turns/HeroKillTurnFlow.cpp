@@ -86,6 +86,10 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 	switch (Phase)
 	{
 	case EHeroKillTurnPhase::Start:
+		if (!FHeroKillDelayedPlay::BeginJudgmentPhase(*this, OutError))
+		{
+			return false;
+		}
 		Phase = EHeroKillTurnPhase::Judgment;
 		OutError.Reset();
 		return true;
@@ -123,8 +127,16 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 		return true;
 	}
 	case EHeroKillTurnPhase::Draw:
-		// 进入摸牌阶段时已经摸过。再前进一步只离开该阶段，不再调用摸牌。
-		Phase = EHeroKillTurnPhase::Play;
+		// 乐思判定失效时跳过出牌。标记只消费一次，避免下回合还被跳过。
+		if (bSkipPlayThisTurn)
+		{
+			bSkipPlayThisTurn = false;
+			Phase = EHeroKillTurnPhase::Discard;
+		}
+		else
+		{
+			Phase = EHeroKillTurnPhase::Play;
+		}
 		OutError.Reset();
 		return true;
 	case EHeroKillTurnPhase::Play:

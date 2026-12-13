@@ -12,6 +12,7 @@
 #include "Probability/HeroKillBattleRng.h"
 #include "Turns/HeroKillTurnPhase.h"
 #include "Events/HeroKillEventTypes.h"
+#include "Effects/HeroKillDelayedPlay.h"
 
 /**
  * 开局请求。
@@ -179,6 +180,18 @@ public:
 	/** 多目标流程里被跳过的目标及原因。 */
 	const TArray<FString>& GetTrickSkipNotes() const { return TrickSkipNotes; }
 
+	/** 最近一次判定的结局。0 成功，1 失败，2 无牌可翻。 */
+	uint8 GetLastJudgmentStatus() const { return LastJudgmentStatus; }
+
+	/** 最近一次无牌可翻的原因。生效或失效时为空。 */
+	const FString& GetLastJudgmentReason() const { return LastJudgmentReason; }
+
+	/** 只统计真正判定失败的次数。无牌可翻不加。 */
+	int32 GetJudgmentFailureCount() const { return JudgmentFailureCount; }
+
+	/** 本回合判定失效后是否跳过出牌阶段。 */
+	bool ShouldSkipPlayThisTurn() const { return bSkipPlayThisTurn; }
+
 	/**
 	 * 读取栈中的事件帧。
 	 * 参数：Index - 从栈底数起的下标。
@@ -304,6 +317,9 @@ private:
 	friend class FHeroKillDamagePlay;
 	friend class FHeroKillZoneEffects;
 	friend class FHeroKillTrickPlay;
+	friend class FHeroKillJudgment;
+	friend class FHeroKillDelayedPlay;
+	friend class FHeroKillEquipmentPlay;
 
 	uint64 BattleId = 0ULL;
 	FString RuleSetId;
@@ -351,6 +367,15 @@ private:
 	TArray<FString> TrickNullifyCardIds;
 	TArray<FString> TrickSkipNotes;
 	TArray<FString> SettlementSkipNotes;
+	TArray<FHeroKillDelayedBinding> DelayedBindings;
+	TArray<int32> SettledDelayedIds;
+	bool bSkipPlayThisTurn = false;
+	int32 SeatAttackRange[2] = { 1, 1 };
+	int32 SeatOffensiveMod[2] = { 0, 0 };
+	int32 SeatDefensiveMod[2] = { 0, 0 };
+	uint8 LastJudgmentStatus = 0;
+	int32 JudgmentFailureCount = 0;
+	FString LastJudgmentReason;
 	uint64 NextActionSeq = 1ULL;
 	uint64 NextEventId = 1ULL;
 	uint64 NextRequestSeq = 1ULL;
