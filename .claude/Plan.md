@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 07**（Step 01～Step 06 已验收，当前进入 Step 07）。
+> - **当前活跃焦点**：**Step 08**（Step 01～Step 07 已验收，当前进入 Step 08）。
 
 ---
 
@@ -80,7 +80,7 @@
     4. **唯一移牌入口（Single Move Entry）**：禁止任何外部代码直接增删各区域数组；所有移牌请求整批传入唯一入口，先校验批次内无重复实体 ID、每张牌当前确实位于声明的源区域/源持有者、目标区域/目标持有者/装备子槽合法，全部通过后原子更新归属与区内顺序并产出结构化移牌记录；任一校验失败则**整批零变更**。
   - **单步验收标准**：`HeroKill.S06.*` 验证同名牌实例 ID 唯一、A 手牌增减不影响 B 手牌与牌序、`0/1/2+` 底牌（同花色/同色异花/红黑混色）派生结果精确、批次含重复 ID 或源区域不符时整批原子拒绝且局面不变。
 
-- [ ] **Step 07｜实现洗牌、测试态指定牌序、开局发牌、摸牌与弃牌（追溯原编号：09、10、12、13）**
+- [x] ~~**Step 07｜实现洗牌、测试态指定牌序、开局发牌、摸牌与弃牌（追溯原编号：09、10、12、13）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Decks/`、`Source/HeroKillCore/Private/Decks/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 使用洗牌随机流（Fisher-Yates 纯整数交换）对展开后的有序摸牌堆洗牌，保证洗牌前后实体牌集合恒定；支持测试/固定夹具模式跳过洗牌直接注入指定牌序。

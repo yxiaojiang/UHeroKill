@@ -1,9 +1,10 @@
 // 版权与工程归属：HeroKill
-// 职责：实现 FHeroKillCardZoneManager 的牌表展开实例化、原子唯一移牌入口与七大区域实体牌守恒自检。
-// 依赖：HeroKillCardZoneManager.h。
-// 生命周期边界：纯 C++ 同步方法，无 UObject 分配；所有失败路径保证零状态副作用。
+// 职责：实现 FHeroKillCardZoneManager 的牌表展开、原子唯一移牌入口、洗牌、指定牌序、开局发牌、摸牌、弃牌与守恒自检。
+// 依赖：HeroKillCardZoneManager.h、HeroKillBattleRng.h。洗牌只使用洗牌流的无偏整数抽样。
+// 生命周期边界：纯 C++ 同步方法，无 UObject 分配；所有失败路径保证区域容器零变更。
 
 #include "Decks/HeroKillCardZoneManager.h"
+#include "Probability/HeroKillBattleRng.h"
 
 namespace HeroKillZoneManagerInternal
 {
@@ -30,6 +31,17 @@ namespace HeroKillZoneManagerInternal
 	uint64 MakeEquipmentSlotKey(int32 Seat, EHeroKillEquipmentSlot Slot)
 	{
 		return (static_cast<uint64>(static_cast<uint32>(Seat)) << 8ULL) | static_cast<uint64>(static_cast<uint8>(Slot));
+	}
+
+	/**
+	 * 弃牌允许的来源区域。
+	 * 手牌、装备与判定属于玩家持有区。摸牌堆、结算区、弃牌堆和移出区不在 Step 07 的弃置来源内。
+	 */
+	bool IsLegalDiscardSource(EHeroKillCardZone Zone)
+	{
+		return Zone == EHeroKillCardZone::Hand
+			|| Zone == EHeroKillCardZone::Equipment
+			|| Zone == EHeroKillCardZone::Judgment;
 	}
 }
 
@@ -484,4 +496,293 @@ TArray<int32> FHeroKillCardZoneManager::GetAllEquipmentCards(int32 Seat) const
 		}
 	}
 	return OutIds;
+}
+
+bool FHeroKillCardZoneManager::ShuffleDrawPile(FHeroKillBattleRng& Rng, FString& OutError)
+{
+	if (SeatCount <= 0)
+	{
+		OutError = TEXT("区域管理器尚未初始化，拒绝洗牌");
+		return false;
+	}
+
+	const int32 CardCount = DrawPile.Num();
+	// 0 张或 1 张没有第二个下标可交换。保持原序，也不消耗洗牌流。
+	if (CardCount <= 1)
+	{
+		OutError.Reset();
+		return true;
+	}
+
+	// 先在洗牌流副本上抽样。中途失败时正式流和摸牌堆都保持调用前状态。
+	FHeroKillPcg32 TrialStream = Rng.GetShuffleStream();
+	TArray<int32> Working = DrawPile;
+	for (int32 Index = CardCount - 1; Index >= 1; --Index)
+	{
+		uint32 SwapIndex = 0u;
+		// 上界是 Index + 1，得到闭区间 [0, Index] 的无偏整数。禁止用浮点截断映射下标。
+		if (!TrialStream.TryNextUniform(static_cast<uint64>(Index) + 1ULL, SwapIndex))
+		{
+			OutError = TEXT("洗牌失败：洗牌流未能产出合法下标，摸牌堆保持原序");
+			return false;
+		}
+
+		const int32 TargetIndex = static_cast<int32>(SwapIndex);
+		if (TargetIndex != Index)
+		{
+			const int32 Temp = Working[Index];
+			Working[Index] = Working[TargetIndex];
+			Working[TargetIndex] = Temp;
+		}
+	}
+
+	DrawPile = MoveTemp(Working);
+	RefreshOrderIndices(DrawPile);
+	Rng.GetShuffleStream() = TrialStream;
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillCardZoneManager::TryInjectFixedDrawOrder(const TArray<int32>& OrderedEntityIds, FString& OutError)
+{
+	if (SeatCount <= 0)
+	{
+		OutError = TEXT("区域管理器尚未初始化，拒绝注入指定牌序");
+		return false;
+	}
+	if (OrderedEntityIds.Num() != DrawPile.Num())
+	{
+		OutError = FString::Printf(
+			TEXT("指定牌序张数 %d 与当前摸牌堆张数 %d 不一致，拒绝注入"),
+			OrderedEntityIds.Num(),
+			DrawPile.Num());
+		return false;
+	}
+
+	TSet<int32> CurrentIds;
+	CurrentIds.Reserve(DrawPile.Num());
+	for (const int32 EntityCardId : DrawPile)
+	{
+		CurrentIds.Add(EntityCardId);
+	}
+
+	TSet<int32> SeenIds;
+	SeenIds.Reserve(OrderedEntityIds.Num());
+	for (int32 Index = 0; Index < OrderedEntityIds.Num(); ++Index)
+	{
+		const int32 EntityCardId = OrderedEntityIds[Index];
+		bool bDuplicate = false;
+		SeenIds.Add(EntityCardId, &bDuplicate);
+		if (bDuplicate)
+		{
+			OutError = FString::Printf(TEXT("指定牌序第 %d 项实体牌 %d 重复，拒绝注入"), Index, EntityCardId);
+			return false;
+		}
+		if (!CurrentIds.Contains(EntityCardId))
+		{
+			OutError = FString::Printf(TEXT("指定牌序第 %d 项实体牌 %d 不在当前摸牌堆，拒绝注入"), Index, EntityCardId);
+			return false;
+		}
+	}
+
+	// 张数相同、无重复且全部属于当前摸牌堆，因此集合与注入前恒定，只替换顺序。
+	DrawPile = OrderedEntityIds;
+	RefreshOrderIndices(DrawPile);
+	OutError.Reset();
+	return true;
+}
+
+FHeroKillOpeningDealResult FHeroKillCardZoneManager::DealOpeningHands(int32 CardsPerSeat, uint64 BatchEventId)
+{
+	FHeroKillOpeningDealResult Outcome;
+	if (SeatCount <= 0)
+	{
+		Outcome.ErrorReason = TEXT("区域管理器尚未初始化，拒绝开局发牌");
+		return Outcome;
+	}
+	if (CardsPerSeat <= 0)
+	{
+		Outcome.ErrorReason = TEXT("开局每位座位的发牌张数必须大于 0");
+		return Outcome;
+	}
+	if (CardsPerSeat > (MAX_int32 / SeatCount))
+	{
+		Outcome.ErrorReason = TEXT("开局发牌总张数溢出，拒绝发牌");
+		return Outcome;
+	}
+
+	const int32 Needed = CardsPerSeat * SeatCount;
+	if (DrawPile.Num() < Needed)
+	{
+		// 开局要求一次发满后双方手牌与余牌精确相符。张数不够时整批拒绝，不发残局，也不回收。
+		Outcome.ErrorReason = FString::Printf(
+			TEXT("开局发牌需要 %d 张，摸牌堆仅余 %d 张。本步整批拒绝且不回收"),
+			Needed,
+			DrawPile.Num());
+		return Outcome;
+	}
+
+	FHeroKillCardMoveBatchRequest Request;
+	Request.BatchEventId = BatchEventId;
+	Request.ReasonTag = TEXT("Deal");
+	Request.Items.Reserve(Needed);
+	// 先按轮、再按座位取注入或洗牌后的固定下标。整批在移牌前声明，所以下标就是牌顶顺序。
+	for (int32 Round = 0; Round < CardsPerSeat; ++Round)
+	{
+		for (int32 Seat = 0; Seat < SeatCount; ++Seat)
+		{
+			FHeroKillCardMoveItem Item;
+			Item.EntityCardId = DrawPile[Round * SeatCount + Seat];
+			Item.FromLocation = FHeroKillCardLocation::MakeDrawPile();
+			Item.ToLocation = FHeroKillCardLocation::MakeHand(Seat);
+			Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+			Request.Items.Add(Item);
+		}
+	}
+
+	Outcome.MoveResult = MoveCards(Request);
+	Outcome.bSuccess = Outcome.MoveResult.bSuccess;
+	Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
+	return Outcome;
+}
+
+FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(int32 Seat, int32 RequestedCount, uint64 BatchEventId)
+{
+	FHeroKillDrawResult Outcome;
+	Outcome.RequestedCount = RequestedCount;
+	if (SeatCount <= 0)
+	{
+		Outcome.ErrorReason = TEXT("区域管理器尚未初始化，拒绝摸牌");
+		return Outcome;
+	}
+	if (Seat < 0 || Seat >= SeatCount)
+	{
+		Outcome.ErrorReason = FString::Printf(TEXT("摸牌座位 %d 超出座位数 %d，拒绝摸牌"), Seat, SeatCount);
+		return Outcome;
+	}
+	if (RequestedCount <= 0)
+	{
+		Outcome.ErrorReason = TEXT("摸牌张数必须大于 0");
+		return Outcome;
+	}
+
+	const int32 Available = DrawPile.Num();
+	const int32 Take = FMath::Min(RequestedCount, Available);
+	// 实得少于请求时明确标记，供调用方识别。补摸与回收不在本函数内发生。
+	Outcome.Availability = (Take == RequestedCount)
+		? EHeroKillDrawAvailability::Exact
+		: EHeroKillDrawAvailability::ShortfallNoRecycle;
+
+	if (Take == 0)
+	{
+		Outcome.bSuccess = true;
+		return Outcome;
+	}
+
+	FHeroKillCardMoveBatchRequest Request;
+	Request.BatchEventId = BatchEventId;
+	Request.ReasonTag = TEXT("Draw");
+	Request.Items.Reserve(Take);
+	Outcome.DrawnEntityIds.Reserve(Take);
+	for (int32 Index = 0; Index < Take; ++Index)
+	{
+		const int32 EntityCardId = DrawPile[Index];
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = EntityCardId;
+		Item.FromLocation = FHeroKillCardLocation::MakeDrawPile();
+		Item.ToLocation = FHeroKillCardLocation::MakeHand(Seat);
+		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+		Request.Items.Add(Item);
+		Outcome.DrawnEntityIds.Add(EntityCardId);
+	}
+
+	Outcome.MoveResult = MoveCards(Request);
+	if (!Outcome.MoveResult.bSuccess)
+	{
+		Outcome.DrawnEntityIds.Reset();
+		Outcome.Availability = EHeroKillDrawAvailability::Exact;
+		Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
+		return Outcome;
+	}
+
+	Outcome.bSuccess = true;
+	return Outcome;
+}
+
+FHeroKillDiscardResult FHeroKillCardZoneManager::DiscardCards(
+	int32 Seat,
+	const TArray<int32>& EntityCardIds,
+	uint64 BatchEventId)
+{
+	using namespace HeroKillZoneManagerInternal;
+
+	FHeroKillDiscardResult Outcome;
+	if (SeatCount <= 0)
+	{
+		Outcome.ErrorReason = TEXT("区域管理器尚未初始化，拒绝弃牌");
+		return Outcome;
+	}
+	if (Seat < 0 || Seat >= SeatCount)
+	{
+		Outcome.ErrorReason = FString::Printf(TEXT("弃牌座位 %d 超出座位数 %d，拒绝弃牌"), Seat, SeatCount);
+		return Outcome;
+	}
+	if (EntityCardIds.Num() == 0)
+	{
+		Outcome.ErrorReason = TEXT("弃牌列表不得为空");
+		return Outcome;
+	}
+
+	FHeroKillCardMoveBatchRequest Request;
+	Request.BatchEventId = BatchEventId;
+	Request.ReasonTag = TEXT("Discard");
+	Request.Items.Reserve(EntityCardIds.Num());
+
+	TSet<int32> SeenIds;
+	SeenIds.Reserve(EntityCardIds.Num());
+	for (int32 Index = 0; Index < EntityCardIds.Num(); ++Index)
+	{
+		const int32 EntityCardId = EntityCardIds[Index];
+		bool bDuplicate = false;
+		SeenIds.Add(EntityCardId, &bDuplicate);
+		if (bDuplicate)
+		{
+			Outcome.ErrorReason = FString::Printf(TEXT("弃牌列表第 %d 项重复指定实体牌 %d，整批拒绝"), Index, EntityCardId);
+			return Outcome;
+		}
+
+		const FHeroKillEntityCard* Card = FindEntityCard(EntityCardId);
+		if (Card == nullptr)
+		{
+			Outcome.ErrorReason = FString::Printf(TEXT("弃牌列表第 %d 项实体牌 %d 不存在，整批拒绝"), Index, EntityCardId);
+			return Outcome;
+		}
+
+		// 先识别已进弃牌堆的再次请求，避免把它写成含糊的区域错误。
+		if (Card->Location.Zone == EHeroKillCardZone::DiscardPile)
+		{
+			Outcome.ErrorReason = FString::Printf(TEXT("实体牌 %d 已不在手牌，拒绝重复弃置"), EntityCardId);
+			return Outcome;
+		}
+		if (Card->Location.OwnerSeat != Seat || !IsLegalDiscardSource(Card->Location.Zone))
+		{
+			Outcome.ErrorReason = FString::Printf(
+				TEXT("实体牌 %d 不在座位 %d 的手牌、装备区或判定区，拒绝弃置"),
+				EntityCardId,
+				Seat);
+			return Outcome;
+		}
+
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = EntityCardId;
+		Item.FromLocation = Card->Location;
+		Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+		Request.Items.Add(Item);
+	}
+
+	Outcome.MoveResult = MoveCards(Request);
+	Outcome.bSuccess = Outcome.MoveResult.bSuccess;
+	Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
+	return Outcome;
 }

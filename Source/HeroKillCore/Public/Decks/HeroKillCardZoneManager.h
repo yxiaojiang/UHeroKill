@@ -1,13 +1,15 @@
 // 版权与工程归属：HeroKill
-// 职责：定义七大区域容器管理器与唯一原子移牌入口（Single Move Entry），强制保证任意时刻每张实体牌有且仅处于一个区域。
-// 依赖：HeroKillRuntimeCards.h、HeroKillDeckDefinition.h（仅依赖 UE Core）。
-// 生命周期边界：纯 C++ 值/对象容器，绑定单局对局生命周期；外部严禁直接增删任何区域数组，只能通过 MoveCards 执行原子移牌。
+// 职责：定义七大区域容器管理器、唯一原子移牌入口，以及洗牌流洗牌、指定牌序、开局发牌、摸牌与弃牌。
+// 依赖：HeroKillRuntimeCards.h、HeroKillDeckDefinition.h；洗牌仅前向声明 FHeroKillBattleRng。模块仍只依赖 UE Core。
+// 生命周期边界：纯 C++ 值/对象容器，绑定单局对局生命周期。跨区移动只能经 MoveCards；洗牌与指定牌序只重排摸牌堆，不改变区域归属。
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Cards/HeroKillRuntimeCards.h"
 #include "Decks/HeroKillDeckDefinition.h"
+
+class FHeroKillBattleRng;
 
 /**
  * 实体牌移入目标区域容器时的插入位置。
@@ -118,10 +120,97 @@ struct HEROKILLCORE_API FHeroKillCardMoveResult
 };
 
 /**
+ * 一次摸牌相对摸牌堆余量的结果分类。
+ * 职责：区分足额摸到与 Step 07 余量不足时的最小行为。
+ * 依赖：无。
+ * 生命周期边界：编译期枚举。回收后的 Exhausted / RecycleDisabled 留给 Step 08，本枚举不表示回收。
+ */
+enum class EHeroKillDrawAvailability : uint8
+{
+	/** 实得张数等于请求张数。 */
+	Exact = 0,
+
+	/**
+	 * 当时摸牌堆不足请求张数。只移走牌顶实有的牌，余量等于抽后剩余。
+	 * 不重洗弃牌堆，也不从手牌、结算区、装备区、判定区、移出区补牌。
+	 */
+	ShortfallNoRecycle
+};
+
+/**
+ * 开局发牌结果。
+ * 职责：反馈按座次轮转发牌是否整批成功。
+ * 依赖：FHeroKillCardMoveResult。
+ * 生命周期边界：值类型返回值，由 DealOpeningHands 构造后交调用方消费。
+ */
+struct HEROKILLCORE_API FHeroKillOpeningDealResult
+{
+	/** 整批发牌已通过唯一移牌入口提交。失败时局面零变更。 */
+	bool bSuccess = false;
+
+	/** 失败时的中文原因。 */
+	FString ErrorReason;
+
+	/** 唯一移牌入口的原始结果。未提交时保持默认失败且记录为空。 */
+	FHeroKillCardMoveResult MoveResult;
+};
+
+/**
+ * 摸牌结果。
+ * 职责：反馈本次摸牌是否按 Step 07 规则处理，以及牌顶先入的实得列表。
+ * 依赖：EHeroKillDrawAvailability、FHeroKillCardMoveResult。
+ * 生命周期边界：值类型返回值，由 DrawCards 构造后交调用方消费。
+ */
+struct HEROKILLCORE_API FHeroKillDrawResult
+{
+	/**
+	 * 请求合法且已按 Step 07 处理，包含余量不足时的部分实得。
+	 * 座位非法或张数小于 1 时为 false，且零移牌。
+	 */
+	bool bSuccess = false;
+
+	/** 足额或余量不足。仅 bSuccess 为 true 时有意义。 */
+	EHeroKillDrawAvailability Availability = EHeroKillDrawAvailability::Exact;
+
+	/** 调用方请求的张数。 */
+	int32 RequestedCount = 0;
+
+	/** 按牌顶第一张先入的顺序，实际移入手牌的实体牌 ID。 */
+	TArray<int32> DrawnEntityIds;
+
+	/** 请求非法或移牌入口拒绝时的中文原因。 */
+	FString ErrorReason;
+
+	/**
+	 * 唯一移牌入口的原始结果。
+	 * 实得 0 张时不调用移牌入口，此处保持默认失败且记录为空，不表示本次摸牌请求被拒绝。
+	 */
+	FHeroKillCardMoveResult MoveResult;
+};
+
+/**
+ * 弃牌结果。
+ * 职责：反馈指定实体牌是否整批进入弃牌堆。
+ * 依赖：FHeroKillCardMoveResult。
+ * 生命周期边界：值类型返回值，由 DiscardCards 构造后交调用方消费。
+ */
+struct HEROKILLCORE_API FHeroKillDiscardResult
+{
+	/** 整批弃牌已通过唯一移牌入口提交。失败时弃牌堆与其他区域零变更。 */
+	bool bSuccess = false;
+
+	/** 失败时的中文原因。重复弃置会写明该牌已不在手牌。 */
+	FString ErrorReason;
+
+	/** 唯一移牌入口的原始结果。未提交时保持默认失败且记录为空。 */
+	FHeroKillCardMoveResult MoveResult;
+};
+
+/**
  * 七大区域容器与唯一移牌入口管理器。
- * 职责：托管全部局内实体牌实例与七大区域容器，提供按份数展开实例化、只读区域视图、原子唯一移牌入口与全量守恒自检。
- * 依赖：FHeroKillDeckDefinition、FHeroKillEntityCard、FHeroKillCardLocation。
- * 生命周期边界：纯 C++ 容器类，内部所有区域数组严格私有，禁止任何外部直接修改。
+ * 职责：托管全部局内实体牌实例与七大区域容器，提供按份数展开、只读视图、原子移牌、洗牌、指定牌序、开局发牌、摸牌、弃牌与守恒自检。
+ * 依赖：FHeroKillDeckDefinition、FHeroKillEntityCard、FHeroKillCardLocation、FHeroKillBattleRng（仅洗牌方法使用其洗牌流）。
+ * 生命周期边界：纯 C++ 容器类，内部区域数组严格私有。跨区移动只经 MoveCards。
  */
 class HEROKILLCORE_API FHeroKillCardZoneManager
 {
@@ -202,6 +291,64 @@ public:
 
 	/** 获取累计已成功提交的移牌记录总数。 */
 	uint64 GetLastMoveSeq() const { return NextMoveSeq - 1ULL; }
+
+	/**
+	 * 用洗牌流对当前摸牌堆做 Fisher-Yates 纯整数交换。
+	 * 从末尾下标向前，每步在闭区间 [0, i] 上做无偏整数抽样并交换。只推进 Rng 的洗牌流。
+	 * 洗牌前后摸牌堆实体牌集合恒定，牌仍留在摸牌堆，只更新区内顺序。
+	 * 不足两张时没有可交换对，成功返回且不消费随机流。
+	 * 参数：
+	 *   Rng - 本局三路随机管理器；技能流与电脑决策流不会被读取或推进；
+	 *   OutError - 失败时的中文原因。失败时摸牌堆顺序与三路随机流都保持调用前状态。
+	 * 返回值：洗牌提交成功返回 true。
+	 */
+	bool ShuffleDrawPile(FHeroKillBattleRng& Rng, FString& OutError);
+
+	/**
+	 * 测试或固定夹具模式：跳过洗牌，把当前摸牌堆重排为指定实体牌顺序。
+	 * 指定序列必须与当前摸牌堆是同一集合。出现重复、缺失或区外牌时整次拒绝，原顺序不变。
+	 * 本方法不接收随机管理器，因此不会推进任何随机流。
+	 * 参数：
+	 *   OrderedEntityIds - 牌堆顶（索引 0）到牌堆底的实体牌 ID；
+	 *   OutError - 拒绝时的中文原因。
+	 * 返回值：注入成功返回 true。
+	 */
+	bool TryInjectFixedDrawOrder(const TArray<int32>& OrderedEntityIds, FString& OutError);
+
+	/**
+	 * 按座次轮转做开局发牌。每一轮从座位 0 发到末座，每人此轮获得当时牌序中的下一张，共 CardsPerSeat 轮。
+	 * 牌经唯一移牌入口一次提交，插入手牌末尾，因此每位的第一张是最早拿到的牌顶。
+	 * 摸牌堆不足以发完时整批拒绝、局面零变更。这里不做部分发牌，也不回收弃牌堆。
+	 * 参数：
+	 *   CardsPerSeat - 每个座位获得的张数，必须大于 0；
+	 *   BatchEventId - 写入移牌记录的批次事件 ID。
+	 * 返回值：发牌结果。失败时 bSuccess 为 false 且记录为空。
+	 */
+	FHeroKillOpeningDealResult DealOpeningHands(int32 CardsPerSeat, uint64 BatchEventId);
+
+	/**
+	 * 从牌堆顶为指定座位摸最多 RequestedCount 张。索引 0 的第一张先入手牌末尾，随后按原牌序追加。
+	 * 摸牌堆只剩 M 张且 M 小于请求张数时，只移走这 M 张，余量变为抽后剩余。
+	 * 这是 Step 07 的最小行为：不重洗弃牌堆，也不从其他五区补牌。回收留给 Step 08。
+	 * 参数：
+	 *   Seat - 收牌座位，必须落在 [0, SeatCount)；
+	 *   RequestedCount - 请求张数，必须大于 0；
+	 *   BatchEventId - 写入移牌记录的批次事件 ID。
+	 * 返回值：摸牌结果。参数非法时 bSuccess 为 false 且零移牌。
+	 */
+	FHeroKillDrawResult DrawCards(int32 Seat, int32 RequestedCount, uint64 BatchEventId);
+
+	/**
+	 * 把指定座位手牌、装备区或判定区中的实体牌经唯一移牌入口弃入弃牌堆末尾。
+	 * 任一张不存在、重复出现、属于其他座位，或已不在上述区域时，整批拒绝。
+	 * 已经位于弃牌堆的再次弃置按重复弃置拒绝，弃牌堆不产生重号。
+	 * 参数：
+	 *   Seat - 弃牌所属座位；
+	 *   EntityCardIds - 按弃置顺序排列的实体牌 ID，不得为空；
+	 *   BatchEventId - 写入移牌记录的批次事件 ID。
+	 * 返回值：弃牌结果。失败时弃牌堆与其他区域零变更。
+	 */
+	FHeroKillDiscardResult DiscardCards(int32 Seat, const TArray<int32>& EntityCardIds, uint64 BatchEventId);
 
 private:
 	/**

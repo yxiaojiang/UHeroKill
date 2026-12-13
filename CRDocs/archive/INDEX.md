@@ -4,6 +4,7 @@
 
 | 归档目录 | 内容 | 查找入口 |
 | --- | --- | --- |
+| `2026-12-13_Step06_实体牌虚拟牌七大区域与唯一移牌入口审核` | Step 06（实现实体牌、虚拟牌 `0..N` 底牌派生、七大区域与唯一移牌入口，2 轮 `L2` 审核最终 `APPROVED`，S06-01 与 S06-02 均 `RESOLVED`，Commit `6496784`） | [`INDEX.md`](2026-12-13_Step06_实体牌虚拟牌七大区域与唯一移牌入口审核/INDEX.md) |
 | `2026-12-13_Step05_PCG32随机源拒绝采样与三路流隔离审核` | Step 05（实现固定版本纯整数 PCG32 随机源、拒绝采样与三路流隔离，1 轮 `L2` 审核直接 `APPROVED`，Commit `becb5bd`） | [`INDEX.md`](2026-12-13_Step05_PCG32随机源拒绝采样与三路流隔离审核/INDEX.md) |
 | `2026-12-13_Step04_HeroKillData模块与JSON整批原子校验审核` | Step 04（建立 `HeroKillData` 模块，实现 JSON 无损严格整数与整批原子校验，3 轮 `L2` 审核最终 `APPROVED`，Commit `b8a26a6`） | [`INDEX.md`](2026-12-13_Step04_HeroKillData模块与JSON整批原子校验审核/INDEX.md) |
 | `2026-12-13_Step03_花色颜色点数与卡牌牌表纯C++模型审核` | Step 03（定义花色、颜色、点数与卡牌/牌表静态纯 C++ 模型，1 轮 `L2` 审核直接 `APPROVED`，Commit `41ffaa3`） | [`INDEX.md`](2026-12-13_Step03_花色颜色点数与卡牌牌表纯C++模型审核/INDEX.md) |

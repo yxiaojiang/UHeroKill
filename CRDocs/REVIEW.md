@@ -2,77 +2,40 @@
 
 > 本文件仅保留当前任务最近 3 轮独立审核/整改交接，最新在前。超过 3 轮前须先归档最旧轮次至 [归档索引](archive/INDEX.md)。
 
-## 第 2 轮独立审核
-
-- **任务、日期与基线**　Step 06 · 2026-12-13 · `main` 上以 `becb5bd` 为基线的待提交改动。
-- **审核等级与结论**　L2 · `APPROVED`。S06-01、S06-02 均已 `RESOLVED`，本轮未发现新增分级问题。Step 06 待用户验收核销。
-
-### S06-01 · P1 · `RESOLVED` · 未定义的插入位置导致非法批次提交
-
-`MoveCards` 在阶段 1 逐项要求 `InsertPosition` 只能为 `Back` 或 `Front`。该判断位于任何区域移除、插入和 `MoveSeq` 递增之前。其他底层值立即返回：成功标志保持失败，记录列表保持为空，诊断写明失败请求项的索引和枚举数值。阶段 2 才从源位置移除并插入目标。顺序容器的追加分支在前置校验之后执行，并以 `check` 固定插入位置为 `Back`。[前置校验](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L256-L265) · [提交阶段](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L287-L304) · [插入分支](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L157-L166)
-
-混合批次回归在 `HeroKill.S06.SingleMoveEntry.AtomicBatchRejection`。布阵移出实体牌 1、2、3、7 后，摸牌堆按展开顺序重排为 `[4, 5, 6, 8]`。下一批次的首项以 `Back` 把实体牌 4 从摸牌堆声明移入座位 0 手牌，次项把实体牌 5 的插入位置设为底层值 `2`。用例断言整批失败、诊断同时包含「第 1 项」和「2」、记录数为 0，并核对摸牌堆、座位 0/1 手牌、弃牌堆、座位 0 武器槽、`MoveSeq` 与全局守恒保持布阵快照。实体牌 4 和 5 的归属仍是摸牌堆，区内顺序分别为 0 和 1。[混合批次](../Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp#L388-L408)
-
-`Front` 与 `Back` 的顺序语义仍由 `HeroKill.S06.EntityInstantiation.UniqueIdsAndSeatIsolation` 锁定。弃牌堆已有实体牌 1 时，同批以 `Front` 插入实体牌 7，结果为 `[7, 1]`，区内顺序为 0 和 1。座位 0 出牌并摸牌后手牌为 `[2, 6]`，该顺序依赖默认 `Back` 追加。两次无头运行中这两项用例均为 Success，条目错误数和警告数均为 0。[Front 断言](../Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp#L163-L178) · [Back 手牌顺序](../Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp#L119-L131)
-
-### S06-02 · P2 · `RESOLVED` · 移牌数据结构的中文注释缺少依赖和生命周期
-
-`EHeroKillZoneInsertPosition`、`FHeroKillCardMoveItem`、`FHeroKillCardMoveBatchRequest`、`FHeroKillCardMoveRecord`、`FHeroKillCardMoveResult` 与 `FSeatPrivateZones` 均写明职责、依赖和生命周期边界。依赖所列类型与字段及所在类一致：请求项依赖实体牌、位置和插入枚举，批次与结果依赖对应记录类型和 UE 容器，座位容器依赖装备槽枚举，并声明为管理器私有嵌套值、随管理器创建与销毁。[移牌数据结构](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L12-L118) · [座位容器](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L207-L218)
-
-### 五项门禁
-
-| 门禁 | 独立复核结果 |
-| --- | --- |
-| 全中文注释 | 五个新增源码文件的注释使用中文。S06-02 所列类型及插入位置枚举已补齐职责、依赖和生命周期。追加分支说明了该路径须已由前置校验限定为 `Back`。 |
-| 手写源码行数 | 五个新增源码文件按物理行分别为 261、487、221、247、411 行，最大 487 行，低于 1000 行预警线及 1500 行硬上限，与第 2 轮实施记录一致。[核对日志](../AutomationReports/Reviewer_S06_R2/Evidence.log) |
-| UE 5.4.3 Editor 编译 | 工作区 `BuildEditor.bat` 退出 0，目标已是最新，两份目标对象文件的写入时间不早于对应源码。删除这两个对象文件后重编，7/7 个动作完成，日志无错误行、无警告行，退出 0。引擎为 `D:/Ga/UEEngine/UnrealEngine-5.4.3-release`，工具链为 VS2022 14.38.33145、MSVC 14.38.33130、Windows SDK 10.0.19041.0。[首次日志](../AutomationReports/Reviewer_S06_R2/Build.log) · [重编日志](../AutomationReports/Reviewer_S06_R2/Rebuild.log) |
-| 无头自动化回归 | 两次 `RunHeadlessTests.bat` 均使用新报告目录，进程退出 0，并输出完成标记。与源码声明逐名核对为同一组 15/15 通过，0 失败、0 漏跑、0 带警告，条目错误数为 0。三份 `Config/*.ini` 的 SHA-256 在两次运行前后相同。[第一次报告](../AutomationReports/Reviewer_S06_R2/Run1/index.json) · [第二次报告](../AutomationReports/Reviewer_S06_R2/Run2/index.json) · [核对日志](../AutomationReports/Reviewer_S06_R2/Evidence.log) |
-| Git 洁净 | 13 个候选路径均纳入临时索引双检。`git add -N -A` 后 `git diff --check` 退出 0；独立临时索引 `git add -A` 后 `git diff --cached --check` 退出 0。`GitDiffCheck.bat` 退出 0。真实索引哈希、修改时间及空暂存区保持一致，候选路径无构建生成物。[全量双检](../AutomationReports/Reviewer_S06_R2/TempIndex.log) · [项目门禁](../AutomationReports/Reviewer_S06_R2/GitDiffCheck.log) |
-
-证据覆盖 Windows Editor 编译和无头纯 C++ 复核。洗牌、发牌与摸弃由 Step 07 验证，弃牌回收与 10 万次守恒压力回归由 Step 08 验证，发布包由 Step 35 验证。本轮仅回写审核文档。
-
----
-
 ## 第 1 轮独立审核
 
-- **任务、日期与基线**　Step 06 · 2026-12-13 · `main` 上以 `becb5bd` 为基线的待提交改动。
-- **审核等级与结论**　L2 · `REJECTED`。0 项 P0、1 项 P1、1 项 P2，均按下列记录处置。Step 06 待整改复审。
+- **任务、日期与基线**　Step 07 · 2026-12-13 · `main` 的 HEAD 为 `6496784ded2957678f0d94598ca465c7a91fee04`，Step 07 仍在工作区。
+- **审核等级与结论**　L2 · `APPROVED`。P0、P1、P2 均为空。Step 07 等待用户验收。本轮未改业务代码，未提交。
 
-### 审核问题
+### 提交与 Step 06 归档
 
-#### S06-01 · P1 · OPEN · 未定义的插入位置导致非法批次提交
+HEAD 等于 `6496784`。提交说明首行是「Step 06: 实现实体牌、虚拟牌 0..N 底牌派生、七大区域与唯一移牌入口」。该提交含 Step 06 的实体牌、区域管理器与 `HeroKill.S06.*`，不含 `ShuffleDrawPile`、`TryInjectFixedDrawOrder`、`DealOpeningHands`、`ShortfallNoRecycle`。`HeroKill.S07` 在该提交里只出现在 `.claude/Plan.md` 的后续验收标准中。工作区另有区域管理器改动、未跟踪的 `HeroKillS07ShuffleDealDrawDiscardTest.cpp`，以及 Step 06 归档。
 
-`FHeroKillCardMoveItem::InsertPosition` 声明 `Back`、`Front` 两种合法值。`MoveCards` 前置校验逐项检查源/目标位置与装备槽占用，遗漏这个字段。提交时，非 `Front` 的值进入追加分支。因插入位置决定目标区域牌序，错误值会被当作有效移动写入局面与移牌记录。[请求字段](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L12-L40) · [前置校验](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L204-L253) · [插入分支](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L155-L170)
+归档目录含 `INDEX.md`、`STATUS.md`、`REVIEW.md`、`IMPLEMENTATION.md`。与 `6496784` 的原文比对：`REVIEW.md` 在相对链接解析到同一目标后正文一致；`STATUS.md` 与 `IMPLEMENTATION.md` 的结论句和问题 ID 计数不变，原先指向活动区的链接改为指向归档副本。S06-01、S06-02 的 `RESOLVED` 结论保持原样。根索引只新增 Step 06 一行，既有条目未改。提交时的 `DEFERRED.md` 与当前活动区相同，只有「当前无已登记的延期项」，没有延期条目被丢弃。[Step 06 归档](archive/2026-12-13_Step06_实体牌虚拟牌七大区域与唯一移牌入口审核/INDEX.md) · [核对日志](../AutomationReports/Reviewer_S07_R1/Evidence.log)
 
-隔离 UE 自动化复现从同一摸牌堆移两张牌到座位 0 手牌。首项合法，次项 `InsertPosition` 底层值为 `2`。实际返回成功，错误原因为空，两张牌均进入手牌，摸牌堆发生变化，产出 2 条记录且 `MoveSeq` 从 0 增至 2。此行为违反 Step 06 对非法请求整批零变更的契约。[验收基线](../.claude/Plan.md) · [复现源码](../AutomationReports/Reviewer_S06_R1/IsolatedProject/Source/HeroKillTests/Private/HeroKillS06ReviewerTest.cpp) · [复现报告](../AutomationReports/Reviewer_S06_R1/IsolatedRunWithFixtures/index.json)
-
-**复审验收**　在任何区域或序号变更前拒绝未定义插入位置，诊断定位请求项及非法值。将混合批次纳入 `HeroKill.S06.*` 回归，验证失败标志、非空诊断、空记录和归属、区内顺序、`MoveSeq` 均不变，并保留 `Front` 与 `Back` 的有效语义。
-
-#### S06-02 · P2 · OPEN · 移牌数据结构的中文注释缺少依赖和生命周期
-
-`FHeroKillCardMoveItem`、`FHeroKillCardMoveBatchRequest`、`FHeroKillCardMoveRecord`、`FHeroKillCardMoveResult` 与内部的 `FSeatPrivateZones` 已有中文用途说明，仍需补齐各自依赖和生命周期边界，以满足项目注释门禁。[移牌数据结构](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L24-L107) · [座位容器](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L195-L202)
-
-### 核心契约复核
+### 核心契约
 
 | 范围 | 独立复核结果 |
 | --- | --- |
-| 实体牌实例与唯一 ID | 先校验牌表，在临时管理器按份数展开并依次分配从 1 开始的 ID，通过守恒检查后提交初始状态。同定义、同花色、同点数副本 ID 不同。既有回归覆盖失败初始化及合法流转后的守恒。[实例化源码](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L36-L89) · [用例](../Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp#L61) |
-| 虚拟牌 `0..N` | 工厂校验所引用实体存在、底牌 ID 无重复、定义及技能 ID 非空、绑定事件非零。0 张为无花色、无色、无点数且无需实体移牌，1 张完整继承，多张逐一比较，只有全同花色或全同颜色才继承对应属性，点数始终为空。构造只读注册表，实体牌数不变。[派生源码](../Source/HeroKillCore/Private/Cards/HeroKillRuntimeCards.cpp#L165-L261) · [用例](../Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp#L195) |
-| 七大区域隔离 | 区域容器为私有成员，公开查询返回只读引用、只读指针或值。手牌和判定按座位隔离，装备按座位与槽位隔离，结算以归属事件过滤。既有回归覆盖七区流转、座位 0 手牌变动后座位 1 牌序不变、同批卸旧装新和守恒。[容器声明](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L195-L230) · [守恒源码](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L317-L428) |
-| 唯一移牌入口 | 已验证重复 ID、错源区、错源座、未知实体、槽位冲突、无效目标结算事件及同位移牌等已覆盖输入的整批拒绝。合法批次先移出再插入，记录源区原始索引与目标区最终索引。未定义插入位置的原子拒绝失败，见 S06-01。[提交源码](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L173-L315) · [既有负例](../Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp#L286) |
-
-### Step 05 归档完整性
-
-归档的 `STATUS.md`、`REVIEW.md`、`IMPLEMENTATION.md` 与 `becb5bd` 的原文件逐份比对，正文一致，迁移后的链接指向对应归档文件或同一证据。归档内链接和根索引入口共核验 35 条本地链接，含锚点，全部有效。任务索引保留第 1 轮 L2 `APPROVED`、日期、提交号和检索关键词，原审核结论及证据边界完整。[Step 05 归档](archive/2026-12-13_Step05_PCG32随机源拒绝采样与三路流隔离审核/INDEX.md) · [核对日志](../AutomationReports/Reviewer_S06_R1/Evidence.log)
+| 洗牌 | `ShuffleDrawPile` 从末尾下标走到 1，每步以 `TryNextUniform(i + 1)` 取闭区间 `[0, i]` 的无偏整数并交换。抽样在洗牌流副本上进行，成功后才写回摸牌堆和正式洗牌流。`GetShuffleStream` 返回的是成员引用，写回会进入对局随机管理器。不足两张时不消费随机流。交换不增删实体牌，随后只刷新区内顺序。技能流与电脑决策流无读取。[洗牌](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L501-L544) · [无偏上界](../Source/HeroKillCore/Public/Probability/HeroKillPcg32.h#L73-L80) |
+| 指定牌序 | `TryInjectFixedDrawOrder` 不接收随机管理器。指定序列必须与当前摸牌堆同一集合，否则整次拒绝且原序不变。通过后只替换摸牌堆顺序。[注入](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L546-L593) |
+| 开局发牌、摸牌、弃牌 | 三处跨区移动都构造批次并调用 `MoveCards`。发牌按轮次从座位 0 到末座各发一张，牌顶先到座位 0，插入手牌末尾；张数不够则在调用移牌入口前整批拒绝。摸牌从索引 0 起取，牌顶第一张先入手牌；请求 `K` 而只剩 `M` 张时只移走 `M` 张，余量变为抽后剩余，并标记 `ShortfallNoRecycle`。`DrawCards` 不读取弃牌堆。弃牌在牌已位于弃牌堆时于移牌前拒绝，诊断含「已不在手牌」，弃牌堆不追加。[发牌](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L595-L647) · [摸牌](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L649-L710) · [弃牌](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L712-L788) |
+| 区内重排 | 洗牌和指定牌序直接写摸牌堆数组，牌的区域仍是摸牌堆。这是同一区域内的顺序刷新。跨区的发牌、摸牌、弃牌没有绕过 `MoveCards`。 |
+| 范围边界 | 结果枚举只有 `Exact` 与 `ShortfallNoRecycle`。源码中没有 `Exhausted`、`RecycleDisabled` 的实现，也没有把弃牌堆洗回摸牌堆或做 10 万次压力循环。摸牌不足时的实得行为停在 Step 07。[枚举](../Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h#L123-L138) |
+| 用例 | 四个 `HeroKill.S07.*` 覆盖同种子洗牌复现、指定牌序开局后的双方手牌与牌顶余牌、摸 3 张顺序与余量、重复弃置被拒且弃牌堆无重号。同种子用例还核对洗牌流消费与技能流、电脑决策流隔离，以及洗牌后实体牌集合和摸牌堆归属。[用例](../Source/HeroKillTests/Private/HeroKillS07ShuffleDealDrawDiscardTest.cpp#L104-L304) |
 
 ### 五项门禁
 
 | 门禁 | 独立复核结果 |
 | --- | --- |
-| 全中文注释 | 五个新增源码文件的注释使用中文。移牌数据结构的依赖及生命周期说明不完整，见 S06-02。 |
-| 手写源码行数 | 五个新增源码文件按物理行分别为 261、474、221、231、387 行，最大 474 行，低于 1000 行预警线及 1500 行硬上限。实施记录的计数偏低，本轮以物理行统计为准。[核对日志](../AutomationReports/Reviewer_S06_R1/Evidence.log) |
-| UE 5.4.3 Editor 编译 | 工作区重跑 `Tools/Scripts/BuildEditor.bat` 退出 0，目标已是最新。源码哈希一致的隔离副本另加独立复现用例，实际完成 30/30 个编译及链接动作，退出 0，0 编译错误、0 编译警告。引擎为 `D:/Ga/UEEngine/UnrealEngine-5.4.3-release`，工具链为 VS2022 14.38.33145、MSVC 14.38.33130、Windows SDK 10.0.19041.0。[工作区日志](../AutomationReports/Reviewer_S06_R1/Build.log) · [隔离编译日志](../AutomationReports/Reviewer_S06_R1/IsolatedBuild.log) |
-| 无头自动化回归 | 两次工作区 `RunHeadlessTests.bat` 均使用新报告目录，进程退出 0、正常输出完成标记，和源码声明逐名核对均为同一组 15/15 通过，0 失败、0 漏跑、0 带警告。每轮前三份 `Config/*.ini` SHA-256 与运行后相同。隔离首跑漏复制 Step 02 文档夹具，补齐后再跑得到 15 通过、1 失败、0 漏跑，唯一失败项为 S06-01 复现。原子拒绝关键负例未通过。[第一次报告](../AutomationReports/Reviewer_S06_R1/Run1/index.json) · [第二次报告](../AutomationReports/Reviewer_S06_R1/Run2/index.json) · [隔离复现](../AutomationReports/Reviewer_S06_R1/IsolatedRunWithFixtures/index.json) |
-| Git 洁净 | `GitDiffCheck.bat`、含新增文件的临时索引 `git diff --check` 与 `git diff --cached --check` 均退出 0。核对全部 13 个候选路径，构建产物均未进入候选集，真实索引哈希、修改时间及暂存内容保持一致。[项目门禁](../AutomationReports/Reviewer_S06_R1/GitDiffCheck.log) · [全量双检](../AutomationReports/Reviewer_S06_R1/TempIndex.log) |
+| 全中文注释 | 本步新增类型写明职责、依赖和生命周期。洗牌、指定牌序、发牌、摸牌、弃牌写明用途、参数、返回值与失败行为。非显性分支说明了副本抽样、不足两张不消费随机流、余量不足不回收，以及重复弃置的诊断。 |
+| 手写源码行数 | `HeroKillCardZoneManager.h` 394 行，`HeroKillCardZoneManager.cpp` 788 行，`HeroKillS07ShuffleDealDrawDiscardTest.cpp` 304 行。最大 788 行，低于 1000 行预警线与 1500 行硬上限。[核对日志](../AutomationReports/Reviewer_S07_R1/Evidence.log) |
+| UE 5.4.3 Editor 编译 | 第一次 `BuildEditor.bat` 因目标已是最新，3.63 秒退出 0；当时两个对象文件的写入时间不早于对应源码。删除这两个对象文件后再次执行，7/7 完成，编译了区域管理器与 Step 07 测试并重新链接。日志无错误行、无警告行，退出 0。引擎为 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，工具链为 VS2022 14.38.33145、MSVC 14.38.33130、Windows SDK 10.0.19041.0。[首次日志](../AutomationReports/Reviewer_S07_R1/Build.log) · [重编日志](../AutomationReports/Reviewer_S07_R1/Rebuild.log) |
+| 无头自动化回归 | 两次 `RunHeadlessTests.bat` 分别写入 `Reviewer_S07_R1/Run1` 与 `Reviewer_S07_R1/Run2`，进程退出码均为 0，并输出 `**** TEST COMPLETE. EXIT CODE: 0 ****`。两份 `index.json` 均为 `succeeded=19`、`failed=0`、`notRun=0`、`inProcess=0`、`succeededWithWarnings=0`。19 个 `fullTestPath` 与源码声明集合一致，两次报告顺序相同，每条均为 `Success` 且 `warnings=0`、`errors=0`。三份 `Config/*.ini` 的 SHA-256 在两次运行前后保持 `DefaultEngine.ini` = `DC7B5493EEBB3706649F2AA49650715D62BD0A60A4BB51EB5198A0F044260CA9`，`DefaultGame.ini` = `57A6E2062B1D8DC10FA90CAD5BDEC7A98E7A2E8DD2B5B043EF32F24BE2D86AF2`，`DefaultInput.ini` = `640A118BBB5F7744E4F214A3DEDA7ABB70492FBBD486F32E4CFDE73F829B5C53`。[第一次报告](../AutomationReports/Reviewer_S07_R1/Run1/index.json) · [第二次报告](../AutomationReports/Reviewer_S07_R1/Run2/index.json) |
+| Git 洁净 | 11 个候选路径纳入临时索引。`git add -N -A` 后 `git diff --check` 退出 0，独立临时索引 `git add -A` 后 `git diff --cached --check` 退出 0。`GitDiffCheck.bat` 退出 0。真实索引哈希与修改时间保持 `6F7D14A617D2F2AB1F2C4AE3D56E4BFE45153F41783528EEDD53D1AE85559582`，暂存区为空。候选路径无构建生成物。[回写前](../AutomationReports/Reviewer_S07_R1/Evidence.log) · [回写后](../AutomationReports/Reviewer_S07_R1/TempIndexFinal.log) · [项目门禁](../AutomationReports/Reviewer_S07_R1/GitDiffCheck.log) |
 
-证据覆盖 Windows Editor 编译和无头纯 C++ 复核。洗牌、发牌与摸弃由 Step 07 验证，弃牌回收与 10 万次守恒压力回归由 Step 08 验证，发布包由 Step 35 验证。本轮仅回写审核文档，复现代码位于 Git 忽略的隔离副本。
+证据覆盖 Windows Editor 编译和无头纯 C++ 复核。跨末尾弃牌回收、五区隔离补摸与 10 万次守恒压力回归留在 Step 08，发布包留在 Step 35。本轮只回写 `REVIEW.md` 与 `STATUS.md`。
+
+Step 06 的两轮审核原文已完整归档。归档结论仍是第 2 轮 `L2` `APPROVED`，S06-01 与 S06-02 均为 `RESOLVED`。
+
+- [Step 06 归档](archive/2026-12-13_Step06_实体牌虚拟牌七大区域与唯一移牌入口审核/INDEX.md)
