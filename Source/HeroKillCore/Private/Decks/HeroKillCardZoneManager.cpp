@@ -1,5 +1,6 @@
 // 版权与工程归属：HeroKill
-// 职责：实现 FHeroKillCardZoneManager 的牌表展开、原子唯一移牌入口、洗牌、指定牌序、开局发牌、摸牌、弃牌与守恒自检。
+// 职责：实现 FHeroKillCardZoneManager 的牌表展开、原子唯一移牌入口、洗牌、指定牌序、开局发牌、弃牌与守恒自检。
+//       跨末尾补摸与弃牌回收在 HeroKillDrawRecycle.cpp，避免本文件继续堆高。
 // 依赖：HeroKillCardZoneManager.h、HeroKillBattleRng.h。洗牌只使用洗牌流的无偏整数抽样。
 // 生命周期边界：纯 C++ 同步方法，无 UObject 分配；所有失败路径保证区域容器零变更。
 
@@ -61,6 +62,7 @@ bool FHeroKillCardZoneManager::InitializeFromDeck(const FHeroKillDeckDefinition&
 	// 先在临时对象中完整展开并自检，全部成功后再原子替换当前状态，防止半成品污染
 	FHeroKillCardZoneManager Candidate;
 	Candidate.SeatCount = InSeatCount;
+	Candidate.bAllowDiscardRecycle = DeckDef.bAllowDiscardRecycle;
 	Candidate.SeatZones.SetNum(InSeatCount);
 	Candidate.NextEntityCardId = 1;
 	Candidate.NextMoveSeq = 1ULL;
@@ -643,69 +645,6 @@ FHeroKillOpeningDealResult FHeroKillCardZoneManager::DealOpeningHands(int32 Card
 	Outcome.MoveResult = MoveCards(Request);
 	Outcome.bSuccess = Outcome.MoveResult.bSuccess;
 	Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
-	return Outcome;
-}
-
-FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(int32 Seat, int32 RequestedCount, uint64 BatchEventId)
-{
-	FHeroKillDrawResult Outcome;
-	Outcome.RequestedCount = RequestedCount;
-	if (SeatCount <= 0)
-	{
-		Outcome.ErrorReason = TEXT("区域管理器尚未初始化，拒绝摸牌");
-		return Outcome;
-	}
-	if (Seat < 0 || Seat >= SeatCount)
-	{
-		Outcome.ErrorReason = FString::Printf(TEXT("摸牌座位 %d 超出座位数 %d，拒绝摸牌"), Seat, SeatCount);
-		return Outcome;
-	}
-	if (RequestedCount <= 0)
-	{
-		Outcome.ErrorReason = TEXT("摸牌张数必须大于 0");
-		return Outcome;
-	}
-
-	const int32 Available = DrawPile.Num();
-	const int32 Take = FMath::Min(RequestedCount, Available);
-	// 实得少于请求时明确标记，供调用方识别。补摸与回收不在本函数内发生。
-	Outcome.Availability = (Take == RequestedCount)
-		? EHeroKillDrawAvailability::Exact
-		: EHeroKillDrawAvailability::ShortfallNoRecycle;
-
-	if (Take == 0)
-	{
-		Outcome.bSuccess = true;
-		return Outcome;
-	}
-
-	FHeroKillCardMoveBatchRequest Request;
-	Request.BatchEventId = BatchEventId;
-	Request.ReasonTag = TEXT("Draw");
-	Request.Items.Reserve(Take);
-	Outcome.DrawnEntityIds.Reserve(Take);
-	for (int32 Index = 0; Index < Take; ++Index)
-	{
-		const int32 EntityCardId = DrawPile[Index];
-		FHeroKillCardMoveItem Item;
-		Item.EntityCardId = EntityCardId;
-		Item.FromLocation = FHeroKillCardLocation::MakeDrawPile();
-		Item.ToLocation = FHeroKillCardLocation::MakeHand(Seat);
-		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
-		Request.Items.Add(Item);
-		Outcome.DrawnEntityIds.Add(EntityCardId);
-	}
-
-	Outcome.MoveResult = MoveCards(Request);
-	if (!Outcome.MoveResult.bSuccess)
-	{
-		Outcome.DrawnEntityIds.Reset();
-		Outcome.Availability = EHeroKillDrawAvailability::Exact;
-		Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
-		return Outcome;
-	}
-
-	Outcome.bSuccess = true;
 	return Outcome;
 }
 

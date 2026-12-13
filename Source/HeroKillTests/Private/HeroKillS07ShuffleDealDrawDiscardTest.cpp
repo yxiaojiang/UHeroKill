@@ -215,7 +215,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 /**
- * 摸 3 张必须是牌顶三张且余量减 3。余量不足时只交实有的牌，不回收弃牌堆。
+ * 摸 3 张必须是牌顶三张且余量减 3。
+ * 本夹具允许回收，但第二次请求时弃牌堆为空，重洗后仍不足，因此返回 Exhausted，而不是另一套不足码。
  */
 bool FHeroKillS07DrawOrderTest::RunTest(const FString& Parameters)
 {
@@ -223,9 +224,11 @@ bool FHeroKillS07DrawOrderTest::RunTest(const FString& Parameters)
 
 	FHeroKillCardZoneManager Manager;
 	FString Error;
+	FHeroKillBattleRng Rng(71ULL);
 	TestTrue(TEXT("牌表应成功展开"), InitializeManager(Manager, Error));
+	TestTrue(TEXT("本夹具允许弃牌回收"), Manager.AllowsDiscardRecycle());
 
-	const FHeroKillDrawResult Drawn = Manager.DrawCards(0, 3, 71ULL);
+	const FHeroKillDrawResult Drawn = Manager.DrawCards(0, 3, Rng, 71ULL);
 	TestTrue(TEXT("摸 3 张应成功"), Drawn.bSuccess);
 	TestEqual(TEXT("足额摸牌应为 Exact"), Drawn.Availability, EHeroKillDrawAvailability::Exact);
 	const TArray<int32> TopThree = { 1, 2, 3 };
@@ -236,12 +239,13 @@ bool FHeroKillS07DrawOrderTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("余牌牌顶顺序应保持 4 到 8"), SameOrder(Manager.GetDrawPile(), Remainder));
 	TestEqual(TEXT("座位 1 手牌不应被摸牌改动"), Manager.GetHandCards(1).Num(), 0);
 
-	const FHeroKillDrawResult Short = Manager.DrawCards(0, 10, 72ULL);
-	TestTrue(TEXT("余量不足的摸牌请求仍应按 Step 07 最小行为成功"), Short.bSuccess);
-	TestEqual(TEXT("余量不足应标记为不做回收的部分实得"), Short.Availability, EHeroKillDrawAvailability::ShortfallNoRecycle);
+	const FHeroKillDrawResult Short = Manager.DrawCards(0, 10, Rng, 72ULL);
+	TestTrue(TEXT("弃牌堆为空时的不足请求应正常结束"), Short.bSuccess);
+	TestEqual(TEXT("允许回收但无牌可重洗时应为 Exhausted"), Short.Availability, EHeroKillDrawAvailability::Exhausted);
 	TestTrue(TEXT("部分实得应为当时剩余的 5 张"), SameOrder(Short.DrawnEntityIds, Remainder));
 	TestEqual(TEXT("抽尽后摸牌堆余量应为 0"), Manager.GetDrawPile().Num(), 0);
-	TestEqual(TEXT("弃牌堆不应因摸牌不足而回收出牌"), Manager.GetDiscardPile().Num(), 0);
+	TestEqual(TEXT("空弃牌堆不应被回收出牌"), Manager.GetDiscardPile().Num(), 0);
+	TestEqual(TEXT("没有弃牌可洗时不应推进洗牌流"), Rng.GetStreamConsumedDraws(EHeroKillRngStream::Shuffle), 0ULL);
 	TestTrue(TEXT("抽尽后守恒应成立"), Manager.VerifyConservation(Error));
 	return true;
 }
@@ -261,7 +265,8 @@ bool FHeroKillS07RepeatDiscardTest::RunTest(const FString& Parameters)
 	FHeroKillCardZoneManager Manager;
 	FString Error;
 	TestTrue(TEXT("牌表应成功展开"), InitializeManager(Manager, Error));
-	TestTrue(TEXT("先摸 2 张以便弃置"), Manager.DrawCards(0, 2, 73ULL).bSuccess);
+	FHeroKillBattleRng Rng(73ULL);
+	TestTrue(TEXT("先摸 2 张以便弃置"), Manager.DrawCards(0, 2, Rng, 73ULL).bSuccess);
 
 	const FHeroKillDiscardResult First = Manager.DiscardCards(0, { 1 }, 74ULL);
 	TestTrue(TEXT("首次弃置手牌 1 应成功"), First.bSuccess);

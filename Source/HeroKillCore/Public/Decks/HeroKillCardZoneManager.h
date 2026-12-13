@@ -120,21 +120,27 @@ struct HEROKILLCORE_API FHeroKillCardMoveResult
 };
 
 /**
- * 一次摸牌相对摸牌堆余量的结果分类。
- * 职责：区分足额摸到与 Step 07 余量不足时的最小行为。
+ * 一次摸牌相对请求张数的结果分类。
+ * 职责：区分足额摸到、规则禁止回收时的缺牌，以及允许回收后仍然不足。
  * 依赖：无。
- * 生命周期边界：编译期枚举。回收后的 Exhausted / RecycleDisabled 留给 Step 08，本枚举不表示回收。
+ * 生命周期边界：编译期枚举。实得列表始终保留，本枚举不表示另一次摸牌。
  */
 enum class EHeroKillDrawAvailability : uint8
 {
-	/** 实得张数等于请求张数。 */
+	/** 实得张数等于请求张数。中途回收过弃牌堆时，只要最终凑满仍是此值。 */
 	Exact = 0,
 
 	/**
-	 * 当时摸牌堆不足请求张数。只移走牌顶实有的牌，余量等于抽后剩余。
-	 * 不重洗弃牌堆，也不从手牌、结算区、装备区、判定区、移出区补牌。
+	 * 牌表禁止弃牌回收，且摸牌堆不足以满足请求。
+	 * 实得列表是当时牌顶按序摸到的牌，弃牌堆保持不动。
 	 */
-	ShortfallNoRecycle
+	RecycleDisabled,
+
+	/**
+	 * 牌表允许回收，但把弃牌堆重洗进摸牌堆后仍然不足，或弃牌堆本就为空。
+	 * 含摸牌堆与弃牌堆都空时的 0 张。本次请求到此结束，不再重洗。
+	 */
+	Exhausted
 };
 
 /**
@@ -157,32 +163,32 @@ struct HEROKILLCORE_API FHeroKillOpeningDealResult
 
 /**
  * 摸牌结果。
- * 职责：反馈本次摸牌是否按 Step 07 规则处理，以及牌顶先入的实得列表。
+ * 职责：反馈本次摸牌是否按缺牌契约处理，以及牌顶先入的实得列表。
  * 依赖：EHeroKillDrawAvailability、FHeroKillCardMoveResult。
  * 生命周期边界：值类型返回值，由 DrawCards 构造后交调用方消费。
  */
 struct HEROKILLCORE_API FHeroKillDrawResult
 {
 	/**
-	 * 请求合法且已按 Step 07 处理，包含余量不足时的部分实得。
-	 * 座位非法或张数小于 1 时为 false，且零移牌。
+	 * 请求合法且已结束本次摸牌。足额、RecycleDisabled 与 Exhausted 都为 true。
+	 * 座位非法、张数小于 1 或移牌入口拒绝时为 false。
 	 */
 	bool bSuccess = false;
 
-	/** 足额或余量不足。仅 bSuccess 为 true 时有意义。 */
+	/** 足额、禁回收缺牌或回收后仍不足。仅 bSuccess 为 true 时有意义。 */
 	EHeroKillDrawAvailability Availability = EHeroKillDrawAvailability::Exact;
 
 	/** 调用方请求的张数。 */
 	int32 RequestedCount = 0;
 
-	/** 按牌顶第一张先入的顺序，实际移入手牌的实体牌 ID。 */
+	/** 按牌顶第一张先入的顺序，实际移入手牌的实体牌 ID。不足时也保留已摸到的部分。 */
 	TArray<int32> DrawnEntityIds;
 
-	/** 请求非法或移牌入口拒绝时的中文原因。 */
+	/** 请求非法或移牌入口拒绝时的中文原因。缺牌码本身不写错误。 */
 	FString ErrorReason;
 
 	/**
-	 * 唯一移牌入口的原始结果。
+	 * 最近一次唯一移牌入口的原始结果。
 	 * 实得 0 张时不调用移牌入口，此处保持默认失败且记录为空，不表示本次摸牌请求被拒绝。
 	 */
 	FHeroKillCardMoveResult MoveResult;
@@ -244,6 +250,9 @@ public:
 
 	/** 获取本局座位数。 */
 	int32 GetSeatCount() const { return SeatCount; }
+
+	/** 获取牌表写入的弃牌回收开关。为 false 时摸牌不足不会重洗弃牌堆。 */
+	bool AllowsDiscardRecycle() const { return bAllowDiscardRecycle; }
 
 	/** 获取局内实体牌总数（虚拟牌绝不计入此数）。 */
 	int32 GetTotalEntityCardCount() const { return EntityCardsById.Num(); }
@@ -327,16 +336,20 @@ public:
 	FHeroKillOpeningDealResult DealOpeningHands(int32 CardsPerSeat, uint64 BatchEventId);
 
 	/**
-	 * 从牌堆顶为指定座位摸最多 RequestedCount 张。索引 0 的第一张先入手牌末尾，随后按原牌序追加。
-	 * 摸牌堆只剩 M 张且 M 小于请求张数时，只移走这 M 张，余量变为抽后剩余。
-	 * 这是 Step 07 的最小行为：不重洗弃牌堆，也不从其他五区补牌。回收留给 Step 08。
+	 * 从牌堆顶为指定座位摸 RequestedCount 张。索引 0 的第一张先入手牌末尾。
+	 * 摸牌堆只剩 M 张且 M 小于请求时，先按现有牌顶抽尽这 M 张。
+	 * 若牌表允许回收且弃牌堆非空，只把弃牌堆经洗牌流重洗后转入摸牌堆，再补摸剩余张数，并且只回收这一次。
+	 * 手牌、结算区、装备区、判定区、移出区不进入回收批次。
+	 * 允许回收但补摸后仍不足，或弃牌堆为空，返回 Exhausted 并保留实得列表，0 张也结束。
+	 * 牌表禁止回收且张数不足时，返回 RecycleDisabled，弃牌堆不动。
 	 * 参数：
 	 *   Seat - 收牌座位，必须落在 [0, SeatCount)；
 	 *   RequestedCount - 请求张数，必须大于 0；
+	 *   Rng - 本局随机管理器。只有发生弃牌回收重洗时才推进洗牌流；
 	 *   BatchEventId - 写入移牌记录的批次事件 ID。
-	 * 返回值：摸牌结果。参数非法时 bSuccess 为 false 且零移牌。
+	 * 返回值：摸牌结果。参数非法时 bSuccess 为 false，且在任何移牌之前返回。
 	 */
-	FHeroKillDrawResult DrawCards(int32 Seat, int32 RequestedCount, uint64 BatchEventId);
+	FHeroKillDrawResult DrawCards(int32 Seat, int32 RequestedCount, FHeroKillBattleRng& Rng, uint64 BatchEventId);
 
 	/**
 	 * 把指定座位手牌、装备区或判定区中的实体牌经唯一移牌入口弃入弃牌堆末尾。
@@ -379,6 +392,9 @@ private:
 	int32 SeatCount = 0;
 	int32 NextEntityCardId = 1;
 	uint64 NextMoveSeq = 1ULL;
+
+	/** 初始化时从牌表复制。禁止回收时 DrawCards 不得读取弃牌堆。 */
+	bool bAllowDiscardRecycle = false;
 
 	/** 全部实体牌实例主键表（EntityCardId -> FHeroKillEntityCard）。 */
 	TMap<int32, FHeroKillEntityCard> EntityCardsById;
