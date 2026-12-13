@@ -1,0 +1,19 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "mainSeals": [
+    {
+      "sealId": "MSEAL_DEMO_AEGIS",
+      "name": "演武护盾主印",
+      "level": 1,
+      "maxLevel": 5,
+      "grantedSkillIds": [
+        "SKILL_DEMO_SEAL_GRANTED_SHIELD"
+      ],
+      "duplicatePolicy": "Reject",
+      "exclusiveGroup": "DEFENSE_CORE",
+      "enabled": true
+    }
+  ]
+}

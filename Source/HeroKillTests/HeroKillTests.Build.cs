@@ -21,6 +21,7 @@ public class HeroKillTests : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"Core",
+			"Json",
 			"HeroKillCore"
 		});
 	}

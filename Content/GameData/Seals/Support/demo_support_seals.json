@@ -1,0 +1,93 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "supportSeals": [
+    {
+      "sealId": "SSEAL_DEMO_PROB_BOOST",
+      "name": "演武增率辅印",
+      "level": 1,
+      "maxLevel": 5,
+      "exclusiveGroup": "",
+      "enabled": true,
+      "modifiers": [
+        {
+          "modifierId": "MOD_DEMO_PROB_ADD_1500",
+          "scope": "Owner",
+          "target": "SKILL_DEMO_PROB_EXTRA_DMG",
+          "kind": "Probability",
+          "parameter": "BaseProbBp",
+          "op": "AddBp",
+          "value": 1500,
+          "priority": 100
+        }
+      ]
+    },
+    {
+      "sealId": "SSEAL_DEMO_VALUE_BOOST",
+      "name": "演武增益辅印",
+      "level": 1,
+      "maxLevel": 5,
+      "exclusiveGroup": "",
+      "enabled": true,
+      "modifiers": [
+        {
+          "modifierId": "MOD_DEMO_DRAW_ADD_1",
+          "scope": "Owner",
+          "target": "SKILL_DEMO_ONCE_DRAW",
+          "kind": "NumericParam",
+          "parameter": "DrawCount",
+          "op": "Add",
+          "value": 1,
+          "priority": 100
+        }
+      ]
+    },
+    {
+      "sealId": "SSEAL_DEMO_LIMIT_BOOST",
+      "name": "演武增次辅印",
+      "level": 1,
+      "maxLevel": 5,
+      "exclusiveGroup": "",
+      "enabled": true,
+      "modifiers": [
+        {
+          "modifierId": "MOD_DEMO_LIMIT_ADD_1",
+          "scope": "Owner",
+          "target": "SKILL_DEMO_ONCE_DRAW",
+          "kind": "QuotaCostCondition",
+          "parameter": "LimitPerTurn",
+          "op": "Add",
+          "value": 1,
+          "priority": 100
+        }
+      ]
+    },
+    {
+      "sealId": "SSEAL_DEMO_EXTRA_EFFECT",
+      "name": "演武追摸辅印",
+      "level": 1,
+      "maxLevel": 5,
+      "exclusiveGroup": "",
+      "enabled": true,
+      "modifiers": [
+        {
+          "modifierId": "MOD_DEMO_ON_SHIELD_DRAW",
+          "scope": "Owner",
+          "target": "SKILL_DEMO_SEAL_GRANTED_SHIELD",
+          "kind": "AppendedSubEffect",
+          "parameter": "OnSuccessSubEffect",
+          "op": "AppendEffect",
+          "value": {
+            "triggerTiming": "OnSuccess",
+            "handlerId": "EFF_DRAW_CARDS",
+            "params": {
+              "DrawCount": 1
+            }
+          },
+          "priority": 100
+        }
+      ]
+    }
+  ]
+}

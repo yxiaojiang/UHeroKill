@@ -1,0 +1,92 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "skills": [
+    {
+      "skillId": "SKILL_DEMO_CONVERT_STRIKE",
+      "name": "演武化杀",
+      "sourceCategory": "Innate",
+      "triggerMode": "Active",
+      "askBeforeRoll": false,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": { "CardCount": 1, "RequiredColor": "Red" },
+      "effects": [
+        {
+          "handlerId": "EFF_VIRTUAL_CARD_CONVERT",
+          "params": { "VirtualCardId": "CARD_DEMO_STRIKE" }
+        }
+      ],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_DEMO_ONCE_DRAW",
+      "name": "演武蓄势",
+      "sourceCategory": "Innate",
+      "triggerMode": "Active",
+      "askBeforeRoll": false,
+      "baseProbBp": 10000,
+      "limitPerTurn": 1,
+      "cost": { "DiscardCount": 1 },
+      "effects": [
+        {
+          "handlerId": "EFF_DRAW_CARDS",
+          "params": { "DrawCount": 2 }
+        }
+      ],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_DEMO_PROB_EXTRA_DMG",
+      "name": "演武暴击",
+      "sourceCategory": "Innate",
+      "triggerMode": "OptionalTrigger",
+      "askBeforeRoll": true,
+      "baseProbBp": 3500,
+      "limitPerTurn": 0,
+      "cost": {},
+      "effects": [
+        {
+          "handlerId": "EFF_MODIFY_DAMAGE",
+          "params": { "DamageDelta": 1 }
+        }
+      ],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_DEMO_SEAL_GRANTED_SHIELD",
+      "name": "演武印盾",
+      "sourceCategory": "MainSeal",
+      "triggerMode": "OptionalTrigger",
+      "askBeforeRoll": true,
+      "baseProbBp": 5000,
+      "limitPerTurn": 1,
+      "cost": {},
+      "effects": [
+        {
+          "handlerId": "EFF_REDUCE_DAMAGE",
+          "params": { "ReduceAmount": 1 }
+        }
+      ],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_DEMO_EQUIP_FOLLOWUP",
+      "name": "演武连击",
+      "sourceCategory": "Equipment",
+      "triggerMode": "OptionalTrigger",
+      "askBeforeRoll": false,
+      "baseProbBp": 10000,
+      "limitPerTurn": 1,
+      "cost": { "DiscardCount": 1 },
+      "effects": [
+        {
+          "handlerId": "EFF_FOLLOWUP_STRIKE",
+          "params": { "FollowupCardId": "CARD_DEMO_STRIKE" }
+        }
+      ],
+      "enabled": true
+    }
+  ]
+}

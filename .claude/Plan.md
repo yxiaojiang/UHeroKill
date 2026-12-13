@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 02**（Step 01 已于 2026-12-13 通过 `L1` 独立审核与用户验收；Step 02 等待用户另行授权后启动）。
+> - **当前活跃焦点**：**Step 03**（Step 01、Step 02 均已于 2026-12-13 通过 `L1` 独立审核与用户验收；当前进入 Step 03）。
 
 ---
 
@@ -35,7 +35,7 @@
     - 连续独立执行**两次** `UnrealEditor-Cmd.exe` 无头测试（每次输出至全新 `$Report` 目录），两次退出码均为 `0`，两次 `index.json` 发现的用例集合完全一致且包含 `HeroKill.S01.CoreLoads`、失败数为 `0`；
     - 通过全局五项硬门禁后**立即停下，汇报改动文件、命令与结果，等待用户验收，不开展 Step 02**。
 
-- [ ] **Step 02｜冻结四类清单 Schema、最小基准 JSON 与测试夹具（追溯原编号：新增前置）**
+- [x] ~~**Step 02｜冻结四类清单 Schema、最小基准 JSON 与测试夹具（追溯原编号：新增前置）**~~（2026-12-13 验收通过，CRDocs 第 2 轮 `APPROVED`）
   - **涉及路径**：`docs/ManifestSchema.md`、`docs/Manifests/`（四类跟踪清单骨架）、`Content/GameData/`（`Cards/`、`Decks/`、`Heroes/`、`Skills/`、`Seals/Main/`、`Seals/Support/`、`Rules/` 最小演示 JSON）、`Config/DefaultGame.ini`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 在 `docs/` 固化四类清单（牌、英雄、技能、主辅印）的登记表结构：稳定 ID、版本号、规则来源、文字说明、效果处理器引用、适用自动化用例 ID 列表、当前状态（演示/待定/正式通过），明确「机制验证进度与正式内容放行分开核算，演示数据不充抵正式 100% 覆盖率」。

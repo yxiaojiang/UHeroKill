@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "decks": [
+    {
+      "deckId": "DECK_DEMO_V1",
+      "name": "演武最小基准牌表",
+      "version": "0.1.0-demo",
+      "shuffle": true,
+      "allowDiscardRecycle": true,
+      "expectedTotalCount": 24,
+      "entries": [
+        { "cardId": "CARD_DEMO_STRIKE", "suit": "Spade", "rank": 7, "count": 4 },
+        { "cardId": "CARD_DEMO_STRIKE", "suit": "Heart", "rank": 10, "count": 2 },
+        { "cardId": "CARD_DEMO_DODGE", "suit": "Diamond", "rank": 2, "count": 4 },
+        { "cardId": "CARD_DEMO_DODGE", "suit": "Heart", "rank": 2, "count": 2 },
+        { "cardId": "CARD_DEMO_PEACH", "suit": "Heart", "rank": 3, "count": 2 },
+        { "cardId": "CARD_DEMO_DRAW_TWO", "suit": "Heart", "rank": 7, "count": 2 },
+        { "cardId": "CARD_DEMO_DISCARD_ONE", "suit": "Club", "rank": 4, "count": 2 },
+        { "cardId": "CARD_DEMO_STEAL_ONE", "suit": "Diamond", "rank": 3, "count": 2 },
+        { "cardId": "CARD_DEMO_DELAY_SKIP", "suit": "Club", "rank": 6, "count": 1 },
+        { "cardId": "CARD_DEMO_JUDGMENT_DRAW", "suit": "Spade", "rank": 1, "count": 1 },
+        { "cardId": "CARD_DEMO_EQUIP_MOUNT_MINUS", "suit": "Spade", "rank": 5, "count": 1 },
+        { "cardId": "CARD_DEMO_EQUIP_WEAPON_TRIGGER", "suit": "Diamond", "rank": 13, "count": 1 }
+      ]
+    }
+  ]
+}

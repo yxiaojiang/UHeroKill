@@ -2,104 +2,69 @@
 
 > 本文件仅保留当前任务最近 3 轮独立审核/整改交接，最新在前。超过 3 轮前须先归档最旧轮次至 [`archive/INDEX.md`](archive/INDEX.md)。
 
-## 第 3 轮独立审核 · Step 01（2026-12-13）
+## 第 2 轮独立审核 · Step 02（2026-12-13）
 
-- **结论**　`APPROVED`，审核等级 `L1`。`S01-01`（P1）为 `RESOLVED`，无新增问题。`S01-02` 沿用第 2 轮的 `RESOLVED` 结论。
-- **审核者与基线**　Codex（Reviewer），`main` / `e51ecf9` 加送审工作区。由实际批处理入口复验 [第 3 轮整改](IMPLEMENTATION.md)。
+- **结论**　`APPROVED`，审核等级 `L1`。`S02-01`、`S02-02`、`S02-03` 均为 `RESOLVED`，无新增问题。
+- **审核者与基线**　Codex（Reviewer），`main` / `7987b25` 加送审工作区。按 [Step 02 验收条款](../.claude/Plan.md)复核 [第 2 轮整改](IMPLEMENTATION.md#第-2-轮整改记录--step-022026-12-13)。
 
-### S01-01 · P1 · RESOLVED · Git 门禁完整扫描未跟踪路径并保护真实索引
+### S02-01 · P1 · RESOLVED · 必填字段与嵌套卡牌引用已验收
 
-[Ue5Tool.py](../Tools/Scripts/Ue5Tool.py) 的 `cmd_git_check` 用 `git rev-parse --git-path index` 定位已有索引，复制至临时目录，并在后续 Git 子进程使用 `GIT_INDEX_FILE` 和 `GIT_OPTIONAL_LOCKS=0`。未跟踪路径由 `git ls-files -z --others --exclude-standard` 按 NUL 拆分，保留中文和空格。检查将正常的差异退出码 `1` 与空白诊断、读取错误区分，并传播索引定位、差异检查、枚举或状态查询的失败。
+校验在 Editor 测试模块内执行，七类 JSON 按字段检查类型，先收集 `SkillIds` 与 `CardIds` 再校验引用。独立静态核对七类文件的顶层元数据、42 个稳定 ID 与 40 条跨文件引用，均可解析。用本轮隔离编译的二进制复跑两个原始负例。将转化和追击目标改为不存在的卡牌时，分别定位到 `SKILL_DEMO_CONVERT_STRIKE.effects[0].params.VirtualCardId` 和 `SKILL_DEMO_EQUIP_FOLLOWUP.effects[0].params.FollowupCardId`。删除 `CARD_DEMO_STRIKE.name` 时定位到该条目的必填字段。两次用例均为 `Fail`，批处理均退出 `255`。[测试源码](../Source/HeroKillTests/Private/HeroKillS02GameDataFixturesTest.cpp) · [悬空引用诊断](../AutomationReports/Reviewer_S02_R2_4wdftc8b/DanglingSkillCardRefs.log) · [缺字段诊断](../AutomationReports/Reviewer_S02_R2_4wdftc8b/MissingRequiredCardName.log)
 
-在 Windows Git 2.54.0 与 Python 3.13.14 下，通过实际入口 `Tools/Scripts/GitDiffCheck.bat` 独立复验。
+### S02-02 · P1 · RESOLVED · 追摸辅印完整表达成功后追加摸一张
 
-| 用例 | 结果 |
+四条辅印修正均保留八个外层字段。四个 `kind` 与 Schema 和 Step 23 计划一致，分别为 `Probability`、`NumericParam`、`QuotaCostCondition`、`AppendedSubEffect`。追摸修正目标为 `SKILL_DEMO_SEAL_GRANTED_SHIELD`，子效果明确写入 `OnSuccess`、`EFF_DRAW_CARDS` 与整数 `DrawCount=1`，与清单一致。隔离副本删除摸牌数时返回 `255` 并定位缺失字段。另一轮同时添加第九个外层字段、更换触发时点并把摸牌数改成字符串，三处均报出相应诊断，批处理退出 `255`。[Schema](../docs/ManifestSchema.md) · [追摸样例](../Content/GameData/Seals/Support/demo_support_seals.json) · [缺参数诊断](../AutomationReports/Reviewer_S02_R2_4wdftc8b/MissingSubEffectDrawCount.log) · [结构与类型诊断](../AutomationReports/Reviewer_S02_R2_4wdftc8b/InvalidSubEffectTimingTypeAndKey.log)
+
+### S02-03 · P1 · RESOLVED · Step 01 归档证据可直接访问
+
+归档的 `STATUS.md`、`REVIEW.md`、`IMPLEMENTATION.md` 与 `7987b25` 的活动区原文逐份比对。除 `REVIEW.md` 的 37 处与 `IMPLEMENTATION.md` 的 1 处链接重定位外，正文一致，重定位前后的目标相同。包含根索引在内，57 条相对链接均可达，其中 3 个标题锚点均匹配。三轮结论及问题 ID 完整保留。[Step 01 归档](archive/2026-12-13_Step01_工程骨架与构建面板审核/INDEX.md) · [静态复核结果](../AutomationReports/Reviewer_S02_R2_4wdftc8b/StaticReviewSummary.json)
+
+### 独立回归与停止点
+
+| 项目 | 第 2 轮实测结果 |
 | --- | --- |
-| 中文、空格、中文加空格的干净未跟踪文件 | 同一夹具覆盖三类路径，退出 `0`。 |
-| 三类文件名分别包含行尾空格和文件尾空行 | 每次均定位到实际文件及两处诊断，均退出 `3`。 |
-| 未跟踪文件被 Windows 独占锁阻止读取 | `ls-files -z` 仍枚举到文件。门禁报告无法读取并退出 `1`，解锁后退出 `0`。 |
-| 非 Git 目录、损坏索引分别触发定位和枚举失败 | 均退出 `128`，均有对应诊断。 |
-| 干净的已跟踪文件仅修改 mtime，使索引 stat 缓存过期 | 门禁退出 `0`。真实索引 SHA-256 和 `mtime_ns` 前后完全一致。随后在同一夹具直接执行原生 `git diff --check`，索引 SHA-256 改变，验证过期缓存确实触发刷新。 |
-| 工作区和暂存区各自出现已跟踪文件空白违规 | 对应检查分别退出 `2`，原索引 SHA-256 和 `mtime_ns` 均不变。新建无索引仓库运行干净检查后也没有生成索引。 |
+| 编译 | 无项目编译缓存的隔离副本通过 UE 5.4.3 `Build.bat`，VS2022 14.38.33145（MSVC 14.38.33130）、Windows SDK 10.0.19041.0。13/13 个动作完成，0 错误、0 警告、0 替换字符，退出 `0`。[编译日志](../AutomationReports/Reviewer_S02_R2_4wdftc8b/BuildEditor.log) |
+| 双次无头测试 | 连续从独立进程运行 `RunHeadlessTests.bat`。两次均通过 `HeroKill.S01.CoreLoads`、`HeroKill.S02.DemoGameDataSchemaAndRefs`、`HeroKill.S02.ManifestAndPackagingConfig`，均记录 `TEST COMPLETE`，各 3 成功、0 失败、0 漏跑，退出 `0`。三份配置 SHA-256 前后相同。[第 1 次报告](../AutomationReports/Reviewer_S02_R2_4wdftc8b/Headless1/index.json) · [第 2 次报告](../AutomationReports/Reviewer_S02_R2_4wdftc8b/Headless2/index.json) |
+| 注释、行数与依赖 | 21 个手写源文件与脚本通过中文注释检查，最大文件为 `HeroKillS02GameDataFixturesTest.cpp` 的 891 行。新增 `Json` 依赖位于 `HeroKillTests`，`HeroKillCore` 仍仅依赖 `Core`。 |
+| Git 双检 | 从 HEAD 初始化临时索引和独立对象目录，纳入 6 个已修改文件、17 个未跟踪文件。23 个拟提交文件的 `git diff --check` 与 `git diff --cached --check` 均退出 `0`。实际 `GitDiffCheck.bat` 退出 `0`，真实索引的 SHA-256 和 mtime 一致，暂存区为空，HEAD 未移动。[Git 核查](../AutomationReports/Reviewer_S02_R2_4wdftc8b/GitReviewSummary.json) |
 
-[独立复验汇总](../AutomationReports/Reviewer_S01_R3_ovjsh_b4/GitReviewSummary.json) · [锁定文件诊断](../AutomationReports/Reviewer_S01_R3_ovjsh_b4/UnreadableUntrackedFile.log) · [枚举失败诊断](../AutomationReports/Reviewer_S01_R3_ovjsh_b4/InvalidIndexEnumerationError.log)
-
-### 全量差异和停止点
-
-- **提交差异**　从 HEAD 初始化临时索引，使用独立对象目录，按路径纳入 8 个已修改文件和 22 个未跟踪文件。核对暂存差异与全部 30 个拟提交文件一致，`git diff --check` 与 `git diff --cached --check` 均退出 `0`，生成物未混入。直接在真实工作区运行批处理也退出 `0`，真实索引 SHA-256 和 `mtime_ns` 保持一致，暂存差异为空，HEAD 未移动。[全量清单与退出码](../AutomationReports/Reviewer_S01_R3_ovjsh_b4/GitReviewSummary.json)
-- **回归证据**　两份 Python 脚本通过语法检查，`Ue5Tool.py` 为 445 行。本轮复核 Git 门禁，Editor 编译、实际链接和两次无头测试沿用第 2 轮独立实测。复查了两份报告和完成日志，并确认当前三份配置 SHA-256 与第 2 轮一致。
-- **停止点**　只回写审核记录及状态。Step 01 仍待用户验收和核销，Step 02 仍未勾选，送审差异无 Step 02 实现，未暂存或提交。[详细计划](../.claude/Plan.md) · [当前状态](STATUS.md)
+**证据边界**　四项负例均在隔离副本运行，真实工作区仅回写审核记录与状态。Step 02 仍待用户验收和核销，送审差异未进入 Step 03。正式内容仍待定稿，`NonUFS` 实际打包产物属 Step 35 验收。
 
 ---
 
-## 第 2 轮独立审核 · Step 01（2026-12-13）
+## 第 1 轮独立审核 · Step 02（2026-12-13）
 
-- **结论**　`REJECTED`，审核等级 `L1`。P0 0 项，P1 `S01-01` 继续 `OPEN`，P2 `S01-02` 为 `RESOLVED`。送审配置、30 个文件的 Git 双检、全量编译及两次无头测试均通过。交付的 Git 门禁脚本仍会漏检中文文件名，并会在默认运行时刷新索引。
-- **审核者与基线**　Codex（Reviewer），`main` / `e51ecf9` 加送审工作区。按 [Step 01 五项门禁](../.claude/Plan.md)和[第 2 轮整改记录](IMPLEMENTATION.md)复核。
+- **结论**　`REJECTED`，审核等级 `L1`。P0 0 项，P1 3 项。实际演示数据的 ID 引用全部可解析，编译和两次原样无头测试均通过。阻塞项是自动化门禁漏检必填字段与技能参数引用、追加子效果样例缺少规则参数，以及 Step 01 归档证据链接失效。
+- **审核者与基线**　Codex（Reviewer），`main` / `7987b25` 加 Step 02 送审工作区。对照 [Step 02 验收条款](../.claude/Plan.md)和[实施记录](IMPLEMENTATION.md)。
 
-### S01-01 · P1 · OPEN · Git 门禁仍存在漏检和索引写入
+### S02-01 · P1 · OPEN · 自动化漏检必填字段和技能中的卡牌引用
 
-- **配置复验通过**　[HeroKill.uproject](../HeroKill.uproject) 显式设置 `AndroidFileServer.Enabled=false`。核准范围仅含 [DefaultEngine.ini](../Config/DefaultEngine.ini)、[DefaultGame.ini](../Config/DefaultGame.ini)、[DefaultInput.ini](../Config/DefaultInput.ini)。逐份检查均无 `SecurityToken`、AndroidFileServer 设置段和文件尾空行，均保留末尾换行。隔离副本在编译后及每次无头测试后三份配置 SHA-256 与原工作区初始值完全一致，`Config/` 文件清单保持 3 项。[配置哈希](../AutomationReports/Reviewer_S01_R2_wqix97yj/ConfigHashes.json)
-- **提交差异复验通过**　从 HEAD 初始化临时索引及独立对象目录，按路径纳入 8 个已修改文件和 22 个未跟踪文件，核对暂存差异恰为全部 30 个拟提交文件。`git diff --check` 与 `git diff --cached --check` 均退出 `0`。生成物忽略规则命中，临时索引中无已跟踪的忽略项。[文件清单和退出码](../AutomationReports/Reviewer_S01_R2_wqix97yj/GitReviewSummary.json)
-- **门禁漏检**　[Ue5Tool.py](../Tools/Scripts/Ue5Tool.py) 的 `cmd_git_check` 在第 294–309 行按行解析 `git ls-files` 的默认输出。用 Windows Git 2.54.0 在隔离仓库运行 `GitDiffCheck.bat`，带尾空格和文件尾空行的 `review-中文.txt` 被 Git 转义引号包裹，`git diff --no-index --check` 错把转义结果当路径并报 `Could not access`、返回 `1`，脚本仍报告通过并退出 `0`。直接将实际路径交给 Git 会报告两条空白错误并返回 `3`。含空格的 ASCII 文件作对照，正常文件返回 `0`，含相同空白错误的文件使脚本返回 `3`。[中文文件名复现](../AutomationReports/Reviewer_S01_R2_wqix97yj/GitLocalizedWhitespace.log) · [Git 直接对照](../AutomationReports/Reviewer_S01_R2_wqix97yj/GitFixtureDetails.log)
-- **默认运行有副作用**　在隔离仓库只改一个干净已跟踪文件的 mtime，使缓存的 stat 信息过期，运行原版 `GitDiffCheck.bat` 后索引 SHA-256 发生变化，文件内容及空的暂存差异保持一致。分别在新夹具中单跑 `git diff --check` 和 `git status --short`，两者均可刷新索引。真实工作区复验给 Git 子进程设置 `GIT_OPTIONAL_LOCKS=0`，该次检查退出 `0`，实际索引 SHA-256 和 mtime 均保持一致。[隔离索引复现](../AutomationReports/Reviewer_S01_R2_wqix97yj/GitIndexRefreshVerified.log)
+Step 02 验收要求验证字段齐全、跨文件引用 ID 一致。`HeroKill.S02.DemoGameDataSchemaAndRefs` 在技能效果循环中只查 `handlerId`，没有读取 `params.VirtualCardId` 或 `params.FollowupCardId`。卡牌循环也没有验证 [Schema](../docs/ManifestSchema.md)列为必填的 `name`。在隔离副本分别将转化和追击的目标改为不存在的卡牌、删除 `CARD_DEMO_STRIKE.name`，两次均报告 `Success`、退出 `0`。作为对照，将同一个不存在的 ID 写入 `responseCardIds` 时，用例准确报告失败，批处理退出 `255`。这些是当前夹具的普通编辑错误，会绕过明确的 Step 02 门禁。[测试源码](../Source/HeroKillTests/Private/HeroKillS02GameDataFixturesTest.cpp) · [三项负例结果](../AutomationReports/Reviewer_S02_R1_pggagpcp/NegativeTestSummary.json)
 
-**判级与最小整改**　中文文件名属于正常开发路径，把未读到的文件报告为门禁通过违反全覆盖验收，默认索引写入也违反只读要求。沿用 Git 门禁问题 `S01-01`。请按 NUL 分隔读取未跟踪路径，正确传播枚举或读取失败，并在该门禁的 Git 子进程中禁用可选索引写入。复跑中文文件名、空白违规和过期索引元数据夹具，再用临时索引覆盖送审差异。
+**最小整改**　针对当前演示 Schema 检查七类文件的必填字段及类型、已使用的嵌套引用，包括上述两条技能到卡牌的引用。复跑这些负例并定位到条目和字段。保持校验在 Editor 测试模块内。
 
-### S01-02 · P2 · RESOLVED · 实际链接日志替换字符为 0
+### S02-02 · P1 · OPEN · 追加子效果样例未表达约定的摸牌数
 
-[Ue5Tool.py](../Tools/Scripts/Ue5Tool.py) 的 `cmd_build` 只向编译子进程传入 `VSLANG=1033`。审核从父环境移除 `VSLANG` 后，通过隔离副本的 `BuildEditor.bat` 全量编译，实际链接 `UnrealEditor-HeroKillCore.dll`、`UnrealEditor-HeroKillTests.dll`、`UnrealEditor-HeroKill.dll`。三份 DLL 均生成，编译输出和本次 UBT 日志的 `U+FFFD` 分别为 `0` 和 `0`，链接器输出英文。未跟踪文件扫描的独立复验见 `S01-01`。[完整编译输出](../AutomationReports/Reviewer_S01_R2_wqix97yj/BuildEditor.log) · [本次 UBT 日志](../AutomationReports/Reviewer_S01_R2_wqix97yj/UnrealBuildTool.log)
+追摸辅印在清单中定义为印盾成功后追加摸 **1** 张牌。实际八字段修正的 `value` 只有处理器 ID `EFF_DRAW_CARDS`，缺少 `DrawCount`。规则注册表将处理器定义为摸指定张数，普通摸牌与限次技能调用该处理器时均显式提供 `DrawCount`，冻结 Schema 也没有为此修正规定默认值。因此追加子效果只有类别和处理器引用，尚无法从演示数据得到清单约定的行为。另有两个 `kind` 值与 Step 23 计划中的 `QuotaCostCondition`、`AppendedSubEffect` 命名不同，冻结时应统一或明确映射。[辅印样例](../Content/GameData/Seals/Support/demo_support_seals.json) · [主辅印清单](../docs/Manifests/SealsManifest.md) · [规则注册表](../Content/GameData/Rules/demo_rules.json) · [冻结 Schema](../docs/ManifestSchema.md)
 
-### 五项门禁与停止点
+**最小整改**　保留八个外层字段，使追加子效果数据明确表达触发时点、处理器和摸 1 张牌的参数，同步 Schema、清单、夹具及测试断言。
 
-| 门禁 | 第 2 轮独立复核 |
+### S02-03 · P1 · OPEN · Step 01 审核证据从归档内不可直达
+
+根索引和归档索引均登记正确。归档的 `STATUS.md`、`REVIEW.md`、`IMPLEMENTATION.md` 逐份与 `7987b25` 的活动区原文比较，全文一致，三轮状态 `REJECTED` → `REJECTED` → `APPROVED` 完整保留。但原文移入两层更深的目录后，归档 `REVIEW.md` 和 `IMPLEMENTATION.md` 仍用旧的相对路径，实测分别有 37 处和 1 处链接目标不存在。比如第 3 轮 Git 证据链接以 `../AutomationReports/` 开头，而报告实际位于工程根目录的 `AutomationReports/`。从活动区原位置解析这些链接时均可达。归档须能追溯逐项证据，当前入口虽可打开，归档后的证据链仍断在文件内。[归档总索引](archive/INDEX.md) · [Step 01 归档](archive/2026-12-13_Step01_工程骨架与构建面板审核/INDEX.md) · [链接核查结果](../AutomationReports/Reviewer_S02_R1_pggagpcp/StaticReviewSummary.json)
+
+**最小整改**　按归档文件的新位置修正相对路径，逐一复验目标可达，保留原始结论、问题编号和证据正文。
+
+### 独立复核结果
+
+| 项目 | 实测结果 |
 | --- | --- |
-| 中文注释 | 通过。检查 20 个手写源码与脚本，两份 Python 脚本语法检查通过，四个批处理为 UTF-8 无 BOM、CRLF。 |
-| 单文件行数 | 通过。最大为 `Ue5Tool.py` 的 360 行，未触发 1000/1500 行限制。 |
-| `Build.bat` | 通过。通过注册表定位 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS2022 14.38.33145（MSVC 14.38.33130）、Windows SDK 10.0.19041.0。HeroKillEditor 构建完成 12/12 个动作，0 错误、0 编译警告，退出 `0`。 |
-| 双次无头自动化 | 通过。每次独立启动 `UnrealEditor-Cmd -NullRHI`，写入全新报告目录。各发现 1 个 `HeroKill.S01.CoreLoads`，成功 / 带警告成功 / 失败 / 未跑 / 进行中均为 `1 / 0 / 0 / 0 / 0`，均记录 `TEST COMPLETE`、退出 `0`。[第 1 次报告](../AutomationReports/Reviewer_S01_R2_wqix97yj/Headless1/index.json) · [第 2 次报告](../AutomationReports/Reviewer_S01_R2_wqix97yj/Headless2/index.json) |
-| Git 洁净和代码审核 | 送审文件双检与生成物检查通过。构建面板回环实测首页 200、未知任务 400、错误令牌 403，Git 任务在审核用只读环境返回 `0`。脚本默认运行的未跟踪文件覆盖和只读要求仍未通过，见 `S01-01`。 |
+| 四类跟踪清单 | 卡牌、英雄、技能、主辅印分别登记 10、2、5、5 项，均为统一 7 列。所有条目为 `DEMO`，Schema 与四份清单均明确演示条目不计入正式 100% 覆盖率。 |
+| 七类 JSON | 每份均为 `formatVersion=1`、`contentVersion=0.1.0-demo`、`dataScope=DEMO`。有基础、普通锦囊、延时锦囊和装备样例，覆盖攻防回复、摸弃转移、普通及延时判定、纯属性与触发型装备。五项技能覆盖转化、限次、先确认再判定的概率技能、主印授予及装备技能。牌表展开为 24 张，覆盖四花色和全部 10 个牌种。独立静态检查 42 个稳定 ID、40 条跨文件引用，均可解析。四类辅印各有一条八字段修正，样例语义缺项见 `S02-02`。 |
+| NonUFS 和模块边界 | `DefaultGame.ini` 在正确配置节声明 `+DirectoriesToAlwaysStageAsNonUFS=(Path="GameData")`。`Json` 仅新增于 `HeroKillTests` 的私有依赖，`HeroKillCore` 构建配置与源码相对 HEAD 无差异，仍仅依赖 `Core`。 |
+| 中文注释与行数 | 实查 21 个手写源文件与脚本，注释语言符合要求。最大为 `HeroKillS02GameDataFixturesTest.cpp` 的 469 行，低于 1000/1500 行门槛。 |
+| Editor 全量编译 | 隔离副本经 `BuildEditor.bat` 调用 UE 5.4.3 `Build.bat`，VS2022 14.38.33145（MSVC 14.38.33130）、Windows SDK 10.0.19041.0，13/13 个动作完成，0 错误、0 警告、0 替换字符，退出 `0`。[编译日志](../AutomationReports/Reviewer_S02_R1_pggagpcp/BuildEditor.log) |
+| 两次原样无头测试 | 两次各发现并通过相同 3 项，`HeroKill.S01.CoreLoads`、`HeroKill.S02.DemoGameDataSchemaAndRefs`、`HeroKill.S02.ManifestAndPackagingConfig`。均记录 `TEST COMPLETE` 并退出 `0`，0 失败、0 漏跑，三份配置 SHA-256 一致。门禁漏检见 `S02-01`。[第 1 次报告](../AutomationReports/Reviewer_S02_R1_pggagpcp/Headless1/index.json) · [第 2 次报告](../AutomationReports/Reviewer_S02_R1_pggagpcp/Headless2/index.json) |
+| 全量 Git 检查 | 从 HEAD 初始化临时索引和独立对象目录，确认差异恰含 6 个已修改文件、17 个未跟踪文件，共 23 个拟提交文件。两项 Git 差异检查及实际 `GitDiffCheck.bat` 均退出 `0`，真实索引 SHA-256、mtime 和 HEAD 保持一致，真实暂存区为空。[清单和退出码](../AutomationReports/Reviewer_S02_R1_pggagpcp/GitReviewSummary.json) |
 
-**停止点**　真实暂存区仍为空，索引指纹与 HEAD 保持一致。Step 01 和 Step 02 在计划中仍未勾选，送审差异无 Step 02 实现。仅回写本记录与 [STATUS.md](STATUS.md)。GUI 编辑器和客户端打包沿用后续验收范围。
-
----
-
-## 第 1 轮独立审核 · Step 01（2026-12-13）
-
-- **结论**　`REJECTED`，审核等级 `L1`，P0 0 项、P1 1 项、P2 1 项。仅 `S01-01` 阻塞。Editor 编译和两次无头测试均通过。
-- **审核者与基线**　Codex（Reviewer），`main` / `e51ecf9` 加送审工作区。对照 [Step 01 与五项门禁](../.claude/Plan.md)、[实施记录](IMPLEMENTATION.md)和 [L1 规则](README.md)。本轮为首次独立审核，无需归档。
-
-### S01-01 · P1 · OPEN · 新增工程配置纳入提交后，Git 门禁失败
-
-送审时 `git status --short --branch -uall` 显示 7 个已修改文件、22 个未跟踪文件，真实暂存区为空。直接运行 `git diff --check` 和 `git diff --cached --check` 均返回 0，未覆盖新增文件。用临时索引和独立对象目录从 HEAD 读取基线，纳入送审的 29 个文件后，`git diff --cached --check` 返回 **2**。
-
-| 路径 | Git 诊断 | 复核 |
-| --- | --- | --- |
-| [Config/DefaultEngine.ini](../Config/DefaultEngine.ini) 第 26 行 | `new blank line at EOF` | Step 01 明确要求的配置，即使不提交 DefaultInput.ini 也会失败 |
-| [Config/DefaultInput.ini](../Config/DefaultInput.ini) 第 86 行 | `new blank line at EOF` | 未列入执行记录，最小配置首次无头启动可复现生成 |
-
-两文件也可分别用 `git diff --no-index --check -- NUL Config/DefaultEngine.ini` 和 `git diff --no-index --check -- NUL Config/DefaultInput.ini` 只读复现。隔离副本首次运行还会将 AndroidFileServer 设置及本机生成的 SecurityToken 写入 DefaultEngine.ini。该行为与普通构建缓存分开核对，提交前须甄别配置，避免顺带提交本机令牌。
-
-**判级与最小整改**　[计划](../.claude/Plan.md)明确要求完整交付差异通过两项 Git 检查。当前必交配置有可复现的非零结果，属于 L1 明确契约未达标。核实需要纳入的配置，移除多余文件尾空行，保留正常末尾换行。勿整体忽略 Config 或关闭空白检查。隔离副本保留配置内容、仅规范文件末尾后再跑无头测试，三个 ini 均未再次变化。整改后用真实或临时索引覆盖全部拟提交文件，提交两条检查的退出码和文件清单，确认复跑后无意外新增配置。无需提前提交。
-
-### S01-02 · P2 · OPEN · 完整链接时面板仍有中文乱码（非阻塞）
-
-增量构建显示 `Target is up to date`，无法验证链接消息。无 Binaries、Intermediate 的隔离副本经面板执行 `ue-build`，12 个动作全部完成，但 6 行链接器消息共含 72 个 Unicode 替换字符。引擎 `Engine/Programs/UnrealBuildTool/Log-backup-2026.12.13-06.01.31.txt` 内也有相同的 72 个替换字符，损失已发生在面板解码前。中文任务名、路径错误、Git 与无头日志可读，编译结果及退出码正确，按 L1 不阻塞。
-
-**建议**　可在 [Ue5Tool.py](../Tools/Scripts/Ue5Tool.py) 的 `cmd_build` 调用 `run_streaming_command` 时仅对子进程设置 `VSLANG=1033`。本机临时环境对照重编后，链接消息改为英文，面板与 UBT 日志替换字符均为 0。无需全局修改环境。复验时确保实际发生链接。
-
-### 独立复核证据
-
-1. **源码与差异**　检查工作区及暂存区差异，逐文件读取未跟踪的 Source、Config、工程描述及脚本。核对 .claude 两份流程文档的改动，未见 Step 02 实现。[工程描述](../HeroKill.uproject)使用注册 GUID，两个 Runtime 模块加一个 Editor 模块。[Game 目标](../Source/HeroKill.Target.cs)只列运行时模块，[Editor 目标](../Source/HeroKillEditor.Target.cs)另列 HeroKillTests。[核心依赖](../Source/HeroKillCore/HeroKillCore.Build.cs)只有 Core，健康检查经 ModuleManager 读取启动标记，无场景或界面对象依赖。[用例](../Source/HeroKillTests/Private/HeroKillS01CoreLoadsTest.cpp)实际断言模块加载、健康状态、版本和诊断标识。
-2. **面板与定位**　Windows x64、Python 3.13.14。导入 [BuildPanelServer.py](../Tools/Scripts/BuildPanelServer.py)，用实际处理器在 127.0.0.1 随机端口发 HTTP 请求。首页 200，三个按钮与服务端固定白名单一致，未知任务 400，错误令牌 403。三个合法任务均经对应批处理执行，Git 返回 0。无效 `UE5_ROOT` 时编译和测试均将脚本退出码 1 回传至面板，无回退。有效环境变量与未设变量时的注册表分别命中 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`。临时目录夹具逐测版本文件缺失、5.4.2、缺 Build.bat、缺 UnrealEditor-Cmd.exe，均报明原因并返回 1。
-3. **注释、编码与行数**　检查 Source 与 Tools 下 20 个手写源码和脚本，另核对 HTML。注释使用中文，公开健康检查和测试的用途及结果可核对。两份 Python 源码编译检查通过，四个批处理均为 UTF-8 无 BOM、CRLF，切换代码页 65001。最大文件 Ue5Tool.py 为 337 个换行符，计末尾空行共 338 行，未触发 1000/1500 行限制。
-4. **编译**　面板 → [BuildEditor.bat](../Tools/Scripts/BuildEditor.bat) → Ue5Tool → `Build.bat HeroKillEditor Win64 Development -Project=… -WaitMutex -UTF8Output`。原目录增量退出 0。另复制送审源码、配置、工程和工具至无项目缓存的隔离目录，UBT 创建新 makefile，VS2022 14.38.33145、MSVC 14.38.33130、Windows SDK 10.0.19041.0，12/12 动作完成、零编译错误、三个模块 DLL 齐全，退出 0。
-5. **无头自动化**　连续两次从面板调用 [RunHeadlessTests.bat](../Tools/Scripts/RunHeadlessTests.bat)，使用 `-NullRHI`、`-ddc=NoZenLocalFallback` 和 `Automation RunTests StartsWith:HeroKill;Quit`。核验两个不同进程、本次新目录、完成日志及 index.json，结果如下。原 S01_Run1、S01_Run2 报告另行比对，结果一致。
-6. **仓库边界**　`git check-ignore -v` 命中 Binaries、Intermediate、DerivedDataCache、Saved、AutomationReports、.vs、*.sln 与 Python 缓存，`git ls-files -ci --exclude-standard` 为空。临时副本与索引已清理，原工作区三份 ini 哈希不变，未改真实暂存区。待处理的配置差异见 S01-01。
-
-| 本机 AutomationReports 下的新报告 | 进程号 | 唯一用例 | 成功 / 失败 / 未跑 / 进行中 | 完成日志及退出码 |
-| --- | --- | --- | --- | --- |
-| `Run_20261213_140006_e5e705/index.json` | 26316 | `HeroKill.S01.CoreLoads` | 1 / 0 / 0 / 0 | TEST COMPLETE，0 |
-| `Run_20261213_140020_2eda72/index.json` | 4740 | `HeroKill.S01.CoreLoads` | 1 / 0 / 0 / 0 | TEST COMPLETE，0 |
-
-**边界**　临时副本无 Content 目录时出现目录监听警告，用例正常通过。未人工点击浏览器界面，未验 GUI 编辑器、Game 目标打包或干净机发布。后续阶段不作为本轮打回依据。仅回写本审核及[状态](STATUS.md)，未改工程与业务代码。
+**证据边界**　只审核并回写协作记录，负例只修改隔离副本。实际打包后的 `NonUFS` 目录属 Step 35 验收，正式内容仍待用户定稿。Step 02 仍待核销，停在 Step 02。

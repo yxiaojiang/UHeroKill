@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "heroes": [
+    {
+      "heroId": "HERO_DEMO_VANGUARD",
+      "name": "演武先锋",
+      "maxHp": 4,
+      "initialHp": 4,
+      "innateSkillIds": [
+        "SKILL_DEMO_CONVERT_STRIKE",
+        "SKILL_DEMO_PROB_EXTRA_DMG"
+      ],
+      "enabled": true
+    },
+    {
+      "heroId": "HERO_DEMO_STRATEGIST",
+      "name": "演武谋士",
+      "maxHp": 3,
+      "initialHp": 3,
+      "innateSkillIds": [
+        "SKILL_DEMO_ONCE_DRAW"
+      ],
+      "enabled": true
+    }
+  ]
+}

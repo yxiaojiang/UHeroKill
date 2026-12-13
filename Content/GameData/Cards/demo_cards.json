@@ -1,0 +1,207 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "cards": [
+    {
+      "cardId": "CARD_DEMO_STRIKE",
+      "name": "演武杀",
+      "category": "Basic",
+      "subCategory": "Attack",
+      "timing": "PlayPhase",
+      "minTargets": 1,
+      "maxTargets": 1,
+      "baseDistance": 1,
+      "limitPerTurn": 1,
+      "responseCardIds": ["CARD_DEMO_DODGE"],
+      "effects": [
+        {
+          "handlerId": "EFF_DEAL_DAMAGE",
+          "params": { "Damage": 1 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_DODGE",
+      "name": "演武闪",
+      "category": "Basic",
+      "subCategory": "Defense",
+      "timing": "ResponseToAttack",
+      "minTargets": 0,
+      "maxTargets": 0,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_NEGATE_ATTACK",
+          "params": {}
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_PEACH",
+      "name": "演武桃",
+      "category": "Basic",
+      "subCategory": "Heal",
+      "timing": "PlayPhaseOrDying",
+      "minTargets": 1,
+      "maxTargets": 1,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_HEAL_HP",
+          "params": { "Heal": 1 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_DRAW_TWO",
+      "name": "演武无中",
+      "category": "Trick",
+      "subCategory": "Immediate",
+      "timing": "PlayPhase",
+      "minTargets": 0,
+      "maxTargets": 0,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_DRAW_CARDS",
+          "params": { "DrawCount": 2 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_DISCARD_ONE",
+      "name": "演武过拆",
+      "category": "Trick",
+      "subCategory": "Immediate",
+      "timing": "PlayPhase",
+      "minTargets": 1,
+      "maxTargets": 1,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_DISCARD_TARGET_CARD",
+          "params": { "Count": 1 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_STEAL_ONE",
+      "name": "演武顺牵",
+      "category": "Trick",
+      "subCategory": "Immediate",
+      "timing": "PlayPhase",
+      "minTargets": 1,
+      "maxTargets": 1,
+      "baseDistance": 1,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_TRANSFER_TARGET_CARD",
+          "params": { "Count": 1 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_DELAY_SKIP",
+      "name": "演武乐思",
+      "category": "Trick",
+      "subCategory": "DelayedJudgment",
+      "timing": "PlayPhase",
+      "minTargets": 1,
+      "maxTargets": 1,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_DELAY_JUDGMENT_SKIP_PLAY",
+          "params": { "SafeSuit": "Heart" }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_JUDGMENT_DRAW",
+      "name": "演武观星判",
+      "category": "Trick",
+      "subCategory": "ImmediateJudgment",
+      "timing": "PlayPhase",
+      "minTargets": 0,
+      "maxTargets": 0,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_IMMEDIATE_JUDGMENT_DRAW",
+          "params": { "MatchColor": "Red", "DrawCount": 2 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_EQUIP_MOUNT_MINUS",
+      "name": "演武疾风马",
+      "category": "Equipment",
+      "subCategory": "OffensiveMount",
+      "timing": "PlayPhase",
+      "minTargets": 0,
+      "maxTargets": 0,
+      "baseDistance": 0,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_STAT_DISTANCE_OFFSET",
+          "params": { "DistanceDelta": -1 }
+        }
+      ],
+      "grantedSkillId": "",
+      "enabled": true
+    },
+    {
+      "cardId": "CARD_DEMO_EQUIP_WEAPON_TRIGGER",
+      "name": "演武连锋刃",
+      "category": "Equipment",
+      "subCategory": "Weapon",
+      "timing": "PlayPhase",
+      "minTargets": 0,
+      "maxTargets": 0,
+      "baseDistance": 2,
+      "limitPerTurn": 0,
+      "responseCardIds": [],
+      "effects": [
+        {
+          "handlerId": "EFF_STAT_ATTACK_RANGE",
+          "params": { "AttackRange": 2 }
+        }
+      ],
+      "grantedSkillId": "SKILL_DEMO_EQUIP_FOLLOWUP",
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "0.1.0-demo",
+  "dataScope": "DEMO",
+  "ruleSetId": "RULE_V1_DEMO",
+  "maxRounds": 200,
+  "eventStackBudget": 256,
+  "initialHandSize": 4,
+  "drawPerTurn": 2,
+  "probabilityScale": 10000,
+  "relativeModifierMode": "AdditiveSum",
+  "allowDiscardRecycle": true,
+  "validRanks": [1, 13],
+  "suits": ["Spade", "Heart", "Club", "Diamond"],
+  "effectHandlers": [
+    {
+      "handlerId": "EFF_DEAL_DAMAGE",
+      "category": "Combat",
+      "description": "对目标造成指定点数伤害"
+    },
+    {
+      "handlerId": "EFF_NEGATE_ATTACK",
+      "category": "Defense",
+      "description": "响应攻击并抵消本次伤害结算"
+    },
+    {
+      "handlerId": "EFF_HEAL_HP",
+      "category": "Recovery",
+      "description": "回复指定目标体力（不超过体力上限）"
+    },
+    {
+      "handlerId": "EFF_DRAW_CARDS",
+      "category": "ZoneMove",
+      "description": "从摸牌堆顶按序摸取指定张数实体牌"
+    },
+    {
+      "handlerId": "EFF_DISCARD_TARGET_CARD",
+      "category": "ZoneMove",
+      "description": "弃置目标指定区域的实体牌至弃牌堆"
+    },
+    {
+      "handlerId": "EFF_TRANSFER_TARGET_CARD",
+      "category": "ZoneMove",
+      "description": "将目标指定区域的实体牌转移至来源手牌区"
+    },
+    {
+      "handlerId": "EFF_DELAY_JUDGMENT_SKIP_PLAY",
+      "category": "Judgment",
+      "description": "延时判定牌：判定非红桃则跳过本回合出牌阶段"
+    },
+    {
+      "handlerId": "EFF_IMMEDIATE_JUDGMENT_DRAW",
+      "category": "Judgment",
+      "description": "普通判定牌：立刻翻开判定牌，若为红牌则摸取指定张数"
+    },
+    {
+      "handlerId": "EFF_STAT_DISTANCE_OFFSET",
+      "category": "EquipmentStat",
+      "description": "纯属性装备：修正与其他角色的距离偏移"
+    },
+    {
+      "handlerId": "EFF_STAT_ATTACK_RANGE",
+      "category": "EquipmentStat",
+      "description": "武器装备：提供基础攻击距离"
+    },
+    {
+      "handlerId": "EFF_VIRTUAL_CARD_CONVERT",
+      "category": "Conversion",
+      "description": "按 0..N 底牌派生契约将底牌转化为目标虚拟牌"
+    },
+    {
+      "handlerId": "EFF_MODIFY_DAMAGE",
+      "category": "DamageModifier",
+      "description": "按参数增减当前伤害事件数值"
+    },
+    {
+      "handlerId": "EFF_REDUCE_DAMAGE",
+      "category": "DamageModifier",
+      "description": "减免当前受到的伤害数值"
+    },
+    {
+      "handlerId": "EFF_FOLLOWUP_STRIKE",
+      "category": "Trigger",
+      "description": "演武杀被抵消后弃牌发起追击"
+    }
+  ]
+}
