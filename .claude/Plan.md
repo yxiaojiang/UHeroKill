@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 16**（Step 01～Step 15 已验收，当前进入 Step 16）。
+> - **当前活跃焦点**：**Step 17**（Step 01～Step 16 已验收，当前进入 Step 17）。
 
 ---
 
@@ -162,7 +162,7 @@
 
 ## 第四阶段：万分比概率引擎与统计契约（Step 16 ～ Step 18）
 
-- [ ] **Step 16｜实现万分比基础阈值、`0..9999` 穷举比较器与测试态强制结果（追溯原编号：48、49、50）**
+- [x] ~~**Step 16｜实现万分比基础阈值、`0..9999` 穷举比较器与测试态强制结果（追溯原编号：48、49、50）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Probability/`、`Source/HeroKillCore/Private/Probability/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 基础概率、上下限与覆盖值统一采用 `0..10000` 整数（万分比），配置加载时越界（`< 0` 或 `> 10000`）直接报错拒绝。
