@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 12**（Step 01～Step 11 已验收，当前进入 Step 12）。
+> - **当前活跃焦点**：**Step 13**（Step 01～Step 12 已验收，当前进入 Step 13）。
 
 ---
 
@@ -126,7 +126,7 @@
 
 ## 第三阶段：基础逐牌结算（Step 12 ～ Step 15）
 
-- [ ] **Step 12｜实现目标合法性校验、座次距离计算与基础攻防响应闭环（追溯原编号：29、30、31、32）**
+- [x] ~~**Step 12｜实现目标合法性校验、座次距离计算与基础攻防响应闭环（追溯原编号：29、30、31、32）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Rules/`、`Source/HeroKillCore/Public/Effects/`、`Source/HeroKillCore/Private/Effects/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 实现目标校验器（目标数量上下限、目标必须存活、是否允许指自身、牌种每回合使用次数限制）与距离计算器（双座位基础距离 `1`，叠加攻击范围与进攻/防御距离修正，结果下限为 `1`）。

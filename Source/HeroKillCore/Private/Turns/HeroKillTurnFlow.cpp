@@ -57,6 +57,7 @@ void FHeroKillBattle::FinishTurn()
 		Player->PerTurnCounter = 0;
 		Player->CompletedTurnCount += 1;
 	}
+	StrikeUsesThisTurn = 0;
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
 	const bool bRoundComplete = (ActiveSeat == 1);

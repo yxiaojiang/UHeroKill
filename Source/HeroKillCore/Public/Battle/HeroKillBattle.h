@@ -285,6 +285,8 @@ private:
 	/** 事件栈已空时按死亡、双空无进展、满轮的顺序给出结局。预算异常保持原样。 */
 	EHeroKillMatchOutcome EvaluateRoundEnd() const;
 
+	friend class FHeroKillStrikePlay;
+
 	uint64 BattleId = 0ULL;
 	FString RuleSetId;
 	FString ContentVersion;
@@ -299,6 +301,14 @@ private:
 	EHeroKillMatchOutcome MatchOutcome = EHeroKillMatchOutcome::None;
 	bool bDrawConsumedThisTurn = false;
 	bool bRoundProgress = false;
+	int32 StrikeUsesThisTurn = 0;
+	bool bStrikeActive = false;
+	uint64 StrikeEventId = 0ULL;
+	int32 StrikeAttackerSeat = -1;
+	int32 StrikeDefenderSeat = -1;
+	int32 StrikeCardId = 0;
+	int32 StrikeBaseDamage = 1;
+	TArray<FString> StrikeResponseCardIds;
 	uint64 NextActionSeq = 1ULL;
 	uint64 NextEventId = 1ULL;
 	uint64 NextRequestSeq = 1ULL;
