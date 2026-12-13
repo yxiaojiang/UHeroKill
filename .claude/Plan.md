@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 06**（Step 01～Step 05 均已于 2026-12-13 通过独立审核与用户验收；当前进入 Step 06）。
+> - **当前活跃焦点**：**Step 07**（Step 01～Step 06 已验收，当前进入 Step 07）。
 
 ---
 
@@ -68,7 +68,7 @@
     3. 建立对局随机管理器：用同一局初始种子搭配三个固定且互异的 `StreamId` 分别初始化**洗牌流（Shuffle）**、**技能判定流（Skill）**、**电脑决策流（AI）**，各自独立推进与记录消费偏移。
   - **单步验收标准**：`HeroKill.S05.*` 锁定固定种子前若干原始输出作跨编译回归基线；注入 `L-1`（接受）、`L`（拒绝重抽）、`2^32-1`（拒绝重抽）验证拒绝采样边界与消费计数；验证单独抽技能流或 AI 流绝不改变洗牌流后续序列。
 
-- [ ] **Step 06｜实现实体牌、虚拟牌 `0..N` 底牌派生、七大区域与唯一移牌入口（追溯原编号：06、11、15、46）**
+- [x] ~~**Step 06｜实现实体牌、虚拟牌 `0..N` 底牌派生、七大区域与唯一移牌入口（追溯原编号：06、11、15、46）**~~（2026-12-13 验收通过，CRDocs 第 2 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Cards/`、`Source/HeroKillCore/Public/Decks/`、`Source/HeroKillCore/Private/Decks/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. **实体牌实例化**：牌表按份数展开时分配局内严格递增唯一 `EntityCardId`（同名同花色同点数的两张牌拥有不同实例 ID），记录定义 ID、花色、点数、当前所在区域、持有者座位、区内顺序及结算归属事件 ID。

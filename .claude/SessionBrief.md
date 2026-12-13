@@ -1,8 +1,8 @@
 # SessionBrief — HeroKill
 
 - **更新日期**：2026-12-13
-- **当前阶段**：**Step 05 已验收闭环**（`5 / 36` 步已完成，`CRDocs` 第 1 轮 `L2` 独立审核 `APPROVED` 且用户已确认验收），即将进入 **Step 06**。
-- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`（Step 01～Step 05 均做带步骤号独立提交）。
+- **当前阶段**：**Step 06 已验收闭环**（`6 / 36` 步已完成，`CRDocs` 第 2 轮 `L2` 独立审核 `APPROVED` 且用户已确认验收），下一步是 **Step 07**。
+- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`（Step 01～Step 06 均做带步骤号独立提交）。
 
 ## 当前目标
 
@@ -15,15 +15,17 @@
 3. **纯 C++ 花色/颜色/点数与卡牌/牌表静态模型（Step 03）**：在 `HeroKillCore`（仍仅依赖 UE `Core`）落地 `EHeroKillCardSuit`/`EHeroKillCardColor`/`FHeroKillCardRank` 以及 `FHeroKillCardDefinition`/`FHeroKillDeckDefinition` 静态模型与自检，双次无头测试 6/6 全绿。
 4. **`HeroKillData` 运行时模块与 JSON 整批原子校验（Step 04）**：新增 `HeroKillData`（Runtime，仅依赖 `Core`/`HeroKillCore`/`Json`），落地 `GameData` 防路径穿越解析、规则/卡牌/牌表 JSON 无损数字文本严格整数校验（`StoreNumbersAsStrings`）、区分大小写批次元数据一致性校验、牌表展开分布统计与只读快照原子切换保护；19 项负例与双次无头回归 9/9 全绿。
 5. **固定版本纯整数 PCG32 随机源、拒绝采样与三路流隔离（Step 05）**：在 `HeroKillCore` 落地 `FHeroKillPcg32`（`PCG32-XSH-RR-v1`、`uint64` 状态/`uint32` 输出、零浮点、纯 `uint64` 无偏拒绝采样阈值 `L = 2^32 - (2^32 mod n)`）与 `FHeroKillBattleRng`（`Shuffle`/`Skill`/`AI` 三路固定互异流隔离），双次无头回归 12/12 全绿。
+6. **实体牌、虚拟牌 `0..N`、七大区域与唯一移牌入口（Step 06）**：在 `HeroKillCore` 落地实体牌严格递增实例 ID、虚拟牌 `0..N` 底牌属性派生、七大区域容器，以及整批校验、失败零变更的唯一移牌入口；同名同花色同点数副本 ID 互异，双次无头回归 15/15 全绿。
 
 ## 未关闭风险与待验证项
 
 1. **正式内容清单未定稿**：四类正式清单（牌表分布、英雄、技能、主辅印数值与出处）尚待用户提供或确认；正式数据未齐前先用 Step 02 最小演示夹具推进引擎机制，但演示集绝不充抵 V1 放行所需的 100% 正式覆盖率。
-2. **SQLiteCore 与后续持久化尚未实测**：`SQLiteCore` 建表与锁冲突恢复待 Step 26 实测留证。
-3. **目标游玩机硬件基线未知**：干净 Windows x64 环境下的 VC++ 运行库先决检查与 `D3D11 / D3D12 SM5` 图形兼容待 Step 27、Step 35 实机演练。
+2. **洗牌、发牌、摸弃与弃牌回收尚未落地**：Step 07 才接入洗牌流 Fisher-Yates、测试态指定牌序、开局发牌、摸牌与弃牌；跨末尾回收、五区隔离与 10 万次守恒压力回归留在 Step 08。
+3. **SQLiteCore 与后续持久化尚未实测**：`SQLiteCore` 建表与锁冲突恢复待 Step 26 实测留证。
+4. **目标游玩机硬件基线未知**：干净 Windows x64 环境下的 VC++ 运行库先决检查与 `D3D11 / D3D12 SM5` 图形兼容待 Step 27、Step 35 实机演练。
 
 ## 关键硬约束与下一步计划
 
 - **硬约束**：每步必须通过「全中文注释 + 单文件 1000 行预警 / 1500 行硬上限 + `Build.bat` 零错误 + `UnrealEditor-Cmd -NullRHI` 自动化全绿 + Git 洁净」五项门禁，并走 `CRDocs` 交接。
-- **模块索引**：见 [`contexts/00-index.md`](contexts/00-index.md) 与全局契约 [`ProjectMemory.md`](ProjectMemory.md)。
-- **下一步**：启动 `Plan.md` 的 **Step 06**（在 `HeroKillCore` 实现实体牌实例化、虚拟牌 `0..N` 底牌派生、七大区域容器与原子唯一移牌入口）。
+- **模块索引**：见 [`contexts/00-index.md`](contexts/00-index.md) 与全局契约 [`ProjectMemory.md`](ProjectMemory.md)。七区归属与唯一移牌入口已是稳定契约，本步只刷新现状，不改契约正文。
+- **下一步**：启动 `Plan.md` 的 **Step 07**（用洗牌流对展开后的摸牌堆做 Fisher-Yates 纯整数洗牌，支持测试态跳过洗牌并注入指定牌序；基于唯一移牌入口按座次开局发牌、从牌堆顶摸牌、弃置指定实体牌并拦截重复弃置）。
