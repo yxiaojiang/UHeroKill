@@ -439,6 +439,13 @@ namespace HeroKillDataLoaderInternal
 		const FString& ExpectedScope,
 		TMap<FString, FHeroKillHeroDefinition>& OutHeroes,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics);
+
+	void LoadSkillDefinitions(
+		const FString& SkillsFullPath,
+		const FString& LogicalPath,
+		const TSet<FString>& KnownHandlers,
+		TMap<FString, FHeroKillSkillDefinition>& InOutSkills,
+		TArray<FHeroKillDataDiagnostic>& Diagnostics);
 }
 
 FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
@@ -455,6 +462,7 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 	FString CardsFullPath;
 	FString DecksFullPath;
 	FString HeroesFullPath;
+	FString SkillsFullPath;
 	FHeroKillDataDiagnostic PathDiag;
 
 	const bool bRulesPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.RulesRelativePath, RulesFullPath, PathDiag);
@@ -481,7 +489,13 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 		Diagnostics.Add(PathDiag);
 	}
 
-	if (!bRulesPathOk || !bCardsPathOk || !bDecksPathOk || !bHeroesPathOk)
+	const bool bSkillsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.SkillsRelativePath, SkillsFullPath, PathDiag);
+	if (!bSkillsPathOk)
+	{
+		Diagnostics.Add(PathDiag);
+	}
+
+	if (!bRulesPathOk || !bCardsPathOk || !bDecksPathOk || !bHeroesPathOk || !bSkillsPathOk)
 	{
 		return Result;
 	}
@@ -943,6 +957,14 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 		RulesContentVer,
 		RulesScope,
 		Snapshot->HeroesById,
+		Diagnostics);
+
+	// 技能校验在独立文件里。这里只接入整批发布：有诊断就不会替换旧快照。
+	LoadSkillDefinitions(
+		SkillsFullPath,
+		Request.SkillsRelativePath,
+		Snapshot->RegisteredEffectHandlers,
+		Snapshot->SkillsById,
 		Diagnostics);
 
 	// 7. 原子发布：仅当整批零诊断错误时才返回新快照

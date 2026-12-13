@@ -60,7 +60,8 @@ namespace HeroKillS04TestInternal
 			TEXT("Rules/demo_rules.json"),
 			TEXT("Cards/demo_cards.json"),
 			TEXT("Decks/demo_deck.json"),
-			TEXT("Heroes/demo_heroes.json")
+			TEXT("Heroes/demo_heroes.json"),
+			TEXT("Skills/demo_skills.json")
 		};
 
 		IFileManager& FileManager = IFileManager::Get();

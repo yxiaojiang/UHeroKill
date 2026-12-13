@@ -10,6 +10,7 @@
 #include "Cards/HeroKillCardDefinition.h"
 #include "Decks/HeroKillDeckDefinition.h"
 #include "Heroes/HeroKillHeroDefinition.h"
+#include "Skills/HeroKillSkillDefinition.h"
 
 /**
  * 结构化静态数据校验诊断条目。
@@ -47,6 +48,9 @@ struct HEROKILLDATA_API FHeroKillDataBatchRequest
 
 	/** 英雄定义 JSON 相对路径。默认指向冻结的 Step 02 演示文件。 */
 	FString HeroesRelativePath = TEXT("Heroes/demo_heroes.json");
+
+	/** 技能定义 JSON 相对路径。默认指向冻结的 Step 02 演示文件。 */
+	FString SkillsRelativePath = TEXT("Skills/demo_skills.json");
 };
 
 /**
@@ -119,6 +123,9 @@ struct HEROKILLDATA_API FHeroKillGameDataSnapshot
 
 	/** 英雄定义字典（按 HeroId 索引）。进入对局前由调用方再深拷贝。 */
 	TMap<FString, FHeroKillHeroDefinition> HeroesById;
+
+	/** 技能定义字典（按 SkillId 索引）。校验失败时整批不发布。 */
+	TMap<FString, FHeroKillSkillDefinition> SkillsById;
 };
 
 /**

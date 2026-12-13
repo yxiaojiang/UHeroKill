@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 19**（Step 01～Step 18 已验收，当前进入 Step 19）。
+> - **当前活跃焦点**：**Step 19 已验收**，按用户要求停在这里，下一步待用户发起 Step 20。
 
 ---
 
@@ -194,7 +194,7 @@
 
 ## 第五阶段：共用触发入口、英雄技能与全量卡牌收口（Step 19 ～ Step 22）
 
-- [ ] **Step 19｜实现技能定义加载、多来源统一注册与出队动态重验优先队列（追溯原编号：56、57、58、64）**
+- [x] ~~**Step 19｜实现技能定义加载、多来源统一注册与出队动态重验优先队列（追溯原编号：56、57、58、64）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Skills/`、`Source/HeroKillCore/Private/Skills/`、`Source/HeroKillData/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 在 `HeroKillData` 加载并校验技能 JSON（技能 ID、发动方式、监听时点、条件谓词引用、目标规则、费用、判定单位〔按牌/按目标/按伤害事件/按每点伤害〕、计次策略〔按发动/按成功〕、显式优先级、每回合/整局上限、重置时点、基础万分比概率、效果序列、重入策略），拒绝未知条件/未知效果或越界概率。
