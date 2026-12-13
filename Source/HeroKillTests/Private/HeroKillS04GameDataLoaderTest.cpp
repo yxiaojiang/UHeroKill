@@ -51,7 +51,7 @@ namespace HeroKillS04TestInternal
 	}
 
 	/**
-	 * 将默认 GameData 中的 Rules/Cards/Decks 三份最小演示 JSON 复制至隔离临时目录，便于注入负例。
+	 * 将默认 GameData 中的规则、卡牌、牌表和英雄演示 JSON 复制至隔离临时目录，便于注入负例。
 	 */
 	bool CopyDemoTripletToTempDir(const FString& TempRootDir)
 	{
@@ -59,7 +59,8 @@ namespace HeroKillS04TestInternal
 		const TArray<FString> RelFiles = {
 			TEXT("Rules/demo_rules.json"),
 			TEXT("Cards/demo_cards.json"),
-			TEXT("Decks/demo_deck.json")
+			TEXT("Decks/demo_deck.json"),
+			TEXT("Heroes/demo_heroes.json")
 		};
 
 		IFileManager& FileManager = IFileManager::Get();

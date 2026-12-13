@@ -1,0 +1,83 @@
+// 版权与工程归属：HeroKill
+// 职责：定义单个座位的局内玩家状态。牌仍由对局的区域管理器持有，这里只保存该座位的视图入口与独立计数。
+// 依赖：英雄定义、区域管理器。不依赖 HeroKillData。
+// 生命周期边界：值类型，随对局创建与销毁。本步只保存回合计数，不推进六阶段。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Decks/HeroKillCardZoneManager.h"
+#include "Heroes/HeroKillHeroDefinition.h"
+
+/**
+ * 一条持续状态。
+ * 职责：按状态 ID 记录层数，供座位之间独立存放。
+ * 依赖：UE Core 字符串。
+ * 生命周期边界：值类型，放在所属玩家的状态表里。
+ */
+struct HEROKILLCORE_API FHeroKillOngoingStatus
+{
+	/** 状态稳定 ID。 */
+	FString StatusId;
+
+	/** 层数。必须大于 0。 */
+	int32 StackCount = 1;
+};
+
+/**
+ * 局内玩家状态。
+ * 职责：绑定英雄快照、体力、存活标志、本座位牌区视图、持续状态，以及尚未推进的回合计数。
+ * 依赖：FHeroKillHeroDefinition、FHeroKillCardZoneManager。
+ * 生命周期边界：对局拥有两个独立实例。修改其中一个不会写入另一个。
+ */
+struct HEROKILLCORE_API FHeroKillPlayerState
+{
+	/** 座位号。双座位对局只使用 0 和 1。 */
+	int32 Seat = 0;
+
+	/** 进入对局时深拷贝的英雄定义。之后改局外配置不会改到这份快照。 */
+	FHeroKillHeroDefinition Hero;
+
+	/** 当前体力。 */
+	int32 CurrentHp = 0;
+
+	/** 体力上限。开局复制自定义的上限，避免和另一座位共用一个整数。 */
+	int32 MaxHp = 0;
+
+	/** 当前体力大于 0 时为存活。本步不据此结算胜负。 */
+	bool bAlive = true;
+
+	/** 本座位持续状态。与另一座位的表分开存储。 */
+	TArray<FHeroKillOngoingStatus> OngoingStatuses;
+
+	/** 该座位已完成的回合数。创建时为 0，本步没有阶段推进，因此不会自行增加。 */
+	int32 CompletedTurnCount = 0;
+
+	/**
+	 * 把当前体力设为 NewHp，并按是否大于 0 更新存活标志。
+	 * 参数：
+	 *   NewHp - 新体力，允许 0，不允许负数，也不允许超过本座位上限；
+	 *   OutError - 失败时的中文原因。
+	 * 返回值：写入成功返回 true。
+	 */
+	bool TrySetCurrentHp(int32 NewHp, FString& OutError);
+
+	/**
+	 * 增加或叠加一条持续状态。
+	 * 参数：
+	 *   StatusId - 非空状态 ID；
+	 *   StackCount - 新增层数，必须大于 0；
+	 *   OutError - 失败时的中文原因。
+	 * 返回值：写入成功返回 true。同一 ID 已存在时改为叠加层数。
+	 */
+	bool TryAddOngoingStatus(const FString& StatusId, int32 StackCount, FString& OutError);
+
+	/** 只读查看该座位手牌。牌的归属仍在共享区域管理器里。 */
+	const TArray<int32>& GetHandView(const FHeroKillCardZoneManager& Zones) const;
+
+	/** 只读查看该座位判定区。 */
+	const TArray<int32>& GetJudgmentView(const FHeroKillCardZoneManager& Zones) const;
+
+	/** 只读查看该座位全部装备牌。 */
+	TArray<int32> GetEquipmentView(const FHeroKillCardZoneManager& Zones) const;
+};

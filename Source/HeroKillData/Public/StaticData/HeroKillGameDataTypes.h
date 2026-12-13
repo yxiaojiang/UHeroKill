@@ -9,6 +9,7 @@
 #include "Cards/HeroKillCardAttributes.h"
 #include "Cards/HeroKillCardDefinition.h"
 #include "Decks/HeroKillDeckDefinition.h"
+#include "Heroes/HeroKillHeroDefinition.h"
 
 /**
  * 结构化静态数据校验诊断条目。
@@ -43,6 +44,9 @@ struct HEROKILLDATA_API FHeroKillDataBatchRequest
 
 	/** 牌表分布 JSON 相对路径。 */
 	FString DecksRelativePath = TEXT("Decks/demo_deck.json");
+
+	/** 英雄定义 JSON 相对路径。默认指向冻结的 Step 02 演示文件。 */
+	FString HeroesRelativePath = TEXT("Heroes/demo_heroes.json");
 };
 
 /**
@@ -94,6 +98,9 @@ struct HEROKILLDATA_API FHeroKillGameDataSnapshot
 
 	/** 牌表按份数展开后的分布核对摘要字典（按 DeckId 索引）。 */
 	TMap<FString, FHeroKillDeckDistributionSummary> DeckSummariesById;
+
+	/** 英雄定义字典（按 HeroId 索引）。进入对局前由调用方再深拷贝。 */
+	TMap<FString, FHeroKillHeroDefinition> HeroesById;
 };
 
 /**

@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 09**（Step 01～Step 08 已验收，当前进入 Step 09）。
+> - **当前活跃焦点**：**Step 10**（Step 01～Step 09 已验收，当前进入 Step 10）。
 
 ---
 
@@ -99,7 +99,7 @@
 
 ## 第二阶段：对局状态、回合阶段与嵌套事件栈（Step 09 ～ Step 11）
 
-- [ ] **Step 09｜加载英雄基础定义与双座位对局初始化（追溯原编号：17、18、19）**
+- [x] ~~**Step 09｜加载英雄基础定义与双座位对局初始化（追溯原编号：17、18、19）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Heroes/`、`Source/HeroKillCore/Public/Players/`、`Source/HeroKillCore/Public/Battle/`、`Source/HeroKillData/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 建立英雄定义模型（英雄 ID、名称、阵营、初始体力/体力上限、自带技能 ID 列表、主印槽数、辅印槽数、资源路径引用）并在 `HeroKillData` 接入整批校验（拒绝体力上限 `≤ 0`、负数槽位或非法技能格式）。
