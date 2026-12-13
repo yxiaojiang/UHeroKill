@@ -11,6 +11,7 @@
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
 #include "Turns/HeroKillTurnPhase.h"
+#include "Events/HeroKillEventTypes.h"
 
 /**
  * 开局请求。
@@ -46,6 +47,12 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 
 	/** 每回合自动摸牌张数。必须大于 0，与规则 JSON 的 drawPerTurn 是同一个数。 */
 	int32 DrawPerTurn = 2;
+
+	/** 满轮平局的轮数上限。缺省 200，与演示规则和计划默认值相同。 */
+	int32 MaxRounds = 200;
+
+	/** 单次操作的事件预算。缺省 256，与演示规则和计划默认值相同。 */
+	int32 EventStackBudget = 256;
 
 	/**
 	 * 手牌上限覆盖。小于 0 表示没有单独配置，上限等于当前体力且不低于 0。
@@ -145,6 +152,123 @@ public:
 	 */
 	bool TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityCardIds, FString& OutError);
 
+	/** 只读随机流，用来核对取消意图时三路消费都没有增加。 */
+	const FHeroKillBattleRng& GetRng() const { return Rng; }
+
+	/** 当前轮末结局。None 表示还没终局。 */
+	EHeroKillMatchOutcome GetMatchOutcome() const { return MatchOutcome; }
+
+	/** 双方都完成过的轮数。一个座位结束回合不会使它增加。 */
+	int32 GetCompletedRounds() const { return CompletedRounds; }
+
+	/** 事件栈深度。 */
+	int32 GetEventCount() const { return EventStack.Num(); }
+
+	/**
+	 * 读取栈中的事件帧。
+	 * 参数：Index - 从栈底数起的下标。
+	 * 返回值：越界时返回空。
+	 */
+	const FHeroKillEventFrame* GetEventFrame(int32 Index) const;
+
+	/** 当前未完成的决策请求。没有时返回空。 */
+	const FHeroKillDecisionRequest* GetOpenRequest() const;
+
+	/**
+	 * 在出牌阶段记下选牌和目标，但不移牌。
+	 * 参数：Seat、CardEntityId、TargetSeat 见意图字段；OutError 为失败原因。
+	 * 返回值：意图已记下返回 true。
+	 */
+	bool TrySetPlayIntent(int32 Seat, int32 CardEntityId, int32 TargetSeat, FString& OutError);
+
+	/**
+	 * 取消当前意图。
+	 * 参数：Seat - 必须是意图所属座位；OutError - 失败原因。
+	 * 返回值：意图已清除返回 true。不移牌、不扣次、不推进随机流。
+	 */
+	bool TryCancelPlayIntent(int32 Seat, FString& OutError);
+
+	/**
+	 * 正式提交意图：分配事件号后入栈，再把手牌移入结算区。
+	 * 参数：Seat - 意图所属座位；OutError - 失败原因。失败时栈和牌都不变。
+	 * 返回值：事件已入栈且牌已移动返回 true。
+	 */
+	bool TryCommitPlayIntent(int32 Seat, FString& OutError);
+
+	/**
+	 * 挂起栈顶事件并向指定座位发出决策请求。
+	 * 参数：ResponderSeat - 响应座位；AllowedActions - 允许的动作；OutError - 失败原因。
+	 * 返回值：请求已打开返回 true。
+	 */
+	bool TrySuspendForDecision(int32 ResponderSeat, const TArray<FString>& AllowedActions, FString& OutError);
+
+	/**
+	 * 提交对当前请求的响应。
+	 * 参数：BattleId、RequestSeq、ResponderSeat 必须与未完成请求一致；ChosenAction 必须在允许列表里。
+	 * 返回值：核验通过并关闭请求返回 true。重复、过期、错座位或旧对局号都返回 false，且不改栈。
+	 */
+	bool TrySubmitDecision(uint64 BattleId, uint64 RequestSeq, int32 ResponderSeat, const FString& ChosenAction, FString& OutError);
+
+	/**
+	 * 在栈顶压入子事件，并记住父帧当时的恢复游标。
+	 * 参数：OutError - 没有父帧或已暂停时的原因。
+	 * 返回值：子事件已入栈返回 true。
+	 */
+	bool TryPushChildEvent(FString& OutError);
+
+	/**
+	 * 弹出栈顶子事件，并把父帧游标恢复成压栈时保存的值。同一子事件不会被第二次恢复。
+	 * 参数：OutError - 栈顶不是可弹出的子事件时的原因。
+	 * 返回值：已弹出并恢复一次返回 true。
+	 */
+	bool TryPopChildEvent(FString& OutError);
+
+	/**
+	 * 改指定事件帧的恢复游标，供测试在子事件未出栈时把父游标改掉。
+	 * 参数：EventId - 目标事件；Cursor - 新游标；OutError - 找不到事件时的原因。
+	 * 返回值：已写入返回 true。
+	 */
+	bool TrySetResumeCursor(uint64 EventId, int32 Cursor, FString& OutError);
+
+	/**
+	 * 修改座位体力。实际变化会计入本轮进展。
+	 * 参数：Seat、NewHp、OutError 与玩家体力接口相同。
+	 * 返回值：写入成功返回 true。
+	 */
+	bool TrySetSeatHp(int32 Seat, int32 NewHp, FString& OutError);
+
+	/**
+	 * 给座位加一条持续状态。新增或叠层会计入本轮进展。
+	 * 参数：bExpiresAtTurnEnd 为 true 时只活到该座位的结束阶段。
+	 * 返回值：写入成功返回 true。
+	 */
+	bool TryAddSeatStatus(int32 Seat, const FString& StatusId, int32 StackCount, bool bExpiresAtTurnEnd, FString& OutError);
+
+	/**
+	 * 把本轮进展标记清掉，表示从现在起观察下一轮有没有实质变化。
+	 * 参数：无。
+	 * 返回值：无。
+	 */
+	void BeginRoundProgressWindow();
+
+	/**
+	 * 在一次操作里连续派发若干事件。超过预算时暂停并标成 BudgetExceeded，不改成平局。
+	 * 参数：EventCount - 想派发的事件数；OutError - 超预算或已暂停时的原因。
+	 * 返回值：全部派发成功返回 true。
+	 */
+	bool TryDispatchEvents(int32 EventCount, FString& OutError);
+
+	/**
+	 * 把若干牌从声明的来源挪到目标。不记入本轮进展，供终局夹具在开窗前摆牌。
+	 * 参数：EntityCardIds、From、To 交给唯一移牌入口；OutError 为失败原因。
+	 * 返回值：整批移牌成功返回 true。
+	 */
+	bool TryArrangeCards(
+		const TArray<int32>& EntityCardIds,
+		const FHeroKillCardLocation& From,
+		const FHeroKillCardLocation& To,
+		FString& OutError);
+
 private:
 	/** 手牌上限。未配置覆盖值时等于当前体力，并且不会低于 0。 */
 	int32 ResolveHandLimit(const FHeroKillPlayerState& Player) const;
@@ -157,6 +281,10 @@ private:
 
 	/** 座位和阶段都符合才返回 true。失败时写出原因，不改状态。 */
 	bool EnsureActivePlay(int32 Seat, EHeroKillTurnPhase ExpectedPhase, const TCHAR* ActionName, FString& OutError) const;
+
+	/** 事件栈已空时按死亡、双空无进展、满轮的顺序给出结局。预算异常保持原样。 */
+	EHeroKillMatchOutcome EvaluateRoundEnd() const;
+
 	uint64 BattleId = 0ULL;
 	FString RuleSetId;
 	FString ContentVersion;
@@ -164,9 +292,19 @@ private:
 	int32 DrawPerTurn = 2;
 	int32 HandLimitOverride = -1;
 	int32 ActiveSeat = -1;
+	int32 MaxRounds = 200;
+	int32 EventStackBudget = 256;
+	int32 CompletedRounds = 0;
 	EHeroKillTurnPhase Phase = EHeroKillTurnPhase::None;
+	EHeroKillMatchOutcome MatchOutcome = EHeroKillMatchOutcome::None;
 	bool bDrawConsumedThisTurn = false;
+	bool bRoundProgress = false;
 	uint64 NextActionSeq = 1ULL;
+	uint64 NextEventId = 1ULL;
+	uint64 NextRequestSeq = 1ULL;
+	FHeroKillPlayIntent PlayIntent;
+	FHeroKillDecisionRequest OpenRequest;
+	TArray<FHeroKillEventFrame> EventStack;
 	FHeroKillDeckDefinition DeckCopy;
 	FHeroKillCardZoneManager Zones;
 	FHeroKillBattleRng Rng;

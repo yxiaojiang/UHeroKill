@@ -559,6 +559,32 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 	{
 		AddDiagnostic(Diagnostics, Request.RulesRelativePath, TEXT("<root>"), TEXT("drawPerTurn"), TEXT("每回合摸牌张数必须大于 0"));
 	}
+	Snapshot->MaxRounds = 200;
+	Snapshot->EventStackBudget = 256;
+	if (RulesRoot->HasField(TEXT("maxRounds")))
+	{
+		int32 MaxRounds = 0;
+		if (ReadIntField(RulesRoot, TEXT("maxRounds"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, MaxRounds) && MaxRounds <= 0)
+		{
+			AddDiagnostic(Diagnostics, Request.RulesRelativePath, TEXT("<root>"), TEXT("maxRounds"), TEXT("最大轮数必须为正整数"));
+		}
+		else if (MaxRounds > 0)
+		{
+			Snapshot->MaxRounds = MaxRounds;
+		}
+	}
+	if (RulesRoot->HasField(TEXT("eventStackBudget")))
+	{
+		int32 Budget = 0;
+		if (ReadIntField(RulesRoot, TEXT("eventStackBudget"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, Budget) && Budget <= 0)
+		{
+			AddDiagnostic(Diagnostics, Request.RulesRelativePath, TEXT("<root>"), TEXT("eventStackBudget"), TEXT("事件预算必须为正整数"));
+		}
+		else if (Budget > 0)
+		{
+			Snapshot->EventStackBudget = Budget;
+		}
+	}
 
 	const TArray<TSharedPtr<FJsonValue>>* HandlersArray = nullptr;
 	if (ReadArrayField(RulesRoot, TEXT("effectHandlers"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, HandlersArray, true))

@@ -56,6 +56,11 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 		OutError = TEXT("每回合摸牌张数必须大于 0");
 		return false;
 	}
+	if (Request.MaxRounds <= 0 || Request.EventStackBudget <= 0)
+	{
+		OutError = TEXT("最大轮数和事件预算都必须为正整数");
+		return false;
+	}
 	if (Request.HandLimitOverride < -1)
 	{
 		OutError = TEXT("手牌上限覆盖只能是 -1（按体力）或非负整数");
@@ -64,6 +69,8 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 
 	Candidate.RoundCount = 0;
 	Candidate.DrawPerTurn = Request.DrawPerTurn;
+	Candidate.MaxRounds = Request.MaxRounds;
+	Candidate.EventStackBudget = Request.EventStackBudget;
 	Candidate.HandLimitOverride = Request.HandLimitOverride;
 	Candidate.ActiveSeat = 0;
 	Candidate.Phase = EHeroKillTurnPhase::Start;

@@ -93,6 +93,18 @@ struct HEROKILLDATA_API FHeroKillGameDataSnapshot
 	/** 每回合摸牌张数，来自规则 JSON 的 drawPerTurn。 */
 	int32 DrawPerTurn = 0;
 
+	/**
+	 * 轮末满轮平局的轮数上限。来自规则 JSON 的 maxRounds。
+	 * 字段缺失时用计划默认值 200，不把旧演示文件判失败。
+	 */
+	int32 MaxRounds = 200;
+
+	/**
+	 * 单次操作可派发的事件上限。来自规则 JSON 的 eventStackBudget。
+	 * 字段缺失时用计划默认值 256，不把旧演示文件判失败。
+	 */
+	int32 EventStackBudget = 256;
+
 	/** 已注册的合法效果处理器 ID 集合。 */
 	TSet<FString> RegisteredEffectHandlers;
 

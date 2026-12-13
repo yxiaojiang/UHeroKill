@@ -59,8 +59,19 @@ void FHeroKillBattle::FinishTurn()
 	}
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
-	ActiveSeat = (ActiveSeat == 0) ? 1 : 0;
+	const bool bRoundComplete = (ActiveSeat == 1);
+	ActiveSeat = bRoundComplete ? 0 : 1;
 	Phase = EHeroKillTurnPhase::Start;
+	if (bRoundComplete)
+	{
+		CompletedRounds += 1;
+		// 限次归零和阶段切回起始已经做完。它们不算进展，所以在判定前不改 bRoundProgress。
+		if (EventStack.Num() == 0 && MatchOutcome == EHeroKillMatchOutcome::None)
+		{
+			MatchOutcome = EvaluateRoundEnd();
+		}
+		bRoundProgress = false;
+	}
 }
 
 bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
@@ -99,6 +110,11 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 		}
 		// 先确认摸牌成功，再记次数和阶段，避免失败路径留下半次摸牌。
 		NextActionSeq = ActionId + 1ULL;
+		if (Drawn.DrawnEntityIds.Num() > 0)
+		{
+			// 实得 0 张没有移牌。回合计数和阶段切换本身不算本轮进展。
+			bRoundProgress = true;
+		}
 		Player->PerTurnCounter += 1;
 		bDrawConsumedThisTurn = true;
 		Phase = EHeroKillTurnPhase::Draw;
@@ -157,6 +173,7 @@ bool FHeroKillBattle::TryPlayFromHand(int32 Seat, int32 EntityCardId, FString& O
 		return false;
 	}
 	NextActionSeq = ActionId + 1ULL;
+	bRoundProgress = true;
 	OutError.Reset();
 	return true;
 }
@@ -199,6 +216,7 @@ bool FHeroKillBattle::TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityC
 		return false;
 	}
 	NextActionSeq = ActionId + 1ULL;
+	bRoundProgress = true;
 	Phase = EHeroKillTurnPhase::End;
 	OutError.Reset();
 	return true;

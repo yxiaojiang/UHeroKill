@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 11**（Step 01～Step 10 已验收，当前进入 Step 11）。
+> - **当前活跃焦点**：**Step 12**（Step 01～Step 11 已验收，当前进入 Step 12）。
 
 ---
 
@@ -114,7 +114,7 @@
     3. 结束阶段统一清理「本回合有效」临时状态并重置每回合限次计数器，严格保留整局计数器与跨回合持续状态；非当前行动方或错误阶段提交的出牌请求一律拒绝且不产生任何状态副作用。
   - **单步验收标准**：`HeroKill.S10.*` 验证多回合座次切换、六阶段顺序、摸牌仅执行一次、超限精确弃牌与未超限直过、回合末回合计数归零而整局计数保留、越权/错阶段操作零副作用拒绝。
 
-- [ ] **Step 11｜实现操作意图与取消回滚、嵌套事件响应栈及两类规则平局终局（追溯原编号：24、27、28）**
+- [x] ~~**Step 11｜实现操作意图与取消回滚、嵌套事件响应栈及两类规则平局终局（追溯原编号：24、27、28）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Events/`、`Source/HeroKillCore/Private/Events/`、`Source/HeroKillCore/Private/Battle/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. **意图与正式提交分离**：玩家选牌/选目标形成待确认意图阶段随时可取消，取消不移动牌、不扣费用、不扣次数、不推进任何随机流；正式提交后才生成带单调递增 `EventId` 与 `ParentEventId` 的事件入栈。
