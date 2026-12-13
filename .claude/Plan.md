@@ -2,7 +2,7 @@
 
 > - **基准定稿**：[`PlanDocs/DECISIONS.md`](../PlanDocs/DECISIONS.md) · [`PlanDocs/HK-CORE-001/PROPOSAL.md`](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [`PlanDocs/HK-CORE-001/REVIEW.md`](../PlanDocs/HK-CORE-001/REVIEW.md)
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**：**Step 05**（Step 01～Step 04 均已于 2026-12-13 通过独立审核与用户验收；当前进入 Step 05）。
+> - **当前活跃焦点**：**Step 06**（Step 01～Step 05 均已于 2026-12-13 通过独立审核与用户验收；当前进入 Step 06）。
 
 ---
 
@@ -60,7 +60,7 @@
     3. 实现原子切换保护：整批全部通过才生成只读数据快照替换当前生效快照；任一文件失败均返回精确到「文件路径 + 条目 ID + 字段名 + 失败原因」的结构化诊断列表，且原先已加载的旧版快照保持完整可用。
   - **单步验收标准**：`HeroKill.S04.*` 正常加载 Step 02 最小夹具并核对展开牌量，逐项注入缺文件、坏 JSON、重号、非法份数、未知效果 ID、越界相对路径等负例，验证报错定位准确且旧快照零污染。
 
-- [ ] **Step 05｜实现固定版本纯整数 PCG32 随机源、拒绝采样与三路流隔离（追溯原编号：08）**
+- [x] ~~**Step 05｜实现固定版本纯整数 PCG32 随机源、拒绝采样与三路流隔离（追溯原编号：08）**~~（2026-12-13 验收通过，CRDocs 第 1 轮 `APPROVED`）
   - **涉及路径**：`Source/HeroKillCore/Public/Probability/`、`Source/HeroKillCore/Private/Probability/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 在 `HeroKillCore` 内实现零外部依赖、固定算法版本号、显式无符号位宽（`uint64` 状态、`uint32` 输出）的 `PCG32` 确定性随机数生成器，严禁调用 `FRandomStream::RandHelper` 或 C++ 标准库 `std::uniform_int_distribution`。

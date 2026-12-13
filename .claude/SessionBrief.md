@@ -1,8 +1,8 @@
 # SessionBrief — HeroKill
 
 - **更新日期**：2026-12-13
-- **当前阶段**：**Step 04 已验收闭环**（`4 / 36` 步已完成，`CRDocs` 第 3 轮 `L2` 独立审核 `APPROVED` 且用户已确认验收），即将进入 **Step 05**。
-- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`（Step 01～Step 04 均做带步骤号独立提交）。
+- **当前阶段**：**Step 05 已验收闭环**（`5 / 36` 步已完成，`CRDocs` 第 1 轮 `L2` 独立审核 `APPROVED` 且用户已确认验收），即将进入 **Step 06**。
+- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`（Step 01～Step 05 均做带步骤号独立提交）。
 
 ## 当前目标
 
@@ -14,6 +14,7 @@
 2. **四类清单 Schema 与最小基准演示夹具（Step 02）**：`docs/ManifestSchema.md`、四类 7 列跟踪清单骨架、`Content/GameData/` 七类最小基准 JSON（`formatVersion=1`、`dataScope=DEMO`、统一八字段四类辅印）与 `NonUFS` 暂存配置闭环。
 3. **纯 C++ 花色/颜色/点数与卡牌/牌表静态模型（Step 03）**：在 `HeroKillCore`（仍仅依赖 UE `Core`）落地 `EHeroKillCardSuit`/`EHeroKillCardColor`/`FHeroKillCardRank` 以及 `FHeroKillCardDefinition`/`FHeroKillDeckDefinition` 静态模型与自检，双次无头测试 6/6 全绿。
 4. **`HeroKillData` 运行时模块与 JSON 整批原子校验（Step 04）**：新增 `HeroKillData`（Runtime，仅依赖 `Core`/`HeroKillCore`/`Json`），落地 `GameData` 防路径穿越解析、规则/卡牌/牌表 JSON 无损数字文本严格整数校验（`StoreNumbersAsStrings`）、区分大小写批次元数据一致性校验、牌表展开分布统计与只读快照原子切换保护；19 项负例与双次无头回归 9/9 全绿。
+5. **固定版本纯整数 PCG32 随机源、拒绝采样与三路流隔离（Step 05）**：在 `HeroKillCore` 落地 `FHeroKillPcg32`（`PCG32-XSH-RR-v1`、`uint64` 状态/`uint32` 输出、零浮点、纯 `uint64` 无偏拒绝采样阈值 `L = 2^32 - (2^32 mod n)`）与 `FHeroKillBattleRng`（`Shuffle`/`Skill`/`AI` 三路固定互异流隔离），双次无头回归 12/12 全绿。
 
 ## 未关闭风险与待验证项
 
@@ -25,4 +26,4 @@
 
 - **硬约束**：每步必须通过「全中文注释 + 单文件 1000 行预警 / 1500 行硬上限 + `Build.bat` 零错误 + `UnrealEditor-Cmd -NullRHI` 自动化全绿 + Git 洁净」五项门禁，并走 `CRDocs` 交接。
 - **模块索引**：见 [`contexts/00-index.md`](contexts/00-index.md) 与全局契约 [`ProjectMemory.md`](ProjectMemory.md)。
-- **下一步**：启动 `Plan.md` 的 **Step 05**（在 `HeroKillCore` 实现固定版本纯整数 `PCG32` 随机源、无偏拒绝采样 `[0, n)` 与 Shuffle/Skill/AI 三路流隔离）。
+- **下一步**：启动 `Plan.md` 的 **Step 06**（在 `HeroKillCore` 实现实体牌实例化、虚拟牌 `0..N` 底牌派生、七大区域容器与原子唯一移牌入口）。
