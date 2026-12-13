@@ -22,6 +22,9 @@ struct HEROKILLCORE_API FHeroKillOngoingStatus
 
 	/** 层数。必须大于 0。 */
 	int32 StackCount = 1;
+
+	/** 为 true 时在该座位的结束阶段移除。跨回合状态保持 false。 */
+	bool bExpiresAtTurnEnd = false;
 };
 
 /**
@@ -50,8 +53,11 @@ struct HEROKILLCORE_API FHeroKillPlayerState
 	/** 本座位持续状态。与另一座位的表分开存储。 */
 	TArray<FHeroKillOngoingStatus> OngoingStatuses;
 
-	/** 该座位已完成的回合数。创建时为 0，本步没有阶段推进，因此不会自行增加。 */
+	/** 该座位已完成的回合数。结束阶段加一，之后不再清零。 */
 	int32 CompletedTurnCount = 0;
+
+	/** 本回合内的限次计数。结束阶段归零，不计入整局。 */
+	int32 PerTurnCounter = 0;
 
 	/**
 	 * 把当前体力设为 NewHp，并按是否大于 0 更新存活标志。
@@ -67,10 +73,11 @@ struct HEROKILLCORE_API FHeroKillPlayerState
 	 * 参数：
 	 *   StatusId - 非空状态 ID；
 	 *   StackCount - 新增层数，必须大于 0；
-	 *   OutError - 失败时的中文原因。
-	 * 返回值：写入成功返回 true。同一 ID 已存在时改为叠加层数。
+	 *   OutError - 失败时的中文原因；
+	 *   bExpiresAtTurnEnd - 为 true 时只在本回合有效，结束阶段会删掉。缺省 false，表示跨回合保留。
+	 * 返回值：写入成功返回 true。同一 ID 已存在时只叠加层数，不改原来的到期标志。
 	 */
-	bool TryAddOngoingStatus(const FString& StatusId, int32 StackCount, FString& OutError);
+	bool TryAddOngoingStatus(const FString& StatusId, int32 StackCount, FString& OutError, bool bExpiresAtTurnEnd = false);
 
 	/** 只读查看该座位手牌。牌的归属仍在共享区域管理器里。 */
 	const TArray<int32>& GetHandView(const FHeroKillCardZoneManager& Zones) const;

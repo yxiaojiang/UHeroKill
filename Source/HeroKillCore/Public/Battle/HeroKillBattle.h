@@ -10,6 +10,7 @@
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
+#include "Turns/HeroKillTurnPhase.h"
 
 /**
  * 开局请求。
@@ -40,8 +41,17 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 	/** 本局随机种子。洗牌流留给后续回收，开局发牌本身不洗牌。 */
 	uint64 BattleSeed = 0ULL;
 
-	/** 每位开局发放的张数。必须大于 0，且牌堆要够发完。 */
+	/** 每位开局发放的张数。必须大于 0，且牌堆要够发完。与规则里的 initialHandSize 是同一个数，由调用方抄入。 */
 	int32 OpeningCardsPerSeat = 4;
+
+	/** 每回合自动摸牌张数。必须大于 0，与规则 JSON 的 drawPerTurn 是同一个数。 */
+	int32 DrawPerTurn = 2;
+
+	/**
+	 * 手牌上限覆盖。小于 0 表示没有单独配置，上限等于当前体力且不低于 0。
+	 * 冻结规则文件没有手牌上限字段，所以缺省走体力，不另造一个默认张数。
+	 */
+	int32 HandLimitOverride = -1;
 };
 
 /**
@@ -91,11 +101,72 @@ public:
 	 */
 	FHeroKillPlayerState* FindPlayerMutable(int32 Seat);
 
+	/** 当前行动座位。未开局时为 -1。 */
+	int32 GetActiveSeat() const { return ActiveSeat; }
+
+	/** 当前阶段。 */
+	EHeroKillTurnPhase GetPhase() const { return Phase; }
+
+	/**
+	 * 沿六阶段顺序前进一步。摸牌阶段的进入会自动摸 drawPerTurn 张，且本阶段只摸这一次。
+	 * 出牌阶段不能靠本函数离开，必须由当前行动方调用 TryEndPlay。
+	 * 弃牌阶段未超限时直接进入结束；仍超限时拒绝且不改牌。
+	 * 参数：OutError - 失败时的中文原因。
+	 * 返回值：阶段已前进返回 true。
+	 */
+	bool TryAdvancePhase(FString& OutError);
+
+	/**
+	 * 当前行动方从手牌打出一张牌，进入结算区。
+	 * 参数：
+	 *   Seat - 声明的行动座位；
+	 *   EntityCardId - 必须仍在该座位手牌中的实体牌；
+	 *   OutError - 失败时的中文原因。失败时阶段、手牌和计数都不变。
+	 * 返回值：移牌成功返回 true。
+	 */
+	bool TryPlayFromHand(int32 Seat, int32 EntityCardId, FString& OutError);
+
+	/**
+	 * 当前行动方主动结束出牌，进入弃牌阶段。
+	 * 参数：
+	 *   Seat - 声明的行动座位；
+	 *   OutError - 座位或阶段不对时的中文原因。拒绝时不改任何状态。
+	 * 返回值：已进入弃牌阶段返回 true。
+	 */
+	bool TryEndPlay(int32 Seat, FString& OutError);
+
+	/**
+	 * 在弃牌阶段弃掉指定手牌。张数必须正好等于超出上限的数量。
+	 * 参数：
+	 *   Seat - 当前行动座位；
+	 *   EntityCardIds - 要弃置的实体牌；
+	 *   OutError - 失败时的中文原因。失败时弃牌堆和阶段都不变。
+	 * 返回值：弃牌成功并进入结束阶段返回 true。
+	 */
+	bool TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityCardIds, FString& OutError);
+
 private:
+	/** 手牌上限。未配置覆盖值时等于当前体力，并且不会低于 0。 */
+	int32 ResolveHandLimit(const FHeroKillPlayerState& Player) const;
+
+	/** 当前手牌超出上限的张数。未超出时为 0。 */
+	int32 CountExcessHandCards(int32 Seat) const;
+
+	/** 结束阶段：清本回合状态、回合计数归零、整局计数保留，然后交给另一座位的起始阶段。 */
+	void FinishTurn();
+
+	/** 座位和阶段都符合才返回 true。失败时写出原因，不改状态。 */
+	bool EnsureActivePlay(int32 Seat, EHeroKillTurnPhase ExpectedPhase, const TCHAR* ActionName, FString& OutError) const;
 	uint64 BattleId = 0ULL;
 	FString RuleSetId;
 	FString ContentVersion;
 	int32 RoundCount = 0;
+	int32 DrawPerTurn = 2;
+	int32 HandLimitOverride = -1;
+	int32 ActiveSeat = -1;
+	EHeroKillTurnPhase Phase = EHeroKillTurnPhase::None;
+	bool bDrawConsumedThisTurn = false;
+	uint64 NextActionSeq = 1ULL;
 	FHeroKillDeckDefinition DeckCopy;
 	FHeroKillCardZoneManager Zones;
 	FHeroKillBattleRng Rng;

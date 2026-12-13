@@ -19,7 +19,11 @@ bool FHeroKillPlayerState::TrySetCurrentHp(int32 NewHp, FString& OutError)
 	return true;
 }
 
-bool FHeroKillPlayerState::TryAddOngoingStatus(const FString& StatusId, int32 StackCount, FString& OutError)
+bool FHeroKillPlayerState::TryAddOngoingStatus(
+	const FString& StatusId,
+	int32 StackCount,
+	FString& OutError,
+	bool bExpiresAtTurnEnd)
 {
 	if (StatusId.IsEmpty() || StackCount <= 0)
 	{
@@ -30,6 +34,7 @@ bool FHeroKillPlayerState::TryAddOngoingStatus(const FString& StatusId, int32 St
 	{
 		if (Status.StatusId == StatusId)
 		{
+			// 已有条目的到期标志保持第一次写入的值，避免后一次调用把跨回合状态改成本回合状态。
 			Status.StackCount += StackCount;
 			OutError.Reset();
 			return true;
@@ -38,6 +43,7 @@ bool FHeroKillPlayerState::TryAddOngoingStatus(const FString& StatusId, int32 St
 	FHeroKillOngoingStatus Created;
 	Created.StatusId = StatusId;
 	Created.StackCount = StackCount;
+	Created.bExpiresAtTurnEnd = bExpiresAtTurnEnd;
 	OngoingStatuses.Add(MoveTemp(Created));
 	OutError.Reset();
 	return true;

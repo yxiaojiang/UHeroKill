@@ -549,6 +549,16 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 
 	// 3. 解析规则注册表与已注册效果处理器白名单
 	ReadStringField(RulesRoot, TEXT("ruleSetId"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, Snapshot->RuleSetId);
+	if (ReadIntField(RulesRoot, TEXT("initialHandSize"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, Snapshot->InitialHandSize)
+		&& Snapshot->InitialHandSize <= 0)
+	{
+		AddDiagnostic(Diagnostics, Request.RulesRelativePath, TEXT("<root>"), TEXT("initialHandSize"), TEXT("开局手牌张数必须大于 0"));
+	}
+	if (ReadIntField(RulesRoot, TEXT("drawPerTurn"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, Snapshot->DrawPerTurn)
+		&& Snapshot->DrawPerTurn <= 0)
+	{
+		AddDiagnostic(Diagnostics, Request.RulesRelativePath, TEXT("<root>"), TEXT("drawPerTurn"), TEXT("每回合摸牌张数必须大于 0"));
+	}
 
 	const TArray<TSharedPtr<FJsonValue>>* HandlersArray = nullptr;
 	if (ReadArrayField(RulesRoot, TEXT("effectHandlers"), Request.RulesRelativePath, TEXT("<root>"), Diagnostics, HandlersArray, true))

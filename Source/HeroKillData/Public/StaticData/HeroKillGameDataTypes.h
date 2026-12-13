@@ -87,6 +87,12 @@ struct HEROKILLDATA_API FHeroKillGameDataSnapshot
 	/** 规则集稳定 ID。 */
 	FString RuleSetId;
 
+	/** 开局每位张数，来自规则 JSON 的 initialHandSize。 */
+	int32 InitialHandSize = 0;
+
+	/** 每回合摸牌张数，来自规则 JSON 的 drawPerTurn。 */
+	int32 DrawPerTurn = 0;
+
 	/** 已注册的合法效果处理器 ID 集合。 */
 	TSet<FString> RegisteredEffectHandlers;
 
