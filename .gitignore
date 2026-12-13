@@ -1,0 +1,30 @@
+# Unreal Engine 5 生成产物与缓存
+Binaries/
+Intermediate/
+DerivedDataCache/
+Saved/
+Build/
+Releases/
+AutomationReports/
+
+# Visual Studio / Rider / IDE 工程与本地缓存
+.vs/
+.idea/
+.vscode/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.code-workspace
+
+# Python 字节码与临时文件
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 操作系统临时文件
+Thumbs.db
+Desktop.ini
+.DS_Store
