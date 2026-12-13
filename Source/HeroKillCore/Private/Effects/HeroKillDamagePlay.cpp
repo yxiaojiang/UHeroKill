@@ -7,6 +7,7 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillStrikePlay.h"
+#include "Effects/HeroKillTrickPlay.h"
 
 bool FHeroKillDamagePlay::MoveOne(
 		FHeroKillBattle& Battle,
@@ -84,6 +85,10 @@ bool FHeroKillDamagePlay::MoveOne(
 			Battle.EventStack.Pop();
 		}
 		Battle.bDamageRootOwned = false;
+		if (Battle.bTrickWaitingDamage && !FHeroKillTrickPlay::ContinueAfterDamage(Battle, OutError))
+		{
+			return false;
+		}
 		return true;
 	}
 

@@ -173,6 +173,12 @@ public:
 	/** 是否仍在濒死求救。救回或死亡离场后为 false。 */
 	bool IsDying() const { return bDyingActive; }
 
+	/** 父事件收尾时跳过默认弃置的原因。牌还在结算区时为空。 */
+	const TArray<FString>& GetSettlementSkipNotes() const { return SettlementSkipNotes; }
+
+	/** 多目标流程里被跳过的目标及原因。 */
+	const TArray<FString>& GetTrickSkipNotes() const { return TrickSkipNotes; }
+
 	/**
 	 * 读取栈中的事件帧。
 	 * 参数：Index - 从栈底数起的下标。
@@ -296,6 +302,8 @@ private:
 
 	friend class FHeroKillStrikePlay;
 	friend class FHeroKillDamagePlay;
+	friend class FHeroKillZoneEffects;
+	friend class FHeroKillTrickPlay;
 
 	uint64 BattleId = 0ULL;
 	FString RuleSetId;
@@ -331,6 +339,18 @@ private:
 	uint64 DyingEventId = 0ULL;
 	bool bDamageRootOwned = false;
 	uint64 DamageRootEventId = 0ULL;
+	bool bTrickActive = false;
+	bool bTrickWaitingDamage = false;
+	uint64 TrickEventId = 0ULL;
+	int32 TrickCardId = 0;
+	int32 TrickCursor = 0;
+	TArray<int32> TrickTargetSeats;
+	TArray<int32> TrickEffectSeats;
+	TArray<int32> TrickEffectAmounts;
+	TArray<uint8> TrickEffectKinds;
+	TArray<FString> TrickNullifyCardIds;
+	TArray<FString> TrickSkipNotes;
+	TArray<FString> SettlementSkipNotes;
 	uint64 NextActionSeq = 1ULL;
 	uint64 NextEventId = 1ULL;
 	uint64 NextRequestSeq = 1ULL;
