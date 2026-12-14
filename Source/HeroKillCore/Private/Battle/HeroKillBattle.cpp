@@ -1,7 +1,7 @@
 // 版权与工程归属：HeroKill
-// 职责：实现双座位对局的深拷贝开局和按座次发牌。
-// 依赖：HeroKillBattle.h。发牌只调用已有的 DealOpeningHands。
-// 生命周期边界：失败路径不替换当前对局。成功后牌表、英雄和玩家状态都落在本对象内部。
+// 职责：实现双座位对局的深拷贝开局、按 bShuffle 洗牌、按座次发牌、卡牌定义查询与共用救援牌名单生成。
+// 依赖：HeroKillBattle.h。
+// 生命周期边界：失败路径不替换当前对局。成功后牌表、卡牌定义、英雄和玩家状态都落在本对象内部。
 
 #include "Battle/HeroKillBattle.h"
 
@@ -23,6 +23,7 @@ namespace HeroKillBattleInternal
 
 bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FString& OutError)
 {
+	// 开局入口面向新对局或重开，不走回合内行动闸门；全部校验通过后才原子替换当前对象。
 	if (Request.BattleId == 0ULL)
 	{
 		OutError = TEXT("对局 ID 必须大于 0");
@@ -38,19 +39,6 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 		OutError = TEXT("开局每位发牌张数必须大于 0");
 		return false;
 	}
-
-	FString HeroError;
-	if (!Request.Seat0Hero.Validate(HeroError) || !Request.Seat1Hero.Validate(HeroError))
-	{
-		OutError = HeroError;
-		return false;
-	}
-
-	// 先在临时对局里完成复制、展开和发牌。任一步失败都丢掉临时对象，不碰当前对局。
-	FHeroKillBattle Candidate;
-	Candidate.BattleId = Request.BattleId;
-	Candidate.RuleSetId = Request.RuleSetId;
-	Candidate.ContentVersion = Request.ContentVersion;
 	if (Request.DrawPerTurn <= 0)
 	{
 		OutError = TEXT("每回合摸牌张数必须大于 0");
@@ -67,6 +55,19 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 		return false;
 	}
 
+	FString HeroError;
+	if (!Request.Seat0Hero.Validate(HeroError) || !Request.Seat1Hero.Validate(HeroError))
+	{
+		OutError = HeroError;
+		return false;
+	}
+
+	// 先在临时对局里完成深拷贝、展开、可选洗牌和发牌；任一步失败均丢弃临时对象，不碰当前对局。
+	FHeroKillBattle Candidate;
+	Candidate.BattleId = Request.BattleId;
+	Candidate.BattleSeed = Request.BattleSeed;
+	Candidate.RuleSetId = Request.RuleSetId;
+	Candidate.ContentVersion = Request.ContentVersion;
 	Candidate.RoundCount = 0;
 	Candidate.DrawPerTurn = Request.DrawPerTurn;
 	Candidate.MaxRounds = Request.MaxRounds;
@@ -75,7 +76,8 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 	Candidate.ActiveSeat = 0;
 	Candidate.Phase = EHeroKillTurnPhase::Start;
 	Candidate.bDrawConsumedThisTurn = false;
-	Candidate.NextActionSeq = 1ULL;
+	Candidate.NextMoveBatchSeq = 1ULL;
+	Candidate.CardsById = Request.CardsById;
 	Candidate.DeckCopy = Request.Deck;
 	Candidate.Rng = FHeroKillBattleRng(Request.BattleSeed);
 	Candidate.Players.Reset();
@@ -85,6 +87,15 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 	if (!Candidate.Zones.InitializeFromDeck(Candidate.DeckCopy, 2, OutError))
 	{
 		return false;
+	}
+
+	if (Candidate.DeckCopy.bShuffle)
+	{
+		// 尊重牌表 bShuffle 开关：true 时在开局发牌前消费洗牌流洗牌；false 时保持原序且零消耗。
+		if (!Candidate.Zones.ShuffleDrawPile(Candidate.Rng, OutError))
+		{
+			return false;
+		}
 	}
 
 	const FHeroKillOpeningDealResult Deal = Candidate.Zones.DealOpeningHands(Request.OpeningCardsPerSeat, Candidate.BattleId);
@@ -115,4 +126,32 @@ FHeroKillPlayerState* FHeroKillBattle::FindPlayerMutable(int32 Seat)
 		return nullptr;
 	}
 	return &Players[Seat];
+}
+
+const FHeroKillCardDefinition* FHeroKillBattle::FindCardDefinition(const FString& CardId) const
+{
+	return CardsById.Find(CardId);
+}
+
+TArray<FString> FHeroKillBattle::GetSharedRescueCardIds() const
+{
+	TArray<FString> Result;
+	for (const TPair<FString, FHeroKillCardDefinition>& Pair : CardsById)
+	{
+		const FHeroKillCardDefinition& Def = Pair.Value;
+		if (!Def.bEnabled || !Def.Timing.Contains(TEXT("Dying")))
+		{
+			continue;
+		}
+		const bool bHasHeal = Def.Effects.ContainsByPredicate([](const FHeroKillEffectSpec& Effect)
+		{
+			return Effect.HandlerId == TEXT("EFF_HEAL_HP");
+		});
+		if (bHasHeal)
+		{
+			Result.Add(Def.CardId);
+		}
+	}
+	Result.Sort();
+	return Result;
 }

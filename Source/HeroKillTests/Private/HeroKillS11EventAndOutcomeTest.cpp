@@ -6,6 +6,7 @@
 
 #include "CoreMinimal.h"
 #include "Battle/HeroKillBattle.h"
+#include "Battle/HeroKillBattleTestAccessor.h"
 #include "Misc/AutomationTest.h"
 #include "StaticData/HeroKillGameDataStore.h"
 
@@ -127,10 +128,10 @@ bool FHeroKillS11IntentTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("取消后电脑流不推进"), Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI), AiDraws);
 	TestEqual(TEXT("取消后本回合计数不变"), Battle.FindPlayer(0)->PerTurnCounter, TurnCounter);
 	TestEqual(TEXT("取消后事件栈仍为空"), Battle.GetEventCount(), 0);
-	TestFalse(TEXT("取消后不能再提交"), Battle.TryCommitPlayIntent(0, Error));
+	TestFalse(TEXT("取消后不能再提交"), FHeroKillBattleTestAccessor::TryCommitPlayIntent(Battle, 0, Error));
 
 	TestTrue(TEXT("应能重新选择意图"), Battle.TrySetPlayIntent(0, CardId, 1, Error));
-	TestTrue(TEXT("正式提交应成功"), Battle.TryCommitPlayIntent(0, Error));
+	TestTrue(TEXT("正式提交应成功"), FHeroKillBattleTestAccessor::TryCommitPlayIntent(Battle, 0, Error));
 	TestEqual(TEXT("提交后栈中应有 1 个事件"), Battle.GetEventCount(), 1);
 	const FHeroKillEventFrame* Root = Battle.GetEventFrame(0);
 	if (TestNotNull(TEXT("根事件应存在"), Root))
@@ -140,6 +141,8 @@ bool FHeroKillS11IntentTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("提交后手牌少一张"), Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num(), HandCount - 1);
 	TestEqual(TEXT("提交后的牌应在结算区"), Battle.GetZones().GetSettlementPile().Num(), 1);
+	TestTrue(TEXT("夹具收尾根帧后应清空栈并弃置结算牌"), FHeroKillBattleTestAccessor::TryFinishRootEventForTest(Battle, 1ULL, Error));
+	TestEqual(TEXT("收尾后事件栈应为空"), Battle.GetEventCount(), 0);
 	return true;
 }
 
@@ -159,29 +162,31 @@ bool FHeroKillS11RequestAndChildTest::RunTest(const FString& Parameters)
 	FString Error;
 	TestTrue(TEXT("对局应进入出牌阶段"), StartBattle(Battle, 200, 256, Error) && ReachPlay(Battle, Error));
 	const int32 CardId = Battle.FindPlayer(0)->GetHandView(Battle.GetZones())[0];
-	TestTrue(TEXT("先提交根事件"), Battle.TrySetPlayIntent(0, CardId, 1, Error) && Battle.TryCommitPlayIntent(0, Error));
-	TestTrue(TEXT("应能挂起并请求座位 1 响应"), Battle.TrySuspendForDecision(1, { TEXT("Respond"), TEXT("Pass") }, Error));
+	TestTrue(TEXT("先提交根事件"), Battle.TrySetPlayIntent(0, CardId, 1, Error) && FHeroKillBattleTestAccessor::TryCommitPlayIntent(Battle, 0, Error));
+	TestTrue(TEXT("应能挂起并请求座位 1 响应"), FHeroKillBattleTestAccessor::TrySuspendForDecision(Battle, 1, { TEXT("Respond"), TEXT("Pass") }, Error));
 	const FHeroKillDecisionRequest* Request = Battle.GetOpenRequest();
 	if (!TestNotNull(TEXT("应有未完成请求"), Request))
 	{
 		return false;
 	}
 	const uint64 Seq = Request->RequestSeq;
-	TestFalse(TEXT("旧对局号应被拒绝"), Battle.TrySubmitDecision(1ULL, Seq, 1, TEXT("Pass"), Error));
-	TestFalse(TEXT("过期序号应被拒绝"), Battle.TrySubmitDecision(11001ULL, Seq + 1ULL, 1, TEXT("Pass"), Error));
-	TestFalse(TEXT("非指定响应方应被拒绝"), Battle.TrySubmitDecision(11001ULL, Seq, 0, TEXT("Pass"), Error));
-	TestTrue(TEXT("指定响应方用当前序号应通过"), Battle.TrySubmitDecision(11001ULL, Seq, 1, TEXT("Pass"), Error));
-	TestFalse(TEXT("同一请求不能再提交一次"), Battle.TrySubmitDecision(11001ULL, Seq, 1, TEXT("Pass"), Error));
+	TestFalse(TEXT("旧对局号应被拒绝"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 1ULL, Seq, 1, TEXT("Pass"), Error));
+	TestFalse(TEXT("过期序号应被拒绝"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq + 1ULL, 1, TEXT("Pass"), Error));
+	TestFalse(TEXT("非指定响应方应被拒绝"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq, 0, TEXT("Pass"), Error));
+	TestTrue(TEXT("指定响应方用当前序号应通过"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq, 1, TEXT("Pass"), Error));
+	TestFalse(TEXT("同一请求不能再提交一次"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq, 1, TEXT("Pass"), Error));
 	TestTrue(TEXT("请求关闭后栈顶不再挂起"), Battle.GetEventFrame(0) != nullptr && !Battle.GetEventFrame(0)->bSuspended);
 
-	TestTrue(TEXT("应能把父游标设为 4"), Battle.TrySetResumeCursor(1ULL, 4, Error));
-	TestTrue(TEXT("应能压入子事件"), Battle.TryPushChildEvent(Error));
+	TestTrue(TEXT("应能把父游标设为 4"), FHeroKillBattleTestAccessor::TrySetResumeCursor(Battle, 1ULL, 4, Error));
+	TestTrue(TEXT("应能压入子事件"), FHeroKillBattleTestAccessor::TryPushChildEvent(Battle, Error));
 	TestEqual(TEXT("子事件的父事件号应为 1"), Battle.GetEventFrame(1)->ParentEventId, 1ULL);
-	TestTrue(TEXT("子事件在栈期间把父游标改成 7"), Battle.TrySetResumeCursor(1ULL, 7, Error));
-	TestTrue(TEXT("子事件出栈应成功"), Battle.TryPopChildEvent(Error));
+	TestTrue(TEXT("子事件在栈期间把父游标改成 7"), FHeroKillBattleTestAccessor::TrySetResumeCursor(Battle, 1ULL, 7, Error));
+	TestTrue(TEXT("子事件出栈应成功"), FHeroKillBattleTestAccessor::TryPopChildEvent(Battle, Error));
 	TestEqual(TEXT("父游标应恢复成压栈时的 4"), Battle.GetEventFrame(0)->ResumeCursor, 4);
-	TestFalse(TEXT("不能把同一个子事件再出栈一次"), Battle.TryPopChildEvent(Error));
+	TestFalse(TEXT("不能把同一个子事件再出栈一次"), FHeroKillBattleTestAccessor::TryPopChildEvent(Battle, Error));
 	TestEqual(TEXT("第二次出栈失败后父游标仍是 4"), Battle.GetEventFrame(0)->ResumeCursor, 4);
+	TestTrue(TEXT("游标验证后由夹具完成根帧收尾"), FHeroKillBattleTestAccessor::TryFinishRootEventForTest(Battle, 1ULL, Error));
+	TestEqual(TEXT("收尾后事件栈为空"), Battle.GetEventCount(), 0);
 	return true;
 }
 
@@ -201,23 +206,22 @@ bool FHeroKillS11OutcomeTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("同死夹具应开局"), StartBattle(Battle, 1, 8, Error));
-		TestTrue(TEXT("双方体力降到 0"), Battle.TrySetSeatHp(0, 0, Error) && Battle.TrySetSeatHp(1, 0, Error));
+		TestTrue(TEXT("双方体力降到 0"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 0, 0, Error) && FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 0, Error));
 		const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-		TestTrue(TEXT("把摸牌堆挪走以便同时满足双空"), Battle.TryArrangeCards(DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
-		Battle.BeginRoundProgressWindow();
-		TestTrue(TEXT("同死夹具走完座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestTrue(TEXT("同死夹具走完座位 1"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestEqual(TEXT("双方同死应判平局，而不是双空或满轮"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::TieDeath);
+		TestTrue(TEXT("把摸牌堆挪走以便同时满足双空"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
+		FHeroKillBattleTestAccessor::BeginRoundProgressWindow(Battle);
+		TestFalse(TEXT("死亡座位不得推进阶段"), Battle.TryAdvancePhase(Error));
+		TestEqual(TEXT("双方同死应判平局，而不是双空或满轮"), FHeroKillBattleTestAccessor::EvaluateRoundEnd(Battle), EHeroKillMatchOutcome::TieDeath);
 	}
 
 	{
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("单方死亡夹具应开局"), StartBattle(Battle, 1, 8, Error));
-		TestTrue(TEXT("座位 1 死亡"), Battle.TrySetSeatHp(1, 0, Error));
-		TestTrue(TEXT("单方死亡走完座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestTrue(TEXT("单方死亡走完座位 1"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestEqual(TEXT("座位 0 存活应获胜，而不是平局"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::Seat0Win);
+		TestTrue(TEXT("座位 1 死亡"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 0, Error));
+		TestTrue(TEXT("单方死亡走完存活座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
+		TestEqual(TEXT("座位 0 存活应直接获胜，不把回合交给死人"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::Seat0Win);
+		TestFalse(TEXT("终局后不得再推进阶段"), Battle.TryAdvancePhase(Error));
 	}
 
 	{
@@ -225,8 +229,8 @@ bool FHeroKillS11OutcomeTest::RunTest(const FString& Parameters)
 		FString Error;
 		TestTrue(TEXT("双空夹具应开局"), StartBattle(Battle, 1, 8, Error));
 		const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-		TestTrue(TEXT("双空夹具挪空摸牌堆"), Battle.TryArrangeCards(DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
-		Battle.BeginRoundProgressWindow();
+		TestTrue(TEXT("双空夹具挪空摸牌堆"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
+		FHeroKillBattleTestAccessor::BeginRoundProgressWindow(Battle);
 		TestTrue(TEXT("双空夹具走完座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
 		TestTrue(TEXT("双空夹具走完座位 1"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
 		TestEqual(TEXT("双空且无进展应是 DrawExhausted，即使已经满轮"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::DrawExhausted);
@@ -246,8 +250,8 @@ bool FHeroKillS11OutcomeTest::RunTest(const FString& Parameters)
 		FString Error;
 		TestTrue(TEXT("预算夹具应开局"), StartBattle(Battle, 1, 2, Error));
 		const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-		TestTrue(TEXT("预算夹具也把牌堆挪空"), Battle.TryArrangeCards(DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
-		TestFalse(TEXT("一次派发 3 个事件应超过预算 2"), Battle.TryDispatchEvents(3, Error));
+		TestTrue(TEXT("预算夹具也把牌堆挪空"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
+		TestFalse(TEXT("一次派发 3 个事件应超过预算 2"), FHeroKillBattleTestAccessor::TryDispatchEvents(Battle, 3, Error));
 		TestEqual(TEXT("超预算应是 BudgetExceeded，不是平局"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::BudgetExceeded);
 	}
 	return true;

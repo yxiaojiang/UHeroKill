@@ -19,17 +19,21 @@ class FHeroKillBattle;
  */
 class HEROKILLCORE_API FHeroKillZoneEffects
 {
-public:
+private:
+	friend class FHeroKillTrickPlay;
+	friend class FHeroKillDelayedPlay;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 让指定座位摸 N 张牌。
+	 * 内部摸牌入口（仅限活动事件续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。
 	 * 参数：Seat - 收牌座位；Count - 张数，必须大于 0；BatchEventId - 写入移牌记录。
 	 * 返回值：原样带回 DrawCards 的缺牌码和实得列表。其他座位的手牌不会被这次调用改写。
 	 */
 	static FHeroKillDrawResult TryDrawForSeat(FHeroKillBattle& Battle, int32 Seat, int32 Count, uint64 BatchEventId);
 
 	/**
-	 * 从手牌、装备或判定区弃置一张牌。
-	 * 参数：Zone - 只接受这三区；EntityCardId - 必须正落在该区。
+	 * 内部弃置一张牌入口（仅限活动事件续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。
+	 * 参数：Zone - 只接受手牌、装备或判定三区；EntityCardId - 必须正落在该区。
 	 * 返回值：空区域或非法区域直接拒绝，弃牌堆不变。成功则该实体牌进入弃牌堆。
 	 */
 	static bool TryDiscardOne(
@@ -41,7 +45,7 @@ public:
 		FString& OutError);
 
 	/**
-	 * 把一张已有实体牌挪到目标位置。
+	 * 内部转移一张牌入口（仅限活动事件续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。
 	 * 参数：To - 操作者手牌或其他明确位置。
 	 * 返回值：成功时实体牌 ID 不变。失败时牌仍在原处。
 	 */

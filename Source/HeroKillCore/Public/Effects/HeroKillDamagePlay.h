@@ -1,18 +1,19 @@
 // 版权与工程归属：HeroKill
-// 职责：声明伤害修正、濒死求救和死亡离场。最终伤害为 0 时不扣血、不派发伤害后事件。
-// 依赖：对局事件栈和唯一移牌入口。不实现摸牌、弃置或无懈。
-// 生命周期边界：一次伤害的求救状态记在对局里，救回或离场后清除。
+// 职责：声明伤害修正流水线、基于局内 CardsById 共用救援名单的濒死求救，以及死亡优先终局。
+// 依赖：对局事件栈、统一响应类型与唯一移牌入口。求救响应统一经 FHeroKillBattle::TrySubmitResponse 进入。
+// 生命周期边界：最终伤害为 0 时不扣血、不派发伤害后事件；无人救回时先清区判死亡并立即写入一次终局。
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Cards/HeroKillRuntimeCards.h"
+#include "Events/HeroKillEventTypes.h"
 
 class FHeroKillBattle;
 
 /**
  * 一次伤害的输入。
- * 职责：带上基础值、来源修正、目标修正，以及可以用来求救的牌种。
+ * 职责：携带伤害来源、目标、基础伤害与来源/目标两侧修正。救援名单统一由局内 CardsById 派生。
  * 依赖：无。
  * 生命周期边界：调用期间的临时值。
  */
@@ -32,62 +33,58 @@ struct HEROKILLCORE_API FHeroKillDamageRequest
 
 	/** 目标侧增减伤。在来源修正之后再加。 */
 	int32 TargetModifier = 0;
-
-	/** 允许当作救援牌的牌种 ID。 */
-	TArray<FString> RescueCardIds;
 };
 
 /**
- * 伤害、濒死和死亡终局。
- * 职责：按基础、来源、目标的顺序算出最终伤害，必要时进入求救，救不回才离场。
- * 依赖：FHeroKillBattle。杀牌放弃防御也调用 Apply，避免另写一套扣血。
- * 生命周期边界：静态入口。不拥有对局。
+ * 伤害、濒死与死亡终局。
+ * 职责：按基础→来源→目标顺序计算最终伤害；濒死时统一使用局内共用救援名单；死亡时先清区判终局再收尾父事件。
+ * 依赖：FHeroKillBattle。
+ * 生命周期边界：静态入口，不拥有对局。
  */
 class HEROKILLCORE_API FHeroKillDamagePlay
 {
 public:
 	/**
 	 * 计算最终伤害。
-	 * 参数：BaseDamage、SourceModifier、TargetModifier 按这个顺序相加。
-	 * 返回值：不低于 0。为 0 时调用方不得扣血，也不得派发伤害后事件。
+	 * 参数：BaseDamage、SourceModifier、TargetModifier 按此顺序相加。
+	 * 返回值：不低于 0。为 0 时不得扣血，也不得派发伤害后事件。
 	 */
 	static int32 ComputeFinalDamage(int32 BaseDamage, int32 SourceModifier, int32 TargetModifier);
 
+private:
+	friend class FHeroKillBattle;
+	friend class FHeroKillStrikePlay;
+	friend class FHeroKillTrickPlay;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 结算一次伤害。
-	 * 参数：Request - 伤害输入；OutError - 失败原因。
-	 * 返回值：结算已处理返回 true。最终伤害为 0 时体力不变。降到 0 及以下时改成濒死请求，而不是立刻离场。
+	 * 内部伤害结算入口（仅限活动进攻/锦囊续体与测试夹具调用，严禁作为外部顶层命令绕过挂起闸门）。
+	 * 参数：Battle - 当前对局；Request - 伤害输入；OutError - 失败原因。
+	 * 返回值：结算已处理返回 true。若濒死将触发新事件，先检事件预算再扣血。
 	 */
 	static bool Apply(FHeroKillBattle& Battle, const FHeroKillDamageRequest& Request, FString& OutError);
 
 	/**
-	 * 给进行中的杀牌装上增减伤和救援牌种。必须在放弃防御之前调用。
-	 * 参数：SourceModifier、TargetModifier、RescueCardIds 会记到这次进攻上。
-	 * 返回值：进攻仍在等防御时返回 true。
+	 * 给进行中的杀牌装上来源与目标侧增减伤修正（仅供内部测试夹具，救援名单统一从 CardsById 派生）。
+	 * 参数：Battle - 当前对局；SourceModifier、TargetModifier - 伤害修正；OutError - 失败原因。
+	 * 返回值：进攻仍在等待防御时返回 true。
 	 */
-	static bool TryArmStrike(
+	static bool TryArmStrikeModifiers(
 		FHeroKillBattle& Battle,
 		int32 SourceModifier,
 		int32 TargetModifier,
-		const TArray<FString>& RescueCardIds,
 		FString& OutError);
 
 	/**
-	 * 响应濒死求救。
-	 * 参数：ChosenAction 为 Rescue 或 Pass；RescueCardId 只在 Rescue 时使用。
-	 * 返回值：救回后父事件继续并派发伤害后事件。无人救回则离场并只结算一次终局。
-	 * 失败时请求仍开着，同一张救援牌不会被扣第二次。
-	 */
-	static bool TryAnswerRescue(FHeroKillBattle& Battle, const FString& ChosenAction, int32 RescueCardId, FString& OutError);
-
-	/**
-	 * 在已经有人死亡离场、且还没有终局时写入胜负。
-	 * 参数：OutError - 还没死人，或终局已经写过时的原因。
-	 * 返回值：这次新写入了终局返回 true。再调用不会改结局，也不会把次数再加一。
+	 * 在已经有人死亡离场、且还没有终局时写入胜负（全局仅写入一次，仅供内部续体与测试夹具）。
+	 * 参数：Battle - 当前对局；OutError - 失败原因。
+	 * 返回值：本次新写入终局返回 true；重复调用返回 false 且不改结局与计数。
 	 */
 	static bool TrySettleDeathOutcome(FHeroKillBattle& Battle, FString& OutError);
 
-private:
+	/** 由 FHeroKillBattle::TrySubmitResponse 在预检通过并关闭请求后调用的濒死求救续体。 */
+	static bool ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+
 	static bool MoveOne(
 		FHeroKillBattle& Battle,
 		int32 EntityCardId,

@@ -87,8 +87,20 @@ class HEROKILLCORE_API FHeroKillJudgment
 {
 public:
 	/**
-	 * 翻一张判定牌。
-	 * 参数：Predicate - 至少要有花色、颜色或点数之一；OutResult - 三种结局；OutError - 移牌失败原因。
+	 * 只读校验判定谓词是否合法（供延时牌放置预检与翻牌共用，无状态变更）。
+	 * 规则：至少启用花色、颜色或点数之一；启用花色时不得为 None；启用颜色时不得为 None；启用点数时须满足 1 <= RankMin <= RankMax <= 13。
+	 * 参数：Predicate - 待校验的判定谓词；OutError - 不合法时的中文原因。
+	 * 返回值：谓词合法返回 true。
+	 */
+	static bool ValidatePredicate(const FHeroKillJudgmentPredicate& Predicate, FString& OutError);
+
+private:
+	friend class FHeroKillDelayedPlay;
+	friend class FHeroKillBattleTestAccessor;
+
+	/**
+	 * 内部翻牌入口（仅限延时判定续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。
+	 * 参数：Predicate - 经 ValidatePredicate 校验的判定谓词；OutResult - 三种结局；OutError - 移牌失败原因。
 	 * 返回值：判定过程结束返回 true，包括无牌可翻。移牌失败返回 false。
 	 * 无牌时 OutResult.Status 为 NoJudgmentCard，不改牌，不把失败次数加一，也不再翻第二次。
 	 */
@@ -98,7 +110,6 @@ public:
 		FHeroKillJudgmentResult& OutResult,
 		FString& OutError);
 
-private:
 	static bool MoveOne(
 		FHeroKillBattle& Battle,
 		int32 EntityCardId,

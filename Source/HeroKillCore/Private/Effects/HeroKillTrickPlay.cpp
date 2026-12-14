@@ -1,7 +1,7 @@
 // 版权与工程归属：HeroKill
-// 职责：实现多目标抵消、死亡跳过和结算底牌防误弃。
-// 依赖：HeroKillTrickPlay.h、HeroKillBattle.h、区域效果和伤害流水线。
-// 生命周期边界：询问失败不关请求、不扣抵消牌。收尾不抢回已经离开结算区的牌。
+// 职责：实现多目标锦囊的统一行动闸门、跨挂起预算扣减、抵消续体、死亡终局停止询问与防误弃收尾。
+// 依赖：HeroKillTrickPlay.h、HeroKillBattle.h、区域效果与伤害流水线。
+// 生命周期边界：预检失败零变更；已死目标或已写死亡终局后严禁继续发起后续询问。
 
 #include "Effects/HeroKillTrickPlay.h"
 
@@ -62,7 +62,11 @@ bool FHeroKillTrickPlay::TryBegin(
 	const TArray<FString>& NullifyCardIds,
 	FString& OutError)
 {
-	if (Battle.bTrickActive || Battle.bDyingActive)
+	if (!Battle.EnsureCanAct(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("锦囊"), OutError))
+	{
+		return false;
+	}
+	if (Battle.Trick.bActive || Battle.Dying.bActive)
 	{
 		OutError = TEXT("已有未结束的锦囊或濒死");
 		return false;
@@ -70,10 +74,6 @@ bool FHeroKillTrickPlay::TryBegin(
 	if (Targets.Num() == 0)
 	{
 		OutError = TEXT("至少要有一个目标");
-		return false;
-	}
-	if (!Battle.EnsureActivePlay(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("锦囊"), OutError))
-	{
 		return false;
 	}
 	for (const FHeroKillTrickTarget& Target : Targets)
@@ -91,7 +91,31 @@ bool FHeroKillTrickPlay::TryBegin(
 		return false;
 	}
 
-	const uint64 EventId = Battle.NextEventId;
+	// 先记根操作（保留完整目标效果明细与抵消白名单）并检预算、分配事件号，再移动锦囊费用牌。
+	TArray<FString> TargetParts;
+	TargetParts.Reserve(Targets.Num());
+	for (const FHeroKillTrickTarget& Target : Targets)
+	{
+		TargetParts.Add(FString::Printf(
+			TEXT("(Seat=%d,Kind=%u,Amount=%d,EffectSeat=%d)"),
+			Target.Seat,
+			static_cast<uint32>(Target.EffectKind),
+			Target.Amount,
+			Target.EffectSeat));
+	}
+	const FString CommandTag = FString::Printf(
+		TEXT("Trick(Seat=%d,Card=%d,Targets=[%s],Nullify=%s)"),
+		Battle.ActiveSeat,
+		TrickCardId,
+		*FString::Join(TargetParts, TEXT(";")),
+		*FHeroKillBattle::FormatQuotedStringList(NullifyCardIds));
+	Battle.BeginRootOperation(CommandTag);
+	uint64 EventId = 0ULL;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+
 	FHeroKillCardMoveBatchRequest Request;
 	Request.BatchEventId = EventId;
 	Request.ReasonTag = TEXT("Trick");
@@ -105,6 +129,7 @@ bool FHeroKillTrickPlay::TryBegin(
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
+		Battle.MarkInternalFault(OutError);
 		return false;
 	}
 
@@ -112,20 +137,17 @@ bool FHeroKillTrickPlay::TryBegin(
 	Frame.EventId = EventId;
 	Frame.ParentEventId = Battle.EventStack.Num() > 0 ? Battle.EventStack.Last().EventId : 0ULL;
 	Battle.EventStack.Add(Frame);
-	Battle.NextEventId = EventId + 1ULL;
 	Battle.bRoundProgress = true;
-	Battle.bTrickActive = true;
-	Battle.bTrickWaitingDamage = false;
-	Battle.TrickEventId = EventId;
-	Battle.TrickCardId = TrickCardId;
-	Battle.TrickCursor = 0;
-	Battle.TrickNullifyCardIds = NullifyCardIds;
+	Battle.RecordCommittedInput(CommandTag, true);
+	Battle.Trick.Reset();
+	Battle.Trick.bActive = true;
+	Battle.Trick.bWaitingDamage = false;
+	Battle.Trick.EventId = EventId;
+	Battle.Trick.CardId = TrickCardId;
+	Battle.Trick.Cursor = 0;
+	Battle.Trick.NullifyCardIds = NullifyCardIds;
 	Battle.TrickSkipNotes.Reset();
 	Battle.SettlementSkipNotes.Reset();
-	Battle.TrickTargetSeats.Reset();
-	Battle.TrickEffectSeats.Reset();
-	Battle.TrickEffectAmounts.Reset();
-	Battle.TrickEffectKinds.Reset();
 	for (int32 Step = 0; Step < 2; ++Step)
 	{
 		const int32 Seat = (Battle.ActiveSeat + Step) % 2;
@@ -135,89 +157,89 @@ bool FHeroKillTrickPlay::TryBegin(
 			{
 				continue;
 			}
-			Battle.TrickTargetSeats.Add(Target.Seat);
-			Battle.TrickEffectKinds.Add(Target.EffectKind);
-			Battle.TrickEffectAmounts.Add(Target.Amount);
-			Battle.TrickEffectSeats.Add(Target.EffectSeat);
+			Battle.Trick.TargetSeats.Add(Target.Seat);
+			Battle.Trick.EffectKinds.Add(Target.EffectKind);
+			Battle.Trick.EffectAmounts.Add(Target.Amount);
+			Battle.Trick.EffectSeats.Add(Target.EffectSeat);
 		}
 	}
-	return AskOrFinish(Battle, OutError);
+	if (!AskOrFinish(Battle, OutError))
+	{
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::BudgetExceeded && !Battle.bInternalFaulted)
+		{
+			Battle.MarkInternalFault(OutError);
+		}
+		return false;
+	}
+	Battle.EndRootOperation();
+	return true;
 }
 
 bool FHeroKillTrickPlay::AskOrFinish(FHeroKillBattle& Battle, FString& OutError)
 {
-	while (Battle.TrickCursor < Battle.TrickTargetSeats.Num())
+	while (Battle.Trick.Cursor < Battle.Trick.TargetSeats.Num())
 	{
-		const int32 Seat = Battle.TrickTargetSeats[Battle.TrickCursor];
+		const int32 Seat = Battle.Trick.TargetSeats[Battle.Trick.Cursor];
 		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
 		if (Player == nullptr || !Player->bAlive)
 		{
 			// 前一个目标的结算可能已经让后面的人离场。不再询问，也不执行他的效果。
 			Battle.TrickSkipNotes.Add(FString::Printf(TEXT("目标 %d 已死亡或不再合法，跳过"), Seat));
-			Battle.TrickCursor += 1;
+			Battle.Trick.Cursor += 1;
 			continue;
 		}
-		return Battle.TrySuspendForDecision(Seat, { TEXT("Nullify"), TEXT("Resolve") }, OutError);
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			// 已有死亡终局或预算暂停时，立即停止任何后续询问并收尾底牌。
+			Battle.TrickSkipNotes.Add(FString::Printf(TEXT("对局已终局，跳过目标 %d 的后续询问"), Seat));
+			Battle.Trick.Cursor += 1;
+			continue;
+		}
+		return Battle.TrySuspendForDecision(
+			Seat,
+			EHeroKillRequestKind::TrickNullify,
+			Battle.Trick.EventId,
+			{ TEXT("Nullify"), TEXT("Resolve") },
+			OutError);
 	}
 	return FinishTrick(Battle, OutError);
 }
 
 bool FHeroKillTrickPlay::FinishTrick(FHeroKillBattle& Battle, FString& OutError)
 {
-	if (!TryFinishSettlement(Battle, Battle.TrickEventId, { Battle.TrickCardId }, OutError))
+	const uint64 EventId = Battle.Trick.EventId;
+	const int32 CardId = Battle.Trick.CardId;
+	if (!TryFinishSettlement(Battle, EventId, { CardId }, OutError))
 	{
 		return false;
 	}
-	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == Battle.TrickEventId)
+	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
 	{
 		Battle.EventStack.Pop();
 	}
-	Battle.bTrickActive = false;
-	Battle.bTrickWaitingDamage = false;
+	Battle.Trick.Reset();
 	return true;
 }
 
 bool FHeroKillTrickPlay::ContinueAfterDamage(FHeroKillBattle& Battle, FString& OutError)
 {
-	if (!Battle.bTrickActive || !Battle.bTrickWaitingDamage)
+	if (!Battle.Trick.bActive || !Battle.Trick.bWaitingDamage)
 	{
 		OutError = TEXT("没有等待伤害收尾的锦囊");
 		return false;
 	}
-	Battle.bTrickWaitingDamage = false;
-	Battle.TrickCursor += 1;
+	Battle.Trick.bWaitingDamage = false;
+	Battle.Trick.Cursor += 1;
 	return AskOrFinish(Battle, OutError);
 }
 
-bool FHeroKillTrickPlay::TryAnswer(FHeroKillBattle& Battle, const FString& ChosenAction, int32 NullifyCardId, FString& OutError)
+bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
 {
-	if (!Battle.bTrickActive || Battle.bTrickWaitingDamage || Battle.GetOpenRequest() == nullptr)
-	{
-		OutError = TEXT("没有正在等待抵消的锦囊");
-		return false;
-	}
-	if (Battle.TrickCursor < 0 || Battle.TrickCursor >= Battle.TrickTargetSeats.Num())
-	{
-		OutError = TEXT("锦囊目标游标已经越界");
-		return false;
-	}
-	const FHeroKillDecisionRequest& Request = *Battle.GetOpenRequest();
-	const int32 Index = Battle.TrickCursor;
-	const int32 AskedSeat = Battle.TrickTargetSeats[Index];
+	const int32 Index = Battle.Trick.Cursor;
+	const int32 AskedSeat = Battle.Trick.TargetSeats[Index];
 
-	if (ChosenAction == TEXT("Nullify"))
+	if (Response.ChosenAction == TEXT("Nullify"))
 	{
-		const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(NullifyCardId);
-		if (Card == nullptr || Card->Location != FHeroKillCardLocation::MakeHand(AskedSeat))
-		{
-			OutError = TEXT("抵消牌不在当前目标手牌中");
-			return false;
-		}
-		if (Battle.TrickNullifyCardIds.Num() == 0 || !Battle.TrickNullifyCardIds.Contains(Card->CardId))
-		{
-			OutError = TEXT("这张牌不能抵消该锦囊");
-			return false;
-		}
 		if (!Battle.TryPushChildEvent(OutError))
 		{
 			return false;
@@ -227,8 +249,8 @@ bool FHeroKillTrickPlay::TryAnswer(FHeroKillBattle& Battle, const FString& Chose
 		MoveRequest.BatchEventId = ChildEventId;
 		MoveRequest.ReasonTag = TEXT("Nullify");
 		FHeroKillCardMoveItem ToSettlement;
-		ToSettlement.EntityCardId = NullifyCardId;
-		ToSettlement.FromLocation = Card->Location;
+		ToSettlement.EntityCardId = Response.EntityCardId;
+		ToSettlement.FromLocation = FHeroKillCardLocation::MakeHand(AskedSeat);
 		ToSettlement.ToLocation = FHeroKillCardLocation::MakeSettlement(ChildEventId);
 		ToSettlement.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		MoveRequest.Items.Add(ToSettlement);
@@ -251,40 +273,28 @@ bool FHeroKillTrickPlay::TryAnswer(FHeroKillBattle& Battle, const FString& Chose
 		{
 			return false;
 		}
-		if (!Battle.TrySubmitDecision(Battle.BattleId, Request.RequestSeq, AskedSeat, TEXT("Nullify"), OutError))
-		{
-			return false;
-		}
-		// 被抵消的目标不做摸牌或伤害。费用牌和抵消牌都在收尾或上面的子结算里进弃牌堆。
-		Battle.TrickCursor += 1;
+		// 被抵消的目标不做摸牌或伤害。费用牌和抵消牌都在收尾或子结算里进入弃牌堆。
+		Battle.Trick.Cursor += 1;
 		return AskOrFinish(Battle, OutError);
 	}
 
-	if (ChosenAction != TEXT("Resolve"))
-	{
-		OutError = TEXT("锦囊响应只能是 Nullify 或 Resolve");
-		return false;
-	}
-	if (!Battle.TrySubmitDecision(Battle.BattleId, Request.RequestSeq, AskedSeat, TEXT("Resolve"), OutError))
-	{
-		return false;
-	}
-
-	const int32 EffectSeat = EffectSeatOf(AskedSeat, Battle.TrickEffectSeats[Index]);
+	// Resolve：若效果目标已死亡则跳过；否则执行摸牌或伤害。
+	const int32 EffectSeat = EffectSeatOf(AskedSeat, Battle.Trick.EffectSeats[Index]);
 	const FHeroKillPlayerState* EffectPlayer = Battle.FindPlayer(EffectSeat);
 	if (EffectPlayer == nullptr || !EffectPlayer->bAlive)
 	{
 		Battle.TrickSkipNotes.Add(FString::Printf(TEXT("目标 %d 的效果座位已死亡，跳过效果"), AskedSeat));
-		Battle.TrickCursor += 1;
+		Battle.Trick.Cursor += 1;
 		return AskOrFinish(Battle, OutError);
 	}
-	if (Battle.TrickEffectKinds[Index] == 0)
+
+	if (Battle.Trick.EffectKinds[Index] == 0)
 	{
 		const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(
 			Battle,
 			EffectSeat,
-			Battle.TrickEffectAmounts[Index],
-			Battle.TrickEventId);
+			Battle.Trick.EffectAmounts[Index],
+			Battle.Trick.EventId);
 		if (!Drawn.bSuccess)
 		{
 			OutError = Drawn.ErrorReason;
@@ -296,7 +306,7 @@ bool FHeroKillTrickPlay::TryAnswer(FHeroKillBattle& Battle, const FString& Chose
 		FHeroKillDamageRequest Damage;
 		Damage.SourceSeat = Battle.ActiveSeat;
 		Damage.TargetSeat = EffectSeat;
-		Damage.BaseDamage = Battle.TrickEffectAmounts[Index];
+		Damage.BaseDamage = Battle.Trick.EffectAmounts[Index];
 		if (!FHeroKillDamagePlay::Apply(Battle, Damage, OutError))
 		{
 			return false;
@@ -304,10 +314,10 @@ bool FHeroKillTrickPlay::TryAnswer(FHeroKillBattle& Battle, const FString& Chose
 		if (Battle.IsDying())
 		{
 			// 等求救结束再问下一家。现在不能把游标拨过去，否则死人判定会提前发生。
-			Battle.bTrickWaitingDamage = true;
+			Battle.Trick.bWaitingDamage = true;
 			return true;
 		}
 	}
-	Battle.TrickCursor += 1;
+	Battle.Trick.Cursor += 1;
 	return AskOrFinish(Battle, OutError);
 }

@@ -41,22 +41,28 @@ class HEROKILLCORE_API FHeroKillDelayedPlay
 {
 public:
 	/**
-	 * 把一张手牌放进目标判定区末尾。
+	 * 正式命令：把一张手牌放进目标判定区末尾。
+	 * 在分配事件与移牌前，按判定规则严格预检目标、手牌、生效摸牌数与判定谓词合法性，预检失败保证零变更。
 	 * 参数：Binding - 这张牌的谓词和效果；TargetSeat - 判定区所属座位；OutError - 失败原因。
-	 * 返回值：牌已进入判定区返回 true。失败时判定区不变。
+	 * 返回值：牌已进入判定区返回 true。失败时牌区、预算和随机流零变更。
 	 */
 	static bool TryPlace(FHeroKillBattle& Battle, const FHeroKillDelayedBinding& Binding, int32 TargetSeat, FString& OutError);
 
+private:
+	friend class FHeroKillBattle;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 进入新的判定阶段。先清掉上一阶段的“已结算”标记，再后入先判。
-	 * 参数：OutError - 移牌失败原因。
+	 * 内部阶段结算入口（仅限 FHeroKillBattle::TryAdvancePhase 与测试夹具调用）。
+	 * 由外层持有完整根操作周期：先清掉上一阶段的“已结算”标记，再后入先判，全部结束后再统一归零根操作预算。
+	 * 参数：OutError - 失败原因。
 	 * 返回值：本阶段该结算的延时牌都已处理返回 true。没有延时牌也返回 true。
 	 */
 	static bool BeginJudgmentPhase(FHeroKillBattle& Battle, FString& OutError);
 
 	/**
-	 * 在同一个判定阶段里再请求结算。已经结算过的牌不会再翻一次。
-	 * 参数：OutError - 移牌失败原因。
+	 * 内部同阶段幂等重试入口（仅限 BeginJudgmentPhase 与测试夹具调用）。已经结算过的牌不会再翻一次。
+	 * 参数：OutError - 失败原因。
 	 * 返回值：没有新的未结算延时牌时返回 true，并且不再翻牌。
 	 */
 	static bool TryResolveJudgmentPhase(FHeroKillBattle& Battle, FString& OutError);

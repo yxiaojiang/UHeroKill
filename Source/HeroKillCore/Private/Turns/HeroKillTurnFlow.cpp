@@ -1,7 +1,7 @@
 // 版权与工程归属：HeroKill
-// 职责：实现双座位六阶段推进、每回合一次摸牌、出牌权限、弃牌上限和结束阶段清理。
-// 依赖：HeroKillBattle.h。摸牌只调用 DrawCards，弃牌和出牌只调用已有移牌入口。
-// 生命周期边界：失败返回前不改阶段、计数和牌区。不处理意图取消、事件栈或终局。
+// 职责：实现双座位六阶段推进、统一顶层行动闸门、每回合一次摸牌、弃牌上限、死人跳过与结束阶段清理。
+// 依赖：HeroKillBattle.h。摸牌只调用 DrawCards，弃牌只调用已有移牌入口。
+// 生命周期边界：预检失败不改阶段、计数和牌区；部分提交摸牌失败时走统一内部故障封口。
 
 #include "Battle/HeroKillBattle.h"
 
@@ -26,12 +26,52 @@ int32 FHeroKillBattle::CountExcessHandCards(int32 Seat) const
 	return FMath::Max(0, HandCount - ResolveHandLimit(*Player));
 }
 
-bool FHeroKillBattle::EnsureActivePlay(
+bool FHeroKillBattle::EnsureCanActCurrentPhase(const TCHAR* ActionName, FString& OutError) const
+{
+	if (bInternalFaulted)
+	{
+		OutError = FString::Printf(TEXT("对局已进入内部故障封口状态，拒绝%s：%s"), ActionName, *InternalFaultReason);
+		return false;
+	}
+	if (MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		OutError = FString::Printf(TEXT("对局已终局或已暂停，拒绝%s"), ActionName);
+		return false;
+	}
+	if (OpenRequest.bOpen)
+	{
+		OutError = FString::Printf(TEXT("存在未完成的待响应请求，拒绝%s"), ActionName);
+		return false;
+	}
+	if (EventStack.Num() > 0)
+	{
+		OutError = FString::Printf(TEXT("当前仍有未收尾的活动事件，拒绝%s"), ActionName);
+		return false;
+	}
+	if (ActiveSeat < 0 || Phase == EHeroKillTurnPhase::None)
+	{
+		OutError = TEXT("对局尚未进入回合");
+		return false;
+	}
+	const FHeroKillPlayerState* Player = FindPlayer(ActiveSeat);
+	if (Player == nullptr || !Player->bAlive)
+	{
+		OutError = FString::Printf(TEXT("当前行动座位 %d 已死亡，拒绝%s"), ActiveSeat, ActionName);
+		return false;
+	}
+	return true;
+}
+
+bool FHeroKillBattle::EnsureCanAct(
 	int32 Seat,
 	EHeroKillTurnPhase ExpectedPhase,
 	const TCHAR* ActionName,
 	FString& OutError) const
 {
+	if (!EnsureCanActCurrentPhase(ActionName, OutError))
+	{
+		return false;
+	}
 	if (Seat != ActiveSeat)
 	{
 		OutError = FString::Printf(TEXT("座位 %d 不是当前行动方，拒绝%s"), Seat, ActionName);
@@ -57,9 +97,26 @@ void FHeroKillBattle::FinishTurn()
 		Player->PerTurnCounter = 0;
 		Player->CompletedTurnCount += 1;
 	}
+	PlayIntent = FHeroKillPlayIntent();
 	StrikeUsesThisTurn = 0;
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
+
+	// 双人局任一方已死亡时，立即判死亡终局，绝不把下一回合交给死亡座位。
+	const FHeroKillPlayerState* Seat0 = FindPlayer(0);
+	const FHeroKillPlayerState* Seat1 = FindPlayer(1);
+	const bool bSeat0Alive = Seat0 != nullptr && Seat0->bAlive;
+	const bool bSeat1Alive = Seat1 != nullptr && Seat1->bAlive;
+	if (!bSeat0Alive || !bSeat1Alive)
+	{
+		if (EventStack.Num() == 0 && MatchOutcome == EHeroKillMatchOutcome::None)
+		{
+			MatchOutcome = EvaluateRoundEnd();
+		}
+		bRoundProgress = false;
+		return;
+	}
+
 	const bool bRoundComplete = (ActiveSeat == 1);
 	ActiveSeat = bRoundComplete ? 0 : 1;
 	Phase = EHeroKillTurnPhase::Start;
@@ -77,22 +134,30 @@ void FHeroKillBattle::FinishTurn()
 
 bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 {
-	if (ActiveSeat < 0 || Phase == EHeroKillTurnPhase::None)
+	if (!EnsureCanActCurrentPhase(TEXT("推进阶段"), OutError))
 	{
-		OutError = TEXT("对局尚未进入回合");
 		return false;
 	}
 
 	switch (Phase)
 	{
 	case EHeroKillTurnPhase::Start:
+	{
+		const FString CommandTag = FString::Printf(TEXT("AdvancePhase(Seat=%d,Start->Judgment)"), ActiveSeat);
 		if (!FHeroKillDelayedPlay::BeginJudgmentPhase(*this, OutError))
 		{
 			return false;
 		}
+		if (bInternalFaulted || MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			OutError = bInternalFaulted ? InternalFaultReason : TEXT("判定阶段期间对局已终局或已暂停");
+			return false;
+		}
 		Phase = EHeroKillTurnPhase::Judgment;
+		RecordCommittedInput(CommandTag);
 		OutError.Reset();
 		return true;
+	}
 	case EHeroKillTurnPhase::Judgment:
 	{
 		if (bDrawConsumedThisTurn)
@@ -106,15 +171,21 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 			OutError = TEXT("当前行动座位不存在");
 			return false;
 		}
-		const uint64 ActionId = NextActionSeq;
-		const FHeroKillDrawResult Drawn = Zones.DrawCards(ActiveSeat, DrawPerTurn, Rng, ActionId);
+		// 摸牌阶段属于牌区移牌批次追踪，不消耗事件预算，使用独立 MoveSeq。
+		const uint64 MoveSeq = NextMoveBatchSeq;
+		const FHeroKillDrawResult Drawn = Zones.DrawCards(ActiveSeat, DrawPerTurn, Rng, MoveSeq);
 		if (!Drawn.bSuccess)
 		{
+			if (Drawn.bStateMutated)
+			{
+				// 已执行第一段摸牌或弃牌回收后失败：立即内部故障封口，防止调用方重试导致二次摸牌。
+				MarkInternalFault(Drawn.ErrorReason);
+			}
 			OutError = Drawn.ErrorReason;
 			return false;
 		}
 		// 先确认摸牌成功，再记次数和阶段，避免失败路径留下半次摸牌。
-		NextActionSeq = ActionId + 1ULL;
+		NextMoveBatchSeq = MoveSeq + 1ULL;
 		if (Drawn.DrawnEntityIds.Num() > 0)
 		{
 			// 实得 0 张没有移牌。回合计数和阶段切换本身不算本轮进展。
@@ -123,6 +194,7 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 		Player->PerTurnCounter += 1;
 		bDrawConsumedThisTurn = true;
 		Phase = EHeroKillTurnPhase::Draw;
+		RecordCommittedInput(FString::Printf(TEXT("AdvancePhase(Seat=%d,Judgment->Draw)"), ActiveSeat));
 		OutError.Reset();
 		return true;
 	}
@@ -137,6 +209,7 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 		{
 			Phase = EHeroKillTurnPhase::Play;
 		}
+		RecordCommittedInput(FString::Printf(TEXT("AdvancePhase(Seat=%d,Draw->Next)"), ActiveSeat));
 		OutError.Reset();
 		return true;
 	case EHeroKillTurnPhase::Play:
@@ -149,62 +222,39 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 			return false;
 		}
 		Phase = EHeroKillTurnPhase::End;
+		RecordCommittedInput(FString::Printf(TEXT("AdvancePhase(Seat=%d,Discard->End)"), ActiveSeat));
 		OutError.Reset();
 		return true;
 	case EHeroKillTurnPhase::End:
+	{
+		const int32 EndingSeat = ActiveSeat;
 		FinishTurn();
+		RecordCommittedInput(FString::Printf(TEXT("AdvancePhase(Seat=%d,End->NextTurn)"), EndingSeat));
 		OutError.Reset();
 		return true;
+	}
 	default:
 		OutError = TEXT("当前阶段无法推进");
 		return false;
 	}
 }
 
-bool FHeroKillBattle::TryPlayFromHand(int32 Seat, int32 EntityCardId, FString& OutError)
-{
-	if (!EnsureActivePlay(Seat, EHeroKillTurnPhase::Play, TEXT("出牌"), OutError))
-	{
-		return false;
-	}
-
-	const uint64 ActionId = NextActionSeq;
-	FHeroKillCardMoveBatchRequest Request;
-	Request.BatchEventId = ActionId;
-	Request.ReasonTag = TEXT("Play");
-	FHeroKillCardMoveItem Item;
-	Item.EntityCardId = EntityCardId;
-	Item.FromLocation = FHeroKillCardLocation::MakeHand(Seat);
-	Item.ToLocation = FHeroKillCardLocation::MakeSettlement(ActionId);
-	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
-	Request.Items.Add(Item);
-
-	const FHeroKillCardMoveResult Moved = Zones.MoveCards(Request);
-	if (!Moved.bSuccess)
-	{
-		OutError = Moved.ErrorReason;
-		return false;
-	}
-	NextActionSeq = ActionId + 1ULL;
-	bRoundProgress = true;
-	OutError.Reset();
-	return true;
-}
-
 bool FHeroKillBattle::TryEndPlay(int32 Seat, FString& OutError)
 {
-	if (!EnsureActivePlay(Seat, EHeroKillTurnPhase::Play, TEXT("结束出牌"), OutError))
+	if (!EnsureCanAct(Seat, EHeroKillTurnPhase::Play, TEXT("结束出牌"), OutError))
 	{
 		return false;
 	}
+	PlayIntent = FHeroKillPlayIntent();
 	Phase = EHeroKillTurnPhase::Discard;
+	RecordCommittedInput(FString::Printf(TEXT("EndPlay(Seat=%d)"), Seat));
 	OutError.Reset();
 	return true;
 }
 
 bool FHeroKillBattle::TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityCardIds, FString& OutError)
 {
-	if (!EnsureActivePlay(Seat, EHeroKillTurnPhase::Discard, TEXT("弃牌"), OutError))
+	if (!EnsureCanAct(Seat, EHeroKillTurnPhase::Discard, TEXT("弃牌"), OutError))
 	{
 		return false;
 	}
@@ -221,16 +271,26 @@ bool FHeroKillBattle::TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityC
 		return false;
 	}
 
-	const uint64 ActionId = NextActionSeq;
-	const FHeroKillDiscardResult Discarded = Zones.DiscardCards(Seat, EntityCardIds, ActionId);
+	const uint64 MoveSeq = NextMoveBatchSeq;
+	const FHeroKillDiscardResult Discarded = Zones.DiscardCards(Seat, EntityCardIds, MoveSeq);
 	if (!Discarded.bSuccess)
 	{
 		OutError = Discarded.ErrorReason;
 		return false;
 	}
-	NextActionSeq = ActionId + 1ULL;
+	NextMoveBatchSeq = MoveSeq + 1ULL;
 	bRoundProgress = true;
 	Phase = EHeroKillTurnPhase::End;
+	TArray<FString> DiscardIdStrings;
+	DiscardIdStrings.Reserve(EntityCardIds.Num());
+	for (const int32 CardId : EntityCardIds)
+	{
+		DiscardIdStrings.Add(FString::FromInt(CardId));
+	}
+	RecordCommittedInput(FString::Printf(
+		TEXT("DiscardForTurn(Seat=%d,Cards=[%s])"),
+		Seat,
+		*FString::Join(DiscardIdStrings, TEXT(","))));
 	OutError.Reset();
 	return true;
 }

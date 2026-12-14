@@ -1,25 +1,101 @@
 // 版权与工程归属：HeroKill
-// 职责：实现装备同槽原子替换。修正只在移牌成功后整组替换，避免残留或叠两次。
+// 职责：实现装备同槽原子替换与基于当前装备区和 CardsById 的实时属性派生。
 // 依赖：HeroKillEquipmentPlay.h、HeroKillBattle.h。
-// 生命周期边界：移牌失败时不改攻击范围和距离修正。
+// 生命周期边界：移牌失败时不改牌区；无缓存字段，杜绝装备离场残留。
 
 #include "Effects/HeroKillEquipmentPlay.h"
 
 #include "Battle/HeroKillBattle.h"
 
+namespace HeroKillEquipInternal
+{
+	/** 从卡牌静态定义中读取指定效果处理器的整型参数。 */
+	bool TryReadEffectIntParam(
+		const FHeroKillCardDefinition& Def,
+		const TCHAR* HandlerId,
+		const TCHAR* ParamName,
+		int32& OutValue)
+	{
+		for (const FHeroKillEffectSpec& Effect : Def.Effects)
+		{
+			if (Effect.HandlerId != HandlerId)
+			{
+				continue;
+			}
+			const FHeroKillEffectParamValue* Param = Effect.Params.Find(ParamName);
+			if (Param != nullptr && Param->TryGetInt(OutValue))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** 实时派生指定座位的武器攻击范围（无武器或未配置时默认 1）。 */
+	int32 DeriveAttackRange(const FHeroKillBattle& Battle, int32 Seat)
+	{
+		const int32 WeaponId = Battle.GetZones().GetEquipmentCardInSlot(Seat, EHeroKillEquipmentSlot::Weapon);
+		if (WeaponId == FHeroKillEntityCard::InvalidEntityCardId)
+		{
+			return 1;
+		}
+		const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(WeaponId);
+		if (Card == nullptr)
+		{
+			return 1;
+		}
+		const FHeroKillCardDefinition* Def = Battle.FindCardDefinition(Card->CardId);
+		if (Def == nullptr)
+		{
+			return 1;
+		}
+		int32 Range = 0;
+		if (TryReadEffectIntParam(*Def, TEXT("EFF_STAT_ATTACK_RANGE"), TEXT("AttackRange"), Range) && Range > 0)
+		{
+			return Range;
+		}
+		return Def->BaseDistance > 0 ? Def->BaseDistance : 1;
+	}
+
+	/** 实时派生指定座位指定坐骑槽位的距离修正（无坐骑或未配置时默认 0）。 */
+	int32 DeriveDistanceDelta(const FHeroKillBattle& Battle, int32 Seat, EHeroKillEquipmentSlot Slot)
+	{
+		const int32 HorseId = Battle.GetZones().GetEquipmentCardInSlot(Seat, Slot);
+		if (HorseId == FHeroKillEntityCard::InvalidEntityCardId)
+		{
+			return 0;
+		}
+		const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(HorseId);
+		if (Card == nullptr)
+		{
+			return 0;
+		}
+		const FHeroKillCardDefinition* Def = Battle.FindCardDefinition(Card->CardId);
+		if (Def == nullptr)
+		{
+			return 0;
+		}
+		int32 Delta = 0;
+		if (TryReadEffectIntParam(*Def, TEXT("EFF_STAT_DISTANCE_OFFSET"), TEXT("DistanceDelta"), Delta))
+		{
+			return Delta;
+		}
+		return 0;
+	}
+}
+
 bool FHeroKillEquipmentPlay::TryReplace(
 	FHeroKillBattle& Battle,
 	int32 Seat,
 	int32 EntityCardId,
-	const FHeroKillEquipBonus& Bonus,
+	EHeroKillEquipmentSlot Slot,
 	FString& OutError)
 {
-	if (Seat != 0 && Seat != 1)
+	if (!Battle.EnsureCanAct(Seat, EHeroKillTurnPhase::Play, TEXT("装备"), OutError))
 	{
-		OutError = TEXT("装备座位不存在");
 		return false;
 	}
-	if (Bonus.Slot == EHeroKillEquipmentSlot::None)
+	if (Slot == EHeroKillEquipmentSlot::None)
 	{
 		OutError = TEXT("装备子槽不能为空");
 		return false;
@@ -30,15 +106,25 @@ bool FHeroKillEquipmentPlay::TryReplace(
 		OutError = TEXT("新装备不在该座位手牌中");
 		return false;
 	}
+
+	// 先记根操作并查事件预算、分配事件号，再执行移牌。
+	const FString CommandTag = FString::Printf(TEXT("Equip(Seat=%d,Card=%d,Slot=%u)"), Seat, EntityCardId, static_cast<uint32>(Slot));
+	Battle.BeginRootOperation(CommandTag);
+	uint64 EventId = 0ULL;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+
 	FHeroKillCardMoveBatchRequest Request;
-	Request.BatchEventId = Battle.NextEventId;
+	Request.BatchEventId = EventId;
 	Request.ReasonTag = TEXT("EquipReplace");
-	const int32 OldId = Battle.Zones.GetEquipmentCardInSlot(Seat, Bonus.Slot);
-	if (OldId != 0)
+	const int32 OldId = Battle.Zones.GetEquipmentCardInSlot(Seat, Slot);
+	if (OldId != FHeroKillEntityCard::InvalidEntityCardId)
 	{
 		FHeroKillCardMoveItem Unequip;
 		Unequip.EntityCardId = OldId;
-		Unequip.FromLocation = FHeroKillCardLocation::MakeEquipment(Seat, Bonus.Slot);
+		Unequip.FromLocation = FHeroKillCardLocation::MakeEquipment(Seat, Slot);
 		Unequip.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		Unequip.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		Request.Items.Add(Unequip);
@@ -46,46 +132,34 @@ bool FHeroKillEquipmentPlay::TryReplace(
 	FHeroKillCardMoveItem Equip;
 	Equip.EntityCardId = EntityCardId;
 	Equip.FromLocation = Card->Location;
-	Equip.ToLocation = FHeroKillCardLocation::MakeEquipment(Seat, Bonus.Slot);
+	Equip.ToLocation = FHeroKillCardLocation::MakeEquipment(Seat, Slot);
 	Equip.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Equip);
 	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
+		Battle.MarkInternalFault(OutError);
 		return false;
 	}
-	Battle.NextEventId += 1ULL;
+
 	Battle.bRoundProgress = true;
-	// 移牌已经成功。这里整组替换，不把旧修正加到新修正上。
-	switch (Bonus.Slot)
-	{
-	case EHeroKillEquipmentSlot::Weapon:
-		Battle.SeatAttackRange[Seat] = Bonus.AttackRange > 0 ? Bonus.AttackRange : 1;
-		break;
-	case EHeroKillEquipmentSlot::OffensiveHorse:
-		Battle.SeatOffensiveMod[Seat] = Bonus.OffensiveDelta;
-		break;
-	case EHeroKillEquipmentSlot::DefensiveHorse:
-		Battle.SeatDefensiveMod[Seat] = Bonus.DefensiveDelta;
-		break;
-	case EHeroKillEquipmentSlot::Armor:
-		break;
-	default:
-		break;
-	}
+	Battle.RecordCommittedInput(CommandTag, true);
+	Battle.EndRootOperation();
 	OutError.Reset();
 	return true;
 }
 
 FHeroKillDistanceInput FHeroKillEquipmentPlay::GetDistance(const FHeroKillBattle& Battle, int32 ActorSeat, int32 TargetSeat)
 {
+	using namespace HeroKillEquipInternal;
+
 	FHeroKillDistanceInput Distance;
 	const bool bActorOk = ActorSeat == 0 || ActorSeat == 1;
 	const bool bTargetOk = TargetSeat == 0 || TargetSeat == 1;
 	Distance.BaseDistance = 1;
-	Distance.AttackRange = bActorOk ? Battle.SeatAttackRange[ActorSeat] : 1;
-	Distance.OffensiveModifier = bActorOk ? Battle.SeatOffensiveMod[ActorSeat] : 0;
-	Distance.DefensiveModifier = bTargetOk ? Battle.SeatDefensiveMod[TargetSeat] : 0;
+	Distance.AttackRange = bActorOk ? DeriveAttackRange(Battle, ActorSeat) : 1;
+	Distance.OffensiveModifier = bActorOk ? DeriveDistanceDelta(Battle, ActorSeat, EHeroKillEquipmentSlot::OffensiveHorse) : 0;
+	Distance.DefensiveModifier = bTargetOk ? DeriveDistanceDelta(Battle, TargetSeat, EHeroKillEquipmentSlot::DefensiveHorse) : 0;
 	return Distance;
 }

@@ -6,6 +6,7 @@
 
 #include "CoreMinimal.h"
 #include "Battle/HeroKillBattle.h"
+#include "Battle/HeroKillBattleTestAccessor.h"
 #include "HAL/FileManager.h"
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Misc/AutomationTest.h"
@@ -257,7 +258,7 @@ bool FHeroKillS09DualSeatBattleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("发牌后全场实体牌总数不变"), Battle.GetZones().GetTotalEntityCardCount(), TotalCards);
 	TestTrue(TEXT("发牌后守恒应成立"), Battle.GetZones().VerifyConservation(Error));
 
-	FHeroKillPlayerState* Mutable0 = Battle.FindPlayerMutable(0);
+	FHeroKillPlayerState* Mutable0 = FHeroKillBattleTestAccessor::FindPlayerMutable(Battle, 0);
 	if (!TestNotNull(TEXT("座位 0 应可修改"), Mutable0))
 	{
 		return false;

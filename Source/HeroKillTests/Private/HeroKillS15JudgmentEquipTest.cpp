@@ -6,6 +6,7 @@
 
 #include "CoreMinimal.h"
 #include "Battle/HeroKillBattle.h"
+#include "Battle/HeroKillBattleTestAccessor.h"
 #include "Effects/HeroKillDelayedPlay.h"
 #include "Effects/HeroKillEquipmentPlay.h"
 #include "Effects/HeroKillJudgment.h"
@@ -17,6 +18,79 @@
 
 namespace HeroKillS15TestInternal
 {
+	FHeroKillResponse MakeOpenResponse(const FHeroKillBattle& Battle, const TCHAR* Action, int32 CardId = 0)
+	{
+		FHeroKillResponse Response;
+		if (const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest())
+		{
+			Response.BattleId = Open->BattleId;
+			Response.RequestSeq = Open->RequestSeq;
+			Response.ResponderSeat = Open->ResponderSeat;
+			Response.Kind = Open->Kind;
+		}
+		Response.ChosenAction = Action;
+		Response.EntityCardId = CardId;
+		return Response;
+	}
+
+	TMap<FString, FHeroKillCardDefinition> BuildEquipCardsById()
+	{
+		TMap<FString, FHeroKillCardDefinition> Cards;
+		{
+			FHeroKillCardDefinition Horse;
+			Horse.CardId = TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS");
+			Horse.Name = TEXT("演武疾风马");
+			Horse.Category = EHeroKillCardCategory::Equipment;
+			Horse.SubCategory = TEXT("OffensiveMount");
+			Horse.Timing = TEXT("PlayPhase");
+			FHeroKillEffectSpec Eff;
+			Eff.HandlerId = TEXT("EFF_STAT_DISTANCE_OFFSET");
+			Eff.Params.Add(TEXT("DistanceDelta"), FHeroKillEffectParamValue::MakeInt(-1));
+			Horse.Effects.Add(MoveTemp(Eff));
+			Cards.Add(Horse.CardId, MoveTemp(Horse));
+		}
+		{
+			FHeroKillCardDefinition Weapon2;
+			Weapon2.CardId = TEXT("CARD_TEST_WEAPON_R2");
+			Weapon2.Name = TEXT("测试武器二格");
+			Weapon2.Category = EHeroKillCardCategory::Equipment;
+			Weapon2.SubCategory = TEXT("Weapon");
+			Weapon2.Timing = TEXT("PlayPhase");
+			FHeroKillEffectSpec Eff;
+			Eff.HandlerId = TEXT("EFF_STAT_ATTACK_RANGE");
+			Eff.Params.Add(TEXT("AttackRange"), FHeroKillEffectParamValue::MakeInt(2));
+			Weapon2.Effects.Add(MoveTemp(Eff));
+			Cards.Add(Weapon2.CardId, MoveTemp(Weapon2));
+		}
+		{
+			FHeroKillCardDefinition Weapon3;
+			Weapon3.CardId = TEXT("CARD_TEST_WEAPON_R3");
+			Weapon3.Name = TEXT("测试武器三格");
+			Weapon3.Category = EHeroKillCardCategory::Equipment;
+			Weapon3.SubCategory = TEXT("Weapon");
+			Weapon3.Timing = TEXT("PlayPhase");
+			FHeroKillEffectSpec Eff;
+			Eff.HandlerId = TEXT("EFF_STAT_ATTACK_RANGE");
+			Eff.Params.Add(TEXT("AttackRange"), FHeroKillEffectParamValue::MakeInt(3));
+			Weapon3.Effects.Add(MoveTemp(Eff));
+			Cards.Add(Weapon3.CardId, MoveTemp(Weapon3));
+		}
+		{
+			FHeroKillCardDefinition Peach;
+			Peach.CardId = TEXT("CARD_DEMO_PEACH");
+			Peach.Name = TEXT("演武药");
+			Peach.Category = EHeroKillCardCategory::Basic;
+			Peach.SubCategory = TEXT("Heal");
+			Peach.Timing = TEXT("PlayPhaseOrDying");
+			Peach.bEnabled = true;
+			FHeroKillEffectSpec Eff;
+			Eff.HandlerId = TEXT("EFF_HEAL_HP");
+			Eff.Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(1));
+			Peach.Effects.Add(MoveTemp(Eff));
+			Cards.Add(Peach.CardId, MoveTemp(Peach));
+		}
+		return Cards;
+	}
 	void AddEntry(FHeroKillDeckDefinition& Deck, const TCHAR* CardId, EHeroKillCardSuit Suit, int32 RankValue, int32 Count)
 	{
 		FHeroKillDeckEntry Entry;
@@ -37,6 +111,7 @@ namespace HeroKillS15TestInternal
 		Request.Deck = MoveTemp(Deck);
 		Request.Deck.bShuffle = false;
 		Request.Deck.bAllowDiscardRecycle = false;
+		Request.CardsById = BuildEquipCardsById();
 		Request.Seat0Hero.HeroId = TEXT("HERO_DEMO_VANGUARD");
 		Request.Seat0Hero.Name = TEXT("演武先锋");
 		Request.Seat0Hero.MaxHp = 4;
@@ -95,7 +170,7 @@ bool FHeroKillS15JudgmentTest::RunTest(const FString& Parameters)
 	SuccessPredicate.bMatchColor = true;
 	SuccessPredicate.Color = EHeroKillCardColor::Red;
 	FHeroKillJudgmentResult Success;
-	TestTrue(TEXT("红桃判定应完成"), FHeroKillJudgment::TryFlip(Battle, SuccessPredicate, Success, Error));
+	TestTrue(TEXT("红桃判定应完成"), FHeroKillBattleTestAccessor::TryFlipJudgmentForTest(Battle, SuccessPredicate, Success, Error));
 	TestEqual(TEXT("红桃且红色应生效"), static_cast<uint8>(Success.Status), static_cast<uint8>(EHeroKillJudgmentStatus::Success));
 	TestFalse(TEXT("生效不计入失败"), Success.bCountedAsFailure);
 	TestTrue(TEXT("判定牌进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(Success.FlippedEntityId));
@@ -105,23 +180,23 @@ bool FHeroKillS15JudgmentTest::RunTest(const FString& Parameters)
 	FailPredicate.RankMin = 10;
 	FailPredicate.RankMax = 13;
 	FHeroKillJudgmentResult Failed;
-	TestTrue(TEXT("点数判定应完成"), FHeroKillJudgment::TryFlip(Battle, FailPredicate, Failed, Error));
+	TestTrue(TEXT("点数判定应完成"), FHeroKillBattleTestAccessor::TryFlipJudgmentForTest(Battle, FailPredicate, Failed, Error));
 	TestEqual(TEXT("点数 2 不在 10 到 13，应失效"), static_cast<uint8>(Failed.Status), static_cast<uint8>(EHeroKillJudgmentStatus::Fail));
 	TestEqual(TEXT("失效次数应是 1"), Battle.GetJudgmentFailureCount(), 1);
 
 	const TArray<int32> DiscardIds = Battle.GetZones().GetDiscardPile();
-	TestTrue(TEXT("清空弃牌堆"), DiscardIds.Num() == 0 || Battle.TryArrangeCards(DiscardIds, FHeroKillCardLocation::MakeDiscardPile(), FHeroKillCardLocation::MakeRemoved(), Error));
+	TestTrue(TEXT("清空弃牌堆"), DiscardIds.Num() == 0 || FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DiscardIds, FHeroKillCardLocation::MakeDiscardPile(), FHeroKillCardLocation::MakeRemoved(), Error));
 	const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-	TestTrue(TEXT("清空摸牌堆"), DrawIds.Num() == 0 || Battle.TryArrangeCards(DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
+	TestTrue(TEXT("清空摸牌堆"), DrawIds.Num() == 0 || FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
 	const uint64 MoveSeq = Battle.GetZones().GetLastMoveSeq();
 	FHeroKillJudgmentResult None;
-	TestTrue(TEXT("双空判定应结束"), FHeroKillJudgment::TryFlip(Battle, SuccessPredicate, None, Error));
+	TestTrue(TEXT("双空判定应结束"), FHeroKillBattleTestAccessor::TryFlipJudgmentForTest(Battle, SuccessPredicate, None, Error));
 	TestEqual(TEXT("双空应是无牌可翻"), static_cast<uint8>(None.Status), static_cast<uint8>(EHeroKillJudgmentStatus::NoJudgmentCard));
 	TestFalse(TEXT("无牌可翻不计失败"), None.bCountedAsFailure);
 	TestEqual(TEXT("失败次数不被无牌增加"), Battle.GetJudgmentFailureCount(), 1);
 	TestTrue(TEXT("原因应写明双堆皆空"), None.Reason.Contains(TEXT("都空")));
 	FHeroKillJudgmentResult Again;
-	TestTrue(TEXT("再次翻牌仍应结束"), FHeroKillJudgment::TryFlip(Battle, SuccessPredicate, Again, Error));
+	TestTrue(TEXT("再次翻牌仍应结束"), FHeroKillBattleTestAccessor::TryFlipJudgmentForTest(Battle, SuccessPredicate, Again, Error));
 	TestEqual(TEXT("再次翻牌仍是无牌，没有重试"), static_cast<uint8>(Again.Status), static_cast<uint8>(EHeroKillJudgmentStatus::NoJudgmentCard));
 	TestEqual(TEXT("再次无牌不应移牌"), Battle.GetZones().GetLastMoveSeq(), MoveSeq);
 	return true;
@@ -162,7 +237,7 @@ bool FHeroKillS15DelayedTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("延时牌已弃置"), Battle.GetZones().GetDiscardPile().Contains(1));
 	TestEqual(TEXT("黑桃判定应失效并准备跳过出牌"), static_cast<uint8>(Battle.GetLastJudgmentStatus()), static_cast<uint8>(EHeroKillJudgmentStatus::Fail));
 	const int32 DrawCount = Battle.GetZones().GetDrawPile().Num();
-	TestTrue(TEXT("同阶段再次结算应直接返回"), FHeroKillDelayedPlay::TryResolveJudgmentPhase(Battle, Error));
+	TestTrue(TEXT("同阶段再次结算应直接返回"), FHeroKillBattleTestAccessor::TryResolveJudgmentPhaseForTest(Battle, Error));
 	TestEqual(TEXT("再次结算不应再翻牌"), Battle.GetZones().GetDrawPile().Num(), DrawCount);
 	TestTrue(TEXT("离开判定进入摸牌"), Battle.TryAdvancePhase(Error));
 	TestTrue(TEXT("失效后应跳过出牌"), Battle.TryAdvancePhase(Error));
@@ -184,28 +259,21 @@ bool FHeroKillS15EquipTest::RunTest(const FString& Parameters)
 	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"), EHeroKillCardSuit::Heart, 5, 1);
 	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 3, 1);
 	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"), EHeroKillCardSuit::Heart, 6, 1);
-	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 9, 1);
-	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 10, 1);
+	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_TEST_WEAPON_R2"), EHeroKillCardSuit::Spade, 9, 1);
+	HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_TEST_WEAPON_R3"), EHeroKillCardSuit::Club, 10, 1);
 	FHeroKillBattle Battle;
 	FString Error;
 	TestTrue(TEXT("装备对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-	FHeroKillEquipBonus Horse;
-	Horse.Slot = EHeroKillEquipmentSlot::OffensiveHorse;
-	Horse.OffensiveDelta = -1;
-	TestTrue(TEXT("第一匹马应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 1, Horse, Error));
+	TestTrue(TEXT("第一匹马应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 1, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	TestEqual(TEXT("进攻修正应为 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
-	TestTrue(TEXT("第二匹马应替换同槽"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 3, Horse, Error));
+	TestTrue(TEXT("第二匹马应替换同槽"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 3, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	TestEqual(TEXT("替换后进攻修正仍是 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
 	TestTrue(TEXT("旧马进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(1));
 	TestEqual(TEXT("槽里只剩新马"), Battle.GetZones().GetEquipmentCardInSlot(0, EHeroKillEquipmentSlot::OffensiveHorse), 3);
 
-	TestTrue(TEXT("把两张武器牌拿回座位 0"), Battle.TryArrangeCards({ 4, 5 }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(0), Error));
-	FHeroKillEquipBonus Weapon;
-	Weapon.Slot = EHeroKillEquipmentSlot::Weapon;
-	Weapon.AttackRange = 2;
-	TestTrue(TEXT("攻击范围 2 的武器应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 4, Weapon, Error));
-	Weapon.AttackRange = 3;
-	TestTrue(TEXT("攻击范围 3 的武器应替换"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 5, Weapon, Error));
+	TestTrue(TEXT("把两张武器牌拿回座位 0"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 4, 5 }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(0), Error));
+	TestTrue(TEXT("攻击范围 2 的武器应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 4, EHeroKillEquipmentSlot::Weapon, Error));
+	TestTrue(TEXT("攻击范围 3 的武器应替换"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 5, EHeroKillEquipmentSlot::Weapon, Error));
 	TestEqual(TEXT("攻击范围只保留 3"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).AttackRange, 3);
 	TestTrue(TEXT("旧武器进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(4));
 	return true;
@@ -242,10 +310,9 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 3, 2);
 		FHeroKillBattle Battle;
 		FString Error;
-		FHeroKillDistanceInput Distance;
 		TestTrue(TEXT("杀的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("杀应打出"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, Distance, 0, Error));
-		TestTrue(TEXT("放弃防御"), FHeroKillStrikePlay::TryRespond(Battle, TEXT("Pass"), 0, Error));
+		TestTrue(TEXT("杀应打出"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
+		TestTrue(TEXT("放弃防御"), Battle.TrySubmitResponse(HeroKillS15TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
 		TestEqual(TEXT("杀应造成 1 点伤害"), Battle.FindPlayer(1)->CurrentHp, 3);
 		Done.Add(TEXT("CARD_DEMO_STRIKE"));
 	}
@@ -256,10 +323,9 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		HeroKillS15TestInternal::AddEntry(Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 3, 2);
 		FHeroKillBattle Battle;
 		FString Error;
-		FHeroKillDistanceInput Distance;
 		TestTrue(TEXT("闪的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("杀应再次打出"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, Distance, 0, Error));
-		TestTrue(TEXT("闪应抵消伤害"), FHeroKillStrikePlay::TryRespond(Battle, TEXT("Defend"), 2, Error));
+		TestTrue(TEXT("杀应再次打出"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
+		TestTrue(TEXT("闪应抵消伤害"), Battle.TrySubmitResponse(HeroKillS15TestInternal::MakeOpenResponse(Battle, TEXT("Defend"), 2), Error));
 		TestEqual(TEXT("闪之后体力不变"), Battle.FindPlayer(1)->CurrentHp, 4);
 		Done.Add(TEXT("CARD_DEMO_DODGE"));
 	}
@@ -271,11 +337,11 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("桃的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("先降到 3 点"), Battle.TrySetSeatHp(0, 3, Error));
-		TestTrue(TEXT("桃应回复 1 点"), FHeroKillVitality::TryRecover(Battle, 0, 1, Error));
-		TestTrue(TEXT("用过的桃应离开手牌"), FHeroKillZoneEffects::TryDiscardOne(Battle, 0, EHeroKillCardZone::Hand, 1, 1ULL, Error));
+		TestTrue(TEXT("先降到 3 点"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 0, 3, Error));
+		TestTrue(TEXT("正式用药应一次完成消费、回复与收尾"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 1, 1, Error));
 		TestEqual(TEXT("体力应回到 4"), Battle.FindPlayer(0)->CurrentHp, 4);
 		TestTrue(TEXT("桃进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(1));
+		TestEqual(TEXT("用药收尾后事件栈应为空"), Battle.GetEventCount(), 0);
 		Done.Add(TEXT("CARD_DEMO_PEACH"));
 	}
 	{
@@ -287,7 +353,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FString Error;
 		TestTrue(TEXT("无中对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
 		const int32 Other = Battle.GetZones().GetHandCards(1).Num();
-		const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, 0, 2, 1ULL);
+		const FHeroKillDrawResult Drawn = FHeroKillBattleTestAccessor::TryDrawForSeatForTest(Battle, 0, 2, 1ULL);
 		TestTrue(TEXT("无中应摸到 2 张"), Drawn.bSuccess && Drawn.DrawnEntityIds.Num() == 2);
 		TestEqual(TEXT("无中不改变另一座位手牌"), Battle.GetZones().GetHandCards(1).Num(), Other);
 		Done.Add(TEXT("CARD_DEMO_DRAW_TWO"));
@@ -300,7 +366,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("过拆对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("过拆应弃掉目标一张手牌"), FHeroKillZoneEffects::TryDiscardOne(Battle, 1, EHeroKillCardZone::Hand, 2, 1ULL, Error));
+		TestTrue(TEXT("过拆应弃掉目标一张手牌"), FHeroKillBattleTestAccessor::TryDiscardOneForTest(Battle, 1, EHeroKillCardZone::Hand, 2, 1ULL, Error));
 		TestTrue(TEXT("被弃的牌进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(2));
 		Done.Add(TEXT("CARD_DEMO_DISCARD_ONE"));
 	}
@@ -312,7 +378,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("顺牵对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("顺牵应把目标的牌拿过来"), FHeroKillZoneEffects::TryTransfer(Battle, 2, FHeroKillCardLocation::MakeHand(0), Error));
+		TestTrue(TEXT("顺牵应把目标的牌拿过来"), FHeroKillBattleTestAccessor::TryTransferForTest(Battle, 2, FHeroKillCardLocation::MakeHand(0), Error));
 		TestTrue(TEXT("实体 ID 不变且进入自己的手牌"), Battle.GetZones().GetHandCards(0).Contains(2));
 		Done.Add(TEXT("CARD_DEMO_STEAL_ONE"));
 	}
@@ -350,9 +416,9 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		Red.bMatchColor = true;
 		Red.Color = EHeroKillCardColor::Red;
 		FHeroKillJudgmentResult Flip;
-		TestTrue(TEXT("观星应翻到红牌"), FHeroKillJudgment::TryFlip(Battle, Red, Flip, Error));
+		TestTrue(TEXT("观星应翻到红牌"), FHeroKillBattleTestAccessor::TryFlipJudgmentForTest(Battle, Red, Flip, Error));
 		TestEqual(TEXT("红色判定应生效"), static_cast<uint8>(Flip.Status), static_cast<uint8>(EHeroKillJudgmentStatus::Success));
-		const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, 0, 2, 1ULL);
+		const FHeroKillDrawResult Drawn = FHeroKillBattleTestAccessor::TryDrawForSeatForTest(Battle, 0, 2, 1ULL);
 		TestTrue(TEXT("生效后应摸 2 张"), Drawn.bSuccess && Drawn.Availability == EHeroKillDrawAvailability::Exact && Drawn.DrawnEntityIds.Num() == 2);
 		Done.Add(TEXT("CARD_DEMO_JUDGMENT_DRAW"));
 	}
@@ -364,10 +430,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("马的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		FHeroKillEquipBonus Horse;
-		Horse.Slot = EHeroKillEquipmentSlot::OffensiveHorse;
-		Horse.OffensiveDelta = -1;
-		TestTrue(TEXT("疾风马应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 1, Horse, Error));
+		TestTrue(TEXT("疾风马应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 1, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 		TestEqual(TEXT("疾风马只提供一次 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
 		Done.Add(TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"));
 	}

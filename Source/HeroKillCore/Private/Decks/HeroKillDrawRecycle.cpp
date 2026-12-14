@@ -96,6 +96,10 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 		Outcome.bSuccess = false;
 		return Outcome;
 	}
+	if (FirstTake > 0)
+	{
+		Outcome.bStateMutated = true;
+	}
 
 	const int32 StillNeeded = RequestedCount - Outcome.DrawnEntityIds.Num();
 	if (StillNeeded == 0)
@@ -150,6 +154,8 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 		Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
 		return Outcome;
 	}
+	// 弃牌堆已移入摸牌堆，即使后续洗牌或第二段补摸失败，牌区状态也已发生不可回滚的写入。
+	Outcome.bStateMutated = true;
 
 	FString ShuffleError;
 	// 弃牌堆已按原顺序转入空摸牌堆。再洗一次才是「重洗后转入」的牌序，并且只洗这一次。
@@ -157,6 +163,15 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 	{
 		Outcome.bSuccess = false;
 		Outcome.ErrorReason = ShuffleError;
+		return Outcome;
+	}
+
+	if (bTestFailAfterRecycle)
+	{
+		// 仅用于 19A 故障注入测试：模拟回收移牌并洗牌完成后、第二段补摸前失败。
+		bTestFailAfterRecycle = false;
+		Outcome.bSuccess = false;
+		Outcome.ErrorReason = TEXT("测试注入：弃牌回收已完成但补摸阶段发生不可恢复失败");
 		return Outcome;
 	}
 

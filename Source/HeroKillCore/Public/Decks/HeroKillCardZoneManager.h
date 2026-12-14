@@ -188,6 +188,13 @@ struct HEROKILLCORE_API FHeroKillDrawResult
 	FString ErrorReason;
 
 	/**
+	 * 本次调用是否已经写入过牌区或洗牌状态。
+	 * 凡已执行第一段摸牌或已执行弃牌回收移牌/洗牌，即使 DrawnEntityIds 为空，亦为 true。
+	 * 若 bSuccess 为 false 且本标记为 true，调用方必须进入内部异常封口，禁止重试二次摸牌。
+	 */
+	bool bStateMutated = false;
+
+	/**
 	 * 最近一次唯一移牌入口的原始结果。
 	 * 实得 0 张时不调用移牌入口，此处保持默认失败且记录为空，不表示本次摸牌请求被拒绝。
 	 */
@@ -363,6 +370,13 @@ public:
 	 */
 	FHeroKillDiscardResult DiscardCards(int32 Seat, const TArray<int32>& EntityCardIds, uint64 BatchEventId);
 
+	/**
+	 * 仅测试夹具使用：配置在下一次跨堆弃牌回收后、第二段补摸前注入确定性失败。
+	 * 参数：bEnable - true 表示开启一次性注入，触发后自动清零。
+	 * 返回值：无。
+	 */
+	void TestOnly_SetFailAfterRecycle(bool bEnable) { bTestFailAfterRecycle = bEnable; }
+
 private:
 	/**
 	 * 单个座位的私有牌区容器集合（手牌、判定、四槽装备）。
@@ -395,6 +409,9 @@ private:
 
 	/** 初始化时从牌表复制。禁止回收时 DrawCards 不得读取弃牌堆。 */
 	bool bAllowDiscardRecycle = false;
+
+	/** 仅测试夹具使用：回收后补摸前的一次性故障注入开关。 */
+	bool bTestFailAfterRecycle = false;
 
 	/** 全部实体牌实例主键表（EntityCardId -> FHeroKillEntityCard）。 */
 	TMap<int32, FHeroKillEntityCard> EntityCardsById;

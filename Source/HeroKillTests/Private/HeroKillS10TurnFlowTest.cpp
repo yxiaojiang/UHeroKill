@@ -6,6 +6,7 @@
 
 #include "CoreMinimal.h"
 #include "Battle/HeroKillBattle.h"
+#include "Battle/HeroKillBattleTestAccessor.h"
 #include "Misc/AutomationTest.h"
 
 namespace HeroKillS10TestInternal
@@ -94,7 +95,7 @@ bool FHeroKillS10PhaseOrderTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("拒绝后仍停在出牌阶段"), Battle.GetPhase(), EHeroKillTurnPhase::Play);
 
 	const int32 PlayCard = Battle.FindPlayer(0)->GetHandView(Battle.GetZones())[0];
-	TestTrue(TEXT("当前行动方应能打出一张手牌"), Battle.TryPlayFromHand(0, PlayCard, Error));
+	TestTrue(TEXT("当前行动方应能打出一张手牌"), FHeroKillBattleTestAccessor::TryPlayFromHand(Battle, 0, PlayCard, Error));
 	TestTrue(TEXT("当前行动方应能主动结束出牌"), Battle.TryEndPlay(0, Error));
 	TestEqual(TEXT("第五阶段应为弃牌"), Battle.GetPhase(), EHeroKillTurnPhase::Discard);
 	TestTrue(TEXT("未超限时应能直接进入结束"), Battle.TryAdvancePhase(Error));
@@ -133,8 +134,8 @@ bool FHeroKillS10DiscardLimitTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("进入判定"), Battle.TryAdvancePhase(Error));
 	TestTrue(TEXT("进入摸牌"), Battle.TryAdvancePhase(Error));
 	TestTrue(TEXT("进入出牌"), Battle.TryAdvancePhase(Error));
-	TestTrue(TEXT("座位 0 应能挂上本回合状态"), Battle.FindPlayerMutable(0)->TryAddOngoingStatus(TEXT("STATUS_TURN"), 1, Error, true));
-	TestTrue(TEXT("座位 0 应能挂上跨回合状态"), Battle.FindPlayerMutable(0)->TryAddOngoingStatus(TEXT("STATUS_KEEP"), 1, Error, false));
+	TestTrue(TEXT("座位 0 应能挂上本回合状态"), FHeroKillBattleTestAccessor::TryAddSeatStatus(Battle, 0, TEXT("STATUS_TURN"), 1, true, Error));
+	TestTrue(TEXT("座位 0 应能挂上跨回合状态"), FHeroKillBattleTestAccessor::TryAddSeatStatus(Battle, 0, TEXT("STATUS_KEEP"), 1, false, Error));
 	TestTrue(TEXT("结束出牌"), Battle.TryEndPlay(0, Error));
 	TestEqual(TEXT("手牌应多于 1 点体力上限"), Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num(), 4);
 	TestFalse(TEXT("仍超限时不能直接结束"), Battle.TryAdvancePhase(Error));
@@ -189,7 +190,7 @@ bool FHeroKillS10PermissionTest::RunTest(const FString& Parameters)
 	const uint64 MoveSeq = Battle.GetZones().GetLastMoveSeq();
 	const int32 Card0 = Battle.FindPlayer(0)->GetHandView(Battle.GetZones())[0];
 
-	TestFalse(TEXT("起始阶段出牌应被拒绝"), Battle.TryPlayFromHand(0, Card0, Error));
+	TestFalse(TEXT("起始阶段出牌应被拒绝"), FHeroKillBattleTestAccessor::TryPlayFromHand(Battle, 0, Card0, Error));
 	TestEqual(TEXT("错阶段后仍是起始"), Battle.GetPhase(), EHeroKillTurnPhase::Start);
 	TestEqual(TEXT("错阶段后移牌序号不变"), Battle.GetZones().GetLastMoveSeq(), MoveSeq);
 	TestEqual(TEXT("错阶段后座位 0 手牌张数不变"), Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num(), Hand0);
@@ -200,7 +201,7 @@ bool FHeroKillS10PermissionTest::RunTest(const FString& Parameters)
 	const int32 Hand0InPlay = Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num();
 	const int32 Card1 = Battle.FindPlayer(1)->GetHandView(Battle.GetZones())[0];
 	const uint64 SeqBeforeWrongSeat = Battle.GetZones().GetLastMoveSeq();
-	TestFalse(TEXT("非行动方出牌应被拒绝"), Battle.TryPlayFromHand(1, Card1, Error));
+	TestFalse(TEXT("非行动方出牌应被拒绝"), FHeroKillBattleTestAccessor::TryPlayFromHand(Battle, 1, Card1, Error));
 	TestEqual(TEXT("越权后仍是座位 0 的出牌阶段"), Battle.GetActiveSeat(), 0);
 	TestEqual(TEXT("越权后阶段不变"), Battle.GetPhase(), EHeroKillTurnPhase::Play);
 	TestEqual(TEXT("越权后移牌序号不变"), Battle.GetZones().GetLastMoveSeq(), SeqBeforeWrongSeat);

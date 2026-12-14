@@ -1,11 +1,57 @@
 // 版权与工程归属：HeroKill
-// 职责：定义待确认意图、事件帧、外部决策请求和轮末结局。不负责逐牌伤害。
-// 依赖：UE Core。
+// 职责：定义待确认意图、事件帧、外部决策请求、统一响应载荷、内部故障注入点与轮末结局。
+// 依赖：UE Core 与 HeroKillRuntimeCards.h（区域枚举）。
 // 生命周期边界：值类型，由对局持有。取消意图时这些对象可以清空，但不反向改牌。
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Cards/HeroKillRuntimeCards.h"
+
+/**
+ * 挂起决策请求的类型。
+ * 职责：将防御、濒死求救、锦囊抵消与目标选牌四类挂起请求显式区分，防止跨类型误提交。
+ * 依赖：无。
+ * 生命周期边界：编译期枚举常量。
+ */
+enum class EHeroKillRequestKind : uint8
+{
+	/** 无挂起请求，或测试夹具中的通用挂起。 */
+	None = 0,
+
+	/** 基础进攻牌等待目标防御或放弃。 */
+	StrikeDefend,
+
+	/** 濒死求救等待指定座位交救援牌或放弃。 */
+	DyingRescue,
+
+	/** 锦囊目标等待抵消或放行生效。 */
+	TrickNullify,
+
+	/** 目标区域选牌请求（19B 启用）。 */
+	SelectTargetCard
+};
+
+/**
+ * 确定性故障注入点（仅测试夹具使用）。
+ * 职责：在无头自动化测试中复现已写状态后的不可恢复内部失败，验证异常封口语义。
+ * 依赖：无。
+ * 生命周期边界：编译期枚举，正式对局恒为 None。
+ */
+enum class EHeroKillFaultInjectionPoint : uint8
+{
+	/** 不注入任何故障。 */
+	None = 0,
+
+	/** 响应预检通过并关闭请求后、续体推进阶段注入不可恢复内部失败。 */
+	AfterResponseCommit,
+
+	/** 跨堆摸牌完成弃牌回收移牌后、第二段补摸前注入失败。 */
+	DrawAfterRecycleBeforeSecondTake,
+
+	/** 延时判定完成翻牌与弃置延时牌后、后续摸牌前注入失败。 */
+	DelayedAfterDiscardBeforeDraw
+};
 
 /**
  * 尚未正式提交的出牌意图。
@@ -57,8 +103,8 @@ struct HEROKILLCORE_API FHeroKillEventFrame
 
 /**
  * 挂起后发给外部的决策请求。
- * 职责：携带对局号、递增序号、响应座位和允许的动作。
- * 依赖：UE Core 字符串数组。
+ * 职责：携带对局号、递增序号、响应座位、请求类型、绑定事件号和允许动作列表。
+ * 依赖：EHeroKillRequestKind 与 UE Core 字符串数组。
  * 生命周期边界：同一时刻最多一笔未完成请求。提交后关闭，重复提交无效。
  */
 struct HEROKILLCORE_API FHeroKillDecisionRequest
@@ -75,8 +121,47 @@ struct HEROKILLCORE_API FHeroKillDecisionRequest
 	/** 唯一允许提交响应的座位。 */
 	int32 ResponderSeat = -1;
 
+	/** 本次挂起请求对应的业务类型。 */
+	EHeroKillRequestKind Kind = EHeroKillRequestKind::None;
+
+	/** 绑定挂起事件帧的事件号。 */
+	uint64 SourceEventId = 0ULL;
+
 	/** 允许的动作名。 */
 	TArray<FString> AllowedActions;
+};
+
+/**
+ * 外部调用方提交给统一响应入口的响应载荷。
+ * 职责：显式携带对局号、请求序号、响应座位、请求类型、动作、交牌实体与目标区槽位，杜绝内部偷读序号。
+ * 依赖：EHeroKillRequestKind、EHeroKillCardZone。
+ * 生命周期边界：调用期间的临时值。
+ */
+struct HEROKILLCORE_API FHeroKillResponse
+{
+	/** 目标对局号。必须与当前对局及挂起请求一致。 */
+	uint64 BattleId = 0ULL;
+
+	/** 目标请求序号。必须与当前挂起请求一致。 */
+	uint64 RequestSeq = 0ULL;
+
+	/** 提交响应的座位。必须与当前挂起请求的 ResponderSeat 一致。 */
+	int32 ResponderSeat = -1;
+
+	/** 声明响应的请求类型。必须与当前挂起请求的 Kind 一致。 */
+	EHeroKillRequestKind Kind = EHeroKillRequestKind::None;
+
+	/** 选择的动作名（如 Defend / Pass / Rescue / Nullify / Resolve）。 */
+	FString ChosenAction;
+
+	/** 交牌类动作使用的实体牌 ID（Pass / Resolve 时忽略）。 */
+	int32 EntityCardId = 0;
+
+	/** 目标选牌类动作使用的目标区域（19B 启用）。 */
+	EHeroKillCardZone TargetZone = EHeroKillCardZone::DrawPile;
+
+	/** 目标选牌类动作使用的目标槽位或实体 ID（19B 启用）。 */
+	int32 TargetSlotOrEntityId = 0;
 };
 
 /**
@@ -107,4 +192,58 @@ enum class EHeroKillMatchOutcome : uint8
 
 	/** 单次操作超过事件预算。这是异常暂停，不是平局。 */
 	BudgetExceeded
+};
+
+/**
+ * 预算超限时的诊断快照。
+ * 职责：保留触发 BudgetExceeded 时的对局号、初始种子、随机流偏移、阶段座位、根命令、完整事件链与输入序列，供确定性复现。
+ * 依赖：EHeroKillTurnPhase。
+ * 生命周期边界：由 FHeroKillBattle 持有；开局清空，仅在 CheckEventBudget 触发超限时写入。
+ */
+struct HEROKILLCORE_API FHeroKillBudgetDiagnostic
+{
+	/** 是否已记录有效的预算超限诊断快照。 */
+	bool bValid = false;
+
+	/** 触发超限的对局 ID。 */
+	uint64 BattleId = 0ULL;
+
+	/** 本局开局随机种子（配合 InputSequence 可从头复现）。 */
+	uint64 BattleSeed = 0ULL;
+
+	/** 超限拦截瞬间洗牌流已消耗的原始抽数。 */
+	uint64 ShuffleRngDraws = 0ULL;
+
+	/** 超限拦截瞬间技能流已消耗的原始抽数。 */
+	uint64 SkillRngDraws = 0ULL;
+
+	/** 超限拦截瞬间电脑流已消耗的原始抽数。 */
+	uint64 AiRngDraws = 0ULL;
+
+	/** 触发超限时的当前行动座位。 */
+	int32 ActiveSeat = -1;
+
+	/** 触发超限时的当前阶段枚举值（对应 EHeroKillTurnPhase）。 */
+	uint8 Phase = 0;
+
+	/** 拦截瞬间当前根操作已累计的事件数。 */
+	int32 OperationEventCount = 0;
+
+	/** 导致超限的新增事件需求数。 */
+	int32 NeededEvents = 0;
+
+	/** 本局配置的单次操作事件预算上限。 */
+	int32 EventStackBudget = 0;
+
+	/** 触发超限的根操作命令描述。 */
+	FString RootCommand;
+
+	/** 当前根操作按分配顺序记录的完整事件号链（含浅栈循环已弹出的子事件）。 */
+	TArray<uint64> OperationEventChain;
+
+	/** 当前根操作期间的根命令及已提交响应输入序列。 */
+	TArray<FString> OperationInputs;
+
+	/** 本局从开局起累计记录的已提交命令与响应输入序列。 */
+	TArray<FString> InputSequence;
 };

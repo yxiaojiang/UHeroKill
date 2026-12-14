@@ -1,12 +1,13 @@
 // 版权与工程归属：HeroKill
-// 职责：实现基础杀牌的校验、锁定结算、防御响应和按事件号收尾。
-// 依赖：HeroKillBattle.h、HeroKillStrikePlay.h。牌的移动只走 MoveCards。
-// 生命周期边界：校验失败不改牌和栈。放弃防御只扣基础伤害，不进入濒死或增减伤。
+// 职责：实现基础杀牌的正式开打、实时距离校验、跨挂起预算扣减与受控防御续体。
+// 依赖：HeroKillBattle.h、HeroKillStrikePlay.h、HeroKillDamagePlay.h、HeroKillEquipmentPlay.h。
+// 生命周期边界：预检失败零变更；已提交响应后的内部失败由调用方统一走故障封口。
 
 #include "Effects/HeroKillStrikePlay.h"
 
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillDamagePlay.h"
+#include "Effects/HeroKillEquipmentPlay.h"
 
 bool FHeroKillStrikePlay::MoveOne(
 	FHeroKillBattle& Battle,
@@ -37,27 +38,28 @@ bool FHeroKillStrikePlay::MoveOne(
 
 bool FHeroKillStrikePlay::FinishAttackCards(FHeroKillBattle& Battle, FString& OutError)
 {
-	const TArray<int32> StillThere = Battle.Zones.GetSettlementCardsByEvent(Battle.StrikeEventId);
+	const uint64 EventId = Battle.Strike.EventId;
+	const TArray<int32> StillThere = Battle.Zones.GetSettlementCardsByEvent(EventId);
 	for (const int32 CardId : StillThere)
 	{
 		// 只弃仍挂在本事件结算区的进攻底牌。中途被拿走的牌不在这个列表里。
 		if (!MoveOne(
 			Battle,
 			CardId,
-			FHeroKillCardLocation::MakeSettlement(Battle.StrikeEventId),
+			FHeroKillCardLocation::MakeSettlement(EventId),
 			FHeroKillCardLocation::MakeDiscardPile(),
-			Battle.StrikeEventId,
+			EventId,
 			TEXT("StrikeFinish"),
 			OutError))
 		{
 			return false;
 		}
 	}
-	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == Battle.StrikeEventId)
+	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
 	{
 		Battle.EventStack.Pop();
 	}
-	Battle.bStrikeActive = false;
+	Battle.Strike.Reset();
 	return true;
 }
 
@@ -67,11 +69,14 @@ bool FHeroKillStrikePlay::TryBegin(
 	int32 DefenderSeat,
 	int32 BaseDamage,
 	const TArray<FString>& ResponseCardIds,
-	const FHeroKillDistanceInput& Distance,
 	int32 LimitPerTurn,
 	FString& OutError)
 {
-	if (Battle.bStrikeActive)
+	if (!Battle.EnsureCanAct(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("进攻"), OutError))
+	{
+		return false;
+	}
+	if (Battle.Strike.bActive)
 	{
 		OutError = TEXT("已有未完成的进攻");
 		return false;
@@ -79,10 +84,6 @@ bool FHeroKillStrikePlay::TryBegin(
 	if (BaseDamage <= 0)
 	{
 		OutError = TEXT("基础伤害必须大于 0");
-		return false;
-	}
-	if (!Battle.EnsureActivePlay(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("进攻"), OutError))
-	{
 		return false;
 	}
 
@@ -102,6 +103,9 @@ bool FHeroKillStrikePlay::TryBegin(
 		OutError = TargetResult.Error;
 		return false;
 	}
+
+	// 实时由双方当前装备区与 CardsById 派生距离，不再接受外部手传距离输入。
+	const FHeroKillDistanceInput Distance = FHeroKillEquipmentPlay::GetDistance(Battle, Battle.ActiveSeat, DefenderSeat);
 	if (!FHeroKillCombatRules::IsWithinAttackRange(Distance))
 	{
 		OutError = TEXT("目标超出攻击距离");
@@ -115,8 +119,23 @@ bool FHeroKillStrikePlay::TryBegin(
 		return false;
 	}
 
-	const uint64 EventId = Battle.NextEventId;
-	if (!FHeroKillStrikePlay::MoveOne(
+	// 先记根操作（保留全部影响结算的实际输入参数与白名单元素边界）并查预算、分配事件号，再执行移牌。
+	const FString CommandTag = FString::Printf(
+		TEXT("Strike(Seat=%d,Card=%d,Target=%d,BaseDamage=%d,Limit=%d,Responses=%s)"),
+		Battle.ActiveSeat,
+		AttackCardId,
+		DefenderSeat,
+		BaseDamage,
+		LimitPerTurn,
+		*FHeroKillBattle::FormatQuotedStringList(ResponseCardIds));
+	Battle.BeginRootOperation(CommandTag);
+	uint64 EventId = 0ULL;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+
+	if (!MoveOne(
 		Battle,
 		AttackCardId,
 		FHeroKillCardLocation::MakeHand(Battle.ActiveSeat),
@@ -125,6 +144,7 @@ bool FHeroKillStrikePlay::TryBegin(
 		TEXT("Strike"),
 		OutError))
 	{
+		Battle.MarkInternalFault(OutError);
 		return false;
 	}
 
@@ -132,22 +152,27 @@ bool FHeroKillStrikePlay::TryBegin(
 	Frame.EventId = EventId;
 	Frame.ParentEventId = Battle.EventStack.Num() > 0 ? Battle.EventStack.Last().EventId : 0ULL;
 	Battle.EventStack.Add(Frame);
-	Battle.NextEventId = EventId + 1ULL;
 	Battle.bRoundProgress = true;
 	Battle.StrikeUsesThisTurn += 1;
-	Battle.bStrikeActive = true;
-	Battle.StrikeEventId = EventId;
-	Battle.StrikeAttackerSeat = Battle.ActiveSeat;
-	Battle.StrikeDefenderSeat = DefenderSeat;
-	Battle.StrikeCardId = AttackCardId;
-	Battle.StrikeBaseDamage = BaseDamage;
-	Battle.StrikeSourceModifier = 0;
-	Battle.StrikeTargetModifier = 0;
-	Battle.StrikeResponseCardIds = ResponseCardIds;
-	Battle.StrikeRescueCardIds.Reset();
+	Battle.Strike.bActive = true;
+	Battle.Strike.EventId = EventId;
+	Battle.Strike.AttackerSeat = Battle.ActiveSeat;
+	Battle.Strike.DefenderSeat = DefenderSeat;
+	Battle.Strike.CardId = AttackCardId;
+	Battle.Strike.BaseDamage = BaseDamage;
+	Battle.Strike.SourceModifier = 0;
+	Battle.Strike.TargetModifier = 0;
+	Battle.Strike.ResponseCardIds = ResponseCardIds;
+	Battle.RecordCommittedInput(CommandTag, true);
 
-	if (!Battle.TrySuspendForDecision(DefenderSeat, { TEXT("Defend"), TEXT("Pass") }, OutError))
+	if (!Battle.TrySuspendForDecision(
+		DefenderSeat,
+		EHeroKillRequestKind::StrikeDefend,
+		EventId,
+		{ TEXT("Defend"), TEXT("Pass") },
+		OutError))
 	{
+		Battle.MarkInternalFault(OutError);
 		return false;
 	}
 	return true;
@@ -155,42 +180,25 @@ bool FHeroKillStrikePlay::TryBegin(
 
 bool FHeroKillStrikePlay::TryCompleteAfterDamage(FHeroKillBattle& Battle, FString& OutError)
 {
-	if (!Battle.bStrikeActive)
+	if (!Battle.Strike.bActive)
 	{
 		return true;
 	}
 	return FinishAttackCards(Battle, OutError);
 }
 
-bool FHeroKillStrikePlay::TryRespond(FHeroKillBattle& Battle, const FString& ChosenAction, int32 DefenseCardId, FString& OutError)
+bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
 {
-	if (!Battle.bStrikeActive || Battle.GetOpenRequest() == nullptr)
+	const int32 DefenderSeat = Battle.Strike.DefenderSeat;
+	if (Response.ChosenAction == TEXT("Pass"))
 	{
-		OutError = TEXT("没有等待防御的进攻");
-		return false;
-	}
-	const int32 DefenderSeat = Battle.StrikeDefenderSeat;
-	const FHeroKillPlayerState* Defender = Battle.FindPlayer(DefenderSeat);
-	if (Defender == nullptr)
-	{
-		OutError = TEXT("防御座位不存在");
-		return false;
-	}
-
-	if (ChosenAction == TEXT("Pass"))
-	{
-		if (!Battle.TrySubmitDecision(Battle.BattleId, Battle.GetOpenRequest()->RequestSeq, DefenderSeat, TEXT("Pass"), OutError))
-		{
-			return false;
-		}
-		// 放弃防御走同一条伤害流水线。这里不再直接扣基础伤害，避免和增减伤、濒死各算一次。
+		// 放弃防御走同一条伤害流水线，救援名单由局内 CardsById 统一生成。
 		FHeroKillDamageRequest Damage;
-		Damage.SourceSeat = Battle.StrikeAttackerSeat;
+		Damage.SourceSeat = Battle.Strike.AttackerSeat;
 		Damage.TargetSeat = DefenderSeat;
-		Damage.BaseDamage = Battle.StrikeBaseDamage;
-		Damage.SourceModifier = Battle.StrikeSourceModifier;
-		Damage.TargetModifier = Battle.StrikeTargetModifier;
-		Damage.RescueCardIds = Battle.StrikeRescueCardIds;
+		Damage.BaseDamage = Battle.Strike.BaseDamage;
+		Damage.SourceModifier = Battle.Strike.SourceModifier;
+		Damage.TargetModifier = Battle.Strike.TargetModifier;
 		if (!FHeroKillDamagePlay::Apply(Battle, Damage, OutError))
 		{
 			return false;
@@ -199,36 +207,18 @@ bool FHeroKillStrikePlay::TryRespond(FHeroKillBattle& Battle, const FString& Cho
 		{
 			return true;
 		}
-		return FHeroKillStrikePlay::FinishAttackCards(Battle, OutError);
+		return FinishAttackCards(Battle, OutError);
 	}
 
-	if (ChosenAction != TEXT("Defend"))
-	{
-		OutError = TEXT("防御响应只能是 Defend 或 Pass");
-		return false;
-	}
-
-	const FHeroKillEntityCard* DefenseCard = Battle.Zones.FindEntityCard(DefenseCardId);
-	if (DefenseCard == nullptr || DefenseCard->Location != FHeroKillCardLocation::MakeHand(DefenderSeat))
-	{
-		OutError = TEXT("防御牌不在目标手牌中");
-		return false;
-	}
-	if (Battle.StrikeResponseCardIds.Num() > 0 && !Battle.StrikeResponseCardIds.Contains(DefenseCard->CardId))
-	{
-		OutError = TEXT("这张牌不能响应该次进攻");
-		return false;
-	}
-
-	const uint64 RequestSeq = Battle.GetOpenRequest()->RequestSeq;
+	// Defend：先为防御子事件检预算并压栈，再移防御牌入结算区与弃牌堆，最后收尾进攻底牌。
 	if (!Battle.TryPushChildEvent(OutError))
 	{
 		return false;
 	}
 	const uint64 ChildEventId = Battle.EventStack.Last().EventId;
-	if (!FHeroKillStrikePlay::MoveOne(
+	if (!MoveOne(
 		Battle,
-		DefenseCardId,
+		Response.EntityCardId,
 		FHeroKillCardLocation::MakeHand(DefenderSeat),
 		FHeroKillCardLocation::MakeSettlement(ChildEventId),
 		ChildEventId,
@@ -237,9 +227,9 @@ bool FHeroKillStrikePlay::TryRespond(FHeroKillBattle& Battle, const FString& Cho
 	{
 		return false;
 	}
-	if (!FHeroKillStrikePlay::MoveOne(
+	if (!MoveOne(
 		Battle,
-		DefenseCardId,
+		Response.EntityCardId,
 		FHeroKillCardLocation::MakeSettlement(ChildEventId),
 		FHeroKillCardLocation::MakeDiscardPile(),
 		ChildEventId,
@@ -252,9 +242,5 @@ bool FHeroKillStrikePlay::TryRespond(FHeroKillBattle& Battle, const FString& Cho
 	{
 		return false;
 	}
-	if (!Battle.TrySubmitDecision(Battle.BattleId, RequestSeq, DefenderSeat, TEXT("Defend"), OutError))
-	{
-		return false;
-	}
-	return FHeroKillStrikePlay::FinishAttackCards(Battle, OutError);
+	return FinishAttackCards(Battle, OutError);
 }
