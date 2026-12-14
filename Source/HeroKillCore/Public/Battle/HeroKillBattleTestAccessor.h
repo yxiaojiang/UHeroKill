@@ -8,7 +8,9 @@
 #include "CoreMinimal.h"
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillDamagePlay.h"
+#include "Effects/HeroKillDelayedPlay.h"
 #include "Effects/HeroKillJudgment.h"
+#include "Effects/HeroKillTrickPlay.h"
 #include "Effects/HeroKillZoneEffects.h"
 
 /**
@@ -128,4 +130,45 @@ public:
 
 	/** 仅测试夹具：直接调用内部转移入口（用于 S14/S15/S19A 结算底牌被拿走与装备转移单测）。 */
 	static bool TryTransferForTest(FHeroKillBattle& Battle, int32 EntityCardId, const FHeroKillCardLocation& To, FString& OutError);
+
+	/** 仅测试夹具：低层进攻结算入口（用于 S12/S13/S15/S19A 底层单测；正式出牌统一走 FHeroKillCardPlayDispatcher::TryPlayCard）。 */
+	static bool TryBeginStrikeForTest(
+		FHeroKillBattle& Battle,
+		int32 AttackCardId,
+		int32 DefenderSeat,
+		int32 BaseDamage,
+		const TArray<FString>& ResponseCardIds,
+		int32 LimitPerTurn,
+		FString& OutError);
+
+	/** 仅测试夹具：低层多目标锦囊入口（用于 S14/S19A 底层单测；正式出牌统一走 FHeroKillCardPlayDispatcher::TryPlayCard）。 */
+	static bool TryBeginTrickForTest(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		const TArray<FHeroKillTrickTarget>& Targets,
+		const TArray<FString>& NullifyCardIds,
+		FString& OutError);
+
+	/** 仅测试夹具：低层装备替换入口（用于 S15/S19A 底层单测；正式出牌统一走 FHeroKillCardPlayDispatcher::TryPlayCard）。 */
+	static bool TryReplaceEquipmentForTest(
+		FHeroKillBattle& Battle,
+		int32 Seat,
+		int32 EntityCardId,
+		EHeroKillEquipmentSlot Slot,
+		FString& OutError);
+
+	/** 仅测试夹具：低层延时牌放置入口（用于 S15/S19A 底层单测；正式出牌统一走 FHeroKillCardPlayDispatcher::TryPlayCard）。 */
+	static bool TryPlaceDelayedForTest(
+		FHeroKillBattle& Battle,
+		const FHeroKillDelayedBinding& Binding,
+		int32 TargetSeat,
+		FString& OutError);
+
+	/** 仅测试夹具：低层主动用药入口（用于 S19A 底层单测；正式出牌统一走 FHeroKillCardPlayDispatcher::TryPlayCard）。 */
+	static bool TryUseRecoverCardForTest(
+		FHeroKillBattle& Battle,
+		int32 Seat,
+		int32 EntityCardId,
+		int32 Amount,
+		FString& OutError);
 };

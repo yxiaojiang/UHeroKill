@@ -78,6 +78,7 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 	Candidate.bDrawConsumedThisTurn = false;
 	Candidate.NextMoveBatchSeq = 1ULL;
 	Candidate.CardsById = Request.CardsById;
+	Candidate.SkillsById = Request.SkillsById;
 	Candidate.DeckCopy = Request.Deck;
 	Candidate.Rng = FHeroKillBattleRng(Request.BattleSeed);
 	Candidate.Players.Reset();
@@ -133,6 +134,11 @@ const FHeroKillCardDefinition* FHeroKillBattle::FindCardDefinition(const FString
 	return CardsById.Find(CardId);
 }
 
+const FHeroKillSkillDefinition* FHeroKillBattle::FindSkillDefinition(const FString& SkillId) const
+{
+	return SkillsById.Find(SkillId);
+}
+
 TArray<FString> FHeroKillBattle::GetSharedRescueCardIds() const
 {
 	TArray<FString> Result;
@@ -154,4 +160,46 @@ TArray<FString> FHeroKillBattle::GetSharedRescueCardIds() const
 	}
 	Result.Sort();
 	return Result;
+}
+
+bool FHeroKillBattle::TryResolveRescueHealAmount(const FString& CardId, int32& OutHealAmount, FString& OutError) const
+{
+	OutHealAmount = 0;
+	const FHeroKillCardDefinition* Def = FindCardDefinition(CardId);
+	if (Def == nullptr)
+	{
+		OutError = FString::Printf(TEXT("局内缺少救援牌定义：%s"), *CardId);
+		return false;
+	}
+	if (!Def->bEnabled)
+	{
+		OutError = FString::Printf(TEXT("救援牌定义已禁用：%s"), *CardId);
+		return false;
+	}
+	if (!Def->Timing.Contains(TEXT("Dying")))
+	{
+		OutError = FString::Printf(TEXT("卡牌未授权濒死救援时机：%s"), *CardId);
+		return false;
+	}
+	const FHeroKillEffectSpec* HealEffect = Def->Effects.FindByPredicate([](const FHeroKillEffectSpec& Effect)
+	{
+		return Effect.HandlerId == TEXT("EFF_HEAL_HP");
+	});
+	if (HealEffect == nullptr)
+	{
+		OutError = FString::Printf(TEXT("救援牌定义缺少 EFF_HEAL_HP 效果：%s"), *CardId);
+		return false;
+	}
+	int32 HealAmount = 1;
+	if (const FHeroKillEffectParamValue* Param = HealEffect->Params.Find(TEXT("Heal")))
+	{
+		if (!Param->TryGetInt(HealAmount) || HealAmount <= 0)
+		{
+			OutError = FString::Printf(TEXT("救援牌 Heal 参数必须为正整数：%s"), *CardId);
+			return false;
+		}
+	}
+	OutHealAmount = HealAmount;
+	OutError.Reset();
+	return true;
 }

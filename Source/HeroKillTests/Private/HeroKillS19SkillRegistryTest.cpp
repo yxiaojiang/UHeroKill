@@ -196,9 +196,7 @@ bool FHeroKillS19RecheckTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("前序出队应通过"), EquipmentQueue.TryPrepareExecute(0, EquipmentRegistry, Skip));
 	TestFalse(TEXT("装备被拆后出队应跳过"), EquipmentQueue.TryPrepareExecute(1, EquipmentRegistry, Skip));
 	TestTrue(TEXT("跳过原因应写明来源不在"), Skip.Reason.Contains(TEXT("不在")));
-	TestFalse(TEXT("拆装备跳过不扣费"), Skip.bCharged);
-	TestFalse(TEXT("拆装备跳过不计次"), Skip.bCounted);
-	TestFalse(TEXT("拆装备跳过不抽数"), Skip.bRolled);
+	TestEqual(TEXT("拆装备跳过未增加已用次数"), EquipmentRegistry.Find(EquipmentSkill.StableInstanceId)->UsedThisTurn, 0);
 
 	FHeroKillSkillRegistry DisabledRegistry;
 	FHeroKillSkillInstance DisabledSkill;
@@ -209,9 +207,7 @@ bool FHeroKillS19RecheckTest::RunTest(const FString& Parameters)
 	DisabledQueue.Sort(0);
 	TestFalse(TEXT("禁用后确认提交应跳过"), DisabledQueue.TryPrepareConfirm(0, DisabledRegistry, Skip));
 	TestTrue(TEXT("禁用原因应写明禁用"), Skip.Reason.Contains(TEXT("禁用")));
-	TestFalse(TEXT("禁用跳过不扣费"), Skip.bCharged);
-	TestFalse(TEXT("禁用跳过不计次"), Skip.bCounted);
-	TestFalse(TEXT("禁用跳过不抽数"), Skip.bRolled);
+	TestEqual(TEXT("禁用跳过未增加已用次数"), DisabledRegistry.Find(DisabledSkill.StableInstanceId)->UsedThisTurn, 0);
 
 	FHeroKillSkillRegistry DeadRegistry;
 	FHeroKillSkillInstance DeadSkill;
@@ -222,9 +218,7 @@ bool FHeroKillS19RecheckTest::RunTest(const FString& Parameters)
 	DeadQueue.Sort(0);
 	TestFalse(TEXT("持有者阵亡后出队应跳过"), DeadQueue.TryPrepareExecute(0, DeadRegistry, Skip));
 	TestTrue(TEXT("阵亡原因应写明阵亡"), Skip.Reason.Contains(TEXT("阵亡")));
-	TestFalse(TEXT("阵亡跳过不扣费"), Skip.bCharged);
-	TestFalse(TEXT("阵亡跳过不计次"), Skip.bCounted);
-	TestFalse(TEXT("阵亡跳过不抽数"), Skip.bRolled);
+	TestEqual(TEXT("阵亡跳过未增加已用次数"), DeadRegistry.Find(DeadSkill.StableInstanceId)->UsedThisTurn, 0);
 	TestEqual(TEXT("三次跳过都没有推进技能流"), Rng.GetSkillStream().GetRawDrawsConsumed(), DrawsBefore);
 	return true;
 }

@@ -96,6 +96,7 @@ public:
 
 private:
 	friend class FHeroKillDelayedPlay;
+	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**

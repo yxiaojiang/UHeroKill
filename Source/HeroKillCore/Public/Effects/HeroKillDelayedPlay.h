@@ -39,18 +39,18 @@ struct HEROKILLCORE_API FHeroKillDelayedBinding
  */
 class HEROKILLCORE_API FHeroKillDelayedPlay
 {
-public:
+private:
+	friend class FHeroKillBattle;
+	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 正式命令：把一张手牌放进目标判定区末尾。
+	 * 内部延时牌放置入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
 	 * 在分配事件与移牌前，按判定规则严格预检目标、手牌、生效摸牌数与判定谓词合法性，预检失败保证零变更。
 	 * 参数：Binding - 这张牌的谓词和效果；TargetSeat - 判定区所属座位；OutError - 失败原因。
 	 * 返回值：牌已进入判定区返回 true。失败时牌区、预算和随机流零变更。
 	 */
 	static bool TryPlace(FHeroKillBattle& Battle, const FHeroKillDelayedBinding& Binding, int32 TargetSeat, FString& OutError);
-
-private:
-	friend class FHeroKillBattle;
-	friend class FHeroKillBattleTestAccessor;
 
 	/**
 	 * 内部阶段结算入口（仅限 FHeroKillBattle::TryAdvancePhase 与测试夹具调用）。

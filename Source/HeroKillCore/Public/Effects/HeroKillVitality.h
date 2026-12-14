@@ -17,9 +17,12 @@ class FHeroKillBattle;
  */
 class HEROKILLCORE_API FHeroKillVitality
 {
-public:
+private:
+	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 正式命令：当前行动方在出牌阶段使用手牌中的回复牌（药/桃）为自己回复体力。
+	 * 内部主动用药入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
 	 * 经统一行动闸门、本局已启用回复牌定义（EFF_HEAL_HP）预检与事件预算预检，一次调用完成「手牌→结算区→体力回复→弃牌堆→根事件收尾」闭环。
 	 * 空定义表、缺失定义、已禁用定义或非回复牌均在分配事件前拒绝并保证零变更。
 	 * 参数：
@@ -36,9 +39,6 @@ public:
 		int32 EntityCardId,
 		int32 Amount,
 		FString& OutError);
-
-private:
-	friend class FHeroKillBattleTestAccessor;
 
 	/**
 	 * 内部底层体力回复（仅限受控测试夹具调用，严禁作为外部顶层命令绕过行动闸门与卡牌消费）。

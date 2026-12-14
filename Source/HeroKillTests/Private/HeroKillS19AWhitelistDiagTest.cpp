@@ -3,6 +3,7 @@
 // 生命周期边界：仅在 Editor 测试模块运行，构造纯内存对局，不修改工程配置或磁盘资产。
 
 #include "Battle/HeroKillBattle.h"
+#include "Battle/HeroKillBattleTestAccessor.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
 #include "Misc/AutomationTest.h"
@@ -113,8 +114,8 @@ bool FHeroKillS19AR5WhitelistEmbeddedZeroTest::RunTest(const FString& Parameters
 			Target.Amount = 3;
 			Target.EffectSeat = 1;
 			const bool bOpened = bTrick
-				? FHeroKillTrickPlay::TryBegin(Battle, 1, { Target }, Whitelist, Error)
-				: FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 3, Whitelist, 1, Error);
+				? FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { Target }, Whitelist, Error)
+				: FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 3, Whitelist, 1, Error);
 			return TestTrue(Label + TEXT("正式入口接受白名单并打开响应请求"), bOpened && Battle.GetOpenRequest() != nullptr);
 		};
 

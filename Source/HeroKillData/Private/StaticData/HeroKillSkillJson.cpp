@@ -1,85 +1,176 @@
 // 版权与工程归属：HeroKill
-// 职责：把技能 JSON 校验进技能定义。未知条件、未知效果或越界概率整批不发布。
-// 依赖：与主加载器相同的严格字段读取，以及 Core 的万分比校验。
+// 职责：把技能 JSON 强类型校验进技能定义（含 TryGetObjectField 费用校验与强类型效果参数校验）。未知条件、未知效果、非法费用/参数或越界概率整批不发布。
+// 依赖：HeroKillGameDataReader.h、HeroKillPermyriad 与 HeroKillSkillDefinition。
 // 生命周期边界：有诊断时不改调用方已经持有的技能表。
 
-#include "StaticData/HeroKillGameDataLoader.h"
+#include "HeroKillGameDataReader.h"
 
-#include "Dom/JsonObject.h"
 #include "Probability/HeroKillPermyriad.h"
-#include "Serialization/JsonSerializer.h"
 #include "Skills/HeroKillSkillDefinition.h"
 
 namespace HeroKillDataLoaderInternal
 {
-	void AddDiagnostic(
-		TArray<FHeroKillDataDiagnostic>& OutDiagnostics,
-		const FString& FilePath,
-		const FString& EntryId,
-		const FString& FieldName,
-		const FString& Reason);
-
-	bool LoadAndValidateJsonFile(
-		const FString& FullPath,
-		const FString& LogicalPath,
-		TArray<FHeroKillDataDiagnostic>& Diagnostics,
-		TSharedPtr<FJsonObject>& OutRoot,
-		int32& OutFormatVersion,
-		FString& OutContentVersion,
-		FString& OutDataScope);
-
-	bool ReadStringField(
-		const TSharedPtr<FJsonObject>& Obj,
-		const TCHAR* FieldName,
-		const FString& FilePath,
-		const FString& EntryId,
-		TArray<FHeroKillDataDiagnostic>& OutDiagnostics,
-		FString& OutValue,
-		bool bAllowEmpty);
-
-	bool ReadIntField(
-		const TSharedPtr<FJsonObject>& Obj,
-		const TCHAR* FieldName,
-		const FString& FilePath,
-		const FString& EntryId,
-		TArray<FHeroKillDataDiagnostic>& OutDiagnostics,
-		int32& OutValue);
-
-	bool ReadBoolField(
-		const TSharedPtr<FJsonObject>& Obj,
-		const TCHAR* FieldName,
-		const FString& FilePath,
-		const FString& EntryId,
-		TArray<FHeroKillDataDiagnostic>& OutDiagnostics,
-		bool& OutValue);
-
-	bool ReadArrayField(
-		const TSharedPtr<FJsonObject>& Obj,
-		const TCHAR* FieldName,
-		const FString& FilePath,
-		const FString& EntryId,
-		TArray<FHeroKillDataDiagnostic>& OutDiagnostics,
-		const TArray<TSharedPtr<FJsonValue>>*& OutArray,
-		bool bRequireNonEmpty);
-
-	bool IsKnownCondition(const FString& ConditionId)
+	/** 校验条件谓词是否在核心已注册集合中。 */
+	static bool IsKnownCondition(const FString& ConditionId)
 	{
 		return ConditionId == TEXT("COND_OWNER_ALIVE")
 			|| ConditionId == TEXT("COND_SOURCE_PRESENT")
 			|| ConditionId == TEXT("COND_TARGET_LEGAL");
 	}
 
-	bool TryParseToken(const FString& Text, const TArray<FString>& Allowed, int32& OutIndex)
+	/** 严格区分大小写匹配枚举词元。 */
+	static bool TryParseToken(const FString& Text, const TArray<FString>& Allowed, int32& OutIndex)
 	{
 		for (int32 Index = 0; Index < Allowed.Num(); ++Index)
 		{
-			if (Allowed[Index] == Text)
+			if (Allowed[Index].Equals(Text, ESearchCase::CaseSensitive))
 			{
 				OutIndex = Index;
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * 强类型解析技能 cost 对象：
+	 * 仅允许非负整数 CardCount / DiscardCount 与可选颜色 RequiredColor（仅限 Red / Black）。
+	 */
+	static void ParseSkillCostObject(
+		const TSharedPtr<FJsonObject>& SkillObj,
+		const FString& LogicalPath,
+		const FString& SkillId,
+		FHeroKillSkillDefinition& InOutSkill,
+		TArray<FHeroKillDataDiagnostic>& Diagnostics)
+	{
+		const TSharedPtr<FJsonObject>* CostObjPtr = nullptr;
+		if (!SkillObj->TryGetObjectField(TEXT("cost"), CostObjPtr) || CostObjPtr == nullptr || !(*CostObjPtr).IsValid())
+		{
+			AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost"), TEXT("费用 cost 必须为 JSON 对象"));
+			return;
+		}
+		const TSharedPtr<FJsonObject>& CostObj = *CostObjPtr;
+
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : CostObj->Values)
+		{
+			if (Pair.Key == TEXT("CardCount"))
+			{
+				if (ReadIntField(CostObj, TEXT("CardCount"), LogicalPath, SkillId, Diagnostics, InOutSkill.Cost.CardCount)
+					&& InOutSkill.Cost.CardCount < 0)
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost.CardCount"), TEXT("费用 CardCount 不能小于 0"));
+				}
+			}
+			else if (Pair.Key == TEXT("DiscardCount"))
+			{
+				if (ReadIntField(CostObj, TEXT("DiscardCount"), LogicalPath, SkillId, Diagnostics, InOutSkill.Cost.DiscardCount)
+					&& InOutSkill.Cost.DiscardCount < 0)
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost.DiscardCount"), TEXT("费用 DiscardCount 不能小于 0"));
+				}
+			}
+			else if (Pair.Key == TEXT("RequiredColor"))
+			{
+				FString ColorStr;
+				if (ReadStringField(CostObj, TEXT("RequiredColor"), LogicalPath, SkillId, Diagnostics, ColorStr, false))
+				{
+					if (ColorStr.Equals(TEXT("Red"), ESearchCase::CaseSensitive))
+					{
+						InOutSkill.Cost.bHasRequiredColor = true;
+						InOutSkill.Cost.RequiredColor = EHeroKillCardColor::Red;
+					}
+					else if (ColorStr.Equals(TEXT("Black"), ESearchCase::CaseSensitive))
+					{
+						InOutSkill.Cost.bHasRequiredColor = true;
+						InOutSkill.Cost.RequiredColor = EHeroKillCardColor::Black;
+					}
+					else
+					{
+						AddDiagnostic(
+							Diagnostics,
+							LogicalPath,
+							SkillId,
+							TEXT("cost.RequiredColor"),
+							FString::Printf(TEXT("非法颜色要求 %s（仅允许 Red 或 Black）"), *ColorStr));
+					}
+				}
+			}
+			else
+			{
+				AddDiagnostic(
+					Diagnostics,
+					LogicalPath,
+					SkillId,
+					FString::Printf(TEXT("cost.%s"), *Pair.Key),
+					FString::Printf(TEXT("未知费用字段 %s"), *Pair.Key));
+			}
+		}
+
+		if (InOutSkill.Cost.CardCount >= 0 && InOutSkill.Cost.DiscardCount >= 0)
+		{
+			const int64 TotalCost = static_cast<int64>(InOutSkill.Cost.CardCount) + static_cast<int64>(InOutSkill.Cost.DiscardCount);
+			if (TotalCost > MAX_int32)
+			{
+				AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost"), TEXT("费用 CardCount 与 DiscardCount 合计超出 32 位整数上限"));
+			}
+		}
+
+		InOutSkill.CostCardCount = InOutSkill.Cost.CardCount;
+		InOutSkill.CostDiscardCount = InOutSkill.Cost.DiscardCount;
+	}
+
+	/** 强类型解析技能效果 params 对象（仅允许精确整数与字符串参数）。 */
+	static void ParseSkillEffectParams(
+		const TSharedPtr<FJsonObject>& EffectObj,
+		const FString& LogicalPath,
+		const FString& SkillId,
+		FHeroKillEffectSpec& OutSpec,
+		TArray<FHeroKillDataDiagnostic>& Diagnostics)
+	{
+		if (!EffectObj->HasField(TEXT("params")))
+		{
+			return;
+		}
+		const TSharedPtr<FJsonObject>* ParamsObjPtr = nullptr;
+		if (!EffectObj->TryGetObjectField(TEXT("params"), ParamsObjPtr) || ParamsObjPtr == nullptr || !(*ParamsObjPtr).IsValid())
+		{
+			AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("effects.params"), TEXT("技能效果 params 必须为 JSON 对象"));
+			return;
+		}
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*ParamsObjPtr)->Values)
+		{
+			if (Pair.Key.IsEmpty() || !Pair.Value.IsValid())
+			{
+				AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("effects.params"), TEXT("技能效果参数名或参数值为空"));
+				continue;
+			}
+			if (Pair.Value->Type == EJson::Number)
+			{
+				int32 StrictInt = 0;
+				FString Reason;
+				if (!TryExtractStrictInt32(Pair.Value, StrictInt, Reason))
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, SkillId, FString::Printf(TEXT("effects.params.%s"), *Pair.Key), Reason);
+					continue;
+				}
+				OutSpec.Params.Add(Pair.Key, FHeroKillEffectParamValue::MakeInt(StrictInt));
+			}
+			else if (Pair.Value->Type == EJson::String)
+			{
+				FString StrVal;
+				Pair.Value->TryGetString(StrVal);
+				OutSpec.Params.Add(Pair.Key, FHeroKillEffectParamValue::MakeString(MoveTemp(StrVal)));
+			}
+			else
+			{
+				AddDiagnostic(
+					Diagnostics,
+					LogicalPath,
+					SkillId,
+					FString::Printf(TEXT("effects.params.%s"), *Pair.Key),
+					TEXT("技能效果参数类型非法（仅允许精确整数或字符串）"));
+			}
+		}
 	}
 
 	void LoadSkillDefinitions(
@@ -264,24 +355,8 @@ namespace HeroKillDataLoaderInternal
 				}
 			}
 
-			const TSharedPtr<FJsonObject>* Cost = nullptr;
-			if (!(*Obj)->HasField(TEXT("cost")) || !(*Obj)->GetObjectField(TEXT("cost")).IsValid())
-			{
-				AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost"), TEXT("费用必须是对象"));
-			}
-			else
-			{
-				Cost = nullptr;
-				const TSharedPtr<FJsonObject> CostObj = (*Obj)->GetObjectField(TEXT("cost"));
-				if (CostObj->HasField(TEXT("CardCount")))
-				{
-					ReadIntField(CostObj, TEXT("CardCount"), LogicalPath, SkillId, Diagnostics, Skill.CostCardCount);
-				}
-				if (CostObj->HasField(TEXT("DiscardCount")))
-				{
-					ReadIntField(CostObj, TEXT("DiscardCount"), LogicalPath, SkillId, Diagnostics, Skill.CostDiscardCount);
-				}
-			}
+			// 使用 TryGetObjectField 强类型解析费用对象，避免非对象 cost 崩溃或放行非法值。
+			ParseSkillCostObject(*Obj, LogicalPath, SkillId, Skill, Diagnostics);
 
 			if ((*Obj)->HasField(TEXT("conditionIds")))
 			{
@@ -314,14 +389,17 @@ namespace HeroKillDataLoaderInternal
 						AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("effects"), TEXT("效果条目必须是对象"));
 						continue;
 					}
-					FString HandlerId;
-					if (ReadStringField(*EffectObj, TEXT("handlerId"), LogicalPath, SkillId, Diagnostics, HandlerId, false) && !KnownHandlers.Contains(HandlerId))
+					FHeroKillEffectSpec EffectSpec;
+					if (ReadStringField(*EffectObj, TEXT("handlerId"), LogicalPath, SkillId, Diagnostics, EffectSpec.HandlerId, false)
+						&& !KnownHandlers.Contains(EffectSpec.HandlerId))
 					{
-						AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("未知效果 %s"), *HandlerId));
+						AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("未知效果 %s"), *EffectSpec.HandlerId));
 					}
-					else if (!HandlerId.IsEmpty())
+					ParseSkillEffectParams(*EffectObj, LogicalPath, SkillId, EffectSpec, Diagnostics);
+					if (!EffectSpec.HandlerId.IsEmpty())
 					{
-						Skill.EffectHandlerIds.Add(HandlerId);
+						Skill.EffectHandlerIds.Add(EffectSpec.HandlerId);
+						Skill.Effects.Add(MoveTemp(EffectSpec));
 					}
 				}
 			}

@@ -20,9 +20,14 @@ class FHeroKillBattle;
  */
 class HEROKILLCORE_API FHeroKillStrikePlay
 {
-public:
+private:
+	friend class FHeroKillBattle;
+	friend class FHeroKillDamagePlay;
+	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 正式开始一次进攻。
+	 * 内部进攻结算入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
 	 * 强制过行动闸门，实时调用 FHeroKillEquipmentPlay::GetDistance 校验攻击范围，并先检事件预算再移牌。
 	 * 参数：
 	 *   Battle - 当前对局；
@@ -42,10 +47,6 @@ public:
 		const TArray<FString>& ResponseCardIds,
 		int32 LimitPerTurn,
 		FString& OutError);
-
-private:
-	friend class FHeroKillBattle;
-	friend class FHeroKillDamagePlay;
 
 	/** 由 FHeroKillBattle::TrySubmitResponse 在预检通过并关闭请求后调用的防御续体。 */
 	static bool ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);

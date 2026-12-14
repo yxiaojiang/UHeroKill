@@ -6,6 +6,9 @@
 #include "Battle/HeroKillBattleTestAccessor.h"
 
 #include "Effects/HeroKillDelayedPlay.h"
+#include "Effects/HeroKillEquipmentPlay.h"
+#include "Effects/HeroKillStrikePlay.h"
+#include "Effects/HeroKillTrickPlay.h"
 #include "Effects/HeroKillVitality.h"
 
 bool FHeroKillBattleTestAccessor::TryPlayFromHand(FHeroKillBattle& Battle, int32 Seat, int32 EntityCardId, FString& OutError)
@@ -409,4 +412,55 @@ bool FHeroKillBattleTestAccessor::TryDiscardOneForTest(
 bool FHeroKillBattleTestAccessor::TryTransferForTest(FHeroKillBattle& Battle, int32 EntityCardId, const FHeroKillCardLocation& To, FString& OutError)
 {
 	return FHeroKillZoneEffects::TryTransfer(Battle, EntityCardId, To, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginStrikeForTest(
+	FHeroKillBattle& Battle,
+	int32 AttackCardId,
+	int32 DefenderSeat,
+	int32 BaseDamage,
+	const TArray<FString>& ResponseCardIds,
+	int32 LimitPerTurn,
+	FString& OutError)
+{
+	return FHeroKillStrikePlay::TryBegin(Battle, AttackCardId, DefenderSeat, BaseDamage, ResponseCardIds, LimitPerTurn, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginTrickForTest(
+	FHeroKillBattle& Battle,
+	int32 TrickCardId,
+	const TArray<FHeroKillTrickTarget>& Targets,
+	const TArray<FString>& NullifyCardIds,
+	FString& OutError)
+{
+	return FHeroKillTrickPlay::TryBegin(Battle, TrickCardId, Targets, NullifyCardIds, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(
+	FHeroKillBattle& Battle,
+	int32 Seat,
+	int32 EntityCardId,
+	EHeroKillEquipmentSlot Slot,
+	FString& OutError)
+{
+	return FHeroKillEquipmentPlay::TryReplace(Battle, Seat, EntityCardId, Slot, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(
+	FHeroKillBattle& Battle,
+	const FHeroKillDelayedBinding& Binding,
+	int32 TargetSeat,
+	FString& OutError)
+{
+	return FHeroKillDelayedPlay::TryPlace(Battle, Binding, TargetSeat, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(
+	FHeroKillBattle& Battle,
+	int32 Seat,
+	int32 EntityCardId,
+	int32 Amount,
+	FString& OutError)
+{
+	return FHeroKillVitality::TryUseRecoverCard(Battle, Seat, EntityCardId, Amount, OutError);
 }

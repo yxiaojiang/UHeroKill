@@ -226,7 +226,7 @@ bool FHeroKillS15DelayedTest::RunTest(const FString& Parameters)
 	Binding.Predicate.bMatchSuit = true;
 	Binding.Predicate.Suit = EHeroKillCardSuit::Heart;
 	Binding.bSkipPlayOnFail = true;
-	TestTrue(TEXT("延时牌应进入下家判定区"), FHeroKillDelayedPlay::TryPlace(Battle, Binding, 1, Error));
+	TestTrue(TEXT("延时牌应进入下家判定区"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, Binding, 1, Error));
 	TestTrue(TEXT("结束出牌"), Battle.TryEndPlay(0, Error));
 	TestTrue(TEXT("弃牌阶段应能通过"), Battle.TryAdvancePhase(Error));
 	TestTrue(TEXT("结束回合"), Battle.TryAdvancePhase(Error));
@@ -264,16 +264,16 @@ bool FHeroKillS15EquipTest::RunTest(const FString& Parameters)
 	FHeroKillBattle Battle;
 	FString Error;
 	TestTrue(TEXT("装备对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-	TestTrue(TEXT("第一匹马应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 1, EHeroKillEquipmentSlot::OffensiveHorse, Error));
+	TestTrue(TEXT("第一匹马应装上"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 1, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	TestEqual(TEXT("进攻修正应为 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
-	TestTrue(TEXT("第二匹马应替换同槽"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 3, EHeroKillEquipmentSlot::OffensiveHorse, Error));
+	TestTrue(TEXT("第二匹马应替换同槽"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 3, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	TestEqual(TEXT("替换后进攻修正仍是 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
 	TestTrue(TEXT("旧马进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(1));
 	TestEqual(TEXT("槽里只剩新马"), Battle.GetZones().GetEquipmentCardInSlot(0, EHeroKillEquipmentSlot::OffensiveHorse), 3);
 
 	TestTrue(TEXT("把两张武器牌拿回座位 0"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 4, 5 }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(0), Error));
-	TestTrue(TEXT("攻击范围 2 的武器应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 4, EHeroKillEquipmentSlot::Weapon, Error));
-	TestTrue(TEXT("攻击范围 3 的武器应替换"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 5, EHeroKillEquipmentSlot::Weapon, Error));
+	TestTrue(TEXT("攻击范围 2 的武器应装上"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 4, EHeroKillEquipmentSlot::Weapon, Error));
+	TestTrue(TEXT("攻击范围 3 的武器应替换"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 5, EHeroKillEquipmentSlot::Weapon, Error));
 	TestEqual(TEXT("攻击范围只保留 3"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).AttackRange, 3);
 	TestTrue(TEXT("旧武器进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(4));
 	return true;
@@ -311,7 +311,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("杀的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("杀应打出"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
+		TestTrue(TEXT("杀应打出"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
 		TestTrue(TEXT("放弃防御"), Battle.TrySubmitResponse(HeroKillS15TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
 		TestEqual(TEXT("杀应造成 1 点伤害"), Battle.FindPlayer(1)->CurrentHp, 3);
 		Done.Add(TEXT("CARD_DEMO_STRIKE"));
@@ -324,7 +324,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("闪的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("杀应再次打出"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
+		TestTrue(TEXT("杀应再次打出"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
 		TestTrue(TEXT("闪应抵消伤害"), Battle.TrySubmitResponse(HeroKillS15TestInternal::MakeOpenResponse(Battle, TEXT("Defend"), 2), Error));
 		TestEqual(TEXT("闪之后体力不变"), Battle.FindPlayer(1)->CurrentHp, 4);
 		Done.Add(TEXT("CARD_DEMO_DODGE"));
@@ -338,7 +338,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FString Error;
 		TestTrue(TEXT("桃的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
 		TestTrue(TEXT("先降到 3 点"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 0, 3, Error));
-		TestTrue(TEXT("正式用药应一次完成消费、回复与收尾"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 1, 1, Error));
+		TestTrue(TEXT("正式用药应一次完成消费、回复与收尾"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 1, 1, Error));
 		TestEqual(TEXT("体力应回到 4"), Battle.FindPlayer(0)->CurrentHp, 4);
 		TestTrue(TEXT("桃进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(1));
 		TestEqual(TEXT("用药收尾后事件栈应为空"), Battle.GetEventCount(), 0);
@@ -395,7 +395,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		Binding.Predicate.bMatchSuit = true;
 		Binding.Predicate.Suit = EHeroKillCardSuit::Heart;
 		Binding.bSkipPlayOnFail = true;
-		TestTrue(TEXT("乐思应放入判定区"), FHeroKillDelayedPlay::TryPlace(Battle, Binding, 1, Error));
+		TestTrue(TEXT("乐思应放入判定区"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, Binding, 1, Error));
 		TestTrue(TEXT("结束乐思使用者的回合"), Battle.TryEndPlay(0, Error) && Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error));
 		TestTrue(TEXT("下家进入判定"), Battle.TryAdvancePhase(Error));
 		TestTrue(TEXT("乐思已弃置"), Battle.GetZones().GetDiscardPile().Contains(1));
@@ -430,7 +430,7 @@ bool FHeroKillS15BenchmarkTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("马的对局应进入出牌"), HeroKillS15TestInternal::Start(Battle, Deck, 1, 1, true, Error));
-		TestTrue(TEXT("疾风马应装上"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 1, EHeroKillEquipmentSlot::OffensiveHorse, Error));
+		TestTrue(TEXT("疾风马应装上"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 1, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 		TestEqual(TEXT("疾风马只提供一次 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
 		Done.Add(TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"));
 	}

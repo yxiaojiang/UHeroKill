@@ -13,6 +13,7 @@
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
+#include "Skills/HeroKillSkillDefinition.h"
 #include "Turns/HeroKillTurnPhase.h"
 
 /**
@@ -40,6 +41,12 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 	 * 开局时深拷贝入局，用于实时派生装备属性与生成共用可救援牌集合。
 	 */
 	TMap<FString, FHeroKillCardDefinition> CardsById;
+
+	/**
+	 * 核心层技能静态定义表（SkillId -> FHeroKillSkillDefinition）。
+	 * 开局时深拷贝入局，供 19B 真实双点技能重验只读查询。
+	 */
+	TMap<FString, FHeroKillSkillDefinition> SkillsById;
 
 	/** 座位 0 的英雄定义。 */
 	FHeroKillHeroDefinition Seat0Hero;
@@ -165,6 +172,38 @@ struct FHeroKillTrickContinuation
 };
 
 /**
+ * 进行中的目标选牌续体状态（19B：用于弃置/转移目标牌）。
+ * 职责：在请求打开时内部锁定暗手牌不透明令牌到真实实体 ID 的映射，防止同槽换牌误选与牌面泄露。
+ * 依赖：EHeroKillCardZone 与 FHeroKillSelectCandidate。
+ * 生命周期边界：由 FHeroKillBattle 私有持有，选牌结算收尾后重置。
+ */
+struct FHeroKillSelectTargetContinuation
+{
+	bool bActive = false;
+	bool bTransfer = false;
+	uint64 EventId = 0ULL;
+	int32 ActorSeat = -1;
+	int32 TargetSeat = -1;
+	int32 SourceCardId = 0;
+	/** 内部锁定的暗手牌映射：HandOpaqueToken -> ExpectedEntityCardId。 */
+	TMap<int32, int32> HandTokenToEntityId;
+	/** 请求打开时固化的候选列表。 */
+	TArray<FHeroKillSelectCandidate> Candidates;
+
+	void Reset()
+	{
+		bActive = false;
+		bTransfer = false;
+		EventId = 0ULL;
+		ActorSeat = -1;
+		TargetSeat = -1;
+		SourceCardId = 0;
+		HandTokenToEntityId.Reset();
+		Candidates.Reset();
+	}
+};
+
+/**
  * 双座位对局。
  * 职责：维护对局生命周期、唯一行动闸门、统一防重入响应入口、跨挂起操作级事件预算、卡牌定义快照与内部故障封口。
  * 依赖：FHeroKillCardZoneManager、FHeroKillPlayerState、FHeroKillBattleRng、FHeroKillCardDefinition。
@@ -225,6 +264,12 @@ public:
 	 * 返回值：意图已清除返回 true。
 	 */
 	bool TryCancelPlayIntent(int32 Seat, FString& OutError);
+
+	/**
+	 * 正式提交当前待确认出牌意图（19B 统一收口到 FHeroKillCardPlayDispatcher::TryPlayCard）。
+	 * 预检或派发失败时保持局面零变更；成功后清空意图并按卡牌定义完成结算或挂起响应。
+	 */
+	bool TryCommitPlayIntent(int32 Seat, FString& OutError);
 
 	/**
 	 * 统一防重入对外响应入口。
@@ -303,6 +348,9 @@ public:
 	/** 按卡牌定义 ID 查询局内深拷贝快照（不存在返回空）。 */
 	const FHeroKillCardDefinition* FindCardDefinition(const FString& CardId) const;
 
+	/** 按技能定义 ID 查询局内深拷贝快照（不存在返回空）。 */
+	const FHeroKillSkillDefinition* FindSkillDefinition(const FString& SkillId) const;
+
 	/** 只读获取局内卡牌定义快照表。 */
 	const TMap<FString, FHeroKillCardDefinition>& GetCardDefinitions() const { return CardsById; }
 
@@ -312,6 +360,15 @@ public:
 	 * 返回值：按字典序排列的可救援卡牌 ID 列表。
 	 */
 	TArray<FString> GetSharedRescueCardIds() const;
+
+	/**
+	 * 从局内 CardsById 解析并校验指定救援牌的回复量（Heal）。
+	 * 规则：卡牌必须已启用、Timing 含 "Dying"、含 EFF_HEAL_HP 效果；未显式配置 Heal 时默认为 1；
+	 * 显式配置 Heal 时必须为正整数，否则拒绝并写入中文原因。
+	 * 参数：CardId - 卡牌定义 ID；OutHealAmount - 输出正整数回复量；OutError - 校验失败原因。
+	 * 返回值：校验通过返回 true。
+	 */
+	bool TryResolveRescueHealAmount(const FString& CardId, int32& OutHealAmount, FString& OutError) const;
 
 	/** 已经派发的「造成/受到伤害后」次数。 */
 	int32 GetPostDamageDispatchCount() const { return PostDamageDispatchCount; }
@@ -434,6 +491,7 @@ private:
 	friend class FHeroKillDelayedPlay;
 	friend class FHeroKillEquipmentPlay;
 	friend class FHeroKillVitality;
+	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillBattleTestAccessor;
 
 	uint64 BattleId = 0ULL;
@@ -468,6 +526,7 @@ private:
 	FHeroKillStrikeContinuation Strike;
 	FHeroKillDyingContinuation Dying;
 	FHeroKillTrickContinuation Trick;
+	FHeroKillSelectTargetContinuation SelectTarget;
 	TArray<FString> TrickSkipNotes;
 	TArray<FString> SettlementSkipNotes;
 	TArray<FHeroKillDelayedBinding> DelayedBindings;
@@ -483,6 +542,7 @@ private:
 	FHeroKillDecisionRequest OpenRequest;
 	TArray<FHeroKillEventFrame> EventStack;
 	TMap<FString, FHeroKillCardDefinition> CardsById;
+	TMap<FString, FHeroKillSkillDefinition> SkillsById;
 	FHeroKillDeckDefinition DeckCopy;
 	FHeroKillCardZoneManager Zones;
 	FHeroKillBattleRng Rng;

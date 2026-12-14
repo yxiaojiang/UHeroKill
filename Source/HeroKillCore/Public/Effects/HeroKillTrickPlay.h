@@ -39,9 +39,14 @@ struct HEROKILLCORE_API FHeroKillTrickTarget
  */
 class HEROKILLCORE_API FHeroKillTrickPlay
 {
-public:
+private:
+	friend class FHeroKillBattle;
+	friend class FHeroKillDamagePlay;
+	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillBattleTestAccessor;
+
 	/**
-	 * 正式开始一张多目标锦囊。
+	 * 内部多目标锦囊入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
 	 * 参数：
 	 *   Battle - 当前对局；
 	 *   TrickCardId - 行动者手牌中的费用牌，会锁进新事件的结算区；
@@ -56,11 +61,6 @@ public:
 		const TArray<FHeroKillTrickTarget>& Targets,
 		const TArray<FString>& NullifyCardIds,
 		FString& OutError);
-
-private:
-	friend class FHeroKillBattle;
-	friend class FHeroKillDamagePlay;
-	friend class FHeroKillBattleTestAccessor;
 
 	/**
 	 * 内部按事件号收尾底牌（仅限锦囊续体与测试夹具调用）。

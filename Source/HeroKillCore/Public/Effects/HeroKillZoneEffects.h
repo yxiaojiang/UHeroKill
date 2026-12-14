@@ -22,6 +22,7 @@ class HEROKILLCORE_API FHeroKillZoneEffects
 private:
 	friend class FHeroKillTrickPlay;
 	friend class FHeroKillDelayedPlay;
+	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**

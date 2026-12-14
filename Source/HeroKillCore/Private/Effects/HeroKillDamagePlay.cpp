@@ -277,6 +277,17 @@ bool FHeroKillDamagePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 
 	if (Response.ChosenAction == TEXT("Rescue"))
 	{
+		const FHeroKillEntityCard* RescueCard = Battle.Zones.FindEntityCard(Response.EntityCardId);
+		if (RescueCard == nullptr)
+		{
+			OutError = TEXT("救援实体牌不存在");
+			return false;
+		}
+		int32 HealAmount = 0;
+		if (!Battle.TryResolveRescueHealAmount(RescueCard->CardId, HealAmount, OutError))
+		{
+			return false;
+		}
 		if (!MoveOne(
 			Battle,
 			Response.EntityCardId,
@@ -299,7 +310,8 @@ bool FHeroKillDamagePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		{
 			return false;
 		}
-		const int32 NextHp = FMath::Min(DyingPlayer->MaxHp, DyingPlayer->CurrentHp + 1);
+		const int64 SumHp = static_cast<int64>(DyingPlayer->CurrentHp) + static_cast<int64>(HealAmount);
+		const int32 NextHp = static_cast<int32>(FMath::Min<int64>(DyingPlayer->MaxHp, SumHp));
 		DyingPlayer->ApplyResolutionHp(NextHp, true);
 		Battle.bRoundProgress = true;
 		Battle.Dying.ConsecutivePasses = 0;

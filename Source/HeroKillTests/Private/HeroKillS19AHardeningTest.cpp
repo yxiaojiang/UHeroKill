@@ -196,7 +196,7 @@ bool FHeroKillS19AGateAndReentryTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("推进至出牌阶段"), AdvanceToPlay(Battle, Error));
 	// 2. 空白名单杀牌：拒绝交闪（Defend），仍允许 Pass。
-	TestTrue(TEXT("空白名单进攻应挂起"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, {}, 0, Error));
+	TestTrue(TEXT("空白名单进攻应挂起"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, {}, 0, Error));
 	const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
 	if (!TestNotNull(TEXT("应存在挂起防御请求"), Open))
 	{
@@ -307,7 +307,7 @@ bool FHeroKillS19ADyingTrickRescueTest::RunTest(const FString& Parameters)
 		FollowupDraw.EffectKind = 0; // 摸牌
 		FollowupDraw.Amount = 1;
 
-		TestTrue(TEXT("两目标锦囊开打"), FHeroKillTrickPlay::TryBegin(Battle, 1, { DamageTarget, FollowupDraw }, {}, Error));
+		TestTrue(TEXT("两目标锦囊开打"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { DamageTarget, FollowupDraw }, {}, Error));
 		// 空白抵消名单拒交 Nullify，放行 Resolve。
 		TestFalse(TEXT("空白抵消名单应拒交 Nullify"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Nullify"), 3), Error));
 		TestTrue(TEXT("放行第一个伤害目标"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Resolve")), Error));
@@ -357,7 +357,7 @@ bool FHeroKillS19ADyingTrickRescueTest::RunTest(const FString& Parameters)
 		FollowupAliveTarget.EffectKind = 0;
 		FollowupAliveTarget.Amount = 1;
 
-		TestTrue(TEXT("两目标锦囊开打"), FHeroKillTrickPlay::TryBegin(Battle, 1, { DamageTarget, FollowupAliveTarget }, {}, Error));
+		TestTrue(TEXT("两目标锦囊开打"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { DamageTarget, FollowupAliveTarget }, {}, Error));
 		TestTrue(TEXT("放行致命伤害"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Resolve")), Error));
 		TestTrue(TEXT("进入濒死"), Battle.IsDying());
 		TestTrue(TEXT("座位 0 放弃"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Pass")), Error));
@@ -410,7 +410,7 @@ bool FHeroKillS19AFaultSealTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("故障1对局进入出牌"), Battle.TryStart(Request, Error) && AdvanceToPlay(Battle, Error));
-		TestTrue(TEXT("发起杀牌"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
+		TestTrue(TEXT("发起杀牌"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
 
 		// 先验预检拒绝：零变更且可重试。
 		const uint64 MoveSeqBefore = Battle.GetZones().GetLastMoveSeq();
@@ -493,7 +493,7 @@ bool FHeroKillS19AFaultSealTest::RunTest(const FString& Parameters)
 		Binding.Predicate.bMatchSuit = true;
 		Binding.Predicate.Suit = EHeroKillCardSuit::Heart;
 		Binding.DrawOnSuccess = 1;
-		TestTrue(TEXT("放置带摸牌效果的延时牌"), FHeroKillDelayedPlay::TryPlace(Battle, Binding, 1, Error));
+		TestTrue(TEXT("放置带摸牌效果的延时牌"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, Binding, 1, Error));
 		TestTrue(TEXT("座位 0 结束回合"), Battle.TryEndPlay(0, Error) && Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error));
 
 		FHeroKillBattleTestAccessor::SetFaultInjection(Battle, EHeroKillFaultInjectionPoint::DelayedAfterDiscardBeforeDraw);
@@ -563,14 +563,14 @@ bool FHeroKillS19ABudgetTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("跨挂起预算对局"), StartWithBudget(Battle, 2, 10, Error));
-		TestTrue(TEXT("杀牌占 1 个事件并挂起"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
+		TestTrue(TEXT("杀牌占 1 个事件并挂起"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 0, Error));
 		TestEqual(TEXT("挂起期间操作计数保持为 1"), Battle.GetOperationEventCount(), 1);
 		TestTrue(TEXT("防御子事件占第 2 个事件并收尾"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Defend"), 2), Error));
 		TestEqual(TEXT("根操作收尾后计数归零"), Battle.GetOperationEventCount(), 0);
 		TestFalse(TEXT("收尾后无活动根操作"), Battle.IsOperationActive());
 
 		// 下一根操作从零重新计数，可以再打出一张杀牌。
-		TestTrue(TEXT("下一根操作从零计数应可再次出杀"), FHeroKillStrikePlay::TryBegin(Battle, 3, 1, 1, {}, 0, Error));
+		TestTrue(TEXT("下一根操作从零计数应可再次出杀"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 3, 1, 1, {}, 0, Error));
 		TestEqual(TEXT("新根操作计数应为 1"), Battle.GetOperationEventCount(), 1);
 		TestTrue(TEXT("放弃防御触发濒死子事件（第 2 个事件）"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Pass")), Error));
 		TestEqual(TEXT("跨两次挂起累计应为 2"), Battle.GetOperationEventCount(), 2);
@@ -581,7 +581,7 @@ bool FHeroKillS19ABudgetTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("前置拦截对局"), StartWithBudget(Battle, 1, 10, Error));
-		TestTrue(TEXT("杀牌用尽预算 1"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, {}, 0, Error));
+		TestTrue(TEXT("杀牌用尽预算 1"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, {}, 0, Error));
 		TestFalse(TEXT("Pass 将触发濒死事件，超过预算 1 应前置拦截"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Pass")), Error));
 		TestEqual(TEXT("应写为 BudgetExceeded"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::BudgetExceeded);
 		TestEqual(TEXT("前置拦截必须在扣血之前，目标体力仍为 1"), Battle.FindPlayer(1)->CurrentHp, 1);
@@ -642,15 +642,15 @@ bool FHeroKillS19AEquipmentRealtimeTest::RunTest(const FString& Parameters)
 	// 给座位 1 装上 +1 防御马 -> 距离升为 2，默认攻击范围 1 无法出杀。
 	TestTrue(TEXT("座位 1 装上防御马"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 2 }, FHeroKillCardLocation::MakeHand(1), FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::DefensiveHorse), Error));
 	TestEqual(TEXT("实时防御修正应为 +1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).DefensiveModifier, 1);
-	TestFalse(TEXT("未装武器时出杀应因超距离被拒绝"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, {}, 0, Error));
+	TestFalse(TEXT("未装武器时出杀应因超距离被拒绝"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, {}, 0, Error));
 
 	// 座位 0 装上二格刀 -> 实时攻击范围变为 2；同槽换三格枪 -> 变为 3。
 	TestTrue(TEXT("把三格枪与进攻马移入座位 0 手牌"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 4, 5 }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(0), Error));
-	TestTrue(TEXT("装上二格刀"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 3, EHeroKillEquipmentSlot::Weapon, Error));
+	TestTrue(TEXT("装上二格刀"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 3, EHeroKillEquipmentSlot::Weapon, Error));
 	TestEqual(TEXT("实时攻击范围应为 2"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).AttackRange, 2);
-	TestTrue(TEXT("同槽替换三格枪"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 4, EHeroKillEquipmentSlot::Weapon, Error));
+	TestTrue(TEXT("同槽替换三格枪"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 4, EHeroKillEquipmentSlot::Weapon, Error));
 	TestEqual(TEXT("同槽替换后实时攻击范围应为 3"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).AttackRange, 3);
-	TestTrue(TEXT("装上 -1 进攻马"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 5, EHeroKillEquipmentSlot::OffensiveHorse, Error));
+	TestTrue(TEXT("装上 -1 进攻马"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 5, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	TestEqual(TEXT("实时进攻修正应为 -1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).OffensiveModifier, -1);
 
 	// 釜底抽薪弃置防御马 -> 防御修正立即归零；探囊取物转移进攻马 -> 进攻修正立即归零。
@@ -662,7 +662,7 @@ bool FHeroKillS19AEquipmentRealtimeTest::RunTest(const FString& Parameters)
 	// 重新给座位 1 装上防御马并由座位 0（三格枪）出杀击杀 -> 死亡清区后防御修正即时归零。
 	TestTrue(TEXT("把防御马重新放回座位 1 装备槽"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 2 }, FHeroKillCardLocation::MakeDiscardPile(), FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::DefensiveHorse), Error));
 	TestEqual(TEXT("再次装上防御马后修正为 +1"), FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1).DefensiveModifier, 1);
-	TestTrue(TEXT("三格枪应可命中距离 2 的目标"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, {}, 0, Error));
+	TestTrue(TEXT("三格枪应可命中距离 2 的目标"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, {}, 0, Error));
 	TestTrue(TEXT("目标放弃防御进入濒死"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Pass")), Error));
 	TestTrue(TEXT("双方放弃救援导致死亡清区"), Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Pass")), Error) && Battle.TrySubmitResponse(MakeOpenResponse(Battle, TEXT("Pass")), Error));
 	TestEqual(TEXT("死亡清区后装备槽为空"), Battle.GetZones().GetAllEquipmentCards(1).Num(), 0);
@@ -793,7 +793,7 @@ bool FHeroKillS19AJudgmentAndEdgesTest::RunTest(const FString& Parameters)
 		OldBinding.Predicate.bMatchSuit = true;
 		OldBinding.Predicate.Suit = EHeroKillCardSuit::Heart; // 旧绑定：红桃安全，黑桃跳过出牌
 		OldBinding.bSkipPlayOnFail = true;
-		TestTrue(TEXT("贴上旧绑定延时牌"), FHeroKillDelayedPlay::TryPlace(Battle, OldBinding, 1, Error));
+		TestTrue(TEXT("贴上旧绑定延时牌"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, OldBinding, 1, Error));
 		// 弃置判定区延时牌并回收同一实体 ID 回手牌，改贴新绑定（黑桃生效且不跳过出牌）。
 		TestTrue(TEXT("拆掉判定区延时牌以触发清理"), FHeroKillBattleTestAccessor::TryDiscardOneForTest(Battle, 1, EHeroKillCardZone::Judgment, 1, 0ULL, Error));
 		TestTrue(TEXT("将同实体 ID 放回座位 0 手牌"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 1 }, FHeroKillCardLocation::MakeDiscardPile(), FHeroKillCardLocation::MakeHand(0), Error));
@@ -804,7 +804,7 @@ bool FHeroKillS19AJudgmentAndEdgesTest::RunTest(const FString& Parameters)
 		NewBinding.Predicate.Suit = EHeroKillCardSuit::Spade; // 新绑定：黑桃生效且摸 1 张、不跳过出牌
 		NewBinding.DrawOnSuccess = 1;
 		NewBinding.bSkipPlayOnFail = false;
-		TestTrue(TEXT("同实体 ID 重新贴上新绑定"), FHeroKillDelayedPlay::TryPlace(Battle, NewBinding, 1, Error));
+		TestTrue(TEXT("同实体 ID 重新贴上新绑定"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, NewBinding, 1, Error));
 		TestTrue(TEXT("座位 0 结束回合"), Battle.TryEndPlay(0, Error) && Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error));
 
 		const int32 Seat1HandBefore = Battle.GetZones().GetHandCards(1).Num();

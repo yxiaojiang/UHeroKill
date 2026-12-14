@@ -150,7 +150,7 @@ bool FHeroKillS19AR2PendingAndRecoverTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("对局应开局并进入座位 0 出牌阶段"), Battle.TryStart(Request, Error) && AdvanceToPlay(Battle, Error));
 
 	// 座位 0 打出杀（实体 1），挂起座位 1 的防御请求。
-	TestTrue(TEXT("座位 0 打出杀挂起防御请求"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 1, Error));
+	TestTrue(TEXT("座位 0 打出杀挂起防御请求"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 1, Error));
 	if (!TestNotNull(TEXT("防御请求应处于挂起状态"), Battle.GetOpenRequest()))
 	{
 		return false;
@@ -169,14 +169,14 @@ bool FHeroKillS19AR2PendingAndRecoverTest::RunTest(const FString& Parameters)
 	const uint64 ShuffleBefore = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
 
 	// 挂起期间尝试各类正式顶层命令：必须全部拒绝且零变更。
-	TestFalse(TEXT("挂起期间行动方正式用药应被拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 3, 1, Error));
-	TestFalse(TEXT("挂起期间响应方正式用药应被拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 1, 4, 1, Error));
-	TestFalse(TEXT("挂起期间正式装备应被拒绝"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 7, EHeroKillEquipmentSlot::OffensiveHorse, Error));
+	TestFalse(TEXT("挂起期间行动方正式用药应被拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 3, 1, Error));
+	TestFalse(TEXT("挂起期间响应方正式用药应被拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 1, 4, 1, Error));
+	TestFalse(TEXT("挂起期间正式装备应被拒绝"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 7, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	FHeroKillDelayedBinding ValidDelay;
 	ValidDelay.EntityCardId = 5;
 	ValidDelay.Predicate.bMatchSuit = true;
 	ValidDelay.Predicate.Suit = EHeroKillCardSuit::Heart;
-	TestFalse(TEXT("挂起期间放置延时牌应被拒绝"), FHeroKillDelayedPlay::TryPlace(Battle, ValidDelay, 1, Error));
+	TestFalse(TEXT("挂起期间放置延时牌应被拒绝"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, ValidDelay, 1, Error));
 	TestFalse(TEXT("挂起期间推进阶段应被拒绝"), Battle.TryAdvancePhase(Error));
 	TestFalse(TEXT("挂起期间结束出牌应被拒绝"), Battle.TryEndPlay(0, Error));
 
@@ -201,9 +201,9 @@ bool FHeroKillS19AR2PendingAndRecoverTest::RunTest(const FString& Parameters)
 
 	// 非法用药负例：错座位、非回复牌、非正回复量 -> 均须零变更。
 	const uint64 MoveSeqBeforeNeg = Battle.GetZones().GetLastMoveSeq();
-	TestFalse(TEXT("非行动座位正式用药应被拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 1, 4, 1, Error));
-	TestFalse(TEXT("用非回复牌（坐骑 7）当药使用应被拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 7, 1, Error));
-	TestFalse(TEXT("回复量为 0 应被拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 3, 0, Error));
+	TestFalse(TEXT("非行动座位正式用药应被拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 1, 4, 1, Error));
+	TestFalse(TEXT("用非回复牌（坐骑 7）当药使用应被拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 7, 1, Error));
+	TestFalse(TEXT("回复量为 0 应被拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 3, 0, Error));
 	TestEqual(TEXT("负例拒绝后座位 0 体力仍为 3"), Battle.FindPlayer(0)->CurrentHp, 3);
 	TestEqual(TEXT("负例拒绝后座位 1 体力仍为 3"), Battle.FindPlayer(1)->CurrentHp, 3);
 	TestEqual(TEXT("负例拒绝后移牌序号不变"), Battle.GetZones().GetLastMoveSeq(), MoveSeqBeforeNeg);
@@ -211,7 +211,7 @@ bool FHeroKillS19AR2PendingAndRecoverTest::RunTest(const FString& Parameters)
 
 	// 合法正式用药：一次调用完成消费、回复与收尾。
 	const int32 DiscardCountBeforeRecover = Battle.GetZones().GetDiscardPile().Num();
-	TestTrue(TEXT("合法正式用药应成功"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 3, 1, Error));
+	TestTrue(TEXT("合法正式用药应成功"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 3, 1, Error));
 	TestEqual(TEXT("用药后座位 0 体力应回满至 4"), Battle.FindPlayer(0)->CurrentHp, 4);
 	TestFalse(TEXT("用过的药（实体 3）已离开手牌"), Battle.GetZones().GetHandCards(0).Contains(3));
 	TestEqual(TEXT("弃牌堆恰好只增加 1 张"), Battle.GetZones().GetDiscardPile().Num(), DiscardCountBeforeRecover + 1);
@@ -223,13 +223,13 @@ bool FHeroKillS19AR2PendingAndRecoverTest::RunTest(const FString& Parameters)
 
 	// 同一张药不可二次消费，满血再用另一张药（实体 5）也被拒绝且零变更。
 	const uint64 MoveSeqAfterRecover = Battle.GetZones().GetLastMoveSeq();
-	TestFalse(TEXT("同一张药不能再次消费"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 3, 1, Error));
-	TestFalse(TEXT("满血再用第二张药应被拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 5, 1, Error));
+	TestFalse(TEXT("同一张药不能再次消费"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 3, 1, Error));
+	TestFalse(TEXT("满血再用第二张药应被拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 5, 1, Error));
 	TestEqual(TEXT("满血拒绝后移牌序号不变"), Battle.GetZones().GetLastMoveSeq(), MoveSeqAfterRecover);
 	TestTrue(TEXT("第二张药仍保留在手牌"), Battle.GetZones().GetHandCards(0).Contains(5));
 
 	// 收尾彻底：下一合法命令（装马与结束出牌）可直接执行。
-	TestTrue(TEXT("用药收尾后下一合法命令（装进攻马）应成功"), FHeroKillEquipmentPlay::TryReplace(Battle, 0, 7, EHeroKillEquipmentSlot::OffensiveHorse, Error));
+	TestTrue(TEXT("用药收尾后下一合法命令（装进攻马）应成功"), FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(Battle, 0, 7, EHeroKillEquipmentSlot::OffensiveHorse, Error));
 	TestTrue(TEXT("装马后可正常结束出牌"), Battle.TryEndPlay(0, Error));
 	TestEqual(TEXT("已进入弃牌阶段"), Battle.GetPhase(), EHeroKillTurnPhase::Discard);
 	return true;
@@ -294,7 +294,7 @@ bool FHeroKillS19AR2JudgmentBudgetTest::RunTest(const FString& Parameters)
 			Binding.Predicate.bMatchSuit = true;
 			Binding.Predicate.Suit = EHeroKillCardSuit::Heart;
 			Binding.bSkipPlayOnFail = false;
-			if (!FHeroKillDelayedPlay::TryPlace(OutBattle, Binding, 1, OutError))
+			if (!FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(OutBattle, Binding, 1, OutError))
 			{
 				return false;
 			}
@@ -434,7 +434,7 @@ bool FHeroKillS19AR2DelayedPrecheckTest::RunTest(const FString& Parameters)
 		// 负例 A：默认构造的空谓词（复现独立探针场景）。
 		FHeroKillDelayedBinding EmptyPred;
 		EmptyPred.EntityCardId = EntityId;
-		TestFalse(TEXT("默认空谓词延时牌应被 TryPlace 拒绝"), FHeroKillDelayedPlay::TryPlace(Battle, EmptyPred, 1, Error));
+		TestFalse(TEXT("默认空谓词延时牌应被 TryPlace 拒绝"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, EmptyPred, 1, Error));
 		TestFalse(TEXT("拒绝原因应非空"), Error.IsEmpty());
 
 		// 负例 B：启用花色但 Suit == None。
@@ -442,14 +442,14 @@ bool FHeroKillS19AR2DelayedPrecheckTest::RunTest(const FString& Parameters)
 		NoneSuit.EntityCardId = EntityId;
 		NoneSuit.Predicate.bMatchSuit = true;
 		NoneSuit.Predicate.Suit = EHeroKillCardSuit::None;
-		TestFalse(TEXT("花色为 None 的谓词应被拒绝"), FHeroKillDelayedPlay::TryPlace(Battle, NoneSuit, 1, Error));
+		TestFalse(TEXT("花色为 None 的谓词应被拒绝"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, NoneSuit, 1, Error));
 
 		// 负例 C：启用颜色但 Color == None。
 		FHeroKillDelayedBinding NoneColor;
 		NoneColor.EntityCardId = EntityId;
 		NoneColor.Predicate.bMatchColor = true;
 		NoneColor.Predicate.Color = EHeroKillCardColor::None;
-		TestFalse(TEXT("颜色为 None 的谓词应被拒绝"), FHeroKillDelayedPlay::TryPlace(Battle, NoneColor, 1, Error));
+		TestFalse(TEXT("颜色为 None 的谓词应被拒绝"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, NoneColor, 1, Error));
 
 		// 负例 D：点数区间倒置。
 		FHeroKillDelayedBinding BadRank;
@@ -457,7 +457,7 @@ bool FHeroKillS19AR2DelayedPrecheckTest::RunTest(const FString& Parameters)
 		BadRank.Predicate.bMatchRank = true;
 		BadRank.Predicate.RankMin = 10;
 		BadRank.Predicate.RankMax = 5;
-		TestFalse(TEXT("点数区间倒置应被拒绝"), FHeroKillDelayedPlay::TryPlace(Battle, BadRank, 1, Error));
+		TestFalse(TEXT("点数区间倒置应被拒绝"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, BadRank, 1, Error));
 
 		// 负例 E：负摸牌数。
 		FHeroKillDelayedBinding NegDraw;
@@ -465,7 +465,7 @@ bool FHeroKillS19AR2DelayedPrecheckTest::RunTest(const FString& Parameters)
 		NegDraw.Predicate.bMatchSuit = true;
 		NegDraw.Predicate.Suit = EHeroKillCardSuit::Heart;
 		NegDraw.DrawOnSuccess = -1;
-		TestFalse(TEXT("负摸牌数应被拒绝"), FHeroKillDelayedPlay::TryPlace(Battle, NegDraw, 1, Error));
+		TestFalse(TEXT("负摸牌数应被拒绝"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, NegDraw, 1, Error));
 
 		// 核对全部负例拒绝后零变更。
 		TestEqual(TEXT("手牌区零变更"), Battle.GetZones().GetHandCards(0), Hand0Before);
@@ -517,7 +517,7 @@ bool FHeroKillS19AR2DelayedPrecheckTest::RunTest(const FString& Parameters)
 		GoodBinding.EntityCardId = 1;
 		GoodBinding.Predicate.bMatchSuit = true;
 		GoodBinding.Predicate.Suit = EHeroKillCardSuit::Heart;
-		TestTrue(TEXT("正式放入合法延时牌（后入先判先结算）"), FHeroKillDelayedPlay::TryPlace(Battle, GoodBinding, 1, Error));
+		TestTrue(TEXT("正式放入合法延时牌（后入先判先结算）"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, GoodBinding, 1, Error));
 		TestTrue(TEXT("结束座位 0 回合"), EndTurnToNextStart(Battle, 0, Error));
 
 		// 座位 1 推进判定：先结算合法牌 1（已提交翻牌与弃置），随后遇到无绑定牌 2 -> 必须触发内部故障封口。
@@ -583,9 +583,9 @@ bool FHeroKillS19AR3RecoverDefinitionTest::RunTest(const FString& Parameters)
 		const uint64 SkillBefore = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
 		const uint64 AiBefore = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI);
 
-		TestFalse(TEXT("空定义表下用杀当药必须拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 1, 1, Error));
+		TestFalse(TEXT("空定义表下用杀当药必须拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 1, 1, Error));
 		TestFalse(TEXT("空定义表拒绝原因应非空"), Error.IsEmpty());
-		TestFalse(TEXT("空定义表下即使实体名为桃也必须拒绝"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 3, 1, Error));
+		TestFalse(TEXT("空定义表下即使实体名为桃也必须拒绝"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 3, 1, Error));
 		TestFalse(TEXT("空定义表拒绝桃原因应非空"), Error.IsEmpty());
 
 		TestEqual(TEXT("空定义表拒绝后座位 0 体力零变更"), Battle.FindPlayer(0)->CurrentHp, Hp0Before);
@@ -654,9 +654,9 @@ bool FHeroKillS19AR3RecoverDefinitionTest::RunTest(const FString& Parameters)
 		const int32 HistoryCountBefore = Battle.GetInputHistory().Num();
 		const uint64 ShuffleBefore = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
 
-		TestFalse(TEXT("查不到定义的牌必须拒绝用药"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 1, 1, Error));
-		TestFalse(TEXT("已禁用的回复牌必须拒绝用药"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 3, 1, Error));
-		TestFalse(TEXT("非回复牌（杀）必须拒绝用药"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 5, 1, Error));
+		TestFalse(TEXT("查不到定义的牌必须拒绝用药"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 1, 1, Error));
+		TestFalse(TEXT("已禁用的回复牌必须拒绝用药"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 3, 1, Error));
+		TestFalse(TEXT("非回复牌（杀）必须拒绝用药"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 5, 1, Error));
 
 		TestEqual(TEXT("三类非法用药拒绝后体力零变更"), Battle.FindPlayer(0)->CurrentHp, Hp0Before);
 		TestEqual(TEXT("三类非法用药拒绝后手牌零变更"), Battle.GetZones().GetHandCards(0), Hand0Before);
@@ -668,7 +668,7 @@ bool FHeroKillS19AR3RecoverDefinitionTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("三类非法用药拒绝后洗牌流零变更"), Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle), ShuffleBefore);
 
 		// 正例：已启用回复牌（实体 7）仍能一次完成消费、回血和收尾。
-		TestTrue(TEXT("合法已启用回复牌应成功用药"), FHeroKillVitality::TryUseRecoverCard(Battle, 0, 7, 1, Error));
+		TestTrue(TEXT("合法已启用回复牌应成功用药"), FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(Battle, 0, 7, 1, Error));
 		TestEqual(TEXT("合法用药后体力回满至 4"), Battle.FindPlayer(0)->CurrentHp, 4);
 		TestFalse(TEXT("已用桃离开手牌"), Battle.GetZones().GetHandCards(0).Contains(7));
 		TestTrue(TEXT("已用桃进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(7));
@@ -724,7 +724,7 @@ bool FHeroKillS19AR3BudgetDiagnosticFidelityTest::RunTest(const FString& Paramet
 			return false;
 		}
 		// 预算=1：打出杀占用第 1 个事件并挂起防御请求。
-		if (!FHeroKillStrikePlay::TryBegin(Battle, 1, 1, BaseDamage, { TEXT("CARD_DEMO_DODGE") }, 1, Error))
+		if (!FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, BaseDamage, { TEXT("CARD_DEMO_DODGE") }, 1, Error))
 		{
 			return false;
 		}
@@ -822,7 +822,7 @@ bool FHeroKillS19AR3BudgetDiagnosticFidelityTest::RunTest(const FString& Paramet
 		Binding.Predicate.RankMax = 9;
 		Binding.bSkipPlayOnFail = true;
 		Binding.DrawOnSuccess = 2;
-		TestTrue(TEXT("正式放置延时牌"), FHeroKillDelayedPlay::TryPlace(Battle, Binding, 1, Error));
+		TestTrue(TEXT("正式放置延时牌"), FHeroKillBattleTestAccessor::TryPlaceDelayedForTest(Battle, Binding, 1, Error));
 		const FString DelayEntry = Battle.GetInputHistory().Last();
 		TestTrue(TEXT("延时牌记录须含谓词和效果参数"),
 			DelayEntry.Contains(TEXT("MatchSuit=1"))
@@ -837,7 +837,7 @@ bool FHeroKillS19AR3BudgetDiagnosticFidelityTest::RunTest(const FString& Paramet
 		TrickTarget.EffectKind = 0;
 		TrickTarget.Amount = 1;
 		TrickTarget.EffectSeat = 0;
-		TestTrue(TEXT("正式打出锦囊"), FHeroKillTrickPlay::TryBegin(Battle, 3, { TrickTarget }, { TEXT("CARD_DEMO_NULLIFY") }, Error));
+		TestTrue(TEXT("正式打出锦囊"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 3, { TrickTarget }, { TEXT("CARD_DEMO_NULLIFY") }, Error));
 		const FString TrickEntry = Battle.GetInputHistory().Last();
 		TestTrue(TEXT("锦囊记录须含目标效果明细与带边界的抵消白名单"),
 			TrickEntry.Contains(TEXT("(Seat=0,Kind=0,Amount=1,EffectSeat=0)"))
@@ -919,7 +919,7 @@ bool FHeroKillS19AR4WhitelistBoundaryTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
-		if (!FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 3, Whitelist, 1, Error))
+		if (!FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 3, Whitelist, 1, Error))
 		{
 			return false;
 		}
@@ -963,7 +963,7 @@ bool FHeroKillS19AR4WhitelistBoundaryTest::RunTest(const FString& Parameters)
 		Target.EffectKind = 1;
 		Target.Amount = 3;
 		Target.EffectSeat = 1;
-		if (!FHeroKillTrickPlay::TryBegin(Battle, 1, { Target }, NullifyList, Error))
+		if (!FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { Target }, NullifyList, Error))
 		{
 			return false;
 		}

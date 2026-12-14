@@ -5,6 +5,7 @@
 
 #include "Battle/HeroKillBattle.h"
 
+#include "Effects/HeroKillCardPlayDispatcher.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
@@ -57,6 +58,31 @@ bool FHeroKillBattle::TryCancelPlayIntent(int32 Seat, FString& OutError)
 	// 取消只清掉意图本身。牌、次数和三路随机流都留在原处。
 	PlayIntent = FHeroKillPlayIntent();
 	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillBattle::TryCommitPlayIntent(int32 Seat, FString& OutError)
+{
+	if (!EnsureCanAct(Seat, EHeroKillTurnPhase::Play, TEXT("正式提交出牌意图"), OutError))
+	{
+		return false;
+	}
+	if (!PlayIntent.bActive || PlayIntent.ActorSeat != Seat)
+	{
+		OutError = TEXT("没有可提交的出牌意图");
+		return false;
+	}
+	const int32 CardEntityId = PlayIntent.CardEntityId;
+	TArray<int32> TargetSeats;
+	if (PlayIntent.TargetSeat >= 0)
+	{
+		TargetSeats.Add(PlayIntent.TargetSeat);
+	}
+	if (!FHeroKillCardPlayDispatcher::TryPlayCard(*this, Seat, CardEntityId, TargetSeats, OutError))
+	{
+		return false;
+	}
+	PlayIntent = FHeroKillPlayIntent();
 	return true;
 }
 
@@ -398,6 +424,12 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 				OutError = TEXT("这张牌不在本局共用救援牌名单中");
 				return false;
 			}
+			// 提交前解析并校验局内定义的 Heal 参数，非法参数在预检阶段零变更拒绝。
+			int32 HealAmount = 0;
+			if (!TryResolveRescueHealAmount(RescueCard->CardId, HealAmount, OutError))
+			{
+				return false;
+			}
 		}
 		return true;
 	}
@@ -427,8 +459,57 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 		return true;
 	}
 	case EHeroKillRequestKind::SelectTargetCard:
-		OutError = TEXT("目标选牌响应将在 Step 19B 启用");
-		return false;
+	{
+		if (!SelectTarget.bActive || SelectTarget.EventId != OpenRequest.SourceEventId
+			|| OpenRequest.TargetSeat != SelectTarget.TargetSeat)
+		{
+			OutError = TEXT("没有正在进行的目标选牌请求");
+			return false;
+		}
+		if (Response.TargetZone != EHeroKillCardZone::Hand
+			&& Response.TargetZone != EHeroKillCardZone::Equipment
+			&& Response.TargetZone != EHeroKillCardZone::Judgment)
+		{
+			OutError = TEXT("选牌目标区域不合法（仅允许手牌区、装备区或判定区）");
+			return false;
+		}
+		if (Response.TargetZone == EHeroKillCardZone::Hand)
+		{
+			const int32* ExpectedEntityId = SelectTarget.HandTokenToEntityId.Find(Response.TargetSlotOrEntityId);
+			if (ExpectedEntityId == nullptr)
+			{
+				OutError = TEXT("暗手牌盲选令牌越界或无效");
+				return false;
+			}
+			// 复验请求打开时锁定的同一实体牌仍在目标手牌区，避免同槽换牌误选另一张牌。
+			const FHeroKillEntityCard* HandCard = Zones.FindEntityCard(*ExpectedEntityId);
+			if (HandCard == nullptr || HandCard->Location != FHeroKillCardLocation::MakeHand(SelectTarget.TargetSeat))
+			{
+				OutError = TEXT("暗手牌候选已失效或已离开目标手牌区");
+				return false;
+			}
+			return true;
+		}
+
+		// 明牌区域（装备区/判定区）：复验候选登记在案且实体仍在目标对应区域。
+		const bool bListed = SelectTarget.Candidates.ContainsByPredicate([&Response](const FHeroKillSelectCandidate& Cand)
+		{
+			return Cand.Zone == Response.TargetZone && Cand.PublicEntityCardId == Response.TargetSlotOrEntityId;
+		});
+		if (!bListed)
+		{
+			OutError = TEXT("指定明牌实体不在本次允许选牌的候选列表中");
+			return false;
+		}
+		const FHeroKillEntityCard* PublicCard = Zones.FindEntityCard(Response.TargetSlotOrEntityId);
+		if (PublicCard == nullptr || PublicCard->Location.Zone != Response.TargetZone
+			|| PublicCard->Location.OwnerSeat != SelectTarget.TargetSeat)
+		{
+			OutError = TEXT("指定明牌实体已离开目标区域");
+			return false;
+		}
+		return true;
+	}
 	default:
 		OutError = TEXT("当前挂起请求不是正式响应类型");
 		return false;
@@ -476,6 +557,9 @@ bool FHeroKillBattle::TrySubmitResponse(const FHeroKillResponse& Response, FStri
 		break;
 	case EHeroKillRequestKind::TrickNullify:
 		bOk = FHeroKillTrickPlay::ContinueAfterResponse(*this, Response, OutError);
+		break;
+	case EHeroKillRequestKind::SelectTargetCard:
+		bOk = FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(*this, Response, OutError);
 		break;
 	default:
 		OutError = TEXT("未知的响应续体类型");

@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md)。在 Step 19 后增加 19A、19B，Step 20～36 沿用原编号。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　**Step 19A 已验收，下一步为 Step 19B**，由 Antigravity 按 `HK-CORE-002` §3 实施。19B 独立验收后进入 Step 20。
+> - **当前活跃焦点**　**Step 19B 已验收，下一步为 Step 20**（实现主动/被动/强制/可选先确认发动时点与双模式限次重置）。
 
 ---
 
@@ -217,7 +217,7 @@
     - 验证预算 `N` 和 `N+1`、浅栈循环、跨多次响应累计、下一根操作重置及成功运行可到 `DrawRoundLimit`。覆盖装备同槽替换、弃置、转移、死亡清区与实时攻防距离。
     - 验证原牌顶优先且不推进洗牌流、空堆回收、五区隔离、禁回收、双空、延时牌离区后同实体重新挂载、死人回复拒绝及开局洗牌开关。
 
-- [ ] **Step 19B｜统一数据驱动派发、技能双点重验与固定种子回归（`L2`）**
+- [x] ~~**Step 19B｜统一数据驱动派发、技能双点重验与固定种子回归（`L2`）**~~（2026-12-14 验收通过，CRDocs 第 2 轮 `APPROVED`）
   - **前置与涉及路径**　19A 独立验收通过后启动。[HK-CORE-002 定稿 §3](../PlanDocs/HK-CORE-002/PROPOSAL.md#L90-L139)。`Source/HeroKillCore/`、`Source/HeroKillData/Private/StaticData/`、`Source/HeroKillTests/`、`Content/GameData/` 演示夹具及 `Tools/Scripts/BuildPanelServer.py`。
   - **实施内容**
     1. 正式出牌与 `TryCommitPlayIntent` 统一进入 `FHeroKillCardPlayDispatcher::TryPlayCard`，按局内实体 ID 找定义，根事件与结算区共用 `EventId`。覆盖 10 种既有演示牌的时机、效果、参数和实体去向，复用 19A 救援集合。抵消使用测试定义，触发型武器在本步校验装卸和基础属性，技能触发结算归 Step 22。

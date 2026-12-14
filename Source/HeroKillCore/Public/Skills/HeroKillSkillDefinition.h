@@ -1,11 +1,13 @@
 // 版权与工程归属：HeroKill
-// 职责：定义技能静态模型。不读取 JSON，也不持有运行时实例。
-// 依赖：仅 UE Core。概率范围由加载侧用万分比规则再校验。
-// 生命周期边界：值类型。加载成功后放进只读快照。
+// 职责：定义技能静态模型、强类型费用结构体（FHeroKillSkillCost）与效果列表引用。不读取 JSON，也不持有运行时实例。
+// 依赖：UE Core、HeroKillCardAttributes.h（颜色枚举）与 HeroKillCardDefinition.h（FHeroKillEffectSpec）。
+// 生命周期边界：值类型。加载成功后放进只读快照并深拷贝入局。
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Cards/HeroKillCardAttributes.h"
+#include "Cards/HeroKillCardDefinition.h"
 
 /**
  * JSON 里的技能来源类别。
@@ -71,10 +73,31 @@ enum class EHeroKillSkillReentryPolicy : uint8
 };
 
 /**
+ * 强类型技能费用定义。
+ * 职责：约束技能发动前需要检查的用牌张数、弃牌张数与可选颜色门槛。
+ * 依赖：EHeroKillCardColor。
+ * 生命周期边界：值类型，隶属于 FHeroKillSkillDefinition。
+ */
+struct HEROKILLCORE_API FHeroKillSkillCost
+{
+	/** 费用里要交出/转化的牌张数（必须 >= 0）。 */
+	int32 CardCount = 0;
+
+	/** 费用里要弃置的牌张数（必须 >= 0）。 */
+	int32 DiscardCount = 0;
+
+	/** 是否要求所消耗的牌具备指定颜色。 */
+	bool bHasRequiredColor = false;
+
+	/** 可选颜色要求（仅允许 Red 或 Black；未指定时为 None）。 */
+	EHeroKillCardColor RequiredColor = EHeroKillCardColor::None;
+};
+
+/**
  * 一条技能定义。
- * 职责：保存加载后的静态字段。缺省字段使用构造值。
- * 依赖：上面的枚举。
- * 生命周期边界：快照内只读。
+ * 职责：保存加载后的静态字段、强类型费用与强类型效果参数。缺省字段使用构造值。
+ * 依赖：上面的枚举、FHeroKillSkillCost、FHeroKillEffectSpec。
+ * 生命周期边界：快照内只读，开局深拷贝入局。
  */
 struct HEROKILLCORE_API FHeroKillSkillDefinition
 {
@@ -96,13 +119,16 @@ struct HEROKILLCORE_API FHeroKillSkillDefinition
 	/** 条件谓词 ID。空表示没有额外条件。 */
 	TArray<FString> ConditionIds;
 
-	/** 目标规则。缺省为 Any。 */
+	/** 目标规则。缺省为 Any（允许 None / Self / Other / Any）。 */
 	FString TargetRule = TEXT("Any");
 
-	/** 费用里要交出的牌张数。 */
+	/** 强类型费用定义。 */
+	FHeroKillSkillCost Cost;
+
+	/** 费用里要交出的牌张数（与 Cost.CardCount 保持同步，兼容既有访问）。 */
 	int32 CostCardCount = 0;
 
-	/** 费用里要弃置的牌张数。 */
+	/** 费用里要弃置的牌张数（与 Cost.DiscardCount 保持同步，兼容既有访问）。 */
 	int32 CostDiscardCount = 0;
 
 	/** 基础万分比。必须已在 0..10000。 */
@@ -135,6 +161,9 @@ struct HEROKILLCORE_API FHeroKillSkillDefinition
 	/** 是否启用。 */
 	bool bEnabled = true;
 
-	/** 效果处理器 ID，按文件顺序。 */
+	/** 强类型效果列表（按文件顺序保留 HandlerId 与带类型校验的参数）。 */
+	TArray<FHeroKillEffectSpec> Effects;
+
+	/** 效果处理器 ID，按文件顺序（与 Effects 同步，兼容既有访问）。 */
 	TArray<FString> EffectHandlerIds;
 };

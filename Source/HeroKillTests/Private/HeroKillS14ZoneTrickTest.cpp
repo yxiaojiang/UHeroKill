@@ -151,7 +151,7 @@ bool FHeroKillS14SettlementTest::RunTest(const FString& Parameters)
 	Target.Seat = 1;
 	Target.EffectKind = 0;
 	Target.Amount = 1;
-	TestTrue(TEXT("锦囊应锁进结算区"), FHeroKillTrickPlay::TryBegin(Battle, 1, { Target }, {}, Error));
+	TestTrue(TEXT("锦囊应锁进结算区"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { Target }, {}, Error));
 	TestTrue(TEXT("夹具模拟子流程将底牌移走"), FHeroKillBattleTestAccessor::TryTransferForTest(Battle, 1, FHeroKillCardLocation::MakeHand(0), Error));
 	TestTrue(TEXT("目标放弃抵消"), Battle.TrySubmitResponse(HeroKillS14TestInternal::MakeOpenResponse(Battle, TEXT("Resolve"), 0), Error));
 	TestTrue(TEXT("被拿走的底牌仍在手牌"), Battle.GetZones().GetHandCards(0).Contains(1));
@@ -180,7 +180,7 @@ bool FHeroKillS14TrickTest::RunTest(const FString& Parameters)
 		Target.Seat = 1;
 		Target.EffectKind = 0;
 		Target.Amount = 1;
-		TestTrue(TEXT("抵消用例的锦囊应开始"), FHeroKillTrickPlay::TryBegin(Battle, 1, { Target }, NullifyIds, Error));
+		TestTrue(TEXT("抵消用例的锦囊应开始"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { Target }, NullifyIds, Error));
 		const int32 DrawCount = Battle.GetZones().GetDrawPile().Num();
 		TestFalse(TEXT("错误的抵消牌应被拒绝"), Battle.TrySubmitResponse(HeroKillS14TestInternal::MakeOpenResponse(Battle, TEXT("Nullify"), 3), Error));
 		TestEqual(TEXT("拒绝抵消时摸牌堆不变"), Battle.GetZones().GetDrawPile().Num(), DrawCount);
@@ -204,7 +204,7 @@ bool FHeroKillS14TrickTest::RunTest(const FString& Parameters)
 		Second.Seat = 1;
 		Second.EffectKind = 0;
 		Second.Amount = 1;
-		TestTrue(TEXT("多目标锦囊应开始"), FHeroKillTrickPlay::TryBegin(Battle, 1, { Second, First }, NullifyIds, Error));
+		TestTrue(TEXT("多目标锦囊应开始"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, 1, { Second, First }, NullifyIds, Error));
 		TestEqual(TEXT("先问当前行动者"), Battle.GetOpenRequest()->ResponderSeat, 0);
 		const int32 DrawCount = Battle.GetZones().GetDrawPile().Num();
 		TestTrue(TEXT("行动者让效果生效"), Battle.TrySubmitResponse(HeroKillS14TestInternal::MakeOpenResponse(Battle, TEXT("Resolve"), 0), Error));

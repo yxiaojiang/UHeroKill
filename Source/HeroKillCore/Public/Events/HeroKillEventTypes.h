@@ -102,9 +102,27 @@ struct HEROKILLCORE_API FHeroKillEventFrame
 };
 
 /**
+ * 目标选牌请求中的脱敏候选条目（19B）。
+ * 职责：装备区与判定区为明牌，公开 PublicEntityCardId；对手手牌为暗牌，仅公开不透明 HandOpaqueToken，严禁泄露 CardId/Suit/Rank。
+ * 依赖：EHeroKillCardZone。
+ * 生命周期边界：隶属于 FHeroKillDecisionRequest，请求关闭后作废。
+ */
+struct HEROKILLCORE_API FHeroKillSelectCandidate
+{
+	/** 候选所在区域（仅限 Hand / Equipment / Judgment）。 */
+	EHeroKillCardZone Zone = EHeroKillCardZone::Hand;
+
+	/** 明牌区域（Equipment / Judgment）的实体牌 ID；暗手牌恒为 0。 */
+	int32 PublicEntityCardId = 0;
+
+	/** 暗手牌（Hand）的不透明盲选令牌（1 起递增）；明牌区域恒为 0。 */
+	int32 HandOpaqueToken = 0;
+};
+
+/**
  * 挂起后发给外部的决策请求。
- * 职责：携带对局号、递增序号、响应座位、请求类型、绑定事件号和允许动作列表。
- * 依赖：EHeroKillRequestKind 与 UE Core 字符串数组。
+ * 职责：携带对局号、递增序号、响应座位、请求类型、绑定事件号、允许动作列表与脱敏选牌候选。
+ * 依赖：EHeroKillRequestKind、FHeroKillSelectCandidate 与 UE Core 字符串数组。
  * 生命周期边界：同一时刻最多一笔未完成请求。提交后关闭，重复提交无效。
  */
 struct HEROKILLCORE_API FHeroKillDecisionRequest
@@ -129,6 +147,12 @@ struct HEROKILLCORE_API FHeroKillDecisionRequest
 
 	/** 允许的动作名。 */
 	TArray<FString> AllowedActions;
+
+	/** 目标选牌请求（SelectTargetCard）的目标座位；其余请求为 -1。 */
+	int32 TargetSeat = -1;
+
+	/** 目标选牌请求（SelectTargetCard）的脱敏候选列表；暗手牌不泄露牌面信息。 */
+	TArray<FHeroKillSelectCandidate> SelectCandidates;
 };
 
 /**

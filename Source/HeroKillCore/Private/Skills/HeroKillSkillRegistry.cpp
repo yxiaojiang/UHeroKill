@@ -1,9 +1,12 @@
 // 版权与工程归属：HeroKill
-// 职责：实现技能注册、稳定排序和出队前重验。
-// 依赖：HeroKillSkillRegistry.h。失败路径不修改随机流，因为这里根本不接收随机流。
-// 生命周期边界：重复登记不分配新实例号。
+// 职责：实现技能注册、真实来源锚点、稳定排序和基于实时对局的双点重验。
+// 依赖：HeroKillSkillRegistry.h 与 HeroKillBattle.h（只读访问）。
+// 生命周期边界：重验全程只读，绝不扣费、不累加次数、不推进随机流。
 
 #include "Skills/HeroKillSkillRegistry.h"
+
+#include "Battle/HeroKillBattle.h"
+#include "Cards/HeroKillCardAttributes.h"
 
 namespace
 {
@@ -58,6 +61,77 @@ namespace
 		}
 		return Left.EffectIndex < Right.EffectIndex;
 	}
+
+	/** 校验目标规则与实时目标存活状态。 */
+	bool ValidateTargetRule(
+		const FHeroKillBattle& Battle,
+		int32 OwnerSeat,
+		const FString& TargetRule,
+		const FHeroKillSkillRecheckContext& Context,
+		FString& OutSkipReason)
+	{
+		if (TargetRule == TEXT("None"))
+		{
+			return true;
+		}
+		if (!Context.bHasTargetSeat)
+		{
+			OutSkipReason = TEXT("缺少目标上下文");
+			return false;
+		}
+		const FHeroKillPlayerState* Target = Battle.FindPlayer(Context.TargetSeat);
+		if (Target == nullptr || !Target->bAlive)
+		{
+			OutSkipReason = TEXT("目标不存在或已阵亡");
+			return false;
+		}
+		if (TargetRule == TEXT("Self") && Context.TargetSeat != OwnerSeat)
+		{
+			OutSkipReason = TEXT("目标规则仅允许指向自身");
+			return false;
+		}
+		if (TargetRule == TEXT("Other") && Context.TargetSeat == OwnerSeat)
+		{
+			OutSkipReason = TEXT("目标规则不允许指向自身");
+			return false;
+		}
+		return true;
+	}
+
+	/** 校验来源锚点在实时对局中是否仍在位。 */
+	bool IsSourceAnchoredAndPresent(
+		const FHeroKillBattle& Battle,
+		const FHeroKillSkillInstance& Instance,
+		const FHeroKillPlayerState& Owner)
+	{
+		if (!Instance.bPresent)
+		{
+			return false;
+		}
+		if (Instance.Source == EHeroKillSkillInstanceSource::Equipment)
+		{
+			return Instance.BoundEntityCardId > 0
+				&& Battle.GetZones().GetAllEquipmentCards(Instance.OwnerSeat).Contains(Instance.BoundEntityCardId);
+		}
+		if (Instance.Source == EHeroKillSkillInstanceSource::Temporary)
+		{
+			return !Instance.BoundStatusId.IsEmpty()
+				&& Owner.OngoingStatuses.ContainsByPredicate([&Instance](const FHeroKillOngoingStatus& Status)
+				{
+					return Status.StatusId == Instance.BoundStatusId && Status.StackCount > 0;
+				});
+		}
+		if (Instance.Source == EHeroKillSkillInstanceSource::Innate)
+		{
+			return Owner.Hero.InnateSkillIds.Contains(Instance.DefId);
+		}
+		if (Instance.Source == EHeroKillSkillInstanceSource::MainSeal)
+		{
+			// 主印系统在后续阶段接入；当前保留持有者与实例在位校验，后续接入时须同步核对主印实时绑定。
+			return true;
+		}
+		return false;
+	}
 }
 
 bool FHeroKillSkillRegistry::ContainsSource(int32 OwnerSeat, EHeroKillSkillInstanceSource Source, const FString& DefId) const
@@ -73,6 +147,18 @@ bool FHeroKillSkillRegistry::ContainsSource(int32 OwnerSeat, EHeroKillSkillInsta
 }
 
 bool FHeroKillSkillRegistry::TryRegister(int32 OwnerSeat, EHeroKillSkillInstanceSource Source, const FString& DefId, FHeroKillSkillInstance& OutInstance, FString& OutError)
+{
+	return TryRegisterWithAnchor(OwnerSeat, Source, DefId, 0, FString(), OutInstance, OutError);
+}
+
+bool FHeroKillSkillRegistry::TryRegisterWithAnchor(
+	int32 OwnerSeat,
+	EHeroKillSkillInstanceSource Source,
+	const FString& DefId,
+	int32 BoundEntityCardId,
+	const FString& BoundStatusId,
+	FHeroKillSkillInstance& OutInstance,
+	FString& OutError)
 {
 	if (OwnerSeat != 0 && OwnerSeat != 1)
 	{
@@ -95,6 +181,8 @@ bool FHeroKillSkillRegistry::TryRegister(int32 OwnerSeat, EHeroKillSkillInstance
 	Created.Source = Source;
 	Created.DefId = DefId;
 	Created.SourceCategoryName = CategoryNameOf(Source);
+	Created.BoundEntityCardId = BoundEntityCardId;
+	Created.BoundStatusId = BoundStatusId;
 	NextInstanceId += 1;
 	Instances.Add(Created);
 	OutInstance = Created;
@@ -155,6 +243,27 @@ void FHeroKillSkillRegistry::KillOwner(int32 OwnerSeat)
 	}
 }
 
+bool FHeroKillSkillRegistry::TestOnly_SetUsageCount(uint64 StableInstanceId, int32 InUsedThisTurn, int32 InUsedThisMatch, FString& OutError)
+{
+	if (InUsedThisTurn < 0 || InUsedThisMatch < 0)
+	{
+		OutError = TEXT("技能已用次数不能为负数");
+		return false;
+	}
+	for (FHeroKillSkillInstance& Instance : Instances)
+	{
+		if (Instance.StableInstanceId == StableInstanceId)
+		{
+			Instance.UsedThisTurn = InUsedThisTurn;
+			Instance.UsedThisMatch = InUsedThisMatch;
+			OutError.Reset();
+			return true;
+		}
+	}
+	OutError = TEXT("找不到要设置已用次数的技能实例");
+	return false;
+}
+
 bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, FHeroKillSkillSkip& OutSkip) const
 {
 	OutSkip = FHeroKillSkillSkip();
@@ -199,6 +308,148 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, FHeroKillSkillS
 	return true;
 }
 
+bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKillSkillRecheckContext& Context, FHeroKillSkillSkip& OutSkip) const
+{
+	OutSkip = FHeroKillSkillSkip();
+	if (Context.Battle == nullptr)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("缺少对局上下文");
+		return false;
+	}
+	const FHeroKillSkillInstance* Instance = Find(StableInstanceId);
+	if (Instance == nullptr)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("技能实例不存在");
+		return false;
+	}
+	const FHeroKillSkillDefinition* Def = Context.Battle->FindSkillDefinition(Instance->DefId);
+	if (Def == nullptr)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("局内缺少技能定义");
+		return false;
+	}
+	if (!Def->bEnabled || Instance->bDisabled)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("技能已被禁用");
+		return false;
+	}
+	const FHeroKillPlayerState* Owner = Context.Battle->FindPlayer(Instance->OwnerSeat);
+	if (Owner == nullptr || !Owner->bAlive)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("持有者已阵亡");
+		return false;
+	}
+	if (!IsSourceAnchoredAndPresent(*Context.Battle, *Instance, *Owner))
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("来源已不在位");
+		return false;
+	}
+
+	// 逐条执行已登记条件谓词。
+	for (const FString& CondId : Def->ConditionIds)
+	{
+		if (CondId == TEXT("COND_OWNER_ALIVE"))
+		{
+			if (!Owner->bAlive)
+			{
+				OutSkip.bSkipped = true;
+				OutSkip.Reason = TEXT("持有者已阵亡");
+				return false;
+			}
+		}
+		else if (CondId == TEXT("COND_SOURCE_PRESENT"))
+		{
+			if (!IsSourceAnchoredAndPresent(*Context.Battle, *Instance, *Owner))
+			{
+				OutSkip.bSkipped = true;
+				OutSkip.Reason = TEXT("来源已不在位");
+				return false;
+			}
+		}
+		else if (CondId == TEXT("COND_TARGET_LEGAL"))
+		{
+			FString TargetReason;
+			if (!ValidateTargetRule(*Context.Battle, Instance->OwnerSeat, Def->TargetRule, Context, TargetReason))
+			{
+				OutSkip.bSkipped = true;
+				OutSkip.Reason = TargetReason;
+				return false;
+			}
+		}
+	}
+
+	// 无论是否显式配置 COND_TARGET_LEGAL，均校验技能声明的 TargetRule（TargetRule == None 时放行）。
+	{
+		FString TargetReason;
+		if (!ValidateTargetRule(*Context.Battle, Instance->OwnerSeat, Def->TargetRule, Context, TargetReason))
+		{
+			OutSkip.bSkipped = true;
+			OutSkip.Reason = TargetReason;
+			return false;
+		}
+	}
+
+	// 校验实时手牌数量与可选颜色门槛（零消耗：只读手牌区，绝不移动或扣牌；使用 int64 合计防止有符号溢出）。
+	if (Def->Cost.CardCount < 0 || Def->Cost.DiscardCount < 0)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("技能费用配置非法");
+		return false;
+	}
+	const int64 TotalNeededCards = static_cast<int64>(Def->Cost.CardCount) + static_cast<int64>(Def->Cost.DiscardCount);
+	if (TotalNeededCards > 0)
+	{
+		const TArray<int32>& Hand = Context.Battle->GetZones().GetHandCards(Instance->OwnerSeat);
+		if (static_cast<int64>(Hand.Num()) < TotalNeededCards)
+		{
+			OutSkip.bSkipped = true;
+			OutSkip.Reason = TEXT("手牌张数不足以支付费用");
+			return false;
+		}
+		if (Def->Cost.bHasRequiredColor)
+		{
+			int64 ColorMatched = 0;
+			for (const int32 CardEntityId : Hand)
+			{
+				const FHeroKillEntityCard* Card = Context.Battle->GetZones().FindEntityCard(CardEntityId);
+				if (Card != nullptr && FHeroKillCardAttributeRules::DeriveColorFromSuit(Card->Suit) == Def->Cost.RequiredColor)
+				{
+					++ColorMatched;
+				}
+			}
+			if (ColorMatched < TotalNeededCards)
+			{
+				OutSkip.bSkipped = true;
+				OutSkip.Reason = TEXT("满足颜色要求的手牌张数不足");
+				return false;
+			}
+		}
+	}
+
+	// 严格遵守零值不限契约：仅当 LimitPerTurn > 0 / LimitPerMatch > 0 时比较已用次数。
+	if (Def->LimitPerTurn > 0 && Instance->UsedThisTurn >= Def->LimitPerTurn)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("本回合技能使用次数已耗尽");
+		return false;
+	}
+	if (Def->LimitPerMatch > 0 && Instance->UsedThisMatch >= Def->LimitPerMatch)
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("整局技能使用次数已耗尽");
+		return false;
+	}
+
+	OutSkip.bSkipped = false;
+	return true;
+}
+
 void FHeroKillSkillQueue::Add(const FHeroKillSkillTrigger& Trigger)
 {
 	Ordered.Add(Trigger);
@@ -215,6 +466,15 @@ void FHeroKillSkillQueue::Sort(int32 ActiveSeat)
 bool FHeroKillSkillQueue::Recheck(const FHeroKillSkillTrigger& Trigger, const FHeroKillSkillRegistry& Registry, FHeroKillSkillSkip& OutSkip) const
 {
 	return Registry.TryRecheck(Trigger.StableInstanceId, OutSkip);
+}
+
+bool FHeroKillSkillQueue::RecheckRealtime(
+	const FHeroKillSkillTrigger& Trigger,
+	const FHeroKillSkillRegistry& Registry,
+	const FHeroKillSkillRecheckContext& Context,
+	FHeroKillSkillSkip& OutSkip) const
+{
+	return Registry.TryRecheck(Trigger.StableInstanceId, Context, OutSkip);
 }
 
 bool FHeroKillSkillQueue::TryPrepareExecute(int32 Index, const FHeroKillSkillRegistry& Registry, FHeroKillSkillSkip& OutSkip) const
@@ -238,6 +498,38 @@ bool FHeroKillSkillQueue::TryPrepareConfirm(int32 Index, const FHeroKillSkillReg
 		OutSkip.Reason = TEXT("确认下标不存在");
 		return false;
 	}
-	// 确认提交前再查一次。前序触发已经改过的状态在这里同样生效。
 	return Recheck(Ordered[Index], Registry, OutSkip);
+}
+
+bool FHeroKillSkillQueue::TryPrepareExecute(
+	int32 Index,
+	const FHeroKillSkillRegistry& Registry,
+	const FHeroKillSkillRecheckContext& Context,
+	FHeroKillSkillSkip& OutSkip) const
+{
+	if (!Ordered.IsValidIndex(Index))
+	{
+		OutSkip = FHeroKillSkillSkip();
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("出队下标不存在");
+		return false;
+	}
+	return RecheckRealtime(Ordered[Index], Registry, Context, OutSkip);
+}
+
+bool FHeroKillSkillQueue::TryPrepareConfirm(
+	int32 Index,
+	const FHeroKillSkillRegistry& Registry,
+	const FHeroKillSkillRecheckContext& Context,
+	FHeroKillSkillSkip& OutSkip) const
+{
+	if (!Ordered.IsValidIndex(Index))
+	{
+		OutSkip = FHeroKillSkillSkip();
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("确认下标不存在");
+		return false;
+	}
+	// 等待玩家确认返回提交前再独立重验一次。
+	return RecheckRealtime(Ordered[Index], Registry, Context, OutSkip);
 }

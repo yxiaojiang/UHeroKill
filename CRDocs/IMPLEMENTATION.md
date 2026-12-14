@@ -2,129 +2,103 @@
 
 > 本文件仅保留当前任务最近 3 轮执行记录、验证证据和未验证边界，最新在前。超过 3 轮前须先归档最旧轮次至 [`archive/INDEX.md`](archive/INDEX.md)。
 
-## 第 5 轮实施记录 · Step 19A 白名单内嵌零字符无截断编码整改（2026-12-14）
+## 第 2 轮整改实施记录 · Step 19B 逐项核销 S19B-R1-01 至 05（2026-12-14）
 
-- **对应任务**：`Plan.md` Step 19A（按 [`CRDocs/REVIEW.md`](REVIEW.md#step-19a-第-4-轮独立审核) 第 4 轮独立审核的恢复条件，仅整改剩余的 `S19A-R1-02`（P1）；第 2 轮已按三轮规则完整归档至 [`archive/2026-12-13_Step19A_第2轮整改与独立复审审核/INDEX.md`](archive/2026-12-13_Step19A_第2轮整改与独立复审审核/INDEX.md)）
+- **对应任务**：`Plan.md` Step 19B 第 2 轮整改（按 [`REVIEW.md`](REVIEW.md#step-19b-第-1-轮独立审核) 逐项整改 `S19B-R1-01` 至 `S19B-R1-05`；活动区当前保留第 1～2 轮，未超 3 轮保留上限）
 - **Review Tier**：`L2`（中等级）
 
-### 逐项整改清单
+### 按问题编号逐项整改清单
 
-1. **S19A-R1-02｜按 `FString` 实际长度逐字符编码白名单项，杜绝内嵌 `U+0000` 截断与转义碰撞**：
-   - [`HeroKillBattle.h`](../Source/HeroKillCore/Public/Battle/HeroKillBattle.h) / [`HeroKillEventStack.cpp`](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp)：重写 `FHeroKillBattle::FormatQuotedStringList`，不再调用按 C 风格零终止字符串处理的 `FString::Printf(TEXT("\"%s\""), ...)`；改为按每个元素的 `Item.Len()` 逐字符遍历，将 `\`、`"`、`\r`、`\n` 及内嵌 `TCHAR(0)`（`U+0000`）分别无歧义转义为 `\\`、`\"`、`\r`、`\n`、`\u0000`，并直接拼接为 `元素个数:[逐项转义引号]`。输出字符串不含任何内嵌零字符，因此杀与锦囊后续经 `FString::Printf` 拼入 `CommandTag` 时不会截断，且原样含字面量 `\u0000` 的字符串因反斜杠双倍转义为 `\\u0000` 也不会与内嵌零字符发生碰撞。
+1. **`S19B-R1-01`（P1，收口旧公开出牌写入口）**：
+   - 将 [`HeroKillStrikePlay.h`](../Source/HeroKillCore/Public/Effects/HeroKillStrikePlay.h) 的 `TryBegin`、[`HeroKillTrickPlay.h`](../Source/HeroKillCore/Public/Effects/HeroKillTrickPlay.h) 的 `TryBegin`、[`HeroKillEquipmentPlay.h`](../Source/HeroKillCore/Public/Effects/HeroKillEquipmentPlay.h) 的 `TryReplace`（保留只读查询 `GetDistance` 公开）、[`HeroKillDelayedPlay.h`](../Source/HeroKillCore/Public/Effects/HeroKillDelayedPlay.h) 的 `TryPlace` 与 [`HeroKillVitality.h`](../Source/HeroKillCore/Public/Effects/HeroKillVitality.h) 的 `TryUseRecoverCard` 全部收口至 `private:`，仅授权 `friend class FHeroKillCardPlayDispatcher` 与受控测试夹具 `friend class FHeroKillBattleTestAccessor`。
+   - 在 [`HeroKillBattleTestAccessor.h`](../Source/HeroKillCore/Public/Battle/HeroKillBattleTestAccessor.h) / [`HeroKillBattleTestAccessor.cpp`](../Source/HeroKillCore/Private/Battle/HeroKillBattleTestAccessor.cpp) 补充 `TryBeginStrikeForTest`、`TryBeginTrickForTest`、`TryReplaceEquipmentForTest`、`TryPlaceDelayedForTest`、`TryUseRecoverCardForTest`，并将既有低层单测（`S12 / S13 / S14 / S15 / S19A` 共 7 个测试文件）迁移至测试夹具入口，保持原回归语义 100% 不变。
+   - 在 [`HeroKillS19BDispatcherTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19BDispatcherTest.cpp) 新增 `HeroKill.S19B.Dispatcher.RescueHealAndSelectEdgeCases`，复验闪（`CARD_DEMO_DODGE`）经 `TryPlayCard` 与 `TryCommitPlayIntent` 均被拒绝且零变更、禁用定义与缺失定义零变更拒绝。
+2. **`S19B-R1-02`（P1，濒死救援消费局内 `Heal`）**：
+   - 在 [`HeroKillBattle.h`](../Source/HeroKillCore/Public/Battle/HeroKillBattle.h) / [`HeroKillBattle.cpp`](../Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp) 新增 `TryResolveRescueHealAmount`，从局内深拷贝 `CardsById` 统一解析并校验救援牌 `EFF_HEAL_HP` 的 `Heal` 参数（未显式配置时默认为 `1`，显式配置必须为正整数）。
+   - 在 [`HeroKillEventStack.cpp`](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp) 的 `ValidateDecision(DyingRescue)` 提交前预检调用 `TryResolveRescueHealAmount`，非法 `Heal` 在关闭请求和移牌前零变更拒绝；在 [`HeroKillDamagePlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp) 的 `ContinueAfterResponse` 使用 `int64` 累加 `HealAmount` 并按 `MaxHp` 封顶回复。
+   - 在 `HeroKill.S19B.Dispatcher.RescueHealAndSelectEdgeCases` 覆盖 `Heal=2` 回 2 点、`Heal=5` 按 `MaxHp=3` 封顶、非法 `Heal=0` 预检零变更拒绝（请求保持打开、手牌与体力不变）、以及 `-1 → 0 → 3` 多次救援后父事件恰好恢复一次（`PostDamageDispatchCount == 1`）。
+3. **`S19B-R1-03`（P1，技能费用合计防溢出、自带来源绑定与完整双点零消耗回归）**：
+   - 在 [`HeroKillSkillJson.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillSkillJson.cpp) 增加 `int64(CardCount) + int64(DiscardCount) <= MAX_int32` 校验，整批拒载溢出配置并保留旧快照。
+   - 在 [`HeroKillSkillRegistry.cpp`](../Source/HeroKillCore/Private/Skills/HeroKillSkillRegistry.cpp) 将实时费用合计改为 `int64 TotalNeededCards = static_cast<int64>(Def->Cost.CardCount) + static_cast<int64>(Def->Cost.DiscardCount)` 并增加负数费用防御性拦截；同时补齐 `IsSourceAnchoredAndPresent` 对 `EHeroKillSkillInstanceSource::Innate` 的 `Owner.Hero.InnateSkillIds.Contains(Instance.DefId)` 实时绑定校验（主印后续阶段接入时同步走实时绑定校验）。
+   - 更新 [`HeroKillS19BSkillAndPanelTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19BSkillAndPanelTest.cpp)：新增 JSON 费用合计 32 位溢出负例、运行时 `CardCount=MAX_int32, DiscardCount=1` 在出队与确认双点均拒绝且零消耗、未绑定自带来源拒绝、全七大牌区内容与顺序 + 计次 + 技能随机流完整快照对比，以及完全分离的整局上限、回合上限、禁用、颜色费用、装备来源、持有者死亡六类“先过出队→只改单一条件→确认精准跳过”场景。
+4. **`S19B-R1-04`（P1，压测挂起插牌探针、第 500 步终态判定、完整快照与 30 种子逐一复跑）**：
+   - 更新 [`HeroKillS19BFuzzTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19BFuzzTest.cpp)（944 行）：
+     - 挂起中插牌探针改用行动方手牌中原本可主动打出的牌调用 `FHeroKillCardPlayDispatcher::TryPlayCard`，并断言拒绝原因含 `"待响应请求"`，才计入 `PendingPlay`；
+     - 将故障、预算、守恒、装备与正常终局判定统一收口为每步动作后执行的 `EvaluatePostActionState`，覆盖恰在第 500 步到达终局并追加终局后探针的场景；
+     - 扩展 `FBattleInvariantSnapshot` 覆盖全部七大牌区完整实体序列（含顺序）、完整事件帧栈、挂起请求全字段（含脱敏候选）、双方持续状态、回合/限次计数、输入历史与三路随机流；
+     - 扩展 `CheckEquipmentConsistency` 核对 `BaseDistance`、`AttackRange`、`OffensiveModifier` 与 `DefensiveModifier`；
+     - 逐一复跑全部 30 个固定种子（`Replay30=30/30`）比对结局类别、终局枚举、步数与带实际参数的动作序列，报告同时输出四分列总数（含总 `TruncatedByStepCap`）与 A/B 组截断明细。
+5. **`S19B-R1-05`（P2，真实暗手牌失效令牌与选牌边界常规回归）**：
+   - 在 `HeroKill.S19B.Dispatcher.RescueHealAndSelectEdgeCases` 接入常规回归：覆盖打开 `SelectTargetCard` 后移走首张暗手牌让第二张牌顶位，旧盲选令牌被拒且请求、序号、手牌、弃牌与输入历史 100% 零变更，另一枚有效令牌可继续完成弃置；同步覆盖错误响应座位、公开装备候选离区失效与 `Count != 1` 拒绝。
 
-### 新增定向回归用例
+### 第 2 轮实测验证证据
 
-- 为避免已有 [`HeroKillS19ARegressionTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19ARegressionTest.cpp)（992 行）突破 1000 行预警线，保持该文件全部 64 项既有回归用例完整不动，新增独立测试文件 [`HeroKillS19AWhitelistDiagTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19AWhitelistDiagTest.cpp)（188 行，全量累计 `65` 项），新增 1 项 `HeroKill.S19A.R5.WhitelistEmbeddedZeroDiagnostics`：
-  - 覆盖杀与锦囊两条正式入口在同开局、同种子、预算 1 下的完整对照：普通白名单项（`CARD_DEMO_DODGE` / `CARD_DEMO_NULLIFY`）允许交牌并在子事件前超限；带内嵌 `U+0000` 与后缀 `X` 的白名单项被预检拒绝且保持请求挂起。
-  - 在提交 `Pass`（杀）或 `Resolve`（锦囊）于扣血前触发超限（目标体力保持 3）时，验证普通项、含内嵌零字符项（编码含 `\u0000X`）与字面量 `\u0000X` 项（编码含 `\\u0000X`）三者的 `RootCommand`、`OperationInputs` 与 `InputSequence` 均两两可区分。
-
-### 第 5 轮实测验证证据
-
-1. **UE 5.4.3 Editor 编译门禁**：
+1. **UE 5.4.3 Editor 实际编译门禁**：
    - 命令：`cmd /c Tools\Scripts\BuildEditor.bat`（解析引擎 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，工具链 VS2022 14.38.33145 / MSVC 14.38.33130 / Windows SDK 10.0.19041.0）。
-   - 编译 27/27 动作完成（耗时 `19.17s`），退出码 `0`，日志零错误、零警告。
-2. **连续两次独立无头全量回归与配置不变性**：
-   - 命令：`cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19A_R5_Run1` 与 `cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19A_R5_Run2`。
+   - 实际触发 35/35 动作全量编译与链接，修正测试英雄构造参数顺序后二次增量编译 4/4 通过，退出码均为 `0`，零错误、零警告。
+2. **连续两次独立无头全量回归与 30 局固定种子压测**：
+   - 命令：`cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19B_R2_Run1` 与 `cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19B_R2_Run2`。
    - 两次进程退出码均为 `0`，均输出 `**** TEST COMPLETE. EXIT CODE: 0 ****`。
-   - 两份 `index.json` 均为 `succeeded=65, failed=0, notRun=0, inProcess=0, succeededWithWarnings=0`（原 52 项 + S19A 第 1～4 轮 12 项 + 第 5 轮新增 1 项，用例集与顺序逐项一致）。[第 5 轮第一次报告](../AutomationReports/S19A_R5_Run1/index.json) · [第 5 轮第二次报告](../AutomationReports/S19A_R5_Run2/index.json)
+   - 两份 `index.json` 均为 `succeeded=71, failed=0, notRun=0, inProcess=0, succeededWithWarnings=0`（既有 65 项全在 + Step 19B 6 项，两次发现用例集与顺序完全一致）。[第 2 轮第一次报告](../AutomationReports/S19B_R2_Run1/index.json) · [第 2 轮第二次报告](../AutomationReports/S19B_R2_Run2/index.json)
+   - `HeroKill.S19B.Fuzz.RandomActionsInvariant` 两次独立运行汇总逐字一致：`NormalOutcome=28, TruncatedByStepCap=2 (GroupATruncated=0, GroupBTruncated=2), BudgetExceeded=0, DeadlockOrFault=0 | Replay30=30/30 | Probes(Legal=5142, StaleSeq=84, WrongSeat=2078, PendingPlay=56, PostOutcome=28)`。
    - 三份 `Config/*.ini` 运行前后 SHA-256 保持不变：`DefaultEngine.ini` = `DC7B5493EEBB3706649F2AA49650715D62BD0A60A4BB51EB5198A0F044260CA9`，`DefaultGame.ini` = `57A6E2062B1D8DC10FA90CAD5BDEC7A98E7A2E8DD2B5B043EF32F24BE2D86AF2`，`DefaultInput.ini` = `640A118BBB5F7744E4F214A3DEDA7ABB70492FBBD486F32E4CFDE73F829B5C53`。
 3. **五项硬门禁与 Git 洁净检查**：
-   - 物理行数：`Source/` 与 `Tools/` 全部 108 个手写源码文件均低于 1000 行预警线与 1500 行硬上限（最长为 `HeroKillS19ARegressionTest.cpp` 992 行、`HeroKillEventStack.cpp` 617 行、`HeroKillBattle.h` 490 行、新增 `HeroKillS19AWhitelistDiagTest.cpp` 188 行）。
-   - 全中文注释：本次修改与新增文件中的全部注释均采用中文，并写明职责、依赖与生命周期边界。
-   - Git 差异门禁：归档第 2 轮并回写 CRDocs 后运行 `Tools\Scripts\GitDiffCheck.bat`、`git diff --check` 与 `git diff --cached --check` 均返回 `0`，无构建脏产物纳入跟踪，本步未自行写入 `APPROVED`。
+   - 物理行数：`Source/` 与 `Tools/` 全部 119 个手写源码文件（含 HTML；不含 HTML 为 118 个）均低于 1000 行预警线与 1500 行硬上限（最长为 `HeroKillS19ARegressionTest.cpp` 992 行，次长为 `HeroKillS19BFuzzTest.cpp` 944 行）。
+   - 全中文注释：全部新增与修改手写文件注释均使用中文。
+   - Git 差异门禁：`Tools\Scripts\GitDiffCheck.bat`、`git diff --check` 与 `git diff --cached --check` 均返回 `0`，无构建脏产物纳入跟踪，本步未自行写入 `APPROVED`。
 
 ### 未验证边界
 
-- 统一数据驱动派发（`FHeroKillCardPlayDispatcher::TryPlayCard`）、暗手牌脱敏选牌（`SelectTargetCard`）、加载器按职责拆分、技能双点实时重验及 30 局固定种子无头随机回归属于 **Step 19B**（待 19A 独立审核通过后再推进）。
-- 主动取消扣费、锁定技、可选概率技确认与真实扣费计次属于 **Step 20**；发布包实机验收属于 **Step 35**。
+- 演示数据中暂未包含正式无懈可击卡牌，`TrySubmitResponse(Nullify)` 由测试定义覆盖。
+- 触发型武器（`CARD_DEMO_EQUIP_WEAPON_TRIGGER`）的技能触发结算归 **Step 22**；主动取消扣费、锁定技、可选概率技确认与真实扣费计次归 **Step 20**；主印实时绑定随主印系统在后续阶段接入；正式 V1 内容覆盖率归 **Step 34**；发布包实机验收归 **Step 35**。
 
 ---
 
-## 第 4 轮实施记录 · Step 19A 白名单边界与中文注释整改（2026-12-14）
+## 第 1 轮实施记录 · Step 19B 数据驱动派发、加载器拆分、技能双点重验与 30 局压测（2026-12-14）
 
-- **对应任务**：`Plan.md` Step 19A（按 [`CRDocs/REVIEW.md`](REVIEW.md#step-19a-第-3-轮独立审核) 第 3 轮独立审核的恢复条件，仅整改剩余的 `S19A-R1-02`（P1）与 `S19A-R3-01`（P2）；第 1 轮已按三轮规则完整归档至 [`archive/2026-12-13_Step19A_第1轮行动响应预算与异常封口审核/INDEX.md`](archive/2026-12-13_Step19A_第1轮行动响应预算与异常封口审核/INDEX.md)）
+- **对应任务**：`Plan.md` Step 19B（按 [`PlanDocs/HK-CORE-002/PROPOSAL.md`](../PlanDocs/HK-CORE-002/PROPOSAL.md#L90-L139) §3 实施；Step 19A 已获第 5 轮 `L2 APPROVED` 并独立提交为 `6bd1017`，活动记录已归档至 [`archive/2026-12-14_Step19A_第3至5轮整改与终审通过审核/INDEX.md`](archive/2026-12-14_Step19A_第3至5轮整改与终审通过审核/INDEX.md)）
 - **Review Tier**：`L2`（中等级）
 
-### 逐项整改清单
+### 逐项实施清单
 
-1. **S19A-R1-02｜杀与锦囊超限诊断无歧义保留白名单元素边界**：
-   - [`HeroKillBattle.h`](../Source/HeroKillCore/Public/Battle/HeroKillBattle.h) / [`HeroKillEventStack.cpp`](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp)：新增静态辅助函数 `FHeroKillBattle::FormatQuotedStringList`，将白名单字符串数组无歧义序列化为 `元素个数:["转义项1","转义项2"]`（转义 `\`、`"`、`\r`、`\n`），从数学上彻底杜绝含逗号或引号的单项与多项白名单发生序列化碰撞。
-   - [`HeroKillStrikePlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp) / [`HeroKillTrickPlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp)：将 `Responses=` 与 `Nullify=` 统一改为调用 `FHeroKillBattle::FormatQuotedStringList`，保留原有同种子伤害区分、跨挂起根命令与响应按顺序各记一次、独立操作同参数不误去重以及全部预算拦截语义。
-2. **S19A-R3-01｜送审测试英文发牌注释全面改为中文**：
-   - [`HeroKillS19AHardeningTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19AHardeningTest.cpp) / [`HeroKillS19ARegressionTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19ARegressionTest.cpp)：将两份送审测试中全部英文发牌说明（如 `Seat0 hand`、`1 -> Seat0 (Delay)`、`Opening=2`、`DrawPile` 等）统一改为规范中文注释，仅保留必要代码标识符，并全量复扫送审 `Source/` 文件确认无残留英文说明注释。
+1. **§3.1 统一数据驱动派发层、脱敏选牌（`SelectTargetCard`）与统一救援集合**：
+   - 新增 [`HeroKillCardPlayDispatcher.h`](../Source/HeroKillCore/Public/Effects/HeroKillCardPlayDispatcher.h)（50 行）与 [`HeroKillCardPlayDispatcher.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillCardPlayDispatcher.cpp)（663 行）：实现 `FHeroKillCardPlayDispatcher::TryPlayCard(Battle, Seat, EntityCardId, TargetSeats, OutError)`，按局内深拷贝 `CardsById` 统一派发 10 种既有演示牌及带抵消白名单的测试锦囊定义，根事件 `EventId` 与结算区归属 `SettlementEventId` 共用同一编号，濒死沿用 19A 共用可救援牌集合。
+   - [`HeroKillEventTypes.h`](../Source/HeroKillCore/Public/Events/HeroKillEventTypes.h) / [`HeroKillBattle.h`](../Source/HeroKillCore/Public/Battle/HeroKillBattle.h) / [`HeroKillEventStack.cpp`](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp)：新增脱敏候选结构体 `FHeroKillSelectCandidate` 与内部续体 `FHeroKillSelectTargetContinuation`；暗手牌仅公开不透明盲选令牌 `HandOpaqueToken`（`PublicEntityCardId = 0`，严禁泄露 `CardId / Suit / Rank`），并在请求打开时内部锁定 `HandTokenToEntityId` 映射；明牌装备/判定区公开 `PublicEntityCardId`。`ValidateDecision` 严格复验目标座位、合法区域、令牌与实体在位（预检拒绝零变更）；`FHeroKillBattle::TryCommitPlayIntent` 统一收口调用 `FHeroKillCardPlayDispatcher::TryPlayCard`。
+2. **§3.2 加载器按职责拆分、强类型技能解析与真实双点独立重验**：
+   - 将原 977 行的 [`HeroKillGameDataLoader.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillGameDataLoader.cpp) 按单一职责拆分为 6 个独立单元，全部远低于 1000 行预警线：[`HeroKillGameDataReader.h`](../Source/HeroKillData/Private/StaticData/HeroKillGameDataReader.h)（128 行）、[`HeroKillGameDataReader.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillGameDataReader.cpp)（408 行）、[`HeroKillRulesJson.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillRulesJson.cpp)（79 行）、[`HeroKillCardsJson.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillCardsJson.cpp)（194 行，同步校验 `EFF_DISCARD_TARGET_CARD / EFF_TRANSFER_TARGET_CARD` 的 `Count == 1`）、[`HeroKillDecksJson.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillDecksJson.cpp)（177 行）与精简协调器 `HeroKillGameDataLoader.cpp`（120 行）。
+   - [`HeroKillSkillDefinition.h`](../Source/HeroKillCore/Public/Skills/HeroKillSkillDefinition.h) / [`HeroKillSkillJson.cpp`](../Source/HeroKillData/Private/StaticData/HeroKillSkillJson.cpp)：新增强类型 `FHeroKillSkillCost`（`CardCount >= 0`、`DiscardCount >= 0`、可选 `RequiredColor` 仅允许 `Red / Black`）与 `TArray<FHeroKillEffectSpec> Effects`；`cost` 与 `effects.params` 统一改用 `TryGetObjectField` 强类型解析，非法值整批拒载并保留旧快照。`FHeroKillBattleStartRequest` 与 `FHeroKillBattle` 新增 `SkillsById` 开局深拷贝。
+   - [`HeroKillSkillRegistry.h`](../Source/HeroKillCore/Public/Skills/HeroKillSkillRegistry.h) / [`HeroKillSkillRegistry.cpp`](../Source/HeroKillCore/Private/Skills/HeroKillSkillRegistry.cpp)：为 `FHeroKillSkillInstance` 绑定真实来源锚点（`BoundEntityCardId` / `BoundStatusId`）与实例已用次数（含测试夹具 `TestOnly_SetUsageCount`）；删除 `FHeroKillSkillSkip` 中恒为 `false` 的 `bCharged / bCounted / bRolled` 字段并同步更新 [`HeroKillS19SkillRegistryTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19SkillRegistryTest.cpp)；实现基于 `FHeroKillSkillRecheckContext` 的实时双点重验（`COND_OWNER_ALIVE`、`COND_SOURCE_PRESENT`、`COND_TARGET_LEGAL`、缺目标上下文报错 `"缺少目标上下文"`、颜色手牌费用门槛与零值/缺省不限契约）。
+3. **§3.3 30 局固定种子无头随机压测与构建面板本机 `Host` 校验**：
+   - [`Tools/Scripts/BuildPanelServer.py`](../Tools/Scripts/BuildPanelServer.py)：在 `GET` 与 `POST` 入口增加 `is_allowed_host()` 校验，仅放行带实际绑定端口的 `127.0.0.1:<port>` 与 `localhost:<port>`，其余伪造 `Host` 或错误端口一律返回 `403`。
 
-### 新增定向回归用例
+### 新增自动化回归用例（新增 5 项，全量累计 70 项）
 
-- 在 [`HeroKillS19ARegressionTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19ARegressionTest.cpp) 保留既有全部 63 项用例（含全部判定预算、跨挂起预算与输入顺序断言），新增 1 项 `HeroKill.S19A.R4.WhitelistBoundaryDiagnostics`（全量累计 `64` 项）：
-  - 分别对杀与锦囊在同种子、预算 1 下对比单项含逗号名单（`{"CARD_DEMO_DODGE,CARD_OTHER"}` / `{"CARD_DEMO_NULLIFY,CARD_OTHER"}`）、双项名单（`{"CARD_DEMO_DODGE","CARD_OTHER"}` / `{"CARD_DEMO_NULLIFY","CARD_OTHER"}`）与含引号单项名单（`{"CARD_DEMO_DODGE\",\"CARD_OTHER"}`），验证单项含逗号名单预检拒绝真实闪/抵消牌并保留挂起请求，且放弃防御/放行致命伤害在扣血前超限拦截时，`RootCommand`、`OperationInputs`、`InputSequence` 均无歧义区分元素边界。
+- [`HeroKillS19BDispatcherTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19BDispatcherTest.cpp)（429 行）：
+  1. `HeroKill.S19B.Dispatcher.AllTenDemoCardsAndNullify`：验证 10 种演示牌统一派发、暗手牌盲选脱敏与失效候选零变更、濒死统一救援、顺牵转移保实体 ID 及测试定义无懈抵消（显式标注当前演示数据无无懈可击牌，以测试定义覆盖）。
+  2. `HeroKill.S19B.Dispatcher.DataDrivenParamConsumption`：动态修改 `Damage(1->2)`、`DrawCount(2->3)` 及跨命中边界 `AttackRange(1->2)`（配合防守方防御马使距离升至 2），验证结算同步变化。
+- [`HeroKillS19BSkillAndPanelTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19BSkillAndPanelTest.cpp)（315 行）：
+  3. `HeroKill.S19B.Skill.StronglyTypedJsonAndRealtimeTwoPointRecheck`：验证非对象 `cost`、负数、非法颜色、非法参数类型整批拒载且旧快照完好；验证先通过出队重验、后因移牌/死亡/禁用/颜色不足/回合与整局上限耗尽在确认重验跳过，另验缺目标上下文、零值/缺省不限与每次重验前/后零消耗快照。
+  4. `HeroKill.S19B.Tools.BuildPanelLocalHostGuard`：起真实回环服务验证 `127.0.0.1:<port>` / `localhost:<port>` 返回 `200`，伪造 `Host` 与错误端口 `POST` 返回 `403`。
+- [`HeroKillS19BFuzzTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19BFuzzTest.cpp)（681 行）：
+  5. `HeroKill.S19B.Fuzz.RandomActionsInvariant`：按定稿公式派生 30 个互异固定种子（A 组前 20 局 `MaxRounds=12`，B 组后 10 局默认 `MaxRounds=200`，每局 500 步上限），70% 合法推进 + 30% 非法探针 + 终局后探针，全程核验牌区守恒、零变更探针、挂起可推进、终局锁定、装备一致与同种子复跑一致性。
 
-### 第 4 轮实测验证证据
+### 第 1 轮实测验证证据
 
 1. **UE 5.4.3 Editor 编译门禁**：
    - 命令：`cmd /c Tools\Scripts\BuildEditor.bat`（解析引擎 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，工具链 VS2022 14.38.33145 / MSVC 14.38.33130 / Windows SDK 10.0.19041.0）。
-   - 全量相关变更编译 26/26 动作完成（耗时 `17.94s`），退出码 `0`，日志零错误、零警告。
-2. **连续两次独立无头全量回归与配置不变性**：
-   - 命令：`cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19A_R4_Run1` 与 `cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19A_R4_Run2`。
+   - 编译与终版增量构建退出码均为 `0`，日志零错误、零警告。
+2. **连续两次独立无头全量回归与 30 局固定种子压测**：
+   - 命令：`cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19B_R1_Run1` 与 `cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19B_R1_Run2`。
    - 两次进程退出码均为 `0`，均输出 `**** TEST COMPLETE. EXIT CODE: 0 ****`。
-   - 两份 `index.json` 均为 `succeeded=64, failed=0, notRun=0, inProcess=0, succeededWithWarnings=0`（原 52 项 + S19A 第 1 轮 6 项 + 第 2 轮 3 项 + 第 3 轮 2 项 + 第 4 轮新增 1 项，用例集与顺序逐项一致）。[第 4 轮第一次报告](../AutomationReports/S19A_R4_Run1/index.json) · [第 4 轮第二次报告](../AutomationReports/S19A_R4_Run2/index.json)
+   - 两份 `index.json` 均为 `succeeded=70, failed=0, notRun=0, inProcess=0, succeededWithWarnings=0`（既有 65 项全在 + 新增 5 项 `HeroKill.S19B.*`，用例集与顺序逐项一致）。[第 1 轮第一次报告](../AutomationReports/S19B_R1_Run1/index.json) · [第 1 轮第二次报告](../AutomationReports/S19B_R1_Run2/index.json)
+   - `HeroKill.S19B.Fuzz.RandomActionsInvariant` 实测四分列统计：`NormalOutcome=28`、`GroupATruncated=0`（A 组 20 局全部正常终局）、`GroupBTruncated=2`、`BudgetExceeded=0`、`DeadlockOrFault=0`；必测探针覆盖：`Legal=5152`、`StaleSeq=79`、`WrongSeat=2077`、`PendingPlay=71`、`PostOutcome=28`（全部 `> 0`）。
    - 三份 `Config/*.ini` 运行前后 SHA-256 保持不变：`DefaultEngine.ini` = `DC7B5493EEBB3706649F2AA49650715D62BD0A60A4BB51EB5198A0F044260CA9`，`DefaultGame.ini` = `57A6E2062B1D8DC10FA90CAD5BDEC7A98E7A2E8DD2B5B043EF32F24BE2D86AF2`，`DefaultInput.ini` = `640A118BBB5F7744E4F214A3DEDA7ABB70492FBBD486F32E4CFDE73F829B5C53`。
 3. **五项硬门禁与 Git 洁净检查**：
-   - 物理行数：全部改动及新增手写文件均低于 1000 行预警线与 1500 行硬上限（`HeroKillS19ARegressionTest.cpp` 992 行、`HeroKillS19AHardeningTest.cpp` 862 行、`HeroKillEventStack.cpp` 587 行、`HeroKillBattle.h` 489 行）。
-   - 全中文注释：全量扫描全部送审手写 `Source/` 文件，英文发牌说明已彻底清零。
-   - Git 差异门禁：归档第 1 轮并回写 CRDocs 后运行 `Tools\Scripts\GitDiffCheck.bat`、`git diff --check` 与 `git diff --cached --check` 均返回 `0`，无构建脏产物纳入跟踪，本步未自行写入 `APPROVED`。
+   - 物理行数：`Source/` 与 `Tools/` 全部 118 个手写源码文件均低于 1000 行预警线与 1500 行硬上限（最长为 `HeroKillS19ARegressionTest.cpp` 992 行；加载器拆分后各单元为 79～408 行）。
+   - 全中文注释：全部新增与修改手写文件注释均使用中文。
+   - Git 差异门禁：`Tools\Scripts\GitDiffCheck.bat`、`git diff --check` 与 `git diff --cached --check` 均返回 `0`，无构建脏产物纳入跟踪，本步未自行写入 `APPROVED`。
 
 ### 未验证边界
 
-- 统一数据驱动派发（`FHeroKillCardPlayDispatcher::TryPlayCard`）、暗手牌脱敏选牌（`SelectTargetCard`）、加载器按职责拆分、技能双点实时重验及 30 局固定种子无头随机回归属于 **Step 19B**（待 19A 独立审核通过后再推进）。
-- 主动取消扣费、锁定技、可选概率技确认与真实扣费计次属于 **Step 20**；发布包实机验收属于 **Step 35**。
-
----
-
-## 第 3 轮实施记录 · Step 19A 剩余 P1 整改（2026-12-13）
-
-- **对应任务**：`Plan.md` Step 19A（按 [`Step 19A 第 2 轮归档`](archive/2026-12-13_Step19A_第2轮整改与独立复审审核/REVIEW.md) 第 2 轮独立审核的恢复条件，仅整改剩余两项 P1：`S19A-R1-01` 与 `S19A-R1-02`；第 2 轮已核销的 `S19A-R1-03` 随全量回归复验）
-- **Review Tier**：`L2`（中等级）
-
-### 逐项整改清单
-
-1. **S19A-R1-01｜保留空 `CardsById` 开局兼容性，正式用药强制校验已启用回复牌定义**：
-   - [`HeroKillBattle.cpp`](../Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp)：保持 `TryStart` 对空 `Request.CardsById` 的开局兼容性不变。
-   - [`HeroKillVitality.h`](../Source/HeroKillCore/Public/Effects/HeroKillVitality.h) / [`HeroKillVitality.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillVitality.cpp)：移除 `TryUseRecoverCard` 中仅在 `CardsById.Num() > 0` 时才校验定义的放行分支；在 `BeginRootOperation` 与 `TryAllocateEventId` 之前强制确认 `CardsById` 非空、实体牌定义存在、`bEnabled == true` 且包含 `EFF_HEAL_HP`。空定义表、查不到定义、已禁用定义或非回复牌均明确返回中文错误原因，且体力、牌区、移牌序号、事件预算、输入历史与三路随机流零变更。
-2. **S19A-R1-02｜超限诊断完整保留影响结算的实际输入参数与真实提交顺序**：
-   - [`HeroKillBattle.h`](../Source/HeroKillCore/Public/Battle/HeroKillBattle.h) / [`HeroKillEventStack.cpp`](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp)：新增状态标志 `bCurrentRootCommandRecorded` 并在 `RecordCommittedInput(Entry, bIsRootCommand)` 中无条件追加本局提交历史（允许两个独立操作合法提交相同参数）。`CheckEventBudget` 仅在 `!bCurrentRootCommandRecorded` 时补录当前根命令，彻底消除跨挂起响应触发超限时重复追加根命令的问题，并保证 `OperationInputs` 与 `InputSequence` 中根命令与触发超限的响应按发生顺序各出现一次（响应位于根命令之后）。`TrySubmitResponse` 同步补充记录 `Zone` 与 `Slot` 参数。
-   - [`HeroKillStrikePlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp)：`Strike` 命令记录补齐 `BaseDamage`、`Limit` 与 `Responses=[...]` 白名单，并以 `bIsRootCommand = true` 提交记录。
-   - [`HeroKillTrickPlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp)：`Trick` 命令记录补齐逐目标 `(Seat,Kind,Amount,EffectSeat)` 明细与 `Nullify=[...]` 白名单，并以 `bIsRootCommand = true` 提交记录。
-   - [`HeroKillDelayedPlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillDelayedPlay.cpp)：`DelayPlace` 命令记录补齐判定谓词全部字段（`MatchSuit/Suit/MatchColor/Color/MatchRank/Rank`）与效果参数（`SkipPlay/Draw`），并以 `bIsRootCommand = true` 提交记录。
-   - [`HeroKillTurnFlow.cpp`](../Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp)：`TryDiscardForTurn` 改为记录实际弃置的实体 ID 列表 `Cards=[...]`。
-   - [`HeroKillEquipmentPlay.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillEquipmentPlay.cpp) / [`HeroKillVitality.cpp`](../Source/HeroKillCore/Private/Effects/HeroKillVitality.cpp)：根命令提交统一传入 `bIsRootCommand = true`。
-
-### 新增定向回归用例
-
-- 在 [`HeroKillS19ARegressionTest.cpp`](../Source/HeroKillTests/Private/HeroKillS19ARegressionTest.cpp) 保留既有全部 61 项用例（含全部判定预算与前置拦截用例），新增 2 项 `HeroKill.S19A.R3.*` 定向回归（全量累计 `63` 项）：
-  1. `HeroKill.S19A.R3.RecoverRequiresEnabledHealDefinition`：验证空 `CardsById` 兼容开局但正式用药拒绝杀与桃且体力/牌区/移牌序号/事件计数/操作预算/输入历史/三路随机流零变更；非空定义表下查不到定义、已禁用回复牌与非回复牌均拒绝且零变更；已启用回复牌正例一次消费、回血并收尾。
-  2. `HeroKill.S19A.R3.BudgetDiagnosticInputFidelityAndOrder`：验证同种子、预算 1 下以基础伤害 3 与 4 打出杀并经正式响应 `Pass` 在扣血前触发超限，两局 `RootCommand` 与 `InputSequence` 可明确区分，且根命令与触发超限的响应在 `InputSequence` 与 `OperationInputs` 中均按发生顺序恰好各出现一次（响应为末条）；同时验证延时牌谓词/效果参数、锦囊目标明细与抵消白名单、回合弃牌具体实体 ID 均完整记录，以及两个独立操作合法提交相同参数均保留不误去重。
-
-### 第 3 轮实测验证证据
-
-1. **UE 5.4.3 Editor 编译门禁**：
-   - 命令：`cmd /c Tools\Scripts\BuildEditor.bat`（解析引擎 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，工具链 VS2022 14.38.33145 / MSVC 14.38.33130 / Windows SDK 10.0.19041.0）。
-   - 相关变更编译（26/26 动作，耗时 `20.65s`）与用例夹具修正增量编译（4/4 动作，耗时 `3.90s`）退出码均为 `0`，日志零错误、零警告。
-2. **连续两次独立无头全量回归与配置不变性**：
-   - 命令：`cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19A_R3_Run1` 与 `cmd /c Tools\Scripts\RunHeadlessTests.bat --report-dir AutomationReports\S19A_R3_Run2`。
-   - 两次进程退出码均为 `0`，均输出 `**** TEST COMPLETE. EXIT CODE: 0 ****`。
-   - 两份 `index.json` 均为 `succeeded=63, failed=0, notRun=0, inProcess=0, succeededWithWarnings=0`（原 S01～S19 52 项 + S19A 第 1 轮 6 项 + 第 2 轮 3 项 + 第 3 轮新增 2 项，用例集与顺序逐项一致）。[第 3 轮第一次报告](../AutomationReports/S19A_R3_Run1/index.json) · [第 3 轮第二次报告](../AutomationReports/S19A_R3_Run2/index.json)
-   - 三份 `Config/*.ini` 运行前后 SHA-256 保持不变：`DefaultEngine.ini` = `DC7B5493EEBB3706649F2AA49650715D62BD0A60A4BB51EB5198A0F044260CA9`，`DefaultGame.ini` = `57A6E2062B1D8DC10FA90CAD5BDEC7A98E7A2E8DD2B5B043EF32F24BE2D86AF2`，`DefaultInput.ini` = `640A118BBB5F7744E4F214A3DEDA7ABB70492FBBD486F32E4CFDE73F829B5C53`。
-3. **五项硬门禁与 Git 洁净检查**：
-   - 物理行数：全部改动及新增手写文件均低于 1000 行预警线与 1500 行硬上限（`HeroKillS19ARegressionTest.cpp` 821 行、`HeroKillS19AHardeningTest.cpp` 806 行、`HeroKillEventStack.cpp` 555 行、`HeroKillBattle.h` 420 行、`HeroKillTrickPlay.cpp` 313 行）。
-   - 全中文注释：本轮新增与修改的字段、方法、逻辑分支与回归用例均已编写全中文注释。
-   - Git 差异门禁：回写 CRDocs 后运行 `Tools\Scripts\GitDiffCheck.bat`、`git diff --check` 与 `git diff --cached --check` 均返回 `0`，无构建脏产物纳入跟踪，本步未自行写入 `APPROVED`。
-
-### 未验证边界
-
-- 统一数据驱动派发（`FHeroKillCardPlayDispatcher::TryPlayCard`）、暗手牌脱敏选牌（`SelectTargetCard`）、加载器按职责拆分、技能双点实时重验及 30 局固定种子无头随机回归属于 **Step 19B**（待 19A 独立审核通过后再推进）。
-- 主动取消扣费、锁定技、可选概率技确认与真实扣费计次属于 **Step 20**；发布包实机验收属于 **Step 35**。
-
----
-
-- Step 19A 第 2 轮完整实施记录已按三轮规则归档至：[Step 19A 第 2 轮归档](archive/2026-12-13_Step19A_第2轮整改与独立复审审核/IMPLEMENTATION.md)
-- Step 19A 第 1 轮完整实施记录已按三轮规则归档至：[Step 19A 第 1 轮归档](archive/2026-12-13_Step19A_第1轮行动响应预算与异常封口审核/IMPLEMENTATION.md)
+- 演示数据中暂未包含正式无懈可击卡牌，`TrySubmitResponse(Nullify)` 由测试定义覆盖。
+- 触发型武器（`CARD_DEMO_EQUIP_WEAPON_TRIGGER`）的技能触发结算归 **Step 22**；主动取消扣费、锁定技、可选概率技确认与真实扣费计次归 **Step 20**；正式 V1 内容覆盖率归 **Step 34**；发布包实机验收归 **Step 35**。

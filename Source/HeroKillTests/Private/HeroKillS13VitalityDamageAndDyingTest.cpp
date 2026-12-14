@@ -169,7 +169,7 @@ bool FHeroKillS13DyingTest::RunTest(const FString& Parameters)
 		FString Error;
 		TestTrue(TEXT("救回用例应进入出牌"), HeroKillS13TestInternal::StartToPlay(Battle, Error));
 		TestTrue(TEXT("把目标打到 1 点"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 1, Error));
-		TestTrue(TEXT("进攻应开始"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, {}, 0, Error));
+		TestTrue(TEXT("进攻应开始"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, {}, 0, Error));
 		TestTrue(TEXT("应装上 source +1，使最终伤害为 2"), FHeroKillBattleTestAccessor::TryArmStrikeModifiers(Battle, 1, 0, Error));
 		TestTrue(TEXT("放弃防御应进入濒死"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
 		TestTrue(TEXT("求救尚未结束"), Battle.IsDying());
@@ -201,7 +201,7 @@ bool FHeroKillS13DyingTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("死亡用例应进入出牌"), HeroKillS13TestInternal::StartToPlay(Battle, Error));
 		TestTrue(TEXT("桃先放到判定区，用来核对离场清理"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 2 }, FHeroKillCardLocation::MakeHand(1), FHeroKillCardLocation::MakeJudgment(1), Error));
 		TestTrue(TEXT("死亡用例把目标打到 1 点"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 1, Error));
-		TestTrue(TEXT("死亡用例的进攻应开始"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 2, {}, 0, Error));
+		TestTrue(TEXT("死亡用例的进攻应开始"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 2, {}, 0, Error));
 		TestTrue(TEXT("死亡用例放弃防御"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
 		TestTrue(TEXT("行动者放弃救援"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
 		TestTrue(TEXT("另一座位也放弃后应离场"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));

@@ -167,13 +167,13 @@ bool FHeroKillS12RulesTest::RunTest(const FString& Parameters)
 	// 给防守方装上 +1 防御马，使实时派生距离为 2，验证进攻距离校验拒绝。
 	TestTrue(TEXT("给座位 1 装上防御马"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 5 }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::DefensiveHorse), Error));
 	const uint64 MoveSeq = Battle.GetZones().GetLastMoveSeq();
-	TestFalse(TEXT("超距离进攻应被拒绝"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 1, Error));
+	TestFalse(TEXT("超距离进攻应被拒绝"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 1, Error));
 	TestEqual(TEXT("超距离拒绝后不应移牌"), Battle.GetZones().GetLastMoveSeq(), MoveSeq);
 	TestTrue(TEXT("卸下防御马恢复距离 1"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 5 }, FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::DefensiveHorse), FHeroKillCardLocation::MakeDiscardPile(), Error));
 
 	TestTrue(TEXT("把目标打到 0 血"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 0, Error));
 	const uint64 SeqAfterDeath = Battle.GetZones().GetLastMoveSeq();
-	TestFalse(TEXT("对死人进攻应被拒绝"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 1, Error));
+	TestFalse(TEXT("对死人进攻应被拒绝"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, { TEXT("CARD_DEMO_DODGE") }, 1, Error));
 	TestEqual(TEXT("死人拒绝后不应移牌"), Battle.GetZones().GetLastMoveSeq(), SeqAfterDeath);
 	return true;
 }
@@ -195,7 +195,7 @@ bool FHeroKillS12StrikeTest::RunTest(const FString& Parameters)
 		FString Error;
 		TestTrue(TEXT("防御用例应进入出牌"), HeroKillS12TestInternal::StartToPlay(Battle, Error));
 		const int32 HpBefore = Battle.FindPlayer(1)->CurrentHp;
-		TestTrue(TEXT("进攻应锁进结算区并发出防御请求"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, Responses, 1, Error));
+		TestTrue(TEXT("进攻应锁进结算区并发出防御请求"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, Responses, 1, Error));
 		TestEqual(TEXT("进攻牌应在结算区"), Battle.GetZones().GetSettlementPile().Num(), 1);
 		TestTrue(TEXT("合法防御应成功"), Battle.TrySubmitResponse(HeroKillS12TestInternal::MakeOpenResponse(Battle, TEXT("Defend"), 2), Error));
 		TestEqual(TEXT("防御成功不扣血"), Battle.FindPlayer(1)->CurrentHp, HpBefore);
@@ -204,7 +204,7 @@ bool FHeroKillS12StrikeTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("弃牌堆正好两张"), Battle.GetZones().GetDiscardPile().Num(), 2);
 
 		const uint64 Seq = Battle.GetZones().GetLastMoveSeq();
-		TestFalse(TEXT("本回合第二次杀应被次数限制拒绝"), FHeroKillStrikePlay::TryBegin(Battle, 3, 1, 1, Responses, 1, Error));
+		TestFalse(TEXT("本回合第二次杀应被次数限制拒绝"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 3, 1, 1, Responses, 1, Error));
 		TestEqual(TEXT("次数拒绝后不再移牌"), Battle.GetZones().GetLastMoveSeq(), Seq);
 	}
 
@@ -212,7 +212,7 @@ bool FHeroKillS12StrikeTest::RunTest(const FString& Parameters)
 		FHeroKillBattle Battle;
 		FString Error;
 		TestTrue(TEXT("放弃防御用例应进入出牌"), HeroKillS12TestInternal::StartToPlay(Battle, Error));
-		TestTrue(TEXT("放弃防御的进攻应开始"), FHeroKillStrikePlay::TryBegin(Battle, 1, 1, 1, Responses, 0, Error));
+		TestTrue(TEXT("放弃防御的进攻应开始"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, Responses, 0, Error));
 		TestFalse(TEXT("错误防御牌应被拒绝且请求仍在"), Battle.TrySubmitResponse(HeroKillS12TestInternal::MakeOpenResponse(Battle, TEXT("Defend"), 1), Error));
 		TestEqual(TEXT("错误防御不扣血"), Battle.FindPlayer(1)->CurrentHp, 4);
 		TestTrue(TEXT("放弃防御应扣 1 点基础伤害"), Battle.TrySubmitResponse(HeroKillS12TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));

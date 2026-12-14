@@ -163,7 +163,16 @@ class BuildPanelHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def is_allowed_host(self):
+        """仅放行带实际绑定端口的本机 Host 头，防范 DNS 重绑定或伪造 Host 访问。"""
+        host = (self.headers.get("Host") or "").strip().lower()
+        port = self.server.server_port
+        return host in (f"127.0.0.1:{port}", f"localhost:{port}")
+
     def do_GET(self):
+        if not self.is_allowed_host():
+            self.send_json(403, {"error": "拒绝非本机 Host 请求。"})
+            return
         parsed = urlsplit(self.path)
         if parsed.path == "/":
             try:
@@ -201,6 +210,9 @@ class BuildPanelHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        if not self.is_allowed_host():
+            self.send_json(403, {"error": "拒绝非本机 Host 请求。"})
+            return
         if self.path != "/api/run":
             self.send_error(404)
             return

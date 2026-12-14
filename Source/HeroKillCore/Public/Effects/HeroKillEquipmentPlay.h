@@ -21,6 +21,19 @@ class HEROKILLCORE_API FHeroKillEquipmentPlay
 {
 public:
 	/**
+	 * 实时读取两个座位之间当前的距离与攻击范围输入。
+	 * 每次实时查询双方装备区槽位实体牌并查 Battle.CardsById 推导攻击范围与攻防距离修正。
+	 * 参数：Battle - 当前对局；ActorSeat - 进攻方；TargetSeat - 防御方。
+	 * 返回值：基础距离 1，加上实时派生的进攻方攻击范围/进攻修正与防御方防御修正。
+	 */
+	static FHeroKillDistanceInput GetDistance(const FHeroKillBattle& Battle, int32 ActorSeat, int32 TargetSeat);
+
+private:
+	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillBattleTestAccessor;
+
+	/**
+	 * 内部装备替换入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
 	 * 把一张手牌装进指定子槽。槽里已有牌时在一次移牌批次内原子替换。
 	 * 参数：
 	 *   Battle - 当前对局；
@@ -36,12 +49,4 @@ public:
 		int32 EntityCardId,
 		EHeroKillEquipmentSlot Slot,
 		FString& OutError);
-
-	/**
-	 * 实时读取两个座位之间当前的距离与攻击范围输入。
-	 * 每次实时查询双方装备区槽位实体牌并查 Battle.CardsById 推导攻击范围与攻防距离修正。
-	 * 参数：Battle - 当前对局；ActorSeat - 进攻方；TargetSeat - 防御方。
-	 * 返回值：基础距离 1，加上实时派生的进攻方攻击范围/进攻修正与防御方防御修正。
-	 */
-	static FHeroKillDistanceInput GetDistance(const FHeroKillBattle& Battle, int32 ActorSeat, int32 TargetSeat);
 };
