@@ -29,7 +29,13 @@ enum class EHeroKillRequestKind : uint8
 	TrickNullify,
 
 	/** 目标区域选牌请求（19B 启用）。 */
-	SelectTargetCard
+	SelectTargetCard,
+
+	/** 被动可选技能（含概率可选技）的第一步「是否发动技能」确认请求（Step 20 启用）。 */
+	SkillConfirm,
+
+	/** 技能判定成功后的后续效果目标或分支选择请求（Step 20 启用）。 */
+	SkillEffectTarget
 };
 
 /**
@@ -71,6 +77,30 @@ struct HEROKILLCORE_API FHeroKillPlayIntent
 	int32 CardEntityId = 0;
 
 	/** 选中的目标座位。没有目标时为 -1。 */
+	int32 TargetSeat = -1;
+};
+
+/**
+ * 尚未正式提交的主动技能意图（Step 20）。
+ * 职责：在出牌阶段记住待确认的主动技能实例、费用牌与目标；提交前取消不扣费、不计次、不推进随机流。
+ * 依赖：UE Core。
+ * 生命周期边界：对局内的临时值，取消或提交后清空。
+ */
+struct HEROKILLCORE_API FHeroKillActiveSkillIntent
+{
+	/** 是否有一笔待确认的主动技能意图。 */
+	bool bActive = false;
+
+	/** 发动技能的座位。 */
+	int32 ActorSeat = -1;
+
+	/** 选中的技能稳定实例 ID。 */
+	uint64 StableInstanceId = 0ULL;
+
+	/** 准备支付费用的手牌实体 ID 列表（提交前仍在手牌区，不移动）。 */
+	TArray<int32> CostEntityCardIds;
+
+	/** 选中的目标座位（无目标时为 -1）。 */
 	int32 TargetSeat = -1;
 };
 
@@ -153,6 +183,18 @@ struct HEROKILLCORE_API FHeroKillDecisionRequest
 
 	/** 目标选牌请求（SelectTargetCard）的脱敏候选列表；暗手牌不泄露牌面信息。 */
 	TArray<FHeroKillSelectCandidate> SelectCandidates;
+
+	/** 技能确认或效果选择请求对应的稳定实例 ID（Step 20；非技能请求为 0）。 */
+	uint64 SkillInstanceId = 0ULL;
+
+	/** 技能确认或效果选择请求对应的技能定义 ID（Step 20；非技能请求为空）。 */
+	FString SkillDefId;
+
+	/** SkillEffectTarget 阶段允许选择的目标座位列表（Step 20）。 */
+	TArray<int32> AllowedTargetSeats;
+
+	/** SkillEffectTarget 阶段允许选择的分支名列表（Step 20）。 */
+	TArray<FString> AllowedBranches;
 };
 
 /**
@@ -186,6 +228,15 @@ struct HEROKILLCORE_API FHeroKillResponse
 
 	/** 目标选牌类动作使用的目标槽位或实体 ID（19B 启用）。 */
 	int32 TargetSlotOrEntityId = 0;
+
+	/** 确认发动可选技能时用于支付费用的手牌实体 ID 列表（Step 20 启用）。 */
+	TArray<int32> CostEntityCardIds;
+
+	/** SkillEffectTarget 阶段选中的目标座位（Step 20 启用；无目标时为 -1）。 */
+	int32 ChosenTargetSeat = -1;
+
+	/** SkillEffectTarget 阶段选中的分支名（Step 20 启用；无分支时为空）。 */
+	FString ChosenBranch;
 };
 
 /**

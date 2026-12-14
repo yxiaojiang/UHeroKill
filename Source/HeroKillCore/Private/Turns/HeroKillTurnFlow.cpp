@@ -98,6 +98,8 @@ void FHeroKillBattle::FinishTurn()
 		Player->CompletedTurnCount += 1;
 	}
 	PlayIntent = FHeroKillPlayIntent();
+	ActiveSkillIntent = FHeroKillActiveSkillIntent();
+	SkillRegistry.ResetTurnUsage(SkillsById);
 	StrikeUsesThisTurn = 0;
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
@@ -246,6 +248,7 @@ bool FHeroKillBattle::TryEndPlay(int32 Seat, FString& OutError)
 		return false;
 	}
 	PlayIntent = FHeroKillPlayIntent();
+	ActiveSkillIntent = FHeroKillActiveSkillIntent();
 	Phase = EHeroKillTurnPhase::Discard;
 	RecordCommittedInput(FString::Printf(TEXT("EndPlay(Seat=%d)"), Seat));
 	OutError.Reset();

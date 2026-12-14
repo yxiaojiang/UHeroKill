@@ -85,6 +85,21 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 	Candidate.Players.Add(HeroKillBattleInternal::MakePlayer(0, Request.Seat0Hero));
 	Candidate.Players.Add(HeroKillBattleInternal::MakePlayer(1, Request.Seat1Hero));
 
+	// Step 20：新局初始化时重建技能注册表并自动注册双方英雄的自带技能（新局天然重置整局计次）。
+	for (int32 Seat = 0; Seat < Candidate.Players.Num(); ++Seat)
+	{
+		for (const FString& SkillId : Candidate.Players[Seat].Hero.InnateSkillIds)
+		{
+			if (SkillId.IsEmpty())
+			{
+				continue;
+			}
+			FHeroKillSkillInstance IgnoredInst;
+			FString IgnoredErr;
+			Candidate.SkillRegistry.TryRegister(Seat, EHeroKillSkillInstanceSource::Innate, SkillId, IgnoredInst, IgnoredErr);
+		}
+	}
+
 	if (!Candidate.Zones.InitializeFromDeck(Candidate.DeckCopy, 2, OutError))
 	{
 		return false;

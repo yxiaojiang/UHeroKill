@@ -9,6 +9,7 @@
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
+#include "Skills/HeroKillSkillExecutor.h"
 
 const FHeroKillEventFrame* FHeroKillBattle::GetEventFrame(int32 Index) const
 {
@@ -84,6 +85,94 @@ bool FHeroKillBattle::TryCommitPlayIntent(int32 Seat, FString& OutError)
 	}
 	PlayIntent = FHeroKillPlayIntent();
 	return true;
+}
+
+bool FHeroKillBattle::TrySetActiveSkillIntent(
+	int32 Seat,
+	uint64 StableInstanceId,
+	const TArray<int32>& CostEntityCardIds,
+	int32 TargetSeat,
+	FString& OutError)
+{
+	if (!EnsureCanAct(Seat, EHeroKillTurnPhase::Play, TEXT("选择主动技能意图"), OutError))
+	{
+		return false;
+	}
+	const FHeroKillSkillInstance* Instance = SkillRegistry.Find(StableInstanceId);
+	if (Instance == nullptr || Instance->OwnerSeat != Seat)
+	{
+		OutError = TEXT("选中的技能实例不存在或不属于当前行动方");
+		return false;
+	}
+	const FHeroKillSkillDefinition* Def = FindSkillDefinition(Instance->DefId);
+	if (Def == nullptr || !Def->bEnabled)
+	{
+		OutError = TEXT("选中的技能定义缺失或未启用");
+		return false;
+	}
+	if (Def->TriggerMode != EHeroKillSkillTriggerMode::Active)
+	{
+		OutError = TEXT("只有主动技能可以在出牌阶段设置发动意图");
+		return false;
+	}
+	if (!FHeroKillSkillExecutor::ValidateExecutableEffects(*Def, OutError))
+	{
+		return false;
+	}
+	FHeroKillSkillRecheckContext Context;
+	Context.Battle = this;
+	Context.bHasTargetSeat = (TargetSeat >= 0);
+	Context.TargetSeat = TargetSeat;
+	FHeroKillSkillSkip Skip;
+	if (!SkillRegistry.TryRecheck(StableInstanceId, Context, Skip))
+	{
+		OutError = Skip.Reason.IsEmpty() ? TEXT("主动技能发动条件、限次或费用不满足") : Skip.Reason;
+		return false;
+	}
+	if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Seat, *Def, CostEntityCardIds, OutError))
+	{
+		return false;
+	}
+
+	// 只记录待确认意图：不移牌、不扣费、不计次、不推进随机流。
+	ActiveSkillIntent.bActive = true;
+	ActiveSkillIntent.ActorSeat = Seat;
+	ActiveSkillIntent.StableInstanceId = StableInstanceId;
+	ActiveSkillIntent.CostEntityCardIds = CostEntityCardIds;
+	ActiveSkillIntent.TargetSeat = TargetSeat;
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillBattle::TryCancelActiveSkillIntent(int32 Seat, FString& OutError)
+{
+	if (!EnsureCanAct(Seat, EHeroKillTurnPhase::Play, TEXT("取消主动技能意图"), OutError))
+	{
+		return false;
+	}
+	if (!ActiveSkillIntent.bActive || ActiveSkillIntent.ActorSeat != Seat)
+	{
+		OutError = TEXT("没有可取消的主动技能意图");
+		return false;
+	}
+	// 取消只清意图本身：费用牌、已用次数与三路随机流均保持原状。
+	ActiveSkillIntent = FHeroKillActiveSkillIntent();
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillBattle::TryCommitActiveSkillIntent(int32 Seat, FString& OutError)
+{
+	const TArray<FHeroKillProbModifier> EmptyModifiers;
+	return TryCommitActiveSkillIntent(Seat, EmptyModifiers, OutError);
+}
+
+bool FHeroKillBattle::TryCommitActiveSkillIntent(
+	int32 Seat,
+	const TArray<FHeroKillProbModifier>& Modifiers,
+	FString& OutError)
+{
+	return FHeroKillSkillExecutor::TryCommitActiveSkill(*this, Seat, Modifiers, OutError);
 }
 
 void FHeroKillBattle::BeginRootOperation(const FString& RootCommand)
@@ -264,6 +353,7 @@ void FHeroKillBattle::MarkInternalFault(const FString& Reason)
 	// 关闭当前挂起请求并清空待确认意图，阻止重复消费或后续推进；绝不伪装成规则平局。
 	OpenRequest.bOpen = false;
 	PlayIntent = FHeroKillPlayIntent();
+	ActiveSkillIntent = FHeroKillActiveSkillIntent();
 	if (EventStack.Num() > 0)
 	{
 		EventStack.Last().bSuspended = false;
@@ -316,6 +406,7 @@ bool FHeroKillBattle::TrySuspendForDecision(
 		return false;
 	}
 	EventStack.Last().bSuspended = true;
+	OpenRequest = FHeroKillDecisionRequest();
 	OpenRequest.bOpen = true;
 	OpenRequest.BattleId = BattleId;
 	OpenRequest.RequestSeq = NextRequestSeq;
@@ -510,6 +601,85 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 		}
 		return true;
 	}
+	case EHeroKillRequestKind::SkillConfirm:
+	{
+		if (!SkillTrigger.bActive || !SkillTrigger.bWaitingConfirm || SkillTrigger.EventId != OpenRequest.SourceEventId)
+		{
+			OutError = TEXT("没有正在等待确认的可选技能请求");
+			return false;
+		}
+		if (Response.ChosenAction == TEXT("Decline"))
+		{
+			if (Response.CostEntityCardIds.Num() > 0)
+			{
+				OutError = TEXT("放弃发动技能时不能提交费用牌");
+				return false;
+			}
+			return true;
+		}
+		if (Response.ChosenAction == TEXT("Activate"))
+		{
+			// 与 ContinueAfterConfirmResponse 共用同一份当前触发器效果目标上下文执行确认前重验；
+			// 若重验仍通过，则提前校验费用牌合法性（预检失败零变更，原请求保持打开以便重新提交）；
+			// 若等待期间来源已失效/死亡/禁用/超限，则放行进入续体按规则安全跳过并推进队列，避免卡死。
+			const int32 Index = SkillTrigger.Cursor;
+			FHeroKillSkillRecheckContext Context;
+			FHeroKillSkillSkip Skip;
+			if (FHeroKillSkillExecutor::TryBuildTriggerRecheckContext(*this, Index, Context)
+				&& SkillTrigger.Queue.TryPrepareConfirm(Index, SkillRegistry, Context, Skip))
+			{
+				const FHeroKillSkillInstance* Instance = SkillRegistry.Find(OpenRequest.SkillInstanceId);
+				const FHeroKillSkillDefinition* Def = (Instance != nullptr) ? FindSkillDefinition(Instance->DefId) : nullptr;
+				if (Instance == nullptr || Def == nullptr)
+				{
+					OutError = TEXT("待确认技能实例或定义缺失");
+					return false;
+				}
+				if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Response.ResponderSeat, *Def, Response.CostEntityCardIds, OutError))
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+	case EHeroKillRequestKind::SkillEffectTarget:
+	{
+		if (!SkillTrigger.bActive || !SkillTrigger.bWaitingEffectTarget || SkillTrigger.EventId != OpenRequest.SourceEventId)
+		{
+			OutError = TEXT("没有正在等待效果目标或分支选择的技能请求");
+			return false;
+		}
+		// 严格按请求开放字段校验，禁止响应通过额外字段改写已锁定目标或传入未开放分支。
+		if (OpenRequest.AllowedTargetSeats.Num() > 0)
+		{
+			if (!OpenRequest.AllowedTargetSeats.Contains(Response.ChosenTargetSeat))
+			{
+				OutError = TEXT("所选目标座位不在本次允许的效果目标列表中");
+				return false;
+			}
+		}
+		else if (Response.ChosenTargetSeat != -1)
+		{
+			OutError = TEXT("本次请求未开放目标选择，禁止改写目标座位");
+			return false;
+		}
+
+		if (OpenRequest.AllowedBranches.Num() > 0)
+		{
+			if (!OpenRequest.AllowedBranches.Contains(Response.ChosenBranch))
+			{
+				OutError = TEXT("所选效果分支不在本次允许的分支列表中");
+				return false;
+			}
+		}
+		else if (!Response.ChosenBranch.IsEmpty())
+		{
+			OutError = TEXT("本次请求未开放分支选择，禁止传入额外分支");
+			return false;
+		}
+		return true;
+	}
 	default:
 		OutError = TEXT("当前挂起请求不是正式响应类型");
 		return false;
@@ -560,6 +730,12 @@ bool FHeroKillBattle::TrySubmitResponse(const FHeroKillResponse& Response, FStri
 		break;
 	case EHeroKillRequestKind::SelectTargetCard:
 		bOk = FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(*this, Response, OutError);
+		break;
+	case EHeroKillRequestKind::SkillConfirm:
+		bOk = FHeroKillSkillExecutor::ContinueAfterConfirmResponse(*this, Response, OutError);
+		break;
+	case EHeroKillRequestKind::SkillEffectTarget:
+		bOk = FHeroKillSkillExecutor::ContinueAfterTargetResponse(*this, Response, OutError);
 		break;
 	default:
 		OutError = TEXT("未知的响应续体类型");

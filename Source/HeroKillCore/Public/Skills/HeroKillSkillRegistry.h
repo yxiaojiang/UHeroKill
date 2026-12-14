@@ -51,10 +51,10 @@ struct HEROKILLCORE_API FHeroKillSkillInstance
 	/** 临时状态来源绑定的持续状态 ID（非临时状态来源为空）。 */
 	FString BoundStatusId;
 
-	/** 本回合已用次数（19B 由测试夹具写入限次边界；真实计次累加归 Step 20）。 */
+	/** 本回合已用次数（每回合重置型技能在回合末归零）。 */
 	int32 UsedThisTurn = 0;
 
-	/** 整局已用次数（19B 由测试夹具写入限次边界；真实计次累加归 Step 20）。 */
+	/** 整局已用次数（整局不重置，仅在新局初始化时归零）。 */
 	int32 UsedThisMatch = 0;
 
 	/** 持有者是否仍存活（旧离线重验接口保留）。 */
@@ -128,6 +128,15 @@ struct HEROKILLCORE_API FHeroKillSkillTrigger
 
 	/** 效果序号。小的先出队。 */
 	int32 EffectIndex = 0;
+
+	/** 该触发器实际命中的监听时点名称（同一派发周期可按 PhaseOrder 承载 AfterDealDamage / AfterTakeDamage）。 */
+	FString ListenTiming;
+
+	/** 该触发器是否已从事件上下文解析出独立的预绑技能效果目标座位。 */
+	bool bHasEffectTargetSeat = false;
+
+	/** 该触发器独立解析后的技能效果目标座位（bHasEffectTargetSeat 为 false 时忽略）。 */
+	int32 EffectTargetSeat = -1;
 };
 
 /**
@@ -180,6 +189,24 @@ public:
 
 	/** 按实例号查找。没有时返回空。 */
 	const FHeroKillSkillInstance* Find(uint64 StableInstanceId) const;
+
+	/** 只读获取全部已登记的技能实例列表。 */
+	const TArray<FHeroKillSkillInstance>& GetAllInstances() const { return Instances; }
+
+	/**
+	 * 真实计次累加（Step 20）：按稳定实例号同步累加本回合与整局已用次数。
+	 * 参数：StableInstanceId - 目标技能实例号；OutError - 找不到实例时的中文原因。
+	 * 返回值：累加成功返回 true。
+	 */
+	bool TryIncrementUsage(uint64 StableInstanceId, FString& OutError);
+
+	/**
+	 * 回合末限次重置（Step 20）：按技能定义 ResetTiming 执行每回合重置；
+	 * 参数：SkillsById - 当前对局深拷贝的技能定义表，用于查询各实例的 ResetTiming；
+	 * 行为与返回值：无返回值。ResetTiming 为 Turn（或定义缺省）时清零 UsedThisTurn；
+	 * ResetTiming 为 Match 时不重置 UsedThisTurn；UsedThisMatch 整局永不在此处清零，仅在新局创建时重建归零。
+	 */
+	void ResetTurnUsage(const TMap<FString, FHeroKillSkillDefinition>& SkillsById);
 
 	/** 禁用技能。出队与确认重验会因此跳过。 */
 	bool TryDisable(uint64 StableInstanceId, FString& OutError);

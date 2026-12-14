@@ -43,6 +43,7 @@ private:
 	friend class FHeroKillBattle;
 	friend class FHeroKillDamagePlay;
 	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**

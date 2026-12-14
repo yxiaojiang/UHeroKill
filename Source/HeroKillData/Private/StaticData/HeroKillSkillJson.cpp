@@ -357,6 +357,11 @@ namespace HeroKillDataLoaderInternal
 
 			// 使用 TryGetObjectField 强类型解析费用对象，避免非对象 cost 崩溃或放行非法值。
 			ParseSkillCostObject(*Obj, LogicalPath, SkillId, Skill, Diagnostics);
+			if (Skill.TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
+				&& (Skill.Cost.CardCount > 0 || Skill.Cost.DiscardCount > 0))
+			{
+				AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost"), TEXT("强制触发技能不支持需要玩家选牌的费用配置"));
+			}
 
 			if ((*Obj)->HasField(TEXT("conditionIds")))
 			{

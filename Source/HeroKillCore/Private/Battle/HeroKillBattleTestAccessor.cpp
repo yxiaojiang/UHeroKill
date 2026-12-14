@@ -436,6 +436,23 @@ bool FHeroKillBattleTestAccessor::TryBeginTrickForTest(
 	return FHeroKillTrickPlay::TryBegin(Battle, TrickCardId, Targets, NullifyCardIds, OutError);
 }
 
+FHeroKillSkillRegistry& FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(FHeroKillBattle& Battle)
+{
+	return Battle.SkillRegistry;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+void FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(
+	FHeroKillBattle& Battle,
+	EHeroKillPermyriadForce Force,
+	int32 ForcedSample)
+{
+	Battle.bHasTestSkillRollOverride = (Force != EHeroKillPermyriadForce::None);
+	Battle.TestSkillRollForce = Force;
+	Battle.TestSkillRollSample = ForcedSample;
+}
+#endif
+
 bool FHeroKillBattleTestAccessor::TryReplaceEquipmentForTest(
 	FHeroKillBattle& Battle,
 	int32 Seat,

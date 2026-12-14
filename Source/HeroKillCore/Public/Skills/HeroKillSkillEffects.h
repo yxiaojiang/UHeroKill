@@ -1,0 +1,102 @@
+// 版权与工程归属：HeroKill
+// 职责：声明 Step 20 技能费用校验、可执行效果预检、目标/分支规则解析与效果落地执行器。
+// 依赖：UE Core、FHeroKillFunnel、FHeroKillSkillDefinition。不创建 UObject。
+// 生命周期边界：纯静态无状态工具类；校验函数全程只读，落地函数仅在判定成功后修改受控牌区与体力状态。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Probability/HeroKillFunnel.h"
+#include "Skills/HeroKillSkillDefinition.h"
+
+class FHeroKillBattle;
+struct FHeroKillSkillExecutionRecord;
+
+/**
+ * 技能效果与规则校验模块（Step 20 SRP 拆分）。
+ * 职责：
+ *   1. 只读预检技能效果处理器在当前阶段是否可执行，防止尚未实现的效果误扣费或中断合法结算；
+ *   2. 只读校验费用牌张数、去重、手牌归属与可选颜色门槛；
+ *   3. 解析技能目标/分支选择参数、筛选存活合法候选目标、复核判定后目标是否仍有效；
+ *   4. 在概率判定成功后落地执行已实现效果（摸牌、回血）并写入七级漏斗统计。
+ * 依赖：FHeroKillBattle（友元）、FHeroKillZoneEffects（友元）、FHeroKillCardAttributeRules。
+ * 生命周期边界：无状态静态入口，不持有对局或续体状态。
+ */
+class HEROKILLCORE_API FHeroKillSkillEffects
+{
+public:
+	/**
+	 * 只读校验技能效果列表是否全部属于当前阶段已实现的可执行处理器。
+	 * 参数：Def - 技能定义；OutError - 存在尚未实现处理器或空效果列表时的中文原因。
+	 * 返回值：全部可执行返回 true；否则返回 false 且不消耗任何费用、次数或随机数。
+	 */
+	static bool ValidateExecutableEffects(const FHeroKillSkillDefinition& Def, FString& OutError);
+
+	/**
+	 * 只读校验费用牌列表是否满足技能定义（张数、去重、在持有者手牌区、可选颜色门槛）。
+	 * 参数：Battle - 当前对局；OwnerSeat - 持有者座位；Def - 技能定义；CostEntityCardIds - 提交的费用牌；OutError - 失败原因。
+	 * 返回值：全部满足返回 true；失败时零变更。
+	 */
+	static bool ValidateSkillCostCards(
+		const FHeroKillBattle& Battle,
+		int32 OwnerSeat,
+		const FHeroKillSkillDefinition& Def,
+		const TArray<int32>& CostEntityCardIds,
+		FString& OutError);
+
+	/**
+	 * 构造七级漏斗分组键。
+	 * 参数：Def - 技能定义；FinalThreshold - 最终万分比阈值。
+	 * 返回值：带 SourceId、JudgmentUnit 与 FinalThreshold 的漏斗键。
+	 */
+	static FHeroKillFunnelKey MakeFunnelKey(const FHeroKillSkillDefinition& Def, int32 FinalThreshold);
+
+	/**
+	 * 从效果参数读取可选分支列表（逗号分隔的 ChoiceBranches 字符串）。
+	 * 参数：Def - 技能定义。
+	 * 返回值：去重、去空白后的可选分支名称列表。
+	 */
+	static TArray<FString> ExtractAllowedBranches(const FHeroKillSkillDefinition& Def);
+
+	/**
+	 * 判断技能效果是否声明了判定成功后显式选目标（RequireTargetChoice=true）。
+	 * 参数：Def - 技能定义。
+	 * 返回值：声明延后选目标返回 true，否则返回 false。
+	 */
+	static bool HasExplicitTargetChoiceParam(const FHeroKillSkillDefinition& Def);
+
+	/**
+	 * 按目标规则收集当前场上存活的合法候选座位列表。
+	 * 参数：Battle - 当前对局；OwnerSeat - 技能持有者座位；TargetRule - 目标规则（None/Self/Other/Any）。
+	 * 返回值：满足规则且存活的座位列表；TargetRule 为 None 时返回空列表。
+	 */
+	static TArray<int32> CollectAllowedTargetSeats(const FHeroKillBattle& Battle, int32 OwnerSeat, const FString& TargetRule);
+
+	/**
+	 * 校验最终作用目标在当前局面是否仍合法且存活。
+	 * 参数：Battle - 当前对局；OwnerSeat - 技能持有者座位；TargetRule - 目标规则；TargetSeat - 待作用目标座位。
+	 * 返回值：仍合法存活返回 true；TargetRule 为 None 时直接返回 true。
+	 */
+	static bool IsTargetStillValidForEffect(const FHeroKillBattle& Battle, int32 OwnerSeat, const FString& TargetRule, int32 TargetSeat);
+
+	/**
+	 * 在判定成功后落地执行技能效果列表并写入七级漏斗（若目标已失效则记录 NaturalSuccessTargetLost 且绝不撤销判定与计次）。
+	 * 参数：
+	 *   Battle - 当前对局；
+	 *   Def - 技能定义；
+	 *   EventId - 当前技能事件 ID；
+	 *   TargetSeat - 效果最终作用目标座位（无目标时为 -1，回退为技能持有者座位）；
+	 *   ChosenBranch - 效果分支名（无分支时为空）；
+	 *   InOutRecord - 本次执行记录（回写目标、分支与生效标记）；
+	 *   OutError - 内部通道执行失败时的中文原因。
+	 * 返回值：效果结算完成或合法目标失效记录完成返回 true；底层移牌/回血通道异常返回 false。
+	 */
+	static bool ApplyEffectsAndFinishRecord(
+		FHeroKillBattle& Battle,
+		const FHeroKillSkillDefinition& Def,
+		uint64 EventId,
+		int32 TargetSeat,
+		const FString& ChosenBranch,
+		FHeroKillSkillExecutionRecord& InOutRecord,
+		FString& OutError);
+};

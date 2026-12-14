@@ -203,7 +203,7 @@ bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		{
 			return false;
 		}
-		if (Battle.IsDying())
+		if (Battle.IsDying() || Battle.SkillTrigger.bActive)
 		{
 			return true;
 		}

@@ -62,20 +62,62 @@ namespace
 		return Left.EffectIndex < Right.EffectIndex;
 	}
 
-	/** 校验目标规则与实时目标存活状态。 */
+	/** 判断技能是否声明了判定成功后延后选择目标。 */
+	bool HasDeferredTargetChoice(const FHeroKillSkillDefinition& Def)
+	{
+		for (const FHeroKillEffectSpec& Effect : Def.Effects)
+		{
+			if (const FHeroKillEffectParamValue* Param = Effect.Params.Find(TEXT("RequireTargetChoice")))
+			{
+				bool bRequire = false;
+				if (Param->TryGetBool(bRequire) && bRequire)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** 校验目标规则与实时目标存活状态（对延后选目标技能，在未预绑目标时仅校验存在至少一个合法存活目标）。 */
 	bool ValidateTargetRule(
 		const FHeroKillBattle& Battle,
 		int32 OwnerSeat,
-		const FString& TargetRule,
+		const FHeroKillSkillDefinition& Def,
 		const FHeroKillSkillRecheckContext& Context,
 		FString& OutSkipReason)
 	{
+		const FString& TargetRule = Def.TargetRule;
 		if (TargetRule == TEXT("None"))
 		{
 			return true;
 		}
 		if (!Context.bHasTargetSeat)
 		{
+			// 若技能声明在判定成功后才选择目标（RequireTargetChoice=true），则出队与确认阶段不要求事件预绑目标，
+			// 只需核对当前场上至少存在一个满足 TargetRule 的存活目标即可放行。
+			if (HasDeferredTargetChoice(Def))
+			{
+				for (int32 Seat = 0; Seat < 2; ++Seat)
+				{
+					const FHeroKillPlayerState* Candidate = Battle.FindPlayer(Seat);
+					if (Candidate == nullptr || !Candidate->bAlive)
+					{
+						continue;
+					}
+					if (TargetRule == TEXT("Self") && Seat != OwnerSeat)
+					{
+						continue;
+					}
+					if (TargetRule == TEXT("Other") && Seat == OwnerSeat)
+					{
+						continue;
+					}
+					return true;
+				}
+				OutSkipReason = TEXT("没有满足目标规则的存活目标");
+				return false;
+			}
 			OutSkipReason = TEXT("缺少目标上下文");
 			return false;
 		}
@@ -200,6 +242,35 @@ const FHeroKillSkillInstance* FHeroKillSkillRegistry::Find(uint64 StableInstance
 		}
 	}
 	return nullptr;
+}
+
+bool FHeroKillSkillRegistry::TryIncrementUsage(uint64 StableInstanceId, FString& OutError)
+{
+	for (FHeroKillSkillInstance& Instance : Instances)
+	{
+		if (Instance.StableInstanceId == StableInstanceId)
+		{
+			Instance.UsedThisTurn += 1;
+			Instance.UsedThisMatch += 1;
+			OutError.Reset();
+			return true;
+		}
+	}
+	OutError = TEXT("找不到要累加已用次数的技能实例");
+	return false;
+}
+
+void FHeroKillSkillRegistry::ResetTurnUsage(const TMap<FString, FHeroKillSkillDefinition>& SkillsById)
+{
+	for (FHeroKillSkillInstance& Instance : Instances)
+	{
+		const FHeroKillSkillDefinition* Def = SkillsById.Find(Instance.DefId);
+		// 仅当重置时点为 Turn（或无定义兜底）时清零本回合计数；Match 级重置与 UsedThisMatch 均保留至新局。
+		if (Def == nullptr || Def->ResetTiming == EHeroKillSkillResetTiming::Turn)
+		{
+			Instance.UsedThisTurn = 0;
+		}
+	}
 }
 
 bool FHeroKillSkillRegistry::TryDisable(uint64 StableInstanceId, FString& OutError)
@@ -375,7 +446,7 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 		else if (CondId == TEXT("COND_TARGET_LEGAL"))
 		{
 			FString TargetReason;
-			if (!ValidateTargetRule(*Context.Battle, Instance->OwnerSeat, Def->TargetRule, Context, TargetReason))
+			if (!ValidateTargetRule(*Context.Battle, Instance->OwnerSeat, *Def, Context, TargetReason))
 			{
 				OutSkip.bSkipped = true;
 				OutSkip.Reason = TargetReason;
@@ -387,7 +458,7 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 	// 无论是否显式配置 COND_TARGET_LEGAL，均校验技能声明的 TargetRule（TargetRule == None 时放行）。
 	{
 		FString TargetReason;
-		if (!ValidateTargetRule(*Context.Battle, Instance->OwnerSeat, Def->TargetRule, Context, TargetReason))
+		if (!ValidateTargetRule(*Context.Battle, Instance->OwnerSeat, *Def, Context, TargetReason))
 		{
 			OutSkip.bSkipped = true;
 			OutSkip.Reason = TargetReason;

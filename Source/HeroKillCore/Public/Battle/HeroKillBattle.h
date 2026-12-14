@@ -13,7 +13,11 @@
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
+#include "Probability/HeroKillFunnel.h"
+#include "Probability/HeroKillPermyriad.h"
 #include "Skills/HeroKillSkillDefinition.h"
+#include "Skills/HeroKillSkillExecutor.h"
+#include "Skills/HeroKillSkillRegistry.h"
 #include "Turns/HeroKillTurnPhase.h"
 
 /**
@@ -116,6 +120,7 @@ struct FHeroKillStrikeContinuation
 struct FHeroKillDyingContinuation
 {
 	bool bActive = false;
+	int32 DamageSourceSeat = -1;
 	int32 DyingSeat = -1;
 	int32 AskSeat = -1;
 	int32 ConsecutivePasses = 0;
@@ -127,6 +132,7 @@ struct FHeroKillDyingContinuation
 	void Reset()
 	{
 		bActive = false;
+		DamageSourceSeat = -1;
 		DyingSeat = -1;
 		AskSeat = -1;
 		ConsecutivePasses = 0;
@@ -272,6 +278,43 @@ public:
 	bool TryCommitPlayIntent(int32 Seat, FString& OutError);
 
 	/**
+	 * 在出牌阶段记下待确认的主动技能意图（Step 20）：预检条件、限次与费用牌，但不扣费、不计次、不推进随机流。
+	 * 参数：Seat - 行动座位；StableInstanceId - 技能实例号；CostEntityCardIds - 拟支付费用牌；TargetSeat - 目标座位（无目标填 -1）；OutError - 失败原因。
+	 * 返回值：预检通过并记下意图返回 true。
+	 */
+	bool TrySetActiveSkillIntent(
+		int32 Seat,
+		uint64 StableInstanceId,
+		const TArray<int32>& CostEntityCardIds,
+		int32 TargetSeat,
+		FString& OutError);
+
+	/**
+	 * 取消当前待确认的主动技能意图（Step 20）：绝不扣费、不计次、不推进随机流。
+	 * 参数：Seat - 必须是意图所属座位；OutError - 失败原因。
+	 * 返回值：意图已清除返回 true。
+	 */
+	bool TryCancelActiveSkillIntent(int32 Seat, FString& OutError);
+
+	/**
+	 * 正式提交当前待确认的主动技能意图（Step 20）：复验后锁定修正、扣费、按策略落账计次并进入概率判定与结算。
+	 * 参数：Seat - 行动座位；OutError - 失败原因。
+	 * 返回值：提交成功（结算完成或合法挂起等待后续选择）返回 true。
+	 */
+	bool TryCommitActiveSkillIntent(int32 Seat, FString& OutError);
+
+	/**
+	 * 正式提交当前待确认的主动技能意图（带当前有效概率修正集合重载）。
+	 * 职责：出牌阶段复验意图、费用与限次，按传入的当前有效概率修正集合锁定最终阈值并执行扣费、计次与结算。
+	 * 参数：
+	 *   Seat - 行动座位（必须与待确认意图所属座位一致）；
+	 *   Modifiers - 本次发动可见的概率修正集合（在确认瞬间按槽位无关定点流水线锁定）；
+	 *   OutError - 预检拒绝、修正冲突或执行失败时的中文原因。
+	 * 返回值：提交成功（结算完成或合法挂起等待后续选择）返回 true；预检失败时返回 false 且保持局面零变更。
+	 */
+	bool TryCommitActiveSkillIntent(int32 Seat, const TArray<FHeroKillProbModifier>& Modifiers, FString& OutError);
+
+	/**
 	 * 统一防重入对外响应入口。
 	 * 调用方必须显式传入 BattleId、RequestSeq、ResponderSeat、Kind、ChosenAction 与选牌字段。
 	 * 先执行只读预检（ValidateDecision），拒绝时保证局面 100% 零变更且可重试；
@@ -403,6 +446,21 @@ public:
 	/** 当前未完成的决策请求。没有时返回空。 */
 	const FHeroKillDecisionRequest* GetOpenRequest() const;
 
+	/** 只读获取局内技能注册表（Step 20）。 */
+	const FHeroKillSkillRegistry& GetSkillRegistry() const { return SkillRegistry; }
+
+	/** 只读获取局内技能七级概率漏斗（Step 20）。 */
+	const FHeroKillFunnel& GetSkillFunnel() const { return SkillFunnel; }
+
+	/** 只读获取局内技能自然判定统计（Step 20）。 */
+	const FHeroKillNaturalRollStats& GetSkillRollStats() const { return SkillRollStats; }
+
+	/** 只读获取本局技能执行记录列表（Step 20）。 */
+	const TArray<FHeroKillSkillExecutionRecord>& GetSkillExecutionLog() const { return SkillExecutionLog; }
+
+	/** 只读获取当前待确认主动技能意图（Step 20）。 */
+	const FHeroKillActiveSkillIntent& GetActiveSkillIntent() const { return ActiveSkillIntent; }
+
 private:
 	/** 按座位取得可修改的玩家状态（仅限内部结算续体与测试夹具调用，严禁对外暴露）。 */
 	FHeroKillPlayerState* FindPlayerMutable(int32 Seat);
@@ -492,6 +550,8 @@ private:
 	friend class FHeroKillEquipmentPlay;
 	friend class FHeroKillVitality;
 	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillSkillEffects;
+	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
 
 	uint64 BattleId = 0ULL;
@@ -539,6 +599,17 @@ private:
 	uint64 NextEventId = 1ULL;
 	uint64 NextRequestSeq = 1ULL;
 	FHeroKillPlayIntent PlayIntent;
+	FHeroKillActiveSkillIntent ActiveSkillIntent;
+	FHeroKillSkillTriggerContinuation SkillTrigger;
+	FHeroKillSkillRegistry SkillRegistry;
+	FHeroKillFunnel SkillFunnel;
+	FHeroKillNaturalRollStats SkillRollStats;
+	TArray<FHeroKillSkillExecutionRecord> SkillExecutionLog;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bHasTestSkillRollOverride = false;
+	EHeroKillPermyriadForce TestSkillRollForce = EHeroKillPermyriadForce::None;
+	int32 TestSkillRollSample = 0;
+#endif
 	FHeroKillDecisionRequest OpenRequest;
 	TArray<FHeroKillEventFrame> EventStack;
 	TMap<FString, FHeroKillCardDefinition> CardsById;

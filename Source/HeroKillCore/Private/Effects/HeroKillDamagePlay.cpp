@@ -8,6 +8,7 @@
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
+#include "Skills/HeroKillSkillExecutor.h"
 
 bool FHeroKillDamagePlay::MoveOne(
 	FHeroKillBattle& Battle,
@@ -36,9 +37,39 @@ bool FHeroKillDamagePlay::MoveOne(
 	return true;
 }
 
-void FHeroKillDamagePlay::DispatchPostDamage(FHeroKillBattle& Battle)
+bool FHeroKillDamagePlay::DispatchPostDamage(FHeroKillBattle& Battle, int32 SourceSeat, int32 TargetSeat, FString& OutError)
 {
 	Battle.PostDamageDispatchCount += 1;
+	// 正式伤害后事件派发：严格区分伤害来源座位（AfterDealDamage）与受伤座位（AfterTakeDamage），
+	// 并为各监听技能独立解析效果目标（无合格可执行监听者时零事件分配直接返回 true）。
+	return FHeroKillSkillExecutor::TryDispatchPostDamage(
+		Battle,
+		SourceSeat,
+		TargetSeat,
+		{},
+		OutError);
+}
+
+bool FHeroKillDamagePlay::CompleteDeferredParent(
+	FHeroKillBattle& Battle,
+	bool bDamageRootOwned,
+	uint64 DamageRootEventId,
+	FString& OutError)
+{
+	if (!FHeroKillStrikePlay::TryCompleteAfterDamage(Battle, OutError))
+	{
+		return false;
+	}
+	if (bDamageRootOwned && Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == DamageRootEventId)
+	{
+		Battle.EventStack.Pop();
+	}
+	if (Battle.Trick.bWaitingDamage && !FHeroKillTrickPlay::ContinueAfterDamage(Battle, OutError))
+	{
+		return false;
+	}
+	OutError.Reset();
+	return true;
 }
 
 bool FHeroKillDamagePlay::EnsureDamageParent(FHeroKillBattle& Battle, FString& OutError)
@@ -77,6 +108,8 @@ bool FHeroKillDamagePlay::FinishParent(FHeroKillBattle& Battle, bool bDispatchPo
 {
 	const bool bDamageRootOwned = Battle.Dying.bDamageRootOwned;
 	const uint64 DamageRootEventId = Battle.Dying.DamageRootEventId;
+	const int32 DamageSourceSeat = Battle.Dying.DamageSourceSeat;
+	const int32 DyingSeat = Battle.Dying.DyingSeat;
 
 	if (!Battle.TryPopChildEvent(OutError))
 	{
@@ -86,21 +119,21 @@ bool FHeroKillDamagePlay::FinishParent(FHeroKillBattle& Battle, bool bDispatchPo
 	if (bDispatchPostDamage)
 	{
 		// 子事件已经把父游标精确恢复一次。伤害后事件属于父事件后续，死亡离场不派发。
-		DispatchPostDamage(Battle);
+		if (!DispatchPostDamage(Battle, DamageSourceSeat, DyingSeat, OutError))
+		{
+			return false;
+		}
+		if (Battle.SkillTrigger.bActive)
+		{
+			// 被动可选技能在伤害后挂起等待确认/选目标：待技能触发队列收尾后再完成伤害父事件与攻/锦囊收尾。
+			Battle.SkillTrigger.bResumeDamageParentOnFinish = true;
+			Battle.SkillTrigger.bResumeDamageRootOwned = bDamageRootOwned;
+			Battle.SkillTrigger.ResumeDamageRootEventId = DamageRootEventId;
+			OutError.Reset();
+			return true;
+		}
 	}
-	if (!FHeroKillStrikePlay::TryCompleteAfterDamage(Battle, OutError))
-	{
-		return false;
-	}
-	if (bDamageRootOwned && Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == DamageRootEventId)
-	{
-		Battle.EventStack.Pop();
-	}
-	if (Battle.Trick.bWaitingDamage && !FHeroKillTrickPlay::ContinueAfterDamage(Battle, OutError))
-	{
-		return false;
-	}
-	return true;
+	return CompleteDeferredParent(Battle, bDamageRootOwned, DamageRootEventId, OutError);
 }
 
 bool FHeroKillDamagePlay::ClearSeatZones(FHeroKillBattle& Battle, int32 Seat, FString& OutError)
@@ -238,9 +271,7 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 	Battle.bRoundProgress = true;
 	if (NextHp > 0)
 	{
-		DispatchPostDamage(Battle);
-		OutError.Reset();
-		return true;
+		return DispatchPostDamage(Battle, Request.SourceSeat, Request.TargetSeat, OutError);
 	}
 
 	if (!EnsureDamageParent(Battle, OutError))
@@ -256,6 +287,7 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 		return false;
 	}
 	Battle.Dying.bActive = true;
+	Battle.Dying.DamageSourceSeat = Request.SourceSeat;
 	Battle.Dying.DyingSeat = Request.TargetSeat;
 	Battle.Dying.EventId = Battle.EventStack.Last().EventId;
 	Battle.Dying.ConsecutivePasses = 0;

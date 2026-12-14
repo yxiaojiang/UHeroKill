@@ -55,6 +55,7 @@ private:
 	friend class FHeroKillBattle;
 	friend class FHeroKillStrikePlay;
 	friend class FHeroKillTrickPlay;
+	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**
@@ -94,7 +95,8 @@ private:
 		const TCHAR* Reason,
 		FString& OutError);
 
-	static void DispatchPostDamage(FHeroKillBattle& Battle);
+	static bool DispatchPostDamage(FHeroKillBattle& Battle, int32 SourceSeat, int32 TargetSeat, FString& OutError);
+	static bool CompleteDeferredParent(FHeroKillBattle& Battle, bool bDamageRootOwned, uint64 DamageRootEventId, FString& OutError);
 	static bool EnsureDamageParent(FHeroKillBattle& Battle, FString& OutError);
 	static bool AskRescue(FHeroKillBattle& Battle, FString& OutError);
 	static bool FinishParent(FHeroKillBattle& Battle, bool bDispatchPostDamage, FString& OutError);

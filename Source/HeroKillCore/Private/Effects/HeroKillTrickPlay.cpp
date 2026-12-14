@@ -311,9 +311,9 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 		{
 			return false;
 		}
-		if (Battle.IsDying())
+		if (Battle.IsDying() || Battle.SkillTrigger.bActive)
 		{
-			// 等求救结束再问下一家。现在不能把游标拨过去，否则死人判定会提前发生。
+			// 等求救或伤害后被动技能触发队列收尾再问下一家，避免游标提前推进。
 			Battle.Trick.bWaitingDamage = true;
 			return true;
 		}

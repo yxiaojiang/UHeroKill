@@ -171,4 +171,14 @@ public:
 		int32 EntityCardId,
 		int32 Amount,
 		FString& OutError);
+	/** 仅测试夹具：获取可写技能注册表（用于 Step 20 登记额外来源实例或制造禁用/离区边界）。 */
+	static FHeroKillSkillRegistry& GetSkillRegistryMutableForTest(FHeroKillBattle& Battle);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** 仅测试夹具：为下一次技能万分比判定设置一次性强制结果（仅自动化测试构建启用，正式发布构建剔除）。 */
+	static void SetNextSkillRollOverrideForTest(
+		FHeroKillBattle& Battle,
+		EHeroKillPermyriadForce Force,
+		int32 ForcedSample = 0);
+#endif
 };

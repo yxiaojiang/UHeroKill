@@ -23,6 +23,8 @@ private:
 	friend class FHeroKillTrickPlay;
 	friend class FHeroKillDelayedPlay;
 	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillSkillEffects;
+	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**
