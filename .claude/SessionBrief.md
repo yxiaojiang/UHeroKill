@@ -2,7 +2,7 @@
 
 - **更新日期**：2026-12-16
 - **当前阶段**：Step 21 已通过第 2 轮 `L2` 独立复审（`APPROVED`，96/96 无头用例全过），已完成 23 / 38 个验收步骤。Step 21 活动记录待本次收口归档，下一步切换至 Step 22。
-- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`。Step 01～Step 20 已有带步骤号独立提交，本次将提交 Step 21。
+- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`。Step 01～Step 21 均已有带步骤号独立提交，Step 21 提交为 `7fa4055`。
 
 ## 当前目标
 
