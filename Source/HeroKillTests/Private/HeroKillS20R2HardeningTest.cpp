@@ -599,7 +599,7 @@ bool FHeroKillS20R2UnimplementedActiveEffectRejectedTest::RunTest(const FString&
 {
 	using namespace HeroKillS20R2TestInternal;
 
-	// Step 21 已落地 EFF_VIRTUAL_CARD_CONVERT；此处改用 Step 22 才落地的 EFF_FOLLOWUP_STRIKE 验证未实现主动效果仍零损耗拒绝。
+	// 追击效果不能用作主动技能，验证该配置仍在费用支付前被拒绝。
 	FHeroKillSkillDefinition ConvertDef;
 	ConvertDef.SkillId = TEXT("SKILL_DEMO_UNIMPL_ACTIVE");
 	ConvertDef.Name = TEXT("演武未实现主动技");

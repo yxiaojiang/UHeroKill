@@ -85,6 +85,77 @@ namespace HeroKillEquipInternal
 	}
 }
 
+namespace HeroKillEquipInternal
+{
+	/** 在注册表副本上先卸后装，支持同槽换上授予同名技能的新实体。 */
+	bool StageEquipmentSkills(
+		const FHeroKillBattle& Battle,
+		const FHeroKillCardMoveBatchRequest& Request,
+		FHeroKillSkillRegistry& Registry,
+		FString& OutError)
+	{
+		for (const FHeroKillCardMoveItem& Item : Request.Items)
+		{
+			if (Item.FromLocation.Zone == EHeroKillCardZone::Equipment && Item.FromLocation != Item.ToLocation)
+			{
+				Registry.UnregisterEquipment(Item.FromLocation.OwnerSeat, Item.EntityCardId);
+			}
+		}
+		for (const FHeroKillCardMoveItem& Item : Request.Items)
+		{
+			if (Item.ToLocation.Zone != EHeroKillCardZone::Equipment || Item.FromLocation == Item.ToLocation)
+			{
+				continue;
+			}
+			const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(Item.EntityCardId);
+			const FHeroKillCardDefinition* CardDef = Card ? Battle.FindCardDefinition(Card->CardId) : nullptr;
+			if (CardDef == nullptr || CardDef->GrantedSkillId.IsEmpty())
+			{
+				continue;
+			}
+			const FHeroKillSkillDefinition* Skill = Battle.FindSkillDefinition(CardDef->GrantedSkillId);
+			if (Skill == nullptr || Skill->SourceCategory != EHeroKillSkillDefSource::Equipment)
+			{
+				OutError = FString::Printf(TEXT("装备 %s 授予的技能 %s 缺失或来源类别非法"), *CardDef->CardId, *CardDef->GrantedSkillId);
+				return false;
+			}
+			FHeroKillSkillInstance Instance;
+			uint64 ContributorId = 0;
+			if (!Registry.TryRegisterWithPolicy(
+				Item.ToLocation.OwnerSeat, EHeroKillSkillInstanceSource::Equipment, *Skill, Item.EntityCardId,
+				FString(), 0, Instance, ContributorId, OutError))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+FHeroKillCardMoveResult FHeroKillBattle::MoveCardsWithEquipment(const FHeroKillCardMoveBatchRequest& Request)
+{
+	if (!Request.Items.ContainsByPredicate([](const FHeroKillCardMoveItem& Item)
+	{
+		return Item.FromLocation.Zone == EHeroKillCardZone::Equipment || Item.ToLocation.Zone == EHeroKillCardZone::Equipment;
+	}))
+	{
+		return Zones.MoveCards(Request);
+	}
+
+	FHeroKillSkillRegistry Staged = SkillRegistry;
+	FHeroKillCardMoveResult Result;
+	if (!HeroKillEquipInternal::StageEquipmentSkills(*this, Request, Staged, Result.ErrorReason))
+	{
+		return Result;
+	}
+	Result = Zones.MoveCards(Request);
+	if (Result.bSuccess)
+	{
+		SkillRegistry = MoveTemp(Staged);
+	}
+	return Result;
+}
+
 bool FHeroKillEquipmentPlay::TryReplace(
 	FHeroKillBattle& Battle,
 	int32 Seat,
@@ -108,17 +179,7 @@ bool FHeroKillEquipmentPlay::TryReplace(
 		return false;
 	}
 
-	// 先记根操作并查事件预算、分配事件号，再执行移牌。
-	const FString CommandTag = FString::Printf(TEXT("Equip(Seat=%d,Card=%d,Slot=%u)"), Seat, EntityCardId, static_cast<uint32>(Slot));
-	Battle.BeginRootOperation(CommandTag);
-	uint64 EventId = 0ULL;
-	if (!Battle.TryAllocateEventId(EventId, OutError))
-	{
-		return false;
-	}
-
 	FHeroKillCardMoveBatchRequest Request;
-	Request.BatchEventId = EventId;
 	Request.ReasonTag = TEXT("EquipReplace");
 	const int32 OldId = Battle.Zones.GetEquipmentCardInSlot(Seat, Slot);
 	if (OldId != FHeroKillEntityCard::InvalidEntityCardId)
@@ -136,6 +197,22 @@ bool FHeroKillEquipmentPlay::TryReplace(
 	Equip.ToLocation = FHeroKillCardLocation::MakeEquipment(Seat, Slot);
 	Equip.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Equip);
+	// 缺定义或同名策略拒绝均属出牌预检失败，不能推进根操作编号。
+	FHeroKillSkillRegistry Staged = Battle.SkillRegistry;
+	if (!HeroKillEquipInternal::StageEquipmentSkills(Battle, Request, Staged, OutError))
+	{
+		return false;
+	}
+	// 先记根操作并查事件预算、分配事件号，再执行移牌。
+	const FString CommandTag = FString::Printf(TEXT("Equip(Seat=%d,Card=%d,Slot=%u)"), Seat, EntityCardId, static_cast<uint32>(Slot));
+	Battle.BeginRootOperation(CommandTag);
+	uint64 EventId = 0ULL;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+
+	Request.BatchEventId = EventId;
 	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
 	if (!Moved.bSuccess)
 	{
@@ -144,6 +221,7 @@ bool FHeroKillEquipmentPlay::TryReplace(
 		return false;
 	}
 
+	Battle.SkillRegistry = MoveTemp(Staged);
 	Battle.bRoundProgress = true;
 	Battle.RecordCommittedInput(CommandTag, true);
 	Battle.EndRootOperation();

@@ -107,7 +107,7 @@ bool FHeroKillS04LoadDefaultDemoBatchTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("contentVersion 应为 0.1.0-demo"), Snapshot->ContentVersion, FString(TEXT("0.1.0-demo")));
 	TestEqual(TEXT("dataScope 应为 DEMO"), Snapshot->DataScope, FString(TEXT("DEMO")));
 	TestEqual(TEXT("ruleSetId 应为 RULE_V1_DEMO"), Snapshot->RuleSetId, FString(TEXT("RULE_V1_DEMO")));
-	TestEqual(TEXT("已注册效果处理器数应为 14"), Snapshot->RegisteredEffectHandlers.Num(), 14);
+	TestEqual(TEXT("已注册效果处理器数应为 17"), Snapshot->RegisteredEffectHandlers.Num(), 17);
 	TestEqual(TEXT("卡牌静态定义数应为 10"), Snapshot->CardsById.Num(), 10);
 	TestEqual(TEXT("牌表定义数应为 1"), Snapshot->DecksById.Num(), 1);
 

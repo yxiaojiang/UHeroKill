@@ -29,7 +29,7 @@ bool FHeroKillDamagePlay::MoveOne(
 	Item.ToLocation = To;
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
@@ -169,7 +169,7 @@ bool FHeroKillDamagePlay::ClearSeatZones(FHeroKillBattle& Battle, int32 Seat, FS
 int32 FHeroKillDamagePlay::ComputeFinalDamage(int32 BaseDamage, int32 SourceModifier, int32 TargetModifier)
 {
 	// 顺序固定：基础，然后来源侧，然后目标侧。减伤可以把结果打到 0 以下，这里托底为 0。
-	return FMath::Max(0, BaseDamage + SourceModifier + TargetModifier);
+	return static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(BaseDamage) + SourceModifier + TargetModifier, 0, MAX_int32));
 }
 
 bool FHeroKillDamagePlay::TryArmStrikeModifiers(
@@ -255,11 +255,12 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 	const int32 AuraSourceMod = (Request.SourceSeat >= 0)
 		? FHeroKillSkillAuras::DeriveSeatAura(Battle, Request.SourceSeat).DealDamageDelta
 		: 0;
-	const int32 AuraTargetMod = FHeroKillSkillAuras::DeriveSeatAura(Battle, Request.TargetSeat).TakeDamageDelta;
+	const int32 IgnoredArmor = FHeroKillStrikePlay::GetIgnoredArmor(Battle, Request.TargetSeat);
+	const int32 AuraTargetMod = FHeroKillSkillAuras::DeriveSeatAura(Battle, Request.TargetSeat, IgnoredArmor).TakeDamageDelta;
 	const int32 FinalDamage = ComputeFinalDamage(
 		Request.BaseDamage,
-		Request.SourceModifier + AuraSourceMod,
-		Request.TargetModifier + AuraTargetMod);
+		static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Request.SourceModifier) + AuraSourceMod, MIN_int32, MAX_int32)),
+		static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Request.TargetModifier) + AuraTargetMod, MIN_int32, MAX_int32)));
 	if (FinalDamage == 0)
 	{
 		// 减到 0 就停。不扣血，也不派发造成或受到伤害后的事件。

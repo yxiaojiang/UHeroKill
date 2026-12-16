@@ -9,6 +9,7 @@
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillEquipmentPlay.h"
 #include "Skills/HeroKillSkillAuras.h"
+#include "Skills/HeroKillSkillExecutor.h"
 
 bool FHeroKillStrikePlay::MoveOne(
 	FHeroKillBattle& Battle,
@@ -62,6 +63,48 @@ bool FHeroKillStrikePlay::FinishAttackCards(FHeroKillBattle& Battle, FString& Ou
 	}
 	Battle.Strike.Reset();
 	return true;
+}
+
+bool FHeroKillStrikePlay::CanApplyHitEffect(
+	const FHeroKillBattle& Battle, int32 OwnerSeat, int32 TargetSeat, const FString* FollowupCardId)
+{
+	const auto& Strike = Battle.Strike;
+	if (!Strike.bActive || Strike.AttackerSeat != OwnerSeat || Strike.DefenderSeat != TargetSeat)
+	{
+		return false;
+	}
+	if (FollowupCardId == nullptr)
+	{
+		return Strike.bResolvingDamage;
+	}
+	const FHeroKillCardDefinition* Def = Battle.FindCardDefinition(*FollowupCardId);
+	int32 Damage = 1;
+	const auto* Param = Def && Def->Effects.Num() == 1 ? Def->Effects[0].Params.Find(TEXT("Damage")) : nullptr;
+	return (Param == nullptr || (Param->TryGetInt(Damage) && Damage > 0)) && Strike.bWasDefended && !Strike.bFollowup && Strike.PendingFollowupCardId.IsEmpty()
+		&& Def != nullptr && Def->bEnabled && Def->Effects.Num() == 1
+		&& Def->Effects[0].HandlerId == TEXT("EFF_DEAL_DAMAGE")
+		&& FHeroKillCombatRules::IsWithinAttackRange(FHeroKillEquipmentPlay::GetDistance(Battle, OwnerSeat, TargetSeat));
+}
+
+int32 FHeroKillStrikePlay::GetIgnoredArmor(const FHeroKillBattle& Battle, int32 DefenderSeat)
+{
+	const auto& Strike = Battle.Strike;
+	if (!Strike.bActive || Strike.DefenderSeat != DefenderSeat
+		|| !FHeroKillSkillAuras::DeriveSeatAura(Battle, Strike.AttackerSeat).bIgnoreArmor)
+	{
+		return 0;
+	}
+	return Battle.GetZones().GetEquipmentCardInSlot(DefenderSeat, EHeroKillEquipmentSlot::Armor);
+}
+
+bool FHeroKillStrikePlay::CanModifyPendingDamage(const FHeroKillBattle& Battle, int32 OwnerSeat, int32 TargetSeat)
+{
+	return Battle.Strike.bAwaitingDamage && Battle.Strike.AttackerSeat == OwnerSeat && Battle.Strike.DefenderSeat == TargetSeat;
+}
+
+void FHeroKillStrikePlay::ScheduleFollowup(FHeroKillBattle& Battle, const FString& CardId)
+{
+	Battle.Strike.PendingFollowupCardId = CardId;
 }
 
 bool FHeroKillStrikePlay::TryBegin(
@@ -182,22 +225,17 @@ bool FHeroKillStrikePlay::TryBegin(
 
 bool FHeroKillStrikePlay::TryCompleteAfterDamage(FHeroKillBattle& Battle, FString& OutError)
 {
-	if (!Battle.Strike.bActive)
+	if (!Battle.Strike.bActive || Battle.GetOpenRequest() != nullptr)
 	{
 		return true;
 	}
-	return FinishAttackCards(Battle, OutError);
-}
-
-bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
-{
-	const int32 DefenderSeat = Battle.Strike.DefenderSeat;
-	if (Response.ChosenAction == TEXT("Pass"))
+	if (Battle.Strike.bAwaitingDamage)
 	{
-		// 放弃防御走同一条伤害流水线，救援名单由局内 CardsById 统一生成。
+		Battle.Strike.bAwaitingDamage = false;
+		Battle.Strike.bResolvingDamage = true;
 		FHeroKillDamageRequest Damage;
 		Damage.SourceSeat = Battle.Strike.AttackerSeat;
-		Damage.TargetSeat = DefenderSeat;
+		Damage.TargetSeat = Battle.Strike.DefenderSeat;
 		Damage.BaseDamage = Battle.Strike.BaseDamage;
 		Damage.SourceModifier = Battle.Strike.SourceModifier;
 		Damage.TargetModifier = Battle.Strike.TargetModifier;
@@ -205,11 +243,53 @@ bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		{
 			return false;
 		}
-		if (Battle.IsDying() || Battle.SkillTrigger.bActive)
-		{
-			return true;
-		}
-		return FinishAttackCards(Battle, OutError);
+		return Battle.IsDying() || Battle.SkillTrigger.bActive || TryCompleteAfterDamage(Battle, OutError);
+	}
+	const int32 Attacker = Battle.Strike.AttackerSeat;
+	const int32 Defender = Battle.Strike.DefenderSeat;
+	const FHeroKillCardDefinition* Followup = Battle.FindCardDefinition(Battle.Strike.PendingFollowupCardId);
+	if (!FinishAttackCards(Battle, OutError))
+	{
+		return false;
+	}
+	if (Followup == nullptr || Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		return true;
+	}
+
+	// 追加杀为零底牌虚拟杀，单独分配事件并允许正常打闪，但不占普通出杀次数。
+	uint64 EventId = 0;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+	FHeroKillEventFrame Frame;
+	Frame.EventId = EventId;
+	Battle.EventStack.Add(Frame);
+	Battle.Strike.bActive = true;
+	Battle.Strike.bFollowup = true;
+	Battle.Strike.EventId = EventId;
+	Battle.Strike.AttackerSeat = Attacker;
+	Battle.Strike.DefenderSeat = Defender;
+	Battle.Strike.ResponseCardIds = Followup->ResponseCardIds;
+	if (const FHeroKillEffectParamValue* Damage = Followup->Effects[0].Params.Find(TEXT("Damage")))
+	{
+		Damage->TryGetInt(Battle.Strike.BaseDamage);
+	}
+	return Battle.TrySuspendForDecision(Defender, EHeroKillRequestKind::StrikeDefend, EventId,
+		{ TEXT("Defend"), TEXT("Pass") }, OutError);
+}
+
+bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
+{
+	const int32 DefenderSeat = Battle.Strike.DefenderSeat;
+	if (Response.ChosenAction == TEXT("Pass"))
+	{
+		// 先结算伤害前的增伤技能。队列挂起时由技能续体返回本入口继续伤害。
+		Battle.Strike.bAwaitingDamage = true;
+		return FHeroKillSkillExecutor::TryTriggerTiming(
+			Battle, TEXT("BeforeStrikeDamage"), true, DefenderSeat, {}, OutError)
+			&& (Battle.SkillTrigger.bActive || TryCompleteAfterDamage(Battle, OutError));
 	}
 
 	// Defend：先为防御子事件检预算并压栈，再移防御牌入结算区与弃牌堆，最后收尾进攻底牌。
@@ -244,5 +324,8 @@ bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 	{
 		return false;
 	}
-	return FinishAttackCards(Battle, OutError);
+	Battle.Strike.bWasDefended = true;
+	return FHeroKillSkillExecutor::TryTriggerTiming(
+		Battle, TEXT("AfterStrikeDefended"), true, DefenderSeat, {}, OutError)
+		&& (Battle.SkillTrigger.bActive || TryCompleteAfterDamage(Battle, OutError));
 }

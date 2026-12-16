@@ -29,7 +29,7 @@ bool FHeroKillBattleTestAccessor::TryPlayFromHand(FHeroKillBattle& Battle, int32
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
 
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
@@ -76,7 +76,7 @@ bool FHeroKillBattleTestAccessor::TryCommitPlayIntent(FHeroKillBattle& Battle, i
 	Item.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
@@ -118,7 +118,7 @@ bool FHeroKillBattleTestAccessor::TryFinishRootEventForTest(FHeroKillBattle& Bat
 		Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		MoveReq.Items.Add(Item);
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(MoveReq);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(MoveReq);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
@@ -326,7 +326,7 @@ bool FHeroKillBattleTestAccessor::TryArrangeCards(
 		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		Request.Items.Add(Item);
 	}
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;

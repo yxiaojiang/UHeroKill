@@ -165,6 +165,7 @@ bool FHeroKillS19BAllTenCardsTest::RunTest(const FString& Parameters)
 		Req.RuleSetId = Snapshot->RuleSetId;
 		Req.ContentVersion = Snapshot->ContentVersion;
 		Req.CardsById = Snapshot->CardsById;
+		Req.SkillsById = Snapshot->SkillsById;
 		Req.CardsById.Add(TEXT("CARD_TEST_DEF_MOUNT"), MakeDefensiveHorseDef());
 		Req.Deck.DeckId = TEXT("DECK_19B_TRICKS_EQUIP");
 		Req.Deck.Name = TEXT("锦囊与装备测试牌表");
@@ -393,6 +394,7 @@ bool FHeroKillS19BParamConsumptionTest::RunTest(const FString& Parameters)
 		Req.RuleSetId = Snapshot->RuleSetId;
 		Req.ContentVersion = Snapshot->ContentVersion;
 		Req.CardsById = Snapshot->CardsById;
+		Req.SkillsById = Snapshot->SkillsById;
 		Req.CardsById.Add(TEXT("CARD_TEST_DEF_MOUNT"), MakeDefensiveHorseDef());
 		Req.CardsById[TEXT("CARD_DEMO_EQUIP_WEAPON_TRIGGER")].Effects[0].Params.Add(
 			TEXT("AttackRange"), FHeroKillEffectParamValue::MakeInt(WeaponRange));

@@ -113,6 +113,9 @@ bool FHeroKillS19BSkillRecheckTest::RunTest(const FString& Parameters)
 	Start.ContentVersion = BaselineSnap->ContentVersion;
 	Start.CardsById = BaselineSnap->CardsById;
 	Start.SkillsById = BaselineSnap->SkillsById;
+	// 用无进攻上下文要求的同名夹具单独验证来源锚点，真实连击时点由 Step 22 覆盖。
+	auto& EquipSkill = Start.SkillsById.FindChecked(TEXT("SKILL_DEMO_EQUIP_FOLLOWUP"));
+	EquipSkill.Effects[0].HandlerId = TEXT("EFF_DRAW_CARDS");
 
 	// 添加测试技能：整局限次技、独立禁用技、独立死亡技、未绑定自带技、以及费用合计溢出技。
 	FHeroKillSkillDefinition MatchLimitSkill;
@@ -245,6 +248,8 @@ bool FHeroKillS19BSkillRecheckTest::RunTest(const FString& Parameters)
 	Ctx.Battle = &Battle;
 	Ctx.bHasTargetSeat = true;
 	Ctx.TargetSeat = 1;
+	FHeroKillSkillRecheckContext SelfCtx = Ctx;
+	SelfCtx.TargetSeat = 0;
 
 	// 完整全牌区快照：每次重验前后逐区核对实体列表（含顺序）、计次与技能随机流，杜绝等量换牌或他区变化漏检。
 	struct FFullZoneSnapshot
@@ -342,7 +347,7 @@ bool FHeroKillS19BSkillRecheckTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("写入高已用次数测试零值不限"), Registry.TestOnly_SetUsageCount(ColorInst.StableInstanceId, 99, 99, Error));
 	AssertZeroCostRecheck(1, false, true, Ctx, TEXT("零值不限技能在出队重验应通过"));
 	TestTrue(TEXT("写入高整局已用次数测试缺省整局不限"), Registry.TestOnly_SetUsageCount(TurnLimitInst.StableInstanceId, 0, 99, Error));
-	AssertZeroCostRecheck(2, false, true, Ctx, TEXT("缺省整局上限技能在出队重验应通过"));
+	AssertZeroCostRecheck(2, false, true, SelfCtx, TEXT("缺省整局上限技能在出队重验应通过"));
 
 	// (e) 逐项分离场景：每项均先通过出队重验，再仅改变该单一条件，随后断言确认重验精确跳过原因与零消耗：
 	//     1. 整局上限耗尽（MatchLimitInst: LimitPerMatch=1）
@@ -354,10 +359,10 @@ bool FHeroKillS19BSkillRecheckTest::RunTest(const FString& Parameters)
 	}
 
 	//     2. 每回合上限耗尽（TurnLimitInst: LimitPerTurn=1, LimitPerMatch=0）
-	AssertZeroCostRecheck(2, false, true, Ctx, TEXT("回合限次技能未耗尽时出队应通过"));
+	AssertZeroCostRecheck(2, false, true, SelfCtx, TEXT("回合限次技能未耗尽时出队应通过"));
 	TestTrue(TEXT("置本回合已用次数为 1"), Registry.TestOnly_SetUsageCount(TurnLimitInst.StableInstanceId, 1, 99, Error));
 	{
-		const FHeroKillSkillSkip S = AssertZeroCostRecheck(2, true, false, Ctx, TEXT("回合上限恰耗尽后确认重验应跳过"));
+		const FHeroKillSkillSkip S = AssertZeroCostRecheck(2, true, false, SelfCtx, TEXT("回合上限恰耗尽后确认重验应跳过"));
 		TestTrue(TEXT("回合上限跳过原因准确"), S.Reason.Contains(TEXT("本回合技能使用次数已耗尽")));
 	}
 

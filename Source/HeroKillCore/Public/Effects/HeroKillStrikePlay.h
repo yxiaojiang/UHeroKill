@@ -25,6 +25,8 @@ private:
 	friend class FHeroKillDamagePlay;
 	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillSkillExecutor;
+	friend class FHeroKillSkillEffects;
+	friend class FHeroKillSkillRegistry;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**
@@ -54,6 +56,18 @@ private:
 
 	/** 伤害或濒死已经结束时，收尾仍挂在本次进攻上的结算牌。 */
 	static bool TryCompleteAfterDamage(FHeroKillBattle& Battle, FString& OutError);
+
+	/** 校验命中效果是否仍绑定本次杀。CardId 为空时只检查命中，传入牌种时同时校验虚拟追加攻击。 */
+	static bool CanApplyHitEffect(const FHeroKillBattle& Battle, int32 OwnerSeat, int32 TargetSeat, const FString* FollowupCardId);
+
+	/** 返回本次杀忽略的防具实体 ID。非受击座位或无无视效果时返回 0。 */
+	static int32 GetIgnoredArmor(const FHeroKillBattle& Battle, int32 DefenderSeat);
+
+	/** 校验伤害尚未提交，且攻守双方与本次技能上下文匹配。 */
+	static bool CanModifyPendingDamage(const FHeroKillBattle& Battle, int32 OwnerSeat, int32 TargetSeat);
+
+	/** 将合法追加攻击登记到当前杀的续体，原攻击与技能队列结束后才打开新的防御请求。 */
+	static void ScheduleFollowup(FHeroKillBattle& Battle, const FString& CardId);
 
 	/** 单张牌走唯一移牌入口。 */
 	static bool MoveOne(

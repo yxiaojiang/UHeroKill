@@ -37,6 +37,9 @@ struct HEROKILLCORE_API FHeroKillSkillAuraSummary
 
 	/** 受到伤害时的目标侧增减伤增量（正数易伤，负数减伤）。 */
 	int32 TakeDamageDelta = 0;
+
+	/** 本座位的杀是否忽略目标防具来源。 */
+	bool bIgnoreArmor = false;
 };
 
 /**
@@ -51,10 +54,10 @@ class HEROKILLCORE_API FHeroKillSkillAuras
 public:
 	/**
 	 * 实时推导指定座位当前生效的被动光环修正汇总。
-	 * 参数：Battle - 当前对局；Seat - 目标座位（0 或 1）。
+	 * 参数：Battle - 当前对局；Seat - 目标座位（0 或 1）；IgnoredEquipmentId - 本次结算忽略的装备实体 ID，0 表示全量。
 	 * 返回值：实时汇总后的各项数值增量；座位无效、已死亡或无有效被动光环时各项均为 0。
 	 */
-	static FHeroKillSkillAuraSummary DeriveSeatAura(const FHeroKillBattle& Battle, int32 Seat);
+	static FHeroKillSkillAuraSummary DeriveSeatAura(const FHeroKillBattle& Battle, int32 Seat, int32 IgnoredEquipmentId = 0);
 
 	/**
 	 * 结合实时被动光环计算指定座位本回合有效的基础进攻牌（杀）次数上限。

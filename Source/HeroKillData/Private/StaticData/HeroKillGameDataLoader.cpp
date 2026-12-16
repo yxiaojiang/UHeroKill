@@ -110,6 +110,21 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 		Snapshot->SkillsById,
 		Diagnostics);
 
+	for (const auto& Entry : Snapshot->CardsById)
+	{
+		const FHeroKillCardDefinition& Card = Entry.Value;
+		if (Card.GrantedSkillId.IsEmpty())
+		{
+			continue;
+		}
+		const FHeroKillSkillDefinition* Skill = Snapshot->SkillsById.Find(Card.GrantedSkillId);
+		if (Card.Category != EHeroKillCardCategory::Equipment || Skill == nullptr || Skill->SourceCategory != EHeroKillSkillDefSource::Equipment)
+		{
+			AddDiagnostic(Diagnostics, Request.CardsRelativePath, Card.CardId, TEXT("grantedSkillId"),
+				FString::Printf(TEXT("授予的装备技能 %s 缺失或来源类别非法"), *Card.GrantedSkillId));
+		}
+	}
+
 	// 4. 原子发布：仅当整批零诊断错误时才返回新快照。
 	if (Diagnostics.Num() == 0)
 	{

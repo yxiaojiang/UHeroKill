@@ -379,6 +379,11 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 		return false;
 	}
 
+	// 底牌可能含技能自身的来源装备。先保存计次基线，移牌后不得引用已注销的实例。
+	const uint64 InstanceId = Instance.StableInstanceId;
+	const int32 UsedThisTurn = Instance.UsedThisTurn;
+	const int32 UsedThisMatch = Instance.UsedThisMatch;
+
 	// 4. 若有 1..N 张实体底牌，整批原子锁入绑定 RootEventId 的结算区；0 底牌不发生物理移牌。
 	if (VirtualCard.RequiresPhysicalMove())
 	{
@@ -395,7 +400,7 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 			Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 			LockBatch.Items.Add(Item);
 		}
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(LockBatch);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(LockBatch);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
@@ -417,7 +422,7 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 	// 5. 按计次策略落账并执行万分比判定。
 	if (Def.CountPolicy == EHeroKillSkillCountPolicy::OnActivate)
 	{
-		if (!Battle.SkillRegistry.TryIncrementUsage(Instance.StableInstanceId, OutError))
+		if (Battle.SkillRegistry.Find(InstanceId) != nullptr && !Battle.SkillRegistry.TryIncrementUsage(InstanceId, OutError))
 		{
 			Battle.MarkInternalFault(OutError);
 			return false;
@@ -445,9 +450,9 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 		return false;
 	}
 
-	const FHeroKillSkillInstance* UpdatedInstance = Battle.SkillRegistry.Find(Instance.StableInstanceId);
+	const FHeroKillSkillInstance* UpdatedInstance = Battle.SkillRegistry.Find(InstanceId);
 	FHeroKillSkillExecutionRecord Record;
-	Record.StableInstanceId = Instance.StableInstanceId;
+	Record.StableInstanceId = InstanceId;
 	Record.DefId = Def.SkillId;
 	Record.OwnerSeat = Seat;
 	Record.ListenTiming = TEXT("ActivePlayPhase");
@@ -457,8 +462,8 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 	Record.bRollSuccess = RollResult.bSuccess;
 	Record.bConsumedSkillStream = RollResult.bConsumedSkillStream;
 	Record.bForcedTest = (RollResult.Kind == EHeroKillPermyriadKind::ForcedTest);
-	Record.UsedThisTurnBeforeEffect = UpdatedInstance != nullptr ? UpdatedInstance->UsedThisTurn : 0;
-	Record.UsedThisMatchBeforeEffect = UpdatedInstance != nullptr ? UpdatedInstance->UsedThisMatch : 0;
+	Record.UsedThisTurnBeforeEffect = UpdatedInstance != nullptr ? UpdatedInstance->UsedThisTurn : UsedThisTurn + (Def.CountPolicy == EHeroKillSkillCountPolicy::OnActivate ? 1 : 0);
+	Record.UsedThisMatchBeforeEffect = UpdatedInstance != nullptr ? UpdatedInstance->UsedThisMatch : UsedThisMatch + (Def.CountPolicy == EHeroKillSkillCountPolicy::OnActivate ? 1 : 0);
 	Record.PaidCostCardIds = BaseEntityCardIds;
 	Record.LockedModifierLog = PipelineResult.Log;
 	Record.ChosenTargetSeat = TargetSeat;
@@ -513,12 +518,12 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 
 	if (Def.CountPolicy == EHeroKillSkillCountPolicy::OnSuccess)
 	{
-		if (!Battle.SkillRegistry.TryIncrementUsage(Instance.StableInstanceId, OutError))
+		if (Battle.SkillRegistry.Find(InstanceId) != nullptr && !Battle.SkillRegistry.TryIncrementUsage(InstanceId, OutError))
 		{
 			Battle.MarkInternalFault(OutError);
 			return false;
 		}
-		if (const FHeroKillSkillInstance* PostSuccess = Battle.SkillRegistry.Find(Instance.StableInstanceId))
+		if (const FHeroKillSkillInstance* PostSuccess = Battle.SkillRegistry.Find(InstanceId))
 		{
 			Record.UsedThisTurnBeforeEffect = PostSuccess->UsedThisTurn;
 			Record.UsedThisMatchBeforeEffect = PostSuccess->UsedThisMatch;

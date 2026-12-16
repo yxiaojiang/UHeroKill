@@ -76,12 +76,22 @@ bool FHeroKillZoneEffects::TryDiscardOne(
 		OutError = TEXT("这张牌不在指定区域");
 		return false;
 	}
-	const uint64 EffectiveBatchId = BatchEventId > 0ULL ? BatchEventId : Battle.NextMoveBatchSeq++;
-	const FHeroKillDiscardResult Discarded = Battle.Zones.DiscardCards(Seat, { EntityCardId }, EffectiveBatchId);
-	if (!Discarded.bSuccess)
+	FHeroKillCardMoveBatchRequest Request;
+	Request.BatchEventId = BatchEventId > 0ULL ? BatchEventId : Battle.NextMoveBatchSeq;
+	Request.ReasonTag = TEXT("Discard");
+	auto& Item = Request.Items.AddDefaulted_GetRef();
+	Item.EntityCardId = EntityCardId;
+	Item.FromLocation = Card->Location;
+	Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+	const auto Moved = Battle.MoveCardsWithEquipment(Request);
+	if (!Moved.bSuccess)
 	{
-		OutError = Discarded.ErrorReason;
+		OutError = Moved.ErrorReason;
 		return false;
+	}
+	if (BatchEventId == 0)
+	{
+		++Battle.NextMoveBatchSeq;
 	}
 	if (Zone == EHeroKillCardZone::Judgment)
 	{
@@ -121,7 +131,7 @@ bool FHeroKillZoneEffects::TryTransfer(FHeroKillBattle& Battle, int32 EntityCard
 	Item.ToLocation = To;
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;

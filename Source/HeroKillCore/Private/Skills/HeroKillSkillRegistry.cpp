@@ -7,6 +7,7 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
+#include "Effects/HeroKillStrikePlay.h"
 #include "Skills/HeroKillVirtualCardConvert.h"
 
 namespace
@@ -180,7 +181,7 @@ namespace
 	bool IsSourceAnchoredAndPresent(
 		const FHeroKillBattle& Battle,
 		const FHeroKillSkillInstance& Instance,
-		const FHeroKillPlayerState& Owner)
+		const FHeroKillPlayerState& Owner, int32 IgnoredEquipmentId = 0)
 	{
 		if (!Instance.bPresent)
 		{
@@ -190,7 +191,7 @@ namespace
 		{
 			for (const FHeroKillSkillContributor& Contributor : Instance.Contributors)
 			{
-				if (Contributor.bPresent
+				if (Contributor.bPresent && (IgnoredEquipmentId == 0 || Contributor.BoundEntityCardId != IgnoredEquipmentId)
 					&& IsSingleAnchorPresent(
 						Battle,
 						Instance.OwnerSeat,
@@ -205,7 +206,7 @@ namespace
 			}
 			return false;
 		}
-		return IsSingleAnchorPresent(
+		return (IgnoredEquipmentId == 0 || Instance.BoundEntityCardId != IgnoredEquipmentId) && IsSingleAnchorPresent(
 			Battle,
 			Instance.OwnerSeat,
 			Instance.Source,
@@ -270,6 +271,29 @@ bool FHeroKillSkillRegistry::TryRegisterWithAnchor(
 	OutInstance = Created;
 	OutError.Reset();
 	return true;
+}
+
+void FHeroKillSkillRegistry::UnregisterEquipment(int32 OwnerSeat, int32 EntityCardId)
+{
+	Instances.RemoveAll([OwnerSeat, EntityCardId](FHeroKillSkillInstance& Instance)
+	{
+		if (Instance.OwnerSeat != OwnerSeat)
+		{
+			return false;
+		}
+		if (Instance.Contributors.IsEmpty())
+		{
+			return Instance.Source == EHeroKillSkillInstanceSource::Equipment && Instance.BoundEntityCardId == EntityCardId;
+		}
+		const int32 Removed = Instance.Contributors.RemoveAll([EntityCardId](const FHeroKillSkillContributor& Contributor)
+		{
+			return Contributor.Source == EHeroKillSkillInstanceSource::Equipment && Contributor.BoundEntityCardId == EntityCardId;
+		});
+		return Removed > 0 && !Instance.Contributors.ContainsByPredicate([](const FHeroKillSkillContributor& Contributor)
+		{
+			return Contributor.bPresent;
+		});
+	});
 }
 
 const FHeroKillSkillInstance* FHeroKillSkillRegistry::Find(uint64 StableInstanceId) const
@@ -513,7 +537,7 @@ bool FHeroKillSkillRegistry::TryRemoveContributor(uint64 StableInstanceId, uint6
 	return false;
 }
 
-bool FHeroKillSkillRegistry::IsInstanceAnchoredAndEnabled(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const
+bool FHeroKillSkillRegistry::IsInstanceAnchoredAndEnabled(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance, int32 IgnoredEquipmentId) const
 {
 	if (Instance.bDisabled || !Instance.bPresent)
 	{
@@ -524,7 +548,7 @@ bool FHeroKillSkillRegistry::IsInstanceAnchoredAndEnabled(const FHeroKillBattle&
 	{
 		return false;
 	}
-	return IsSourceAnchoredAndPresent(Battle, Instance, *Owner);
+	return IsSourceAnchoredAndPresent(Battle, Instance, *Owner, IgnoredEquipmentId);
 }
 
 int32 FHeroKillSkillRegistry::GetMergedActiveProbBonusBp(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const
@@ -685,6 +709,44 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 		OutSkip.bSkipped = true;
 		OutSkip.Reason = TEXT("来源已不在位");
 		return false;
+	}
+
+	const int32 IgnoredArmor = FHeroKillStrikePlay::GetIgnoredArmor(*Context.Battle, Instance->OwnerSeat);
+	if (IgnoredArmor != 0 && !IsSourceAnchoredAndPresent(*Context.Battle, *Instance, *Owner, IgnoredArmor))
+	{
+		OutSkip.bSkipped = true;
+		OutSkip.Reason = TEXT("本次进攻无视该防具来源");
+		return false;
+	}
+
+	// 真实杀的上下文在初筛、出队和确认三个位置共用，避免旁路派发或已结束的杀消费费用。
+	for (const FHeroKillEffectSpec& Effect : Def->Effects)
+	{
+		bool bAllowed = true;
+		if (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE"))
+		{
+			const auto* Param = Effect.Params.Find(TEXT("FollowupCardId"));
+			FString CardId;
+			bAllowed = Context.bHasTargetSeat && Param != nullptr && Param->TryGetString(CardId)
+				&& FHeroKillStrikePlay::CanApplyHitEffect(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat, &CardId);
+		}
+		else if (Effect.HandlerId == TEXT("EFF_DISCARD_ON_HIT"))
+		{
+			bAllowed = Context.bHasTargetSeat
+				&& FHeroKillStrikePlay::CanApplyHitEffect(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat, nullptr)
+				&& !Context.Battle->GetZones().GetAllEquipmentCards(Context.TargetSeat).IsEmpty();
+		}
+		else if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && Def->ListenTiming == TEXT("BeforeStrikeDamage"))
+		{
+			bAllowed = Context.bHasTargetSeat && FHeroKillStrikePlay::CanModifyPendingDamage(
+				*Context.Battle, Instance->OwnerSeat, Context.TargetSeat);
+		}
+		if (!bAllowed)
+		{
+			OutSkip.bSkipped = true;
+			OutSkip.Reason = TEXT("当前进攻不满足技能触发条件");
+			return false;
+		}
 	}
 
 	// 逐条执行已登记条件谓词。

@@ -82,6 +82,21 @@
       "handlerId": "EFF_FOLLOWUP_STRIKE",
       "category": "Trigger",
       "description": "演武杀被抵消后弃牌发起追击"
+    },
+    {
+      "handlerId": "EFF_AURA_IGNORE_ARMOR",
+      "category": "EquipmentStat",
+      "description": "持有者的杀结算时忽略目标防具来源"
+    },
+    {
+      "handlerId": "EFF_JUDGMENT_DRAW",
+      "category": "Judgment",
+      "description": "翻牌并按指定颜色判定，命中则摸一张牌"
+    },
+    {
+      "handlerId": "EFF_DISCARD_ON_HIT",
+      "category": "Trigger",
+      "description": "杀造成伤害后按固定槽序弃置目标的第一张装备"
     }
   ]
 }

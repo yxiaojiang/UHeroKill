@@ -95,6 +95,12 @@ struct FHeroKillStrikeContinuation
 	int32 BaseDamage = 1;
 	int32 SourceModifier = 0;
 	int32 TargetModifier = 0;
+	/** 原攻击及其追加攻击共享根操作预算，追加攻击本身不能再次追加。 */
+	bool bFollowup = false;
+	bool bWasDefended = false;
+	bool bAwaitingDamage = false;
+	bool bResolvingDamage = false;
+	FString PendingFollowupCardId;
 	TArray<FString> ResponseCardIds;
 
 	void Reset()
@@ -107,6 +113,11 @@ struct FHeroKillStrikeContinuation
 		BaseDamage = 1;
 		SourceModifier = 0;
 		TargetModifier = 0;
+		bFollowup = false;
+		bWasDefended = false;
+		bAwaitingDamage = false;
+		bResolvingDamage = false;
+		PendingFollowupCardId.Reset();
 		ResponseCardIds.Reset();
 	}
 };
@@ -629,6 +640,9 @@ private:
 	TMap<FString, FHeroKillCardDefinition> CardsById;
 	TMap<FString, FHeroKillSkillDefinition> SkillsById;
 	FHeroKillDeckDefinition DeckCopy;
+	/** 提交可能涉及装备的移牌批次。失败返回诊断，牌区和技能注册表均保持原状。 */
+	FHeroKillCardMoveResult MoveCardsWithEquipment(const FHeroKillCardMoveBatchRequest& Request);
+
 	FHeroKillCardZoneManager Zones;
 	FHeroKillBattleRng Rng;
 	TArray<FHeroKillPlayerState> Players;

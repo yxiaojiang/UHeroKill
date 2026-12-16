@@ -8,6 +8,8 @@
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
 #include "Effects/HeroKillZoneEffects.h"
+#include "Effects/HeroKillStrikePlay.h"
+#include "Effects/HeroKillJudgment.h"
 #include "Skills/HeroKillSkillChain.h"
 #include "Skills/HeroKillSkillExecutor.h"
 
@@ -43,6 +45,35 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 			if (Def.TriggerMode != EHeroKillSkillTriggerMode::Active || Def.Effects.Num() != 1)
 			{
 				OutError = FString::Printf(TEXT("技能 %s 的 EFF_VIRTUAL_CARD_CONVERT 只能作为主动技能的唯一效果"), *Def.SkillId);
+				return false;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE") || Effect.HandlerId == TEXT("EFF_DISCARD_ON_HIT"))
+		{
+			if (Def.SourceCategory != EHeroKillSkillDefSource::Equipment || Def.ListenTiming != (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE") ? TEXT("AfterStrikeDefended") : TEXT("AfterDealDamage"))
+				|| Def.TargetRule != TEXT("Other") || Def.TriggerMode == EHeroKillSkillTriggerMode::Active)
+			{
+				OutError = TEXT("命中装备效果的监听时点或目标规则非法");
+				return false;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && Def.ListenTiming == TEXT("BeforeStrikeDamage"))
+		{
+			const auto* Param = Effect.Params.Find(TEXT("DamageDelta"));
+			int32 Delta = 0;
+			if (Def.TargetRule != TEXT("Other") || Param == nullptr || !Param->TryGetInt(Delta))
+			{
+				OutError = TEXT("伤害修正需要指向受伤角色并指定整数增量");
+				return false;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_JUDGMENT_DRAW"))
+		{
+			const auto* Param = Effect.Params.Find(TEXT("JudgmentColor"));
+			FString Color;
+			if (Param == nullptr || !Param->TryGetString(Color) || (Color != TEXT("Red") && Color != TEXT("Black")))
+			{
+				OutError = TEXT("判定摸牌效果需要指定红色或黑色");
 				return false;
 			}
 		}
@@ -381,6 +412,64 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 					static_cast<int64>(Player->CurrentHp) + static_cast<int64>(HealAmount)));
 				if (!Battle.ApplyRecoverHp(EffectSeat, NextHp, OutError))
 				{
+					return false;
+				}
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE"))
+		{
+			FString CardId;
+			Effect.Params.FindChecked(TEXT("FollowupCardId")).TryGetString(CardId);
+			FHeroKillStrikePlay::ScheduleFollowup(Battle, CardId);
+		}
+		else if (Effect.HandlerId == TEXT("EFF_DISCARD_ON_HIT"))
+		{
+			// 演示机制弃置目标装备区第一张牌。固定槽序，不查看暗手牌。
+			const TArray<int32> Equipment = Battle.Zones.GetAllEquipmentCards(EffectSeat);
+			if (!Equipment.IsEmpty())
+			{
+				const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(Equipment[0]);
+				FHeroKillCardMoveBatchRequest Request;
+				Request.BatchEventId = EventId;
+				Request.ReasonTag = TEXT("SkillDiscardOnHit");
+				auto& Item = Request.Items.AddDefaulted_GetRef();
+				Item.EntityCardId = Card->EntityCardId;
+				Item.FromLocation = Card->Location;
+				Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+				const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
+				if (!Moved.bSuccess)
+				{
+					OutError = Moved.ErrorReason;
+					return false;
+				}
+				Battle.bRoundProgress = true;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE"))
+		{
+			int32 Delta = 0;
+			Effect.Params.FindChecked(TEXT("DamageDelta")).TryGetInt(Delta);
+			Battle.Strike.SourceModifier = static_cast<int32>(FMath::Clamp<int64>(
+				static_cast<int64>(Battle.Strike.SourceModifier) + Delta, MIN_int32, MAX_int32));
+		}
+		else if (Effect.HandlerId == TEXT("EFF_JUDGMENT_DRAW"))
+		{
+			FString Color;
+			Effect.Params.FindChecked(TEXT("JudgmentColor")).TryGetString(Color);
+			FHeroKillJudgmentPredicate Predicate;
+			Predicate.bMatchColor = true;
+			Predicate.Color = Color == TEXT("Red") ? EHeroKillCardColor::Red : EHeroKillCardColor::Black;
+			FHeroKillJudgmentResult Judgment;
+			if (!FHeroKillJudgment::TryFlip(Battle, Predicate, Judgment, OutError))
+			{
+				return false;
+			}
+			if (Judgment.Status == EHeroKillJudgmentStatus::Success)
+			{
+				const auto Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, 1, EventId);
+				if (!Drawn.bSuccess)
+				{
+					OutError = Drawn.ErrorReason;
 					return false;
 				}
 			}

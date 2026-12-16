@@ -21,7 +21,7 @@ namespace HeroKillSkillAurasInternal
 	}
 }
 
-FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBattle& Battle, int32 Seat)
+FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBattle& Battle, int32 Seat, int32 IgnoredEquipmentId)
 {
 	using namespace HeroKillSkillAurasInternal;
 
@@ -39,7 +39,7 @@ FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBat
 		{
 			continue;
 		}
-		if (!Battle.GetSkillRegistry().IsInstanceAnchoredAndEnabled(Battle, Instance))
+		if (!Battle.GetSkillRegistry().IsInstanceAnchoredAndEnabled(Battle, Instance, IgnoredEquipmentId))
 		{
 			continue;
 		}
@@ -67,6 +67,10 @@ FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBat
 			else if (Effect.HandlerId == TEXT("EFF_AURA_STRIKE_LIMIT"))
 			{
 				Summary.StrikeLimitDelta += ReadOptionalIntParam(Effect, TEXT("StrikeLimitDelta"));
+			}
+			else if (Effect.HandlerId == TEXT("EFF_AURA_IGNORE_ARMOR"))
+			{
+				Summary.bIgnoreArmor = true;
 			}
 			else if (Effect.HandlerId == TEXT("EFF_AURA_DAMAGE_MOD"))
 			{

@@ -438,6 +438,11 @@ namespace HeroKillS19BFuzzInternal
 			Resp.ChosenAction = TEXT("Pass");
 			return Resp;
 		}
+		if (Req.Kind == EHeroKillRequestKind::SkillConfirm)
+		{
+			Resp.ChosenAction = TEXT("Decline");
+			return Resp;
+		}
 		if (Req.Kind == EHeroKillRequestKind::TrickNullify)
 		{
 			Resp.ChosenAction = TEXT("Resolve");

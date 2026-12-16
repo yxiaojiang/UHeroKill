@@ -217,6 +217,12 @@ public:
 		FHeroKillSkillInstance& OutInstance,
 		FString& OutError);
 
+	/**
+	 * 注销指定实体装备的所有来源贡献，移除已无贡献者的实例。
+	 * 参数：OwnerSeat - 装备原持有者；EntityCardId - 离开装备区的实体牌。无匹配时无操作，无返回值。
+	 */
+	void UnregisterEquipment(int32 OwnerSeat, int32 EntityCardId);
+
 	/** 已登记的实例数。 */
 	int32 Num() const { return Instances.Num(); }
 
@@ -285,10 +291,10 @@ public:
 
 	/**
 	 * 只读判断指定技能实例在当前实时对局中是否处于“存活、未禁用、来源锚点仍在位”状态（Step 21，供光环汇总与重验共用）。
-	 * 参数：Battle - 当前对局；Instance - 待检查的技能实例。
+	 * 参数：Battle - 当前对局；Instance - 待检查的技能实例；IgnoredEquipmentId - 当前结算忽略的装备实体，0 表示全量。
 	 * 返回值：有效返回 true，否则返回 false。
 	 */
-	bool IsInstanceAnchoredAndEnabled(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const;
+	bool IsInstanceAnchoredAndEnabled(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance, int32 IgnoredEquipmentId = 0) const;
 
 	/**
 	 * 只读汇总合并技能实例下所有仍在位且锚点有效贡献者的万分比概率增量（Step 21）。
