@@ -6,10 +6,21 @@
     {
       "sealId": "SSEAL_DEMO_PROB_BOOST",
       "name": "演武增率辅印",
+      "quality": "Rare",
       "level": 1,
       "maxLevel": 5,
+      "bindingScope": "Owner",
+      "applicableHeroIds": [],
+      "excludedHeroIds": [],
       "exclusiveGroup": "",
       "enabled": true,
+      "levels": [
+        { "level": 1, "parameters": { "BonusBp": 1500 } },
+        { "level": 2, "parameters": { "BonusBp": 2000 } },
+        { "level": 3, "parameters": { "BonusBp": 2500 } },
+        { "level": 4, "parameters": { "BonusBp": 3000 } },
+        { "level": 5, "parameters": { "BonusBp": 3500 } }
+      ],
       "modifiers": [
         {
           "modifierId": "MOD_DEMO_PROB_ADD_1500",
@@ -26,10 +37,21 @@
     {
       "sealId": "SSEAL_DEMO_VALUE_BOOST",
       "name": "演武增益辅印",
+      "quality": "Rare",
       "level": 1,
       "maxLevel": 5,
+      "bindingScope": "Owner",
+      "applicableHeroIds": [],
+      "excludedHeroIds": [],
       "exclusiveGroup": "",
       "enabled": true,
+      "levels": [
+        { "level": 1, "parameters": { "DrawCount": 1 } },
+        { "level": 2, "parameters": { "DrawCount": 1 } },
+        { "level": 3, "parameters": { "DrawCount": 2 } },
+        { "level": 4, "parameters": { "DrawCount": 2 } },
+        { "level": 5, "parameters": { "DrawCount": 3 } }
+      ],
       "modifiers": [
         {
           "modifierId": "MOD_DEMO_DRAW_ADD_1",
@@ -46,10 +68,21 @@
     {
       "sealId": "SSEAL_DEMO_LIMIT_BOOST",
       "name": "演武增次辅印",
+      "quality": "Rare",
       "level": 1,
       "maxLevel": 5,
+      "bindingScope": "Owner",
+      "applicableHeroIds": [],
+      "excludedHeroIds": [],
       "exclusiveGroup": "",
       "enabled": true,
+      "levels": [
+        { "level": 1, "parameters": { "LimitPerTurn": 1 } },
+        { "level": 2, "parameters": { "LimitPerTurn": 1 } },
+        { "level": 3, "parameters": { "LimitPerTurn": 2 } },
+        { "level": 4, "parameters": { "LimitPerTurn": 2 } },
+        { "level": 5, "parameters": { "LimitPerTurn": 3 } }
+      ],
       "modifiers": [
         {
           "modifierId": "MOD_DEMO_LIMIT_ADD_1",
@@ -66,10 +99,21 @@
     {
       "sealId": "SSEAL_DEMO_EXTRA_EFFECT",
       "name": "演武追摸辅印",
+      "quality": "Rare",
       "level": 1,
       "maxLevel": 5,
+      "bindingScope": "Owner",
+      "applicableHeroIds": [],
+      "excludedHeroIds": [],
       "exclusiveGroup": "",
       "enabled": true,
+      "levels": [
+        { "level": 1, "parameters": { "DrawCount": 1 } },
+        { "level": 2, "parameters": { "DrawCount": 1 } },
+        { "level": 3, "parameters": { "DrawCount": 1 } },
+        { "level": 4, "parameters": { "DrawCount": 1 } },
+        { "level": 5, "parameters": { "DrawCount": 1 } }
+      ],
       "modifiers": [
         {
           "modifierId": "MOD_DEMO_ON_SHIELD_DRAW",

@@ -21,6 +21,8 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 	FString DecksFullPath;
 	FString HeroesFullPath;
 	FString SkillsFullPath;
+	FString MainSealsFullPath;
+	FString SupportSealsFullPath;
 	FHeroKillDataDiagnostic PathDiag;
 
 	const bool bRulesPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.RulesRelativePath, RulesFullPath, PathDiag);
@@ -38,7 +40,13 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 	const bool bSkillsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.SkillsRelativePath, SkillsFullPath, PathDiag);
 	if (!bSkillsPathOk) { Diagnostics.Add(PathDiag); }
 
-	if (!bRulesPathOk || !bCardsPathOk || !bDecksPathOk || !bHeroesPathOk || !bSkillsPathOk)
+	const bool bMainSealsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.MainSealsRelativePath, MainSealsFullPath, PathDiag);
+	if (!bMainSealsPathOk) { Diagnostics.Add(PathDiag); }
+
+	const bool bSupportSealsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.SupportSealsRelativePath, SupportSealsFullPath, PathDiag);
+	if (!bSupportSealsPathOk) { Diagnostics.Add(PathDiag); }
+
+	if (!bRulesPathOk || !bCardsPathOk || !bDecksPathOk || !bHeroesPathOk || !bSkillsPathOk || !bMainSealsPathOk || !bSupportSealsPathOk)
 	{
 		return Result;
 	}
@@ -109,6 +117,32 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 		Snapshot->RegisteredEffectHandlers,
 		Snapshot->SkillsById,
 		Diagnostics);
+
+	// 印文件在旧版只含规则/牌/英雄/技能的隔离夹具中允许缺省；文件一旦存在就必须完整通过 Step 23 校验。
+	// 这样保留旧快照批次的向后兼容，同时保证正式演示目录中的主辅印不会被静默跳过。
+	if (FPaths::FileExists(MainSealsFullPath))
+	{
+		LoadMainSealDefinitions(
+			MainSealsFullPath,
+			Request.MainSealsRelativePath,
+			RulesContentVer,
+			RulesScope,
+			Snapshot->SkillsById,
+			Snapshot->MainSealsById,
+			Diagnostics);
+	}
+	if (FPaths::FileExists(SupportSealsFullPath))
+	{
+		LoadSupportSealDefinitions(
+			SupportSealsFullPath,
+			Request.SupportSealsRelativePath,
+			RulesContentVer,
+			RulesScope,
+			Snapshot->SkillsById,
+			Snapshot->RegisteredEffectHandlers,
+			Snapshot->SupportSealsById,
+			Diagnostics);
+	}
 
 	for (const auto& Entry : Snapshot->CardsById)
 	{

@@ -52,8 +52,8 @@
 5. **`Heroes/*.json`**（英雄基础定义）
    - `heroes[]`：每项含 `heroId`、`name`、`maxHp`、`initialHp`、`innateSkillIds[]`、`enabled`。
 6. **`Seals/Main/*.json`**（主印定义）
-   - `mainSeals[]`：每项含 `sealId`、`name`、`level`、`maxLevel`、`grantedSkillIds[]`、`duplicatePolicy`（`Reject`/`Merge`/`Independent`）、`exclusiveGroup`、`enabled`。
+   - `mainSeals[]`：每项含 `sealId`、`name`、`quality`（`Common`/`Rare`/`Epic`/`Legendary`）、`level`、`maxLevel`、`bindingScope`、`applicableHeroIds[]`、`excludedHeroIds[]`、`grantedSkillIds[]`、`duplicatePolicy`（`Reject`/`Merge`/`Independent`）、`exclusiveGroup`、`levels[]`、`enabled`；`levels[]` 必须覆盖品质最低级至 `maxLevel` 的连续整数等级。
 7. **`Seals/Support/*.json`**（辅印四类修正定义）
-   - `supportSeals[]`：每项含 `sealId`、`name`、`level`、`maxLevel`、`exclusiveGroup`、`enabled`、`modifiers[]`；
+   - `supportSeals[]`：每项含 `sealId`、`name`、`quality`、`level`、`maxLevel`、`bindingScope`、`applicableHeroIds[]`、`excludedHeroIds[]`、`exclusiveGroup`、`levels[]`、`enabled`、`modifiers[]`；
    - 每条修正固定包含 8 个外层字段：`modifierId`、`scope`、`target`（指向 `skillId`）、`kind`（与 Step 23 统一：`Probability` / `NumericParam` / `QuotaCostCondition` / `AppendedSubEffect`）、`parameter`、`op`、`value`、`priority`；
    - 其中 `kind = "AppendedSubEffect"` 时，`value` 必须为子效果对象，明确声明触发时点 `triggerTiming`、已注册处理器 `handlerId` 与参数对象 `params`（例如追摸 1 张牌写为 `{"triggerTiming": "OnSuccess", "handlerId": "EFF_DRAW_CARDS", "params": {"DrawCount": 1}}`）。

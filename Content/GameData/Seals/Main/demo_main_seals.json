@@ -6,14 +6,25 @@
     {
       "sealId": "MSEAL_DEMO_AEGIS",
       "name": "演武护盾主印",
+      "quality": "Rare",
       "level": 1,
       "maxLevel": 5,
+      "bindingScope": "Owner",
+      "applicableHeroIds": ["HERO_DEMO_VANGUARD"],
+      "excludedHeroIds": [],
       "grantedSkillIds": [
         "SKILL_DEMO_SEAL_GRANTED_SHIELD"
       ],
       "duplicatePolicy": "Reject",
       "exclusiveGroup": "DEFENSE_CORE",
-      "enabled": true
+      "enabled": true,
+      "levels": [
+        { "level": 1, "parameters": { "ShieldAmount": 1 }, "skillLevels": { "SKILL_DEMO_SEAL_GRANTED_SHIELD": 1 } },
+        { "level": 2, "parameters": { "ShieldAmount": 1 }, "skillLevels": { "SKILL_DEMO_SEAL_GRANTED_SHIELD": 1 } },
+        { "level": 3, "parameters": { "ShieldAmount": 2 }, "skillLevels": { "SKILL_DEMO_SEAL_GRANTED_SHIELD": 2 } },
+        { "level": 4, "parameters": { "ShieldAmount": 2 }, "skillLevels": { "SKILL_DEMO_SEAL_GRANTED_SHIELD": 2 } },
+        { "level": 5, "parameters": { "ShieldAmount": 3 }, "skillLevels": { "SKILL_DEMO_SEAL_GRANTED_SHIELD": 3 } }
+      ]
     }
   ]
 }

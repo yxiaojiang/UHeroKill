@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md)。在 Step 19 后增加 19A、19B，Step 20～36 沿用原编号。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　**Step 23 开始实施**。第五阶段已全部完成并归档。当前在 `Seals/` 模块实现主印与辅印定义加载、品质等级表、绑定作用域和四类修正模型，避免继续扩展 `HeroKillSkillExecutor.cpp`（984 行）与 `HeroKillSkillRegistry.cpp`（943 行）。
+> - **当前活跃焦点**　**Step 23 已实施，待第 1 轮 L2 独立审核**。第五阶段已全部完成并归档。`Seals/` 已落地主印/辅印定义加载、品质等级表、绑定作用域和四类修正模型；运行时槽位装卸与实时绑定留给 Step 24，避免继续扩展 `HeroKillSkillExecutor.cpp`（984 行）与 `HeroKillSkillRegistry.cpp`（943 行）。
 
 ---
 

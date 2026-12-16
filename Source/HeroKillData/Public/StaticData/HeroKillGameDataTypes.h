@@ -11,6 +11,7 @@
 #include "Decks/HeroKillDeckDefinition.h"
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Skills/HeroKillSkillDefinition.h"
+#include "Seals/HeroKillSealDefinition.h"
 
 /**
  * 结构化静态数据校验诊断条目。
@@ -51,6 +52,12 @@ struct HEROKILLDATA_API FHeroKillDataBatchRequest
 
 	/** 技能定义 JSON 相对路径。默认指向冻结的 Step 02 演示文件。 */
 	FString SkillsRelativePath = TEXT("Skills/demo_skills.json");
+
+	/** 主印定义 JSON 相对路径。 */
+	FString MainSealsRelativePath = TEXT("Seals/Main/demo_main_seals.json");
+
+	/** 辅印定义 JSON 相对路径。 */
+	FString SupportSealsRelativePath = TEXT("Seals/Support/demo_support_seals.json");
 };
 
 /**
@@ -126,6 +133,12 @@ struct HEROKILLDATA_API FHeroKillGameDataSnapshot
 
 	/** 技能定义字典（按 SkillId 索引）。校验失败时整批不发布。 */
 	TMap<FString, FHeroKillSkillDefinition> SkillsById;
+
+	/** 主印定义字典（按 SealId 索引）。 */
+	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
+
+	/** 辅印定义字典（按 SealId 索引）。 */
+	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;
 };
 
 /**
