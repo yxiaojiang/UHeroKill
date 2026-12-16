@@ -4,15 +4,14 @@
 // 生命周期边界：预检失败不改阶段、计数和牌区；部分提交摸牌失败时走统一内部故障封口。
 
 #include "Battle/HeroKillBattle.h"
+#include "Skills/HeroKillSkillAuras.h"
 
 int32 FHeroKillBattle::ResolveHandLimit(const FHeroKillPlayerState& Player) const
 {
-	if (HandLimitOverride >= 0)
-	{
-		return HandLimitOverride;
-	}
-	// 冻结规则没有单独的手牌上限字段，所以缺省等于当前体力，并且不允许出现负数上限。
-	return FMath::Max(0, Player.CurrentHp);
+	const int32 BaseLimit = (HandLimitOverride >= 0) ? HandLimitOverride : FMath::Max(0, Player.CurrentHp);
+	// Step 21：实时叠加该座位有效被动光环的手牌上限修正，最终下限不低于 0。
+	const FHeroKillSkillAuraSummary Aura = FHeroKillSkillAuras::DeriveSeatAura(*this, Player.Seat);
+	return FMath::Max(0, BaseLimit + Aura.HandLimitDelta);
 }
 
 int32 FHeroKillBattle::CountExcessHandCards(int32 Seat) const

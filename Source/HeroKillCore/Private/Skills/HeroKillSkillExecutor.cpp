@@ -7,93 +7,9 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillDamagePlay.h"
+#include "Skills/HeroKillSkillChain.h"
 #include "Skills/HeroKillSkillEffects.h"
-
-namespace HeroKillSkillExecutorInternal
-{
-	/**
-	 * 从伤害事件角色上下文独立解析单条技能的效果目标，避免将受伤座位直接强加给 Self 或延后选目标技能。
-	 */
-	void ResolveDamageSkillEffectTarget(
-		const FHeroKillSkillDefinition& Def,
-		int32 OwnerSeat,
-		const FString& MatchedTiming,
-		int32 DamageSourceSeat,
-		int32 DamageTargetSeat,
-		bool& bOutHasTargetSeat,
-		int32& OutTargetSeat)
-	{
-		bOutHasTargetSeat = false;
-		OutTargetSeat = -1;
-		if (Def.TargetRule == TEXT("None"))
-		{
-			return;
-		}
-		if (FHeroKillSkillEffects::HasExplicitTargetChoiceParam(Def))
-		{
-			// 延后选目标技能留到概率判定成功后再由玩家在存活候选中选择。
-			return;
-		}
-		if (Def.TargetRule == TEXT("Self"))
-		{
-			bOutHasTargetSeat = true;
-			OutTargetSeat = OwnerSeat;
-			return;
-		}
-
-		// 对侧角色：造成伤害后默认指向受伤者，受到伤害后默认指向伤害来源。
-		const int32 CounterPartySeat = (MatchedTiming == TEXT("AfterDealDamage"))
-			? DamageTargetSeat
-			: DamageSourceSeat;
-		if (Def.TargetRule == TEXT("Other"))
-		{
-			if (CounterPartySeat >= 0 && CounterPartySeat != OwnerSeat)
-			{
-				bOutHasTargetSeat = true;
-				OutTargetSeat = CounterPartySeat;
-			}
-			return;
-		}
-
-		if (CounterPartySeat >= 0)
-		{
-			bOutHasTargetSeat = true;
-			OutTargetSeat = CounterPartySeat;
-		}
-		else if (OwnerSeat >= 0)
-		{
-			bOutHasTargetSeat = true;
-			OutTargetSeat = OwnerSeat;
-		}
-	}
-}
-
-void FHeroKillSkillExecutor::AppendSkippedPassiveRecord(
-	FHeroKillBattle& Battle,
-	uint64 StableInstanceId,
-	const FString& DefId,
-	int32 OwnerSeat,
-	const FString& ListenTiming,
-	const FHeroKillSkillDefinition* Def,
-	const FString& Reason)
-{
-	FHeroKillSkillExecutionRecord Record;
-	Record.StableInstanceId = StableInstanceId;
-	Record.DefId = DefId;
-	Record.OwnerSeat = OwnerSeat;
-	Record.ListenTiming = ListenTiming;
-	Record.TriggerMode = Def != nullptr ? Def->TriggerMode : EHeroKillSkillTriggerMode::OptionalTrigger;
-	Record.bSkipped = true;
-	Record.SkipReason = Reason;
-	Battle.SkillExecutionLog.Add(Record);
-
-	if (Def != nullptr)
-	{
-		Battle.SkillFunnel.Record(
-			FHeroKillSkillEffects::MakeFunnelKey(*Def, Def->BaseProbBp),
-			EHeroKillFunnelPath::ConditionSkipped);
-	}
-}
+#include "Skills/HeroKillVirtualCardConvert.h"
 
 bool FHeroKillSkillExecutor::ValidateExecutableEffects(const FHeroKillSkillDefinition& Def, FString& OutError)
 {
@@ -163,6 +79,18 @@ bool FHeroKillSkillExecutor::TryCommitActiveSkill(
 	{
 		OutError = Skip.Reason.IsEmpty() ? TEXT("主动技能确认重验未通过") : Skip.Reason;
 		return false;
+	}
+	// Step 21：若为转化技（EFF_VIRTUAL_CARD_CONVERT），交由专用转化结算模块执行底牌锁定与目标牌派发。
+	if (FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+	{
+		return FHeroKillVirtualCardConvert::TryCommitConversion(
+			Battle,
+			*Instance,
+			*Def,
+			CostCards,
+			TargetSeat,
+			Modifiers,
+			OutError);
 	}
 	if (!FHeroKillSkillEffects::ValidateSkillCostCards(Battle, Seat, *Def, CostCards, OutError))
 	{
@@ -338,7 +266,7 @@ bool FHeroKillSkillExecutor::TryTriggerTiming(
 	// 整批受理已通过，此时再将单条不可执行监听者的隔离跳过记录写入日志与漏斗。
 	for (const FPendingPassiveSkip& Pending : PendingSkips)
 	{
-		AppendSkippedPassiveRecord(
+		FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 			Battle,
 			Pending.StableInstanceId,
 			Pending.DefId,
@@ -416,7 +344,7 @@ bool FHeroKillSkillExecutor::TryDispatchPostDamage(
 		// 2. 为该监听技能独立解析效果目标（避免把受伤座位强行塞给 Self 技能或延后选目标技能）。
 		bool bHasEffectTarget = false;
 		int32 EffectTargetSeat = -1;
-		HeroKillSkillExecutorInternal::ResolveDamageSkillEffectTarget(
+		FHeroKillSkillEffects::ResolveDamageSkillEffectTarget(
 			*Def,
 			Instance.OwnerSeat,
 			Def->ListenTiming,
@@ -440,7 +368,7 @@ bool FHeroKillSkillExecutor::TryDispatchPostDamage(
 		if (Def->TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
 			&& (Def->Cost.CardCount > 0 || Def->Cost.DiscardCount > 0))
 		{
-			AppendSkippedPassiveRecord(
+			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 				Battle,
 				Instance.StableInstanceId,
 				Instance.DefId,
@@ -454,7 +382,7 @@ bool FHeroKillSkillExecutor::TryDispatchPostDamage(
 		FString EffectError;
 		if (!FHeroKillSkillEffects::ValidateExecutableEffects(*Def, EffectError))
 		{
-			AppendSkippedPassiveRecord(
+			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 				Battle,
 				Instance.StableInstanceId,
 				Instance.DefId,
@@ -574,7 +502,7 @@ bool FHeroKillSkillExecutor::AdvanceTriggerQueue(FHeroKillBattle& Battle, FStrin
 			|| !Battle.SkillTrigger.Queue.TryPrepareExecute(Index, Battle.SkillRegistry, Context, Skip)
 			|| Instance == nullptr || Def == nullptr)
 		{
-			AppendSkippedPassiveRecord(
+			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 				Battle,
 				Trigger.StableInstanceId,
 				Trigger.DefId,
@@ -582,6 +510,22 @@ bool FHeroKillSkillExecutor::AdvanceTriggerQueue(FHeroKillBattle& Battle, FStrin
 				EffectiveTiming,
 				Def,
 				Skip.Reason.IsEmpty() ? TEXT("出队重验未通过") : Skip.Reason);
+			Battle.SkillTrigger.Cursor += 1;
+			continue;
+		}
+
+		// 1.5 Step 21：四元组去重防同事件重复触发 + 禁止重入策略校验。
+		FString DedupSkipReason;
+		if (!FHeroKillSkillChain::CanExecuteWithoutDedupOrReentry(Battle, Battle.SkillTrigger.EventId, Trigger, *Def, DedupSkipReason))
+		{
+			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
+				Battle,
+				Trigger.StableInstanceId,
+				Trigger.DefId,
+				Trigger.OwnerSeat,
+				EffectiveTiming,
+				Def,
+				DedupSkipReason);
 			Battle.SkillTrigger.Cursor += 1;
 			continue;
 		}
@@ -610,6 +554,9 @@ bool FHeroKillSkillExecutor::AdvanceTriggerQueue(FHeroKillBattle& Battle, FStrin
 		}
 
 		// 3. 被动强制技能（锁定技）：不弹确认提示，直接进入锁定修正、计次、判定与结算。
+		FHeroKillSkillChain::MarkExecutedDedup(Battle, Battle.SkillTrigger.EventId, Trigger, *Def);
+		FHeroKillSkillChain::AppendTriggerTrace(Battle, Battle.SkillTrigger.EventId, EffectiveTiming, Trigger.DefId, Trigger.OwnerSeat);
+		Battle.SkillTrigger.ExecutingInstanceId = Trigger.StableInstanceId;
 		TArray<int32> AutoCostCards;
 		bool bSuspendedForChoice = false;
 		if (!ExecuteConfirmedSkill(
@@ -701,7 +648,7 @@ bool FHeroKillSkillExecutor::ContinueAfterConfirmResponse(
 		|| !Battle.SkillTrigger.Queue.TryPrepareConfirm(Index, Battle.SkillRegistry, Context, Skip)
 		|| Instance == nullptr || Def == nullptr)
 	{
-		AppendSkippedPassiveRecord(
+		FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 			Battle,
 			Trigger.StableInstanceId,
 			Trigger.DefId,
@@ -715,6 +662,9 @@ bool FHeroKillSkillExecutor::ContinueAfterConfirmResponse(
 	}
 
 	// 3. 复验通过：锁定修正、扣费、按策略落账计次、执行概率判定、成功后结算或挂起选目标。
+	FHeroKillSkillChain::MarkExecutedDedup(Battle, Battle.SkillTrigger.EventId, Trigger, *Def);
+	FHeroKillSkillChain::AppendTriggerTrace(Battle, Battle.SkillTrigger.EventId, EffectiveTiming, Trigger.DefId, Trigger.OwnerSeat);
+	Battle.SkillTrigger.ExecutingInstanceId = Trigger.StableInstanceId;
 	bool bSuspendedForChoice = false;
 	if (!ExecuteConfirmedSkill(
 		Battle,
@@ -757,9 +707,20 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 {
 	bOutSuspendedForChoice = false;
 
-	// 1. 立即锁定本次修正并汇总最终阈值（槽位顺序无关定点 int64 流水线）。
+	// 1. 立即锁定本次修正并汇总最终阈值（槽位顺序无关定点 int64 流水线；含合并同名技能贡献者加成）。
+	TArray<FHeroKillProbModifier> EffectiveModifiers = Modifiers;
+	const int32 MergedBonusBp = Battle.SkillRegistry.GetMergedActiveProbBonusBp(Battle, Instance);
+	if (MergedBonusBp != 0)
+	{
+		FHeroKillProbModifier BonusMod;
+		BonusMod.StableSourceKey = FString::Printf(TEXT("MergedSkill:%llu"), Instance.StableInstanceId);
+		BonusMod.ModifierId = TEXT("MERGED_CONTRIBUTOR_BONUS");
+		BonusMod.Op = 0;
+		BonusMod.Amount = MergedBonusBp;
+		EffectiveModifiers.Add(BonusMod);
+	}
 	FHeroKillProbPipelineResult PipelineResult;
-	if (!FHeroKillProbPipeline::TryEvaluate(Def.BaseProbBp, Modifiers, PipelineResult, OutError))
+	if (!FHeroKillProbPipeline::TryEvaluate(Def.BaseProbBp, EffectiveModifiers, PipelineResult, OutError))
 	{
 		return false;
 	}
@@ -889,12 +850,17 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 		return true;
 	}
 
-	// 8. 无需后续交互选择：交由技能效果模块落地并写入漏斗。
-	if (!FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(Battle, Def, EventId, LockedTarget, FString(), Record, OutError))
+	// 8. 无需后续交互选择：交由技能效果模块落地并写入漏斗（支持嵌套子时点挂起传播）。
+	bool bChildSuspended = false;
+	if (!FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(Battle, Def, EventId, LockedTarget, FString(), Record, OutError, &bChildSuspended))
 	{
 		return false;
 	}
 	Battle.SkillExecutionLog.Add(Record);
+	if (bChildSuspended)
+	{
+		bOutSuspendedForChoice = true;
+	}
 	OutError.Reset();
 	return true;
 }
@@ -928,11 +894,18 @@ bool FHeroKillSkillExecutor::ContinueAfterTargetResponse(
 	// 仅在请求显式开放对应字段时才读取响应字段，杜绝未开放字段改写已锁定目标或分支。
 	const int32 ChosenTarget = bUseResponseTarget ? Response.ChosenTargetSeat : Record.ChosenTargetSeat;
 	const FString ChosenBranch = bUseResponseBranch ? Response.ChosenBranch : FString();
-	if (!FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(Battle, *Def, Battle.SkillTrigger.EventId, ChosenTarget, ChosenBranch, Record, OutError))
+	bool bChildSuspended = false;
+	if (!FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
+		Battle, *Def, Battle.SkillTrigger.EventId, ChosenTarget, ChosenBranch, Record, OutError, &bChildSuspended))
 	{
 		return false;
 	}
 	Battle.SkillExecutionLog.Add(Record);
+	if (bChildSuspended)
+	{
+		OutError.Reset();
+		return true;
+	}
 
 	// 主动技的队列为空，直接收尾；被动触发队列则推进下一条。
 	if (Battle.SkillTrigger.Queue.GetOrdered().Num() == 0)
@@ -952,6 +925,7 @@ bool FHeroKillSkillExecutor::FinishSkillTriggerContinuation(FHeroKillBattle& Bat
 	}
 
 	const bool bOwnsRoot = Battle.SkillTrigger.bOwnsRootEvent;
+	const bool bReusedParentFrame = Battle.SkillTrigger.bReusedParentEventFrame;
 	const uint64 EventId = Battle.SkillTrigger.EventId;
 	const bool bResumeDamageParent = Battle.SkillTrigger.bResumeDamageParentOnFinish;
 	const bool bResumeDamageRootOwned = Battle.SkillTrigger.bResumeDamageRootOwned;
@@ -969,12 +943,30 @@ bool FHeroKillSkillExecutor::FinishSkillTriggerContinuation(FHeroKillBattle& Bat
 		return true;
 	}
 
-	if (Battle.EventStack.Num() >= 2 && Battle.EventStack.Last().EventId == EventId)
+	if (!bReusedParentFrame && Battle.EventStack.Num() >= 2 && Battle.EventStack.Last().EventId == EventId)
 	{
 		if (!Battle.TryPopChildEvent(OutError))
 		{
 			return false;
 		}
+	}
+
+	// 同步子队列由原调用者推进；异步返回时由本层续体接管推进，二者只执行其一。
+	if (Battle.ParentSkillTriggerStack.Num() > 0)
+	{
+		Battle.SkillTrigger = Battle.ParentSkillTriggerStack.Pop();
+		const bool bAsyncResume = Battle.SkillTrigger.bResumeParentOnChildFinish;
+		Battle.SkillTrigger.bResumeParentOnChildFinish = false;
+		Battle.SkillTrigger.ExecutingInstanceId = 0ULL;
+		if (bAsyncResume)
+		{
+			// 同事件去重可能让多层队列共用事件帧，只有各自保存的队列游标不会被内层覆盖。
+			// 主动技的空队列也由推进入口统一收尾。
+			Battle.SkillTrigger.Cursor += 1;
+			return AdvanceTriggerQueue(Battle, OutError);
+		}
+		OutError.Reset();
+		return true;
 	}
 
 	// 若本次触发由正式伤害后事件挂起发起，子事件弹栈后统一交回伤害模块收尾杀/伤害父帧/锦囊流程。

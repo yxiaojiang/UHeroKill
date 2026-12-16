@@ -599,10 +599,10 @@ bool FHeroKillS20R2UnimplementedActiveEffectRejectedTest::RunTest(const FString&
 {
 	using namespace HeroKillS20R2TestInternal;
 
-	// 按 demo_skills.json 中的演武化杀构造：使用尚未在 Step 20 实现的 EFF_VIRTUAL_CARD_CONVERT。
+	// Step 21 已落地 EFF_VIRTUAL_CARD_CONVERT；此处改用 Step 22 才落地的 EFF_FOLLOWUP_STRIKE 验证未实现主动效果仍零损耗拒绝。
 	FHeroKillSkillDefinition ConvertDef;
-	ConvertDef.SkillId = TEXT("SKILL_DEMO_CONVERT_STRIKE");
-	ConvertDef.Name = TEXT("演武化杀");
+	ConvertDef.SkillId = TEXT("SKILL_DEMO_UNIMPL_ACTIVE");
+	ConvertDef.Name = TEXT("演武未实现主动技");
 	ConvertDef.SourceCategory = EHeroKillSkillDefSource::Innate;
 	ConvertDef.TriggerMode = EHeroKillSkillTriggerMode::Active;
 	ConvertDef.TargetRule = TEXT("Other");
@@ -612,10 +612,10 @@ bool FHeroKillS20R2UnimplementedActiveEffectRejectedTest::RunTest(const FString&
 	ConvertDef.CostCardCount = 1;
 	ConvertDef.BaseProbBp = 10000;
 	FHeroKillEffectSpec ConvertSpec;
-	ConvertSpec.HandlerId = TEXT("EFF_VIRTUAL_CARD_CONVERT");
-	ConvertSpec.Params.Add(TEXT("VirtualCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_DEMO_STRIKE")));
+	ConvertSpec.HandlerId = TEXT("EFF_FOLLOWUP_STRIKE");
+	ConvertSpec.Params.Add(TEXT("FollowupCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_DEMO_STRIKE")));
 	ConvertDef.Effects.Add(ConvertSpec);
-	ConvertDef.EffectHandlerIds.Add(TEXT("EFF_VIRTUAL_CARD_CONVERT"));
+	ConvertDef.EffectHandlerIds.Add(TEXT("EFF_FOLLOWUP_STRIKE"));
 
 	TMap<FString, FHeroKillSkillDefinition> Skills;
 	Skills.Add(ConvertDef.SkillId, ConvertDef);

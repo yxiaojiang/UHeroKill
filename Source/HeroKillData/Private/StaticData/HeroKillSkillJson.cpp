@@ -354,6 +354,22 @@ namespace HeroKillDataLoaderInternal
 					}
 				}
 			}
+			if ((*Obj)->HasField(TEXT("sameNamePolicy")))
+			{
+				FString PolicyText;
+				if (ReadStringField(*Obj, TEXT("sameNamePolicy"), LogicalPath, SkillId, Diagnostics, PolicyText, false))
+				{
+					int32 PolicyIndex = 0;
+					if (!TryParseToken(PolicyText, { TEXT("Reject"), TEXT("Merge"), TEXT("Independent") }, PolicyIndex))
+					{
+						AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("sameNamePolicy"), FString::Printf(TEXT("未知同名冲突策略 %s"), *PolicyText));
+					}
+					else
+					{
+						Skill.SameNamePolicy = static_cast<EHeroKillSameNameConflictPolicy>(PolicyIndex);
+					}
+				}
+			}
 
 			// 使用 TryGetObjectField 强类型解析费用对象，避免非对象 cost 崩溃或放行非法值。
 			ParseSkillCostObject(*Obj, LogicalPath, SkillId, Skill, Diagnostics);

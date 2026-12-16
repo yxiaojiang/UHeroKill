@@ -8,6 +8,7 @@
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
 #include "Effects/HeroKillZoneEffects.h"
+#include "Skills/HeroKillSkillChain.h"
 #include "Skills/HeroKillSkillExecutor.h"
 
 namespace HeroKillSkillEffectsInternal
@@ -33,12 +34,28 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 		OutError = FString::Printf(TEXT("技能 %s 缺少可执行的效果定义"), *Def.SkillId);
 		return false;
 	}
-	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	for (int32 Index = 0; Index < Def.Effects.Num(); ++Index)
 	{
-		// 当前阶段（Step 20）仅放行已具备真实状态落地处理器的效果；转化技（Step 21）与装备/伤害修正（Step 21~22）明确拒绝。
-		const bool bExecutable = (Effect.HandlerId == TEXT("EFF_DRAW_CARDS")
-			|| Effect.HandlerId == TEXT("EFF_HEAL_HP"));
-		if (!bExecutable)
+		const FHeroKillEffectSpec& Effect = Def.Effects[Index];
+		if (Effect.HandlerId == TEXT("EFF_VIRTUAL_CARD_CONVERT"))
+		{
+			// 转化独占主动提交入口和根事件，普通效果循环无法承接转化或执行伴生效果。
+			if (Def.TriggerMode != EHeroKillSkillTriggerMode::Active || Def.Effects.Num() != 1)
+			{
+				OutError = FString::Printf(TEXT("技能 %s 的 EFF_VIRTUAL_CARD_CONVERT 只能作为主动技能的唯一效果"), *Def.SkillId);
+				return false;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_TRIGGER_TIMING"))
+		{
+			// 异步续体只保存下一条技能的游标，因此派发子时点后不能再有同技能效果。
+			if (Index != Def.Effects.Num() - 1)
+			{
+				OutError = FString::Printf(TEXT("技能 %s 的 EFF_TRIGGER_TIMING 必须位于效果序列末尾"), *Def.SkillId);
+				return false;
+			}
+		}
+		else if (Effect.HandlerId != TEXT("EFF_DRAW_CARDS") && Effect.HandlerId != TEXT("EFF_HEAL_HP"))
 		{
 			OutError = FString::Printf(
 				TEXT("技能 %s 包含当前阶段尚未实现的效果处理器 %s，拒绝发动"),
@@ -211,6 +228,86 @@ bool FHeroKillSkillEffects::IsTargetStillValidForEffect(const FHeroKillBattle& B
 	return true;
 }
 
+void FHeroKillSkillEffects::AppendSkippedPassiveRecord(
+	FHeroKillBattle& Battle,
+	uint64 StableInstanceId,
+	const FString& DefId,
+	int32 OwnerSeat,
+	const FString& ListenTiming,
+	const FHeroKillSkillDefinition* Def,
+	const FString& Reason)
+{
+	FHeroKillSkillExecutionRecord Record;
+	Record.StableInstanceId = StableInstanceId;
+	Record.DefId = DefId;
+	Record.OwnerSeat = OwnerSeat;
+	Record.ListenTiming = ListenTiming;
+	Record.TriggerMode = Def != nullptr ? Def->TriggerMode : EHeroKillSkillTriggerMode::OptionalTrigger;
+	Record.bSkipped = true;
+	Record.SkipReason = Reason;
+	Battle.SkillExecutionLog.Add(Record);
+
+	if (Def != nullptr)
+	{
+		Battle.SkillFunnel.Record(
+			MakeFunnelKey(*Def, Def->BaseProbBp),
+			EHeroKillFunnelPath::ConditionSkipped);
+	}
+}
+
+void FHeroKillSkillEffects::ResolveDamageSkillEffectTarget(
+	const FHeroKillSkillDefinition& Def,
+	int32 OwnerSeat,
+	const FString& MatchedTiming,
+	int32 DamageSourceSeat,
+	int32 DamageTargetSeat,
+	bool& bOutHasTargetSeat,
+	int32& OutTargetSeat)
+{
+	bOutHasTargetSeat = false;
+	OutTargetSeat = -1;
+	if (Def.TargetRule == TEXT("None"))
+	{
+		return;
+	}
+	if (HasExplicitTargetChoiceParam(Def))
+	{
+		// 延后选目标技能留到概率判定成功后再由玩家在存活候选中选择。
+		return;
+	}
+	if (Def.TargetRule == TEXT("Self"))
+	{
+		bOutHasTargetSeat = true;
+		OutTargetSeat = OwnerSeat;
+		return;
+	}
+
+	// 对侧角色：造成伤害后默认指向受伤者，受到伤害后默认指向伤害来源。
+	const int32 CounterPartySeat = (MatchedTiming == TEXT("AfterDealDamage"))
+		? DamageTargetSeat
+		: DamageSourceSeat;
+	if (Def.TargetRule == TEXT("Other"))
+	{
+		if (CounterPartySeat >= 0 && CounterPartySeat != OwnerSeat)
+		{
+			bOutHasTargetSeat = true;
+			OutTargetSeat = CounterPartySeat;
+		}
+		return;
+	}
+
+	if (CounterPartySeat >= 0)
+	{
+		bOutHasTargetSeat = true;
+		OutTargetSeat = CounterPartySeat;
+	}
+	else if (OwnerSeat >= 0)
+	{
+		bOutHasTargetSeat = true;
+		OutTargetSeat = OwnerSeat;
+	}
+}
+
 bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 	FHeroKillBattle& Battle,
 	const FHeroKillSkillDefinition& Def,
@@ -218,8 +315,13 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 	int32 TargetSeat,
 	const FString& ChosenBranch,
 	FHeroKillSkillExecutionRecord& InOutRecord,
-	FString& OutError)
+	FString& OutError,
+	bool* bOutChildSuspended)
 {
+	if (bOutChildSuspended != nullptr)
+	{
+		*bOutChildSuspended = false;
+	}
 	InOutRecord.ChosenTargetSeat = TargetSeat;
 	InOutRecord.ChosenBranch = ChosenBranch;
 
@@ -281,6 +383,36 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 				{
 					return false;
 				}
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_TRIGGER_TIMING"))
+		{
+			FString ChildTiming;
+			if (const FHeroKillEffectParamValue* TimingParam = Effect.Params.Find(TEXT("ChildTiming")))
+			{
+				TimingParam->TryGetString(ChildTiming);
+			}
+			bool bReuseSameEventId = false;
+			if (const FHeroKillEffectParamValue* ReuseParam = Effect.Params.Find(TEXT("SameEventDedupTest")))
+			{
+				ReuseParam->TryGetBool(bReuseSameEventId);
+			}
+			bool bChildSuspended = false;
+			if (!FHeroKillSkillChain::TryTriggerNestedTiming(
+				Battle,
+				ChildTiming,
+				EffectSeat >= 0,
+				EffectSeat,
+				bReuseSameEventId,
+				EventId,
+				bChildSuspended,
+				OutError))
+			{
+				return false;
+			}
+			if (bChildSuspended && bOutChildSuspended != nullptr)
+			{
+				*bOutChildSuspended = true;
 			}
 		}
 	}

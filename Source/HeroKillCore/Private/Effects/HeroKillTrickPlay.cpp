@@ -139,11 +139,22 @@ bool FHeroKillTrickPlay::TryBegin(
 	Battle.EventStack.Add(Frame);
 	Battle.bRoundProgress = true;
 	Battle.RecordCommittedInput(CommandTag, true);
+	return TryBeginLocked(Battle, EventId, { TrickCardId }, Targets, NullifyCardIds, OutError);
+}
+
+bool FHeroKillTrickPlay::TryBeginLocked(
+	FHeroKillBattle& Battle,
+	uint64 EventId,
+	const TArray<int32>& BaseCardIds,
+	const TArray<FHeroKillTrickTarget>& Targets,
+	const TArray<FString>& NullifyCardIds,
+	FString& OutError)
+{
 	Battle.Trick.Reset();
 	Battle.Trick.bActive = true;
 	Battle.Trick.bWaitingDamage = false;
 	Battle.Trick.EventId = EventId;
-	Battle.Trick.CardId = TrickCardId;
+	Battle.Trick.BaseCardIds = BaseCardIds;
 	Battle.Trick.Cursor = 0;
 	Battle.Trick.NullifyCardIds = NullifyCardIds;
 	Battle.TrickSkipNotes.Reset();
@@ -208,8 +219,7 @@ bool FHeroKillTrickPlay::AskOrFinish(FHeroKillBattle& Battle, FString& OutError)
 bool FHeroKillTrickPlay::FinishTrick(FHeroKillBattle& Battle, FString& OutError)
 {
 	const uint64 EventId = Battle.Trick.EventId;
-	const int32 CardId = Battle.Trick.CardId;
-	if (!TryFinishSettlement(Battle, EventId, { CardId }, OutError))
+	if (!TryFinishSettlement(Battle, EventId, Battle.Trick.BaseCardIds, OutError))
 	{
 		return false;
 	}

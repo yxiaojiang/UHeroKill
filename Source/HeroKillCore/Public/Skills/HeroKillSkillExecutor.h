@@ -136,6 +136,15 @@ struct FHeroKillSkillTriggerContinuation
 	bool bResumeDamageRootOwned = false;
 	uint64 ResumeDamageRootEventId = 0ULL;
 
+	/** true 表示本次嵌套触发复用了父事件帧（用于同事件去重验证），收尾时不弹出父事件帧（Step 21）。 */
+	bool bReusedParentEventFrame = false;
+
+	/** true 表示子技能队列曾挂起等待外部响应，子队列异步收尾后须自动恢复本父续体（Step 21）。 */
+	bool bResumeParentOnChildFinish = false;
+
+	/** 当前正在执行中的技能实例号（供嵌套子链校验 ReentryPolicy::Deny 使用，Step 21）。 */
+	uint64 ExecutingInstanceId = 0ULL;
+
 	/** 当前等待目标/分支选择时暂存的执行记录（已含锁定阈值、扣费、计次与判定结果）。 */
 	FHeroKillSkillExecutionRecord PendingEffectRecord;
 
@@ -159,6 +168,9 @@ struct FHeroKillSkillTriggerContinuation
 		bResumeDamageParentOnFinish = false;
 		bResumeDamageRootOwned = false;
 		ResumeDamageRootEventId = 0ULL;
+		bReusedParentEventFrame = false;
+		bResumeParentOnChildFinish = false;
+		ExecutingInstanceId = 0ULL;
 		PendingEffectRecord = FHeroKillSkillExecutionRecord();
 	}
 };
@@ -177,8 +189,8 @@ class HEROKILLCORE_API FHeroKillSkillExecutor
 {
 public:
 	/**
-	 * 只读校验技能效果列表是否全部属于当前阶段已实现的可执行处理器。
-	 * 参数：Def - 技能定义；OutError - 存在尚未实现处理器或空效果列表时的中文原因。
+	 * 委托技能效果模块只读校验处理器、发动方式与效果顺序。
+	 * 参数：Def - 技能定义；OutError - 空列表、处理器未实现或组合不支持时的中文原因。
 	 * 返回值：全部可执行返回 true；否则返回 false 且不消耗任何费用、次数或随机数。
 	 */
 	static bool ValidateExecutableEffects(const FHeroKillSkillDefinition& Def, FString& OutError);
@@ -288,18 +300,9 @@ private:
 		bool& bOutSuspendedForChoice,
 		FString& OutError);
 
-	/** 写入单条被隔离/跳过的被动技能执行日志与漏斗计数（零扣费、零计次、零抽数）。 */
-	static void AppendSkippedPassiveRecord(
-		FHeroKillBattle& Battle,
-		uint64 StableInstanceId,
-		const FString& DefId,
-		int32 OwnerSeat,
-		const FString& ListenTiming,
-		const FHeroKillSkillDefinition* Def,
-		const FString& Reason);
-
 	/** 收尾当前技能触发续体：弹出事件帧并在需要时恢复伤害父事件或结束根操作。 */
 	static bool FinishSkillTriggerContinuation(FHeroKillBattle& Battle, FString& OutError);
 
 	friend class FHeroKillBattle;
+	friend class FHeroKillSkillChain;
 };

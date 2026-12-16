@@ -154,7 +154,8 @@ struct FHeroKillTrickContinuation
 	bool bActive = false;
 	bool bWaitingDamage = false;
 	uint64 EventId = 0ULL;
-	int32 CardId = 0;
+	/** 原始结算底牌。实体锦囊为一张，转化锦囊为零至多张。 */
+	TArray<int32> BaseCardIds;
 	int32 Cursor = 0;
 	TArray<int32> TargetSeats;
 	TArray<int32> EffectSeats;
@@ -167,7 +168,7 @@ struct FHeroKillTrickContinuation
 		bActive = false;
 		bWaitingDamage = false;
 		EventId = 0ULL;
-		CardId = 0;
+		BaseCardIds.Reset();
 		Cursor = 0;
 		TargetSeats.Reset();
 		EffectSeats.Reset();
@@ -461,6 +462,12 @@ public:
 	/** 只读获取当前待确认主动技能意图（Step 20）。 */
 	const FHeroKillActiveSkillIntent& GetActiveSkillIntent() const { return ActiveSkillIntent; }
 
+	/** 只读获取最近一次转化技生成的虚拟牌快照（Step 21；尚未发生转化时返回空）。 */
+	const FHeroKillVirtualCard* GetLastConvertedVirtualCard() const
+	{
+		return bHasLastConvertedVirtualCard ? &LastConvertedVirtualCard : nullptr;
+	}
+
 private:
 	/** 按座位取得可修改的玩家状态（仅限内部结算续体与测试夹具调用，严禁对外暴露）。 */
 	FHeroKillPlayerState* FindPlayerMutable(int32 Seat);
@@ -552,6 +559,8 @@ private:
 	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillSkillEffects;
 	friend class FHeroKillSkillExecutor;
+	friend class FHeroKillSkillChain;
+	friend class FHeroKillVirtualCardConvert;
 	friend class FHeroKillBattleTestAccessor;
 
 	uint64 BattleId = 0ULL;
@@ -577,6 +586,7 @@ private:
 	FString CurrentOperationRootCommand;
 	bool bCurrentRootCommandRecorded = false;
 	TArray<uint64> CurrentOperationEventChain;
+	TArray<FString> CurrentOperationTriggerTrace;
 	TArray<FString> CurrentOperationInputs;
 	TArray<FString> BattleInputHistory;
 	FHeroKillBudgetDiagnostic BudgetDiagnostic;
@@ -601,6 +611,10 @@ private:
 	FHeroKillPlayIntent PlayIntent;
 	FHeroKillActiveSkillIntent ActiveSkillIntent;
 	FHeroKillSkillTriggerContinuation SkillTrigger;
+	TArray<FHeroKillSkillTriggerContinuation> ParentSkillTriggerStack;
+	TSet<FString> TriggeredSkillDedupKeys;
+	bool bHasLastConvertedVirtualCard = false;
+	FHeroKillVirtualCard LastConvertedVirtualCard;
 	FHeroKillSkillRegistry SkillRegistry;
 	FHeroKillFunnel SkillFunnel;
 	FHeroKillNaturalRollStats SkillRollStats;

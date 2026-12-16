@@ -26,8 +26,8 @@ class HEROKILLCORE_API FHeroKillSkillEffects
 {
 public:
 	/**
-	 * 只读校验技能效果列表是否全部属于当前阶段已实现的可执行处理器。
-	 * 参数：Def - 技能定义；OutError - 存在尚未实现处理器或空效果列表时的中文原因。
+	 * 只读校验处理器、发动方式与效果顺序。转化仅限主动技的唯一效果，子时点只能放在末尾。
+	 * 参数：Def - 技能定义；OutError - 空列表、处理器未实现或组合不支持时的中文原因。
 	 * 返回值：全部可执行返回 true；否则返回 false 且不消耗任何费用、次数或随机数。
 	 */
 	static bool ValidateExecutableEffects(const FHeroKillSkillDefinition& Def, FString& OutError);
@@ -80,6 +80,30 @@ public:
 	static bool IsTargetStillValidForEffect(const FHeroKillBattle& Battle, int32 OwnerSeat, const FString& TargetRule, int32 TargetSeat);
 
 	/**
+	 * 写入单条被隔离/跳过的被动技能执行日志与漏斗计数（零扣费、零计次、零抽数）。
+	 */
+	static void AppendSkippedPassiveRecord(
+		FHeroKillBattle& Battle,
+		uint64 StableInstanceId,
+		const FString& DefId,
+		int32 OwnerSeat,
+		const FString& ListenTiming,
+		const FHeroKillSkillDefinition* Def,
+		const FString& Reason);
+
+	/**
+	 * 从伤害事件角色上下文独立解析单条技能的效果目标（避免将受伤座位强加给 Self 或延后选目标技能）。
+	 */
+	static void ResolveDamageSkillEffectTarget(
+		const FHeroKillSkillDefinition& Def,
+		int32 OwnerSeat,
+		const FString& MatchedTiming,
+		int32 DamageSourceSeat,
+		int32 DamageTargetSeat,
+		bool& bOutHasTargetSeat,
+		int32& OutTargetSeat);
+
+	/**
 	 * 在判定成功后落地执行技能效果列表并写入七级漏斗（若目标已失效则记录 NaturalSuccessTargetLost 且绝不撤销判定与计次）。
 	 * 参数：
 	 *   Battle - 当前对局；
@@ -88,8 +112,9 @@ public:
 	 *   TargetSeat - 效果最终作用目标座位（无目标时为 -1，回退为技能持有者座位）；
 	 *   ChosenBranch - 效果分支名（无分支时为空）；
 	 *   InOutRecord - 本次执行记录（回写目标、分支与生效标记）；
-	 *   OutError - 内部通道执行失败时的中文原因。
-	 * 返回值：效果结算完成或合法目标失效记录完成返回 true；底层移牌/回血通道异常返回 false。
+	 *   OutError - 内部通道执行失败时的中文原因；
+	 *   bOutChildSuspended - 可选输出：若效果派发了嵌套子时点且子时点挂起等待玩家响应，置为 true。
+	 * 返回值：效果结算完成或合法目标失效记录完成返回 true；底层移牌/回血通道异常或预算超限返回 false。
 	 */
 	static bool ApplyEffectsAndFinishRecord(
 		FHeroKillBattle& Battle,
@@ -98,5 +123,6 @@ public:
 		int32 TargetSeat,
 		const FString& ChosenBranch,
 		FHeroKillSkillExecutionRecord& InOutRecord,
-		FString& OutError);
+		FString& OutError,
+		bool* bOutChildSuspended = nullptr);
 };

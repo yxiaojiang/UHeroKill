@@ -8,6 +8,7 @@
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillEquipmentPlay.h"
+#include "Skills/HeroKillSkillAuras.h"
 
 bool FHeroKillStrikePlay::MoveOne(
 	FHeroKillBattle& Battle,
@@ -96,7 +97,8 @@ bool FHeroKillStrikePlay::TryBegin(
 	TargetInput.MaxTargets = 1;
 	TargetInput.bAllowSelf = false;
 	TargetInput.UsesThisTurn = Battle.StrikeUsesThisTurn;
-	TargetInput.LimitPerTurn = LimitPerTurn;
+	// Step 21：实时叠加行动方有效被动光环的出牌次数上限修正。
+	TargetInput.LimitPerTurn = FHeroKillSkillAuras::ResolveEffectiveStrikeLimit(Battle, Battle.ActiveSeat, LimitPerTurn);
 	const FHeroKillTargetCheckResult TargetResult = FHeroKillCombatRules::CheckTargets(TargetInput);
 	if (!TargetResult.bOk)
 	{

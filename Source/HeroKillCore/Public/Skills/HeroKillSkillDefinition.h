@@ -73,6 +73,22 @@ enum class EHeroKillSkillReentryPolicy : uint8
 };
 
 /**
+ * 同名技能冲突策略（Step 21）。
+ * 职责：决定同一持有者从多来源获得同定义 ID 技能时的装配与结算行为。
+ */
+enum class EHeroKillSameNameConflictPolicy : uint8
+{
+	/** 拒绝装配：已有有效同名实例时直接拒绝。 */
+	Reject,
+
+	/** 合并：维护贡献者集合，共享同一实例、一次判定与一份限次；移除单个贡献者后仅重算余项。 */
+	Merge,
+
+	/** 独立判定：各自拥有独立实例号、独立计数与独立触发判定。 */
+	Independent
+};
+
+/**
  * 强类型技能费用定义。
  * 职责：约束技能发动前需要检查的用牌张数、弃牌张数与可选颜色门槛。
  * 依赖：EHeroKillCardColor。
@@ -154,6 +170,9 @@ struct HEROKILLCORE_API FHeroKillSkillDefinition
 
 	/** 重入策略。缺省允许。 */
 	EHeroKillSkillReentryPolicy ReentryPolicy = EHeroKillSkillReentryPolicy::Allow;
+
+	/** 同名冲突策略（Step 21）。缺省拒绝装配，保持向后兼容。 */
+	EHeroKillSameNameConflictPolicy SameNamePolicy = EHeroKillSameNameConflictPolicy::Reject;
 
 	/** 判定前是否先询问。 */
 	bool bAskBeforeRoll = false;

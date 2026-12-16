@@ -10,6 +10,7 @@
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
 #include "Skills/HeroKillSkillExecutor.h"
+#include "Skills/HeroKillVirtualCardConvert.h"
 
 const FHeroKillEventFrame* FHeroKillBattle::GetEventFrame(int32 Index) const
 {
@@ -129,7 +130,14 @@ bool FHeroKillBattle::TrySetActiveSkillIntent(
 		OutError = Skip.Reason.IsEmpty() ? TEXT("主动技能发动条件、限次或费用不满足") : Skip.Reason;
 		return false;
 	}
-	if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Seat, *Def, CostEntityCardIds, OutError))
+	if (FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+	{
+		if (!FHeroKillVirtualCardConvert::ValidatePrecheck(*this, Seat, *Def, CostEntityCardIds, TargetSeat, OutError))
+		{
+			return false;
+		}
+	}
+	else if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Seat, *Def, CostEntityCardIds, OutError))
 	{
 		return false;
 	}
@@ -183,7 +191,9 @@ void FHeroKillBattle::BeginRootOperation(const FString& RootCommand)
 		CurrentOperationRootCommand = RootCommand;
 		bCurrentRootCommandRecorded = false;
 		CurrentOperationEventChain.Reset();
+		CurrentOperationTriggerTrace.Reset();
 		CurrentOperationInputs.Reset();
+		TriggeredSkillDedupKeys.Reset();
 		if (!RootCommand.IsEmpty())
 		{
 			CurrentOperationInputs.Add(RootCommand);
@@ -296,8 +306,21 @@ bool FHeroKillBattle::CheckEventBudget(int32 NeededEvents, FString& OutError)
 		BudgetDiagnostic.EventStackBudget = EventStackBudget;
 		BudgetDiagnostic.RootCommand = CurrentOperationRootCommand;
 		BudgetDiagnostic.OperationEventChain = CurrentOperationEventChain;
+		BudgetDiagnostic.TriggerEventTrace = CurrentOperationTriggerTrace;
 		BudgetDiagnostic.OperationInputs = CurrentOperationInputs;
 		BudgetDiagnostic.InputSequence = BattleInputHistory;
+		if (const FHeroKillPlayerState* P0 = FindPlayer(0))
+		{
+			BudgetDiagnostic.Seat0Hp = P0->CurrentHp;
+		}
+		if (const FHeroKillPlayerState* P1 = FindPlayer(1))
+		{
+			BudgetDiagnostic.Seat1Hp = P1->CurrentHp;
+		}
+		BudgetDiagnostic.Seat0HandCount = Zones.GetHandCards(0).Num();
+		BudgetDiagnostic.Seat1HandCount = Zones.GetHandCards(1).Num();
+		BudgetDiagnostic.DrawPileCount = Zones.GetDrawPile().Num();
+		BudgetDiagnostic.DiscardPileCount = Zones.GetDiscardPile().Num();
 		// 仅当当前根命令尚未写入本局输入历史时（如根命令首次分配事件即超限，或判定推进尚未提交阶段切换）补录一次，
 		// 避免跨挂起响应触发超限时重复追加根命令，也避免误吞两次同参数独立操作。
 		if (!CurrentOperationRootCommand.IsEmpty() && !bCurrentRootCommandRecorded)
@@ -339,7 +362,9 @@ void FHeroKillBattle::EndRootOperation()
 		OperationEventCount = 0;
 		CurrentOperationRootCommand.Reset();
 		CurrentOperationEventChain.Reset();
+		CurrentOperationTriggerTrace.Reset();
 		CurrentOperationInputs.Reset();
+		TriggeredSkillDedupKeys.Reset();
 	}
 }
 

@@ -43,6 +43,7 @@ private:
 	friend class FHeroKillBattle;
 	friend class FHeroKillDamagePlay;
 	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillVirtualCardConvert;
 	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
 
@@ -59,6 +60,19 @@ private:
 	static bool TryBegin(
 		FHeroKillBattle& Battle,
 		int32 TrickCardId,
+		const TArray<FHeroKillTrickTarget>& Targets,
+		const TArray<FString>& NullifyCardIds,
+		FString& OutError);
+
+	/**
+	 * 接管已锁入结算区的实体或转化锦囊，沿用现有根事件，不再分配事件号或移动底牌。
+	 * 参数：Battle 为当前对局，EventId 为根事件号，BaseCardIds 为原始底牌，Targets 为已校验目标，
+	 * NullifyCardIds 为抵消白名单，OutError 接收失败原因。成功挂起或收尾返回真，失败按提交后故障处理。
+	 */
+	static bool TryBeginLocked(
+		FHeroKillBattle& Battle,
+		uint64 EventId,
+		const TArray<int32>& BaseCardIds,
 		const TArray<FHeroKillTrickTarget>& Targets,
 		const TArray<FString>& NullifyCardIds,
 		FString& OutError);

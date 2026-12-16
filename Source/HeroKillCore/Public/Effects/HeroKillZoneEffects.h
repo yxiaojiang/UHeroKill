@@ -25,6 +25,7 @@ private:
 	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillSkillEffects;
 	friend class FHeroKillSkillExecutor;
+	friend class FHeroKillVirtualCardConvert;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**

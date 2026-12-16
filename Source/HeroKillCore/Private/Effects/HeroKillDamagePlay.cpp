@@ -8,6 +8,7 @@
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
+#include "Skills/HeroKillSkillAuras.h"
 #include "Skills/HeroKillSkillExecutor.h"
 
 bool FHeroKillDamagePlay::MoveOne(
@@ -125,10 +126,12 @@ bool FHeroKillDamagePlay::FinishParent(FHeroKillBattle& Battle, bool bDispatchPo
 		}
 		if (Battle.SkillTrigger.bActive)
 		{
-			// 被动可选技能在伤害后挂起等待确认/选目标：待技能触发队列收尾后再完成伤害父事件与攻/锦囊收尾。
-			Battle.SkillTrigger.bResumeDamageParentOnFinish = true;
-			Battle.SkillTrigger.bResumeDamageRootOwned = bDamageRootOwned;
-			Battle.SkillTrigger.ResumeDamageRootEventId = DamageRootEventId;
+			// 救回后若挂起在子时点，伤害收尾仍归最外层伤害后队列，不能随内层续体弹出而丢失。
+			auto& DamageQueue = Battle.ParentSkillTriggerStack.IsEmpty()
+				? Battle.SkillTrigger : Battle.ParentSkillTriggerStack[0];
+			DamageQueue.bResumeDamageParentOnFinish = true;
+			DamageQueue.bResumeDamageRootOwned = bDamageRootOwned;
+			DamageQueue.ResumeDamageRootEventId = DamageRootEventId;
 			OutError.Reset();
 			return true;
 		}
@@ -248,7 +251,15 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 		return false;
 	}
 
-	const int32 FinalDamage = ComputeFinalDamage(Request.BaseDamage, Request.SourceModifier, Request.TargetModifier);
+	// Step 21：实时汇总来源侧与目标侧有效被动光环的增减伤修正。
+	const int32 AuraSourceMod = (Request.SourceSeat >= 0)
+		? FHeroKillSkillAuras::DeriveSeatAura(Battle, Request.SourceSeat).DealDamageDelta
+		: 0;
+	const int32 AuraTargetMod = FHeroKillSkillAuras::DeriveSeatAura(Battle, Request.TargetSeat).TakeDamageDelta;
+	const int32 FinalDamage = ComputeFinalDamage(
+		Request.BaseDamage,
+		Request.SourceModifier + AuraSourceMod,
+		Request.TargetModifier + AuraTargetMod);
 	if (FinalDamage == 0)
 	{
 		// 减到 0 就停。不扣血，也不派发造成或受到伤害后的事件。

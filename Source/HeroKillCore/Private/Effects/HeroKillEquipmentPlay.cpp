@@ -6,6 +6,7 @@
 #include "Effects/HeroKillEquipmentPlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Skills/HeroKillSkillAuras.h"
 
 namespace HeroKillEquipInternal
 {
@@ -161,5 +162,18 @@ FHeroKillDistanceInput FHeroKillEquipmentPlay::GetDistance(const FHeroKillBattle
 	Distance.AttackRange = bActorOk ? DeriveAttackRange(Battle, ActorSeat) : 1;
 	Distance.OffensiveModifier = bActorOk ? DeriveDistanceDelta(Battle, ActorSeat, EHeroKillEquipmentSlot::OffensiveHorse) : 0;
 	Distance.DefensiveModifier = bTargetOk ? DeriveDistanceDelta(Battle, TargetSeat, EHeroKillEquipmentSlot::DefensiveHorse) : 0;
+
+	// Step 21：实时叠加双方当前有效被动光环的距离与攻击范围修正（禁用即刻消失、恢复绝不重影）。
+	if (bActorOk)
+	{
+		const FHeroKillSkillAuraSummary ActorAura = FHeroKillSkillAuras::DeriveSeatAura(Battle, ActorSeat);
+		Distance.AttackRange = FMath::Max(1, Distance.AttackRange + ActorAura.AttackRangeDelta);
+		Distance.OffensiveModifier += ActorAura.OffensiveDistanceDelta;
+	}
+	if (bTargetOk)
+	{
+		const FHeroKillSkillAuraSummary TargetAura = FHeroKillSkillAuras::DeriveSeatAura(Battle, TargetSeat);
+		Distance.DefensiveModifier += TargetAura.DefensiveDistanceDelta;
+	}
 	return Distance;
 }

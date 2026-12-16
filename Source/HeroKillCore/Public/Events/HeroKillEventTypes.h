@@ -321,4 +321,15 @@ struct HEROKILLCORE_API FHeroKillBudgetDiagnostic
 
 	/** 本局从开局起累计记录的已提交命令与响应输入序列。 */
 	TArray<FString> InputSequence;
+
+	/** 当前根操作期间按顺序记录的技能触发事件链描述（Step 21：用于定位异常递归/互锁循环）。 */
+	TArray<FString> TriggerEventTrace;
+
+	/** 超限拦截瞬间的局面快照：双方体力、手牌张数、摸牌堆与弃牌堆余量（Step 21）。 */
+	int32 Seat0Hp = 0;
+	int32 Seat1Hp = 0;
+	int32 Seat0HandCount = 0;
+	int32 Seat1HandCount = 0;
+	int32 DrawPileCount = 0;
+	int32 DiscardPileCount = 0;
 };

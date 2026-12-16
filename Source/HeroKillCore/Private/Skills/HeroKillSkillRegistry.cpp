@@ -7,6 +7,7 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
+#include "Skills/HeroKillVirtualCardConvert.h"
 
 namespace
 {
@@ -140,7 +141,42 @@ namespace
 		return true;
 	}
 
-	/** 校验来源锚点在实时对局中是否仍在位。 */
+	/** 校验单个来源锚点在实时对局中是否仍在位。 */
+	bool IsSingleAnchorPresent(
+		const FHeroKillBattle& Battle,
+		int32 OwnerSeat,
+		EHeroKillSkillInstanceSource Source,
+		const FString& DefId,
+		int32 BoundEntityCardId,
+		const FString& BoundStatusId,
+		const FHeroKillPlayerState& Owner)
+	{
+		if (Source == EHeroKillSkillInstanceSource::Equipment)
+		{
+			return BoundEntityCardId > 0
+				&& Battle.GetZones().GetAllEquipmentCards(OwnerSeat).Contains(BoundEntityCardId);
+		}
+		if (Source == EHeroKillSkillInstanceSource::Temporary)
+		{
+			return !BoundStatusId.IsEmpty()
+				&& Owner.OngoingStatuses.ContainsByPredicate([&BoundStatusId](const FHeroKillOngoingStatus& Status)
+				{
+					return Status.StatusId == BoundStatusId && Status.StackCount > 0;
+				});
+		}
+		if (Source == EHeroKillSkillInstanceSource::Innate)
+		{
+			return Owner.Hero.InnateSkillIds.Contains(DefId);
+		}
+		if (Source == EHeroKillSkillInstanceSource::MainSeal)
+		{
+			// 主印系统在 Step 23～24 接入；当前保留持有者与实例在位校验（S19B-D01）。
+			return true;
+		}
+		return false;
+	}
+
+	/** 校验来源锚点在实时对局中是否仍在位（兼容合并贡献者集合）。 */
 	bool IsSourceAnchoredAndPresent(
 		const FHeroKillBattle& Battle,
 		const FHeroKillSkillInstance& Instance,
@@ -150,29 +186,33 @@ namespace
 		{
 			return false;
 		}
-		if (Instance.Source == EHeroKillSkillInstanceSource::Equipment)
+		if (Instance.Contributors.Num() > 0)
 		{
-			return Instance.BoundEntityCardId > 0
-				&& Battle.GetZones().GetAllEquipmentCards(Instance.OwnerSeat).Contains(Instance.BoundEntityCardId);
-		}
-		if (Instance.Source == EHeroKillSkillInstanceSource::Temporary)
-		{
-			return !Instance.BoundStatusId.IsEmpty()
-				&& Owner.OngoingStatuses.ContainsByPredicate([&Instance](const FHeroKillOngoingStatus& Status)
+			for (const FHeroKillSkillContributor& Contributor : Instance.Contributors)
+			{
+				if (Contributor.bPresent
+					&& IsSingleAnchorPresent(
+						Battle,
+						Instance.OwnerSeat,
+						Contributor.Source,
+						Instance.DefId,
+						Contributor.BoundEntityCardId,
+						Contributor.BoundStatusId,
+						Owner))
 				{
-					return Status.StatusId == Instance.BoundStatusId && Status.StackCount > 0;
-				});
+					return true;
+				}
+			}
+			return false;
 		}
-		if (Instance.Source == EHeroKillSkillInstanceSource::Innate)
-		{
-			return Owner.Hero.InnateSkillIds.Contains(Instance.DefId);
-		}
-		if (Instance.Source == EHeroKillSkillInstanceSource::MainSeal)
-		{
-			// 主印系统在后续阶段接入；当前保留持有者与实例在位校验，后续接入时须同步核对主印实时绑定。
-			return true;
-		}
-		return false;
+		return IsSingleAnchorPresent(
+			Battle,
+			Instance.OwnerSeat,
+			Instance.Source,
+			Instance.DefId,
+			Instance.BoundEntityCardId,
+			Instance.BoundStatusId,
+			Owner);
 	}
 }
 
@@ -286,6 +326,231 @@ bool FHeroKillSkillRegistry::TryDisable(uint64 StableInstanceId, FString& OutErr
 	}
 	OutError = TEXT("找不到要禁用的技能实例");
 	return false;
+}
+
+bool FHeroKillSkillRegistry::TryEnable(uint64 StableInstanceId, FString& OutError)
+{
+	for (FHeroKillSkillInstance& Instance : Instances)
+	{
+		if (Instance.StableInstanceId == StableInstanceId)
+		{
+			Instance.bDisabled = false;
+			OutError.Reset();
+			return true;
+		}
+	}
+	OutError = TEXT("找不到要恢复启用的技能实例");
+	return false;
+}
+
+bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
+	int32 OwnerSeat,
+	EHeroKillSkillInstanceSource Source,
+	const FHeroKillSkillDefinition& Def,
+	int32 BoundEntityCardId,
+	const FString& BoundStatusId,
+	int32 ContributorProbBonusBp,
+	FHeroKillSkillInstance& OutInstance,
+	uint64& OutContributorId,
+	FString& OutError)
+{
+	OutContributorId = 0ULL;
+	if (OwnerSeat != 0 && OwnerSeat != 1)
+	{
+		OutError = TEXT("技能持有者座位不存在");
+		return false;
+	}
+	if (Def.SkillId.IsEmpty())
+	{
+		OutError = TEXT("技能定义 ID 不能为空");
+		return false;
+	}
+
+	auto MakeContributor = [this, Source, BoundEntityCardId, &BoundStatusId, ContributorProbBonusBp]() -> FHeroKillSkillContributor
+	{
+		FHeroKillSkillContributor Contrib;
+		Contrib.ContributorId = NextContributorId;
+		NextContributorId += 1ULL;
+		Contrib.Source = Source;
+		Contrib.SourceCategoryName = CategoryNameOf(Source);
+		Contrib.BoundEntityCardId = BoundEntityCardId;
+		Contrib.BoundStatusId = BoundStatusId;
+		Contrib.ProbBonusBp = ContributorProbBonusBp;
+		Contrib.bPresent = true;
+		return Contrib;
+	};
+
+	// 查找当前持有者已存在的同定义 ID 在位实例。
+	FHeroKillSkillInstance* Existing = nullptr;
+	for (FHeroKillSkillInstance& Instance : Instances)
+	{
+		if (Instance.OwnerSeat == OwnerSeat && Instance.DefId == Def.SkillId && Instance.bPresent)
+		{
+			Existing = &Instance;
+			break;
+		}
+	}
+
+	if (Def.SameNamePolicy == EHeroKillSameNameConflictPolicy::Reject)
+	{
+		if (Existing != nullptr)
+		{
+			OutError = FString::Printf(TEXT("同名技能 %s 策略为拒绝装配，已存在有效实例"), *Def.SkillId);
+			return false;
+		}
+	}
+	else if (Def.SameNamePolicy == EHeroKillSameNameConflictPolicy::Merge)
+	{
+		if (Existing != nullptr)
+		{
+			// 兼容先前通过 TryRegister 创建、尚未填充 Contributors 的实例：先补齐原始贡献者。
+			if (Existing->Contributors.Num() == 0)
+			{
+				FHeroKillSkillContributor Initial;
+				Initial.ContributorId = NextContributorId;
+				NextContributorId += 1ULL;
+				Initial.Source = Existing->Source;
+				Initial.SourceCategoryName = Existing->SourceCategoryName;
+				Initial.BoundEntityCardId = Existing->BoundEntityCardId;
+				Initial.BoundStatusId = Existing->BoundStatusId;
+				Initial.bPresent = Existing->bPresent;
+				Existing->Contributors.Add(Initial);
+			}
+			// 防止完全相同的来源锚点重复追加为同一贡献者。
+			const bool bDupAnchor = Existing->Contributors.ContainsByPredicate(
+				[Source, BoundEntityCardId, &BoundStatusId](const FHeroKillSkillContributor& C)
+				{
+					return C.bPresent && C.Source == Source
+						&& C.BoundEntityCardId == BoundEntityCardId
+						&& C.BoundStatusId == BoundStatusId;
+				});
+			if (bDupAnchor)
+			{
+				OutError = TEXT("合并技能中已存在完全相同的在位来源贡献者");
+				return false;
+			}
+			const FHeroKillSkillContributor Added = MakeContributor();
+			Existing->Contributors.Add(Added);
+			OutInstance = *Existing;
+			OutContributorId = Added.ContributorId;
+			OutError.Reset();
+			return true;
+		}
+	}
+	else if (Def.SameNamePolicy == EHeroKillSameNameConflictPolicy::Independent)
+	{
+		// 独立判定策略：允许不同锚点/来源注册多份独立实例，但拦截完全相同的来源锚点重复注册。
+		for (const FHeroKillSkillInstance& Instance : Instances)
+		{
+			if (Instance.OwnerSeat == OwnerSeat
+				&& Instance.DefId == Def.SkillId
+				&& Instance.bPresent
+				&& Instance.Source == Source
+				&& Instance.BoundEntityCardId == BoundEntityCardId
+				&& Instance.BoundStatusId == BoundStatusId)
+			{
+				OutError = TEXT("独立判定技能已存在完全相同的在位来源实例");
+				return false;
+			}
+		}
+	}
+
+	FHeroKillSkillInstance Created;
+	Created.StableInstanceId = NextInstanceId;
+	NextInstanceId += 1ULL;
+	Created.OwnerSeat = OwnerSeat;
+	Created.Source = Source;
+	Created.DefId = Def.SkillId;
+	Created.SourceCategoryName = CategoryNameOf(Source);
+	Created.BoundEntityCardId = BoundEntityCardId;
+	Created.BoundStatusId = BoundStatusId;
+	const FHeroKillSkillContributor Initial = MakeContributor();
+	Created.Contributors.Add(Initial);
+	Instances.Add(Created);
+	OutInstance = Created;
+	OutContributorId = Initial.ContributorId;
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillSkillRegistry::TryRemoveContributor(uint64 StableInstanceId, uint64 ContributorId, FString& OutError)
+{
+	for (FHeroKillSkillInstance& Instance : Instances)
+	{
+		if (Instance.StableInstanceId != StableInstanceId)
+		{
+			continue;
+		}
+		bool bFound = false;
+		for (FHeroKillSkillContributor& Contributor : Instance.Contributors)
+		{
+			if (Contributor.ContributorId == ContributorId && Contributor.bPresent)
+			{
+				Contributor.bPresent = false;
+				bFound = true;
+				break;
+			}
+		}
+		if (!bFound)
+		{
+			OutError = TEXT("找不到对应的在位技能贡献者");
+			return false;
+		}
+		bool bAnyPresent = false;
+		for (const FHeroKillSkillContributor& Contributor : Instance.Contributors)
+		{
+			if (Contributor.bPresent)
+			{
+				bAnyPresent = true;
+				break;
+			}
+		}
+		Instance.bPresent = bAnyPresent;
+		OutError.Reset();
+		return true;
+	}
+	OutError = TEXT("找不到目标技能实例");
+	return false;
+}
+
+bool FHeroKillSkillRegistry::IsInstanceAnchoredAndEnabled(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const
+{
+	if (Instance.bDisabled || !Instance.bPresent)
+	{
+		return false;
+	}
+	const FHeroKillPlayerState* Owner = Battle.FindPlayer(Instance.OwnerSeat);
+	if (Owner == nullptr || !Owner->bAlive)
+	{
+		return false;
+	}
+	return IsSourceAnchoredAndPresent(Battle, Instance, *Owner);
+}
+
+int32 FHeroKillSkillRegistry::GetMergedActiveProbBonusBp(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const
+{
+	const FHeroKillPlayerState* Owner = Battle.FindPlayer(Instance.OwnerSeat);
+	if (Owner == nullptr || !Owner->bAlive || !Instance.bPresent)
+	{
+		return 0;
+	}
+	int32 TotalBonusBp = 0;
+	for (const FHeroKillSkillContributor& Contributor : Instance.Contributors)
+	{
+		if (Contributor.bPresent
+			&& IsSingleAnchorPresent(
+				Battle,
+				Instance.OwnerSeat,
+				Contributor.Source,
+				Instance.DefId,
+				Contributor.BoundEntityCardId,
+				Contributor.BoundStatusId,
+				*Owner))
+		{
+			TotalBonusBp += Contributor.ProbBonusBp;
+		}
+	}
+	return TotalBonusBp;
 }
 
 bool FHeroKillSkillRegistry::TryDetach(uint64 StableInstanceId, FString& OutError)
@@ -476,17 +741,25 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 	const int64 TotalNeededCards = static_cast<int64>(Def->Cost.CardCount) + static_cast<int64>(Def->Cost.DiscardCount);
 	if (TotalNeededCards > 0)
 	{
-		const TArray<int32>& Hand = Context.Battle->GetZones().GetHandCards(Instance->OwnerSeat);
-		if (static_cast<int64>(Hand.Num()) < TotalNeededCards)
+		const bool bAllowsEquip = FHeroKillVirtualCardConvert::AllowsEquipmentSourceZone(*Def);
+		TArray<int32> AvailableCards = Context.Battle->GetZones().GetHandCards(Instance->OwnerSeat);
+		// Step 21：若转化技允许从装备区选取来源底牌，重验时同步纳入持有者装备区牌。
+		if (bAllowsEquip)
+		{
+			AvailableCards.Append(Context.Battle->GetZones().GetAllEquipmentCards(Instance->OwnerSeat));
+		}
+		if (static_cast<int64>(AvailableCards.Num()) < TotalNeededCards)
 		{
 			OutSkip.bSkipped = true;
-			OutSkip.Reason = TEXT("手牌张数不足以支付费用");
+			OutSkip.Reason = bAllowsEquip
+				? TEXT("手牌或装备区牌张数不足以支付费用")
+				: TEXT("手牌张数不足以支付费用");
 			return false;
 		}
 		if (Def->Cost.bHasRequiredColor)
 		{
 			int64 ColorMatched = 0;
-			for (const int32 CardEntityId : Hand)
+			for (const int32 CardEntityId : AvailableCards)
 			{
 				const FHeroKillEntityCard* Card = Context.Battle->GetZones().FindEntityCard(CardEntityId);
 				if (Card != nullptr && FHeroKillCardAttributeRules::DeriveColorFromSuit(Card->Suit) == Def->Cost.RequiredColor)
@@ -497,7 +770,9 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 			if (ColorMatched < TotalNeededCards)
 			{
 				OutSkip.bSkipped = true;
-				OutSkip.Reason = TEXT("满足颜色要求的手牌张数不足");
+				OutSkip.Reason = bAllowsEquip
+					? TEXT("满足颜色要求的手牌或装备牌张数不足")
+					: TEXT("满足颜色要求的手牌张数不足");
 				return false;
 			}
 		}

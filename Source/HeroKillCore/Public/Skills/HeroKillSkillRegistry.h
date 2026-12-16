@@ -23,6 +23,36 @@ enum class EHeroKillSkillInstanceSource : uint8
 };
 
 /**
+ * 合并同名技能时的单条来源贡献者记录（Step 21）。
+ * 职责：追踪合并实例下的单个来源锚点与可选万分比加成，支持卸除单个贡献者后按余项重算而不影响其他贡献者。
+ * 依赖：EHeroKillSkillInstanceSource。
+ * 生命周期边界：隶属于 FHeroKillSkillInstance::Contributors。
+ */
+struct HEROKILLCORE_API FHeroKillSkillContributor
+{
+	/** 贡献者单调唯一号。 */
+	uint64 ContributorId = 0ULL;
+
+	/** 该贡献者的来源类别。 */
+	EHeroKillSkillInstanceSource Source = EHeroKillSkillInstanceSource::Innate;
+
+	/** 来源类别名。 */
+	FString SourceCategoryName;
+
+	/** 装备来源绑定的局内实体牌 ID（非装备来源为 0）。 */
+	int32 BoundEntityCardId = 0;
+
+	/** 临时状态来源绑定的持续状态 ID（非临时状态来源为空）。 */
+	FString BoundStatusId;
+
+	/** 该贡献者额外提供的万分比概率修正（合并时按仍在位贡献者汇总，移除后立即重算）。 */
+	int32 ProbBonusBp = 0;
+
+	/** 该贡献者是否仍在位。 */
+	bool bPresent = true;
+};
+
+/**
  * 已注册的一份技能实例。
  * 职责：记住稳定实例号、真实来源锚点（装备实体 ID / 临时状态 ID）与本回合/整局已用次数。
  * 依赖：无。
@@ -77,6 +107,9 @@ struct HEROKILLCORE_API FHeroKillSkillInstance
 
 	/** 限次是否仍够（旧离线重验接口保留）。 */
 	bool bLimitOk = true;
+
+	/** 合并同名技能策略下维护的来源贡献者集合（Step 21；为空时回退至实例自身单一来源字段）。 */
+	TArray<FHeroKillSkillContributor> Contributors;
 };
 
 /**
@@ -208,8 +241,61 @@ public:
 	 */
 	void ResetTurnUsage(const TMap<FString, FHeroKillSkillDefinition>& SkillsById);
 
-	/** 禁用技能。出队与确认重验会因此跳过。 */
+	/** 禁用技能。出队与确认重验会因此跳过；被动光环立即撤销。 */
 	bool TryDisable(uint64 StableInstanceId, FString& OutError);
+
+	/**
+	 * 恢复已禁用的技能（Step 21）：幂等清除禁用标记，被动光环实时恢复且绝不重复叠加。
+	 * 参数：StableInstanceId - 目标技能实例号；OutError - 找不到实例时的中文原因。
+	 * 返回值：成功返回 true。
+	 */
+	bool TryEnable(uint64 StableInstanceId, FString& OutError);
+
+	/**
+	 * 按技能定义的同名冲突策略（Reject / Merge / Independent）登记技能或追加合并贡献者（Step 21）。
+	 * 参数：
+	 *   OwnerSeat - 持有者座位（0 或 1）；
+	 *   Source - 来源类别；
+	 *   Def - 技能定义（读取 SkillId 与 SameNamePolicy）；
+	 *   BoundEntityCardId / BoundStatusId - 真实来源锚点；
+	 *   ContributorProbBonusBp - 该贡献者附带的万分比概率增量（用于 Merge 策略移除后重算）；
+	 *   OutInstance - 输出注册或合并后的主技能实例；
+	 *   OutContributorId - 输出本次分配的贡献者 ID；
+	 *   OutError - 拒绝装配或参数非法时的中文原因。
+	 * 返回值：登记或合并成功返回 true；策略拒绝返回 false 且原注册表零变更。
+	 */
+	bool TryRegisterWithPolicy(
+		int32 OwnerSeat,
+		EHeroKillSkillInstanceSource Source,
+		const FHeroKillSkillDefinition& Def,
+		int32 BoundEntityCardId,
+		const FString& BoundStatusId,
+		int32 ContributorProbBonusBp,
+		FHeroKillSkillInstance& OutInstance,
+		uint64& OutContributorId,
+		FString& OutError);
+
+	/**
+	 * 从合并技能实例中移除单个贡献者并重算剩余在位状态（Step 21）。
+	 * 若移除后仍有其他在位贡献者，主实例继续保持在位并保留已用次数；若全部移除，主实例标记离场。
+	 * 参数：StableInstanceId - 主技能实例号；ContributorId - 要移除的贡献者 ID；OutError - 失败原因。
+	 * 返回值：移除成功返回 true。
+	 */
+	bool TryRemoveContributor(uint64 StableInstanceId, uint64 ContributorId, FString& OutError);
+
+	/**
+	 * 只读判断指定技能实例在当前实时对局中是否处于“存活、未禁用、来源锚点仍在位”状态（Step 21，供光环汇总与重验共用）。
+	 * 参数：Battle - 当前对局；Instance - 待检查的技能实例。
+	 * 返回值：有效返回 true，否则返回 false。
+	 */
+	bool IsInstanceAnchoredAndEnabled(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const;
+
+	/**
+	 * 只读汇总合并技能实例下所有仍在位且锚点有效贡献者的万分比概率增量（Step 21）。
+	 * 参数：Battle - 当前对局；Instance - 目标技能实例。
+	 * 返回值：有效贡献者的 ProbBonusBp 之和。
+	 */
+	int32 GetMergedActiveProbBonusBp(const FHeroKillBattle& Battle, const FHeroKillSkillInstance& Instance) const;
 
 	/** 标记来源已被拆掉。 */
 	bool TryDetach(uint64 StableInstanceId, FString& OutError);
@@ -239,6 +325,9 @@ public:
 private:
 	/** 下一个实例号。从 1 起，不按来源类别跳号。 */
 	uint64 NextInstanceId = 1;
+
+	/** 下一个贡献者编号。从 1 起单调递增。 */
+	uint64 NextContributorId = 1;
 
 	/** 已登记实例。 */
 	TArray<FHeroKillSkillInstance> Instances;
