@@ -194,7 +194,7 @@
 
 ## 第五阶段：对局加固、共用触发入口与全量卡牌收口（Step 19、19A、19B、20～22）
 
-- [x] ~~**第五阶段（Step 19、19A、19B、20～22）**~~（2026-12-16 阶段完成，Step 22 Commit 待收口提交；详见 [Plan-archive.md](Plan-archive.md)）
+- [x] ~~**第五阶段（Step 19、19A、19B、20～22）**~~（2026-12-16 阶段完成，Step 22 Commit: `25b4e6e`；详见 [Plan-archive.md](Plan-archive.md)）
 
 ---
 

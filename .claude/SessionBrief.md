@@ -2,7 +2,7 @@
 
 - **更新日期**：2026-12-16
 - **当前阶段**：Step 22 已通过第 1 轮 `L2` 独立复审（`APPROVED`，110/110 无头用例全过），第五阶段已完成并归档。当前开始第六阶段 Step 23，目标是建立主印与辅印的静态定义、品质等级、绑定作用域和四类修正模型。
-- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`。Step 01～Step 21 均已有带步骤号独立提交，Step 22 收口提交待本轮完成。
+- **代码仓库**：本地 Git 已初始化并关联远程 `https://github.com/yxiaojiang/UHeroKill.git`。Step 01～Step 22 均已有带步骤号独立提交，Step 22 提交为 `25b4e6e`。
 
 ## 当前目标
 

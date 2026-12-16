@@ -2,12 +2,14 @@
 
 > 按实际业务模块逐步补充上下文文档，在模块源码落盘前不预先堆砌空白文件。全局架构契约见 [`ProjectMemory.md`](../ProjectMemory.md)。
 
-当前实现基线为 Step 21（2026-12-16 通过第 2 轮 L2 独立复审，96/96 无头用例通过）。下一步进入 Step 22（触发型装备接入与逐牌、逐英雄自带技能全量回归）。[开发计划](../Plan.md)
+当前实现基线为 Step 22（2026-12-16 通过第 1 轮 L2 独立复审，110/110 无头用例通过）。第五阶段已归档，当前进入 Step 23（主印与辅印定义加载、品质等级表、绑定作用域与四类修正模型）。[开发计划](../Plan.md)
 
 | 模块名称 | 计划源码路径 | 引入步骤 | 职责范围与当前状态 | 上下文文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| `HeroKillCore` | `Source/HeroKillCore/` | Step 01（已建） | 纯 C++ 规则核心（仅依赖 UE `Core`）：已落盘卡牌、随机流、七大区域、英雄、双座位对局、六阶段回合、统一行动响应与跨挂起预算。Step 19B 已收口数据驱动统一出牌派发；Step 20 已落盘主动/被动发动、正式伤害后角色与效果目标解耦、按发动/按成功计次，以及回合与整局限次重置；Step 21 已落盘实时光环、`0..N` 转化牌、父子链续体、同名冲突和预算熔断。Step 22 将接入触发型装备，扩展前先评估技能执行器职责拆分 | 直接读 `Source/HeroKillCore/Public/` |
+| `HeroKillCore` | `Source/HeroKillCore/` | Step 01（已建） | 纯 C++ 规则核心（仅依赖 UE `Core`）：已落盘卡牌、随机流、七大区域、英雄、双座位对局、六阶段回合、统一行动响应与跨挂起预算。Step 19B～22 已完成技能派发、主动/被动发动、实时光环、底牌转化、装备触发与装备来源注销。Step 23 的印修正优先放入 `Seals/`，不继续扩展临界行数文件 | 直接读 `Source/HeroKillCore/Public/` |
 | `HeroKill` | `Source/HeroKill/` | Step 01（已建，UI 自 Step 27） | 主游戏模块（`Runtime`）：Step 01 已落盘最小主模块入口；后续承载 `UGameInstanceSubsystem` 对局桥接、UMG/Slate 界面与简单电脑对手调度 | 骨架阶段，直接读 `Source/HeroKill/Public/` |
-| `HeroKillTests` | `Source/HeroKillTests/` | Step 01（已建） | Editor 专属 `AutomationTest` 模块（不进正式包）：已落盘 `HeroKill.S01.*`～`HeroKill.S21.*` 共 96 项无头用例，覆盖基础规则、概率统计、技能发动与限次、19A/19B 加固、Step 21 光环/转化/连锁/冲突/预算及复审回归 | 直接读 `Source/HeroKillTests/Private/` |
+| `HeroKillTests` | `Source/HeroKillTests/` | Step 01（已建） | Editor 专属 `AutomationTest` 模块（不进正式包）：已落盘 `HeroKill.S01.*`～`HeroKill.S22.*` 共 110 项无头用例，Step 23 将补充主辅印加载、等级和四类修正模型用例 | 直接读 `Source/HeroKillTests/Private/` |
 | `HeroKillData` | `Source/HeroKillData/` | Step 04（已建，库自 Step 26） | Runtime 数据模块（依赖 `Core`/`HeroKillCore`/`Json`）：加载器已按规则/卡牌/牌表/共用读取职责拆分，支持强类型技能 `cost`/`params` 与防溢出校验、整批原子校验与只读快照。`SQLiteCore` 待 Step 26 | 直接读 `Source/HeroKillData/Public/StaticData/` |
 | `Tools` | `Tools/` | Step 01（已修复扩展） | 本地回环网页构建面板与 UE 5.4.3 编译/无头测试/只读 Git 门禁白名单脚本（`BuildPanelServer.py` 已补本机带端口 `Host` 校验，`Ue5Tool.py`、`*.bat` 已闭环） | 直接读 `Tools/Scripts/` |
+
+| `Seals` | `Source/HeroKillCore/Public/Seals/`、`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillData/` | Step 23（当前） | 主印与辅印静态定义、品质等级、作用域和四类修正模型。当前仅有 Step 02 JSON 演示文件，Step 23 先完成纯值模型与原子加载校验，后续 Step 24 接入槽位装卸与实时绑定 | [`seals.md`](seals.md) |
