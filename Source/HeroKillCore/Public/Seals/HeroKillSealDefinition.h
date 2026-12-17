@@ -130,6 +130,9 @@ struct HEROKILLCORE_API FHeroKillSealModifierDefinition
 	EHeroKillSealBindingScope Scope = EHeroKillSealBindingScope::Owner;
 	/** 目标技能稳定 ID。 */
 	FString TargetSkillId;
+	/** 使用标签时 TargetSkillId 为空；主槽作用域可选指定零基主槽编号。 */
+	FString TargetSkillTag;
+	int32 TargetMainSlotIndex = INDEX_NONE;
 	/** 四类修正之一。 */
 	EHeroKillSealModifierKind Kind = EHeroKillSealModifierKind::Probability;
 	/** 目标参数名。 */

@@ -79,6 +79,8 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 	Candidate.NextMoveBatchSeq = 1ULL;
 	Candidate.CardsById = Request.CardsById;
 	Candidate.SkillsById = Request.SkillsById;
+	Candidate.MainSealsById = Request.MainSealsById;
+	Candidate.SupportSealsById = Request.SupportSealsById;
 	Candidate.DeckCopy = Request.Deck;
 	Candidate.Rng = FHeroKillBattleRng(Request.BattleSeed);
 	Candidate.Players.Reset();
@@ -97,6 +99,29 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 			FHeroKillSkillInstance IgnoredInst;
 			FString IgnoredErr;
 			Candidate.SkillRegistry.TryRegister(Seat, EHeroKillSkillInstanceSource::Innate, SkillId, IgnoredInst, IgnoredErr);
+		}
+	}
+
+	for (int32 Seat = 0; Seat < Candidate.Players.Num(); ++Seat)
+	{
+		const TArray<FHeroKillSealSlot>& Slots = Seat == 0 ? Request.Seat0Seals : Request.Seat1Seals;
+		TSet<int32> SeenMainSlots;
+		TSet<int32> SeenSupportSlots;
+		for (const FHeroKillSealSlot& Slot : Slots)
+		{
+			TSet<int32>& Seen = Slot.Category == EHeroKillSealCategory::Main ? SeenMainSlots : SeenSupportSlots;
+			if (Seen.Contains(Slot.SlotIndex))
+			{
+				OutError = FString::Printf(TEXT("座位 %d 开局配装重复声明槽位 %d（%s）"), Seat, Slot.SlotIndex, *Slot.SealId);
+				return false;
+			}
+			Seen.Add(Slot.SlotIndex);
+			FHeroKillSealSlotError Error;
+			if (!Candidate.TrySetSealSlot(Seat, Slot, Error))
+			{
+				OutError = MoveTemp(Error.Reason);
+				return false;
+			}
 		}
 	}
 

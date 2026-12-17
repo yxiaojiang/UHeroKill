@@ -523,12 +523,15 @@ bool FHeroKillS21SameNameConflictPoliciesTest::RunTest(const FString& Parameters
 
 	FHeroKillSkillRegistry& Reg = FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(Battle);
 
-	// 1. Reject 策略：已存在 Innate 实例时，再从 MainSeal 装配同名技能必须拒绝。
+	// 本夹具验证跨来源策略，使用真实在位的状态锚点；主印槽位锚点由 Step 24 专门验证。
+	const FString StatusId = TEXT("STATUS_S21_SAME_NAME");
+	FHeroKillBattleTestAccessor::FindPlayerMutable(Battle, 0)->OngoingStatuses.Add({StatusId});
+	// 1. Reject 策略：已存在自带实例时，再从状态装配同名技能必须拒绝。
 	{
 		const int32 NumBefore = Reg.Num();
 		FHeroKillSkillInstance OutInst;
 		uint64 ContribId = 0ULL;
-		TestFalse(TEXT("Reject 策略拒绝同名二次装配"), Reg.TryRegisterWithPolicy(0, EHeroKillSkillInstanceSource::MainSeal, RejectDef, 0, FString(), 0, OutInst, ContribId, Error));
+		TestFalse(TEXT("Reject 策略拒绝同名二次装配"), Reg.TryRegisterWithPolicy(0, EHeroKillSkillInstanceSource::Temporary, RejectDef, 0, StatusId, 0, OutInst, ContribId, Error));
 		TestEqual(TEXT("拒绝后实例数不变"), Reg.Num(), NumBefore);
 	}
 
@@ -538,7 +541,7 @@ bool FHeroKillS21SameNameConflictPoliciesTest::RunTest(const FString& Parameters
 		FHeroKillSkillInstance MergedInst;
 		uint64 Contrib2Id = 0ULL;
 		TestTrue(TEXT("Merge 策略合并第二个贡献者（+2000bp）"),
-			Reg.TryRegisterWithPolicy(0, EHeroKillSkillInstanceSource::MainSeal, MergeDef, 0, FString(), 2000, MergedInst, Contrib2Id, Error));
+			Reg.TryRegisterWithPolicy(0, EHeroKillSkillInstanceSource::Temporary, MergeDef, 0, StatusId, 2000, MergedInst, Contrib2Id, Error));
 		TestEqual(TEXT("合并共享同一 StableInstanceId"), MergedInst.StableInstanceId, MergeInstId);
 
 		FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(Battle, EHeroKillPermyriadForce::Success);
@@ -556,13 +559,13 @@ bool FHeroKillS21SameNameConflictPoliciesTest::RunTest(const FString& Parameters
 		TestEqual(TEXT("保留历史计次并累加至 2"), Battle.GetSkillRegistry().Find(MergeInstId)->UsedThisTurn, 2);
 	}
 
-	// 3. Independent 策略：从 MainSeal 再登记一份同名技能，获得独立实例号、各自独立计数与触发（共摸 2 张）。
+	// 3. Independent 策略：从状态再登记一份同名技能，各自独立计数与触发。
 	{
 		const uint64 Indep1Id = FindInstId(Battle, 0, IndepDef.SkillId);
 		FHeroKillSkillInstance Indep2;
 		uint64 ContribId = 0ULL;
 		TestTrue(TEXT("Independent 策略注册第二份独立实例"),
-			Reg.TryRegisterWithPolicy(0, EHeroKillSkillInstanceSource::MainSeal, IndepDef, 0, FString(), 0, Indep2, ContribId, Error));
+			Reg.TryRegisterWithPolicy(0, EHeroKillSkillInstanceSource::Temporary, IndepDef, 0, StatusId, 0, Indep2, ContribId, Error));
 		TestNotEqual(TEXT("独立实例拥有不同 StableInstanceId"), Indep2.StableInstanceId, Indep1Id);
 
 		const int32 HandBefore = Battle.GetZones().GetHandCards(0).Num();

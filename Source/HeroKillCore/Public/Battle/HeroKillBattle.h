@@ -15,6 +15,7 @@
 #include "Probability/HeroKillBattleRng.h"
 #include "Probability/HeroKillFunnel.h"
 #include "Probability/HeroKillPermyriad.h"
+#include "Seals/HeroKillSealLoadout.h"
 #include "Skills/HeroKillSkillDefinition.h"
 #include "Skills/HeroKillSkillExecutor.h"
 #include "Skills/HeroKillSkillRegistry.h"
@@ -51,6 +52,12 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 	 * 开局时深拷贝入局，供 19B 真实双点技能重验只读查询。
 	 */
 	TMap<FString, FHeroKillSkillDefinition> SkillsById;
+
+	/** 印定义与双方开局配装。开局验收全部槽位后随对局深拷贝。 */
+	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
+	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;
+	TArray<FHeroKillSealSlot> Seat0Seals;
+	TArray<FHeroKillSealSlot> Seat1Seals;
 
 	/** 座位 0 的英雄定义。 */
 	FHeroKillHeroDefinition Seat0Hero;
@@ -406,6 +413,22 @@ public:
 	/** 按技能定义 ID 查询局内深拷贝快照（不存在返回空）。 */
 	const FHeroKillSkillDefinition* FindSkillDefinition(const FString& SkillId) const;
 
+	/** 更改 Seat 的 Slot（空印 ID 表示卸下）。失败返回 false 并定位 Error，当前配装与计次保持原状。 */
+	bool TrySetSealSlot(int32 Seat, const FHeroKillSealSlot& Slot, FHeroKillSealSlotError& Error);
+
+	/** 返回 Seat 当前可保存的槽位选择。不存在的座位返回空列表。 */
+	TArray<FHeroKillSealSlot> GetSealLoadout(int32 Seat) const;
+
+	/** 检查 Seat 的装配实例 AnchorId 是否仍在原主槽授予 SkillId。不存在时返回 false。 */
+	bool IsMainSealGrantPresent(int32 Seat, uint64 AnchorId, const FString& SkillId) const;
+
+	/** 返回 Seat 未命中有效技能的辅印修正。TargetSeat 为事件目标，缺省时 Target 作用域显示未激活。 */
+	TArray<FHeroKillSealBindingDiagnostic> GetSealBindingDiagnostics(int32 Seat, int32 TargetSeat = INDEX_NONE) const;
+
+	/** 将 Instance 的印概率修正追加到 OutModifiers。Target 作用域仅从已锁定的 TargetSeat 获取修正。 */
+	void AppendSealProbabilityModifiers(const FHeroKillSkillInstance& Instance, int32 TargetSeat,
+		TArray<FHeroKillProbModifier>& OutModifiers) const;
+
 	/** 只读获取局内卡牌定义快照表。 */
 	const TMap<FString, FHeroKillCardDefinition>& GetCardDefinitions() const { return CardsById; }
 
@@ -639,6 +662,30 @@ private:
 	TArray<FHeroKillEventFrame> EventStack;
 	TMap<FString, FHeroKillCardDefinition> CardsById;
 	TMap<FString, FHeroKillSkillDefinition> SkillsById;
+
+	/** 局内槽位持有真实来源身份和对应的注册表贡献者。 */
+	struct FEquippedSeal
+	{
+		FHeroKillSealSlot Slot;
+		uint64 AnchorId = 0;
+		TMap<uint64, uint64> Grants;
+	};
+	bool MatchesSealModifier(int32 SealSeat, const FHeroKillSealModifierDefinition& Modifier,
+		const FHeroKillSkillInstance& Instance, int32 TargetSeat) const;
+
+	/** 对 InOutDefinition 应用 Instance 的在位主印等级参数，返回授予技能等级，无在位主印时返回 0。 */
+	int32 ApplyMainSealSkillLevel(const FHeroKillSkillInstance& Instance, FHeroKillSkillDefinition& InOutDefinition) const;
+	struct FBoundSealModifier
+	{
+		FString SourceKey;
+		FHeroKillSealModifierDefinition Modifier;
+		int32 Level = 0;
+	};
+	TArray<FBoundSealModifier> CollectSealModifiers(const FHeroKillSkillInstance& Instance, int32 TargetSeat) const;
+	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
+	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;
+	TArray<FEquippedSeal> EquippedSeals[2];
+	uint64 NextSealAnchorId = 1;
 	FHeroKillDeckDefinition DeckCopy;
 	/** 提交可能涉及装备的移牌批次。失败返回诊断，牌区和技能注册表均保持原状。 */
 	FHeroKillCardMoveResult MoveCardsWithEquipment(const FHeroKillCardMoveBatchRequest& Request);

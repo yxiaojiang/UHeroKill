@@ -150,6 +150,7 @@ namespace
 		const FString& DefId,
 		int32 BoundEntityCardId,
 		const FString& BoundStatusId,
+		uint64 BoundMainSealId,
 		const FHeroKillPlayerState& Owner)
 	{
 		if (Source == EHeroKillSkillInstanceSource::Equipment)
@@ -171,8 +172,7 @@ namespace
 		}
 		if (Source == EHeroKillSkillInstanceSource::MainSeal)
 		{
-			// 主印系统在 Step 23～24 接入；当前保留持有者与实例在位校验（S19B-D01）。
-			return true;
+			return Battle.IsMainSealGrantPresent(OwnerSeat, BoundMainSealId, DefId);
 		}
 		return false;
 	}
@@ -199,6 +199,7 @@ namespace
 						Instance.DefId,
 						Contributor.BoundEntityCardId,
 						Contributor.BoundStatusId,
+						Contributor.BoundMainSealId,
 						Owner))
 				{
 					return true;
@@ -213,6 +214,7 @@ namespace
 			Instance.DefId,
 			Instance.BoundEntityCardId,
 			Instance.BoundStatusId,
+			Instance.BoundMainSealId,
 			Owner);
 	}
 }
@@ -376,7 +378,8 @@ bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
 	int32 ContributorProbBonusBp,
 	FHeroKillSkillInstance& OutInstance,
 	uint64& OutContributorId,
-	FString& OutError)
+	FString& OutError,
+	uint64 BoundMainSealId)
 {
 	OutContributorId = 0ULL;
 	if (OwnerSeat != 0 && OwnerSeat != 1)
@@ -390,7 +393,7 @@ bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
 		return false;
 	}
 
-	auto MakeContributor = [this, Source, BoundEntityCardId, &BoundStatusId, ContributorProbBonusBp]() -> FHeroKillSkillContributor
+	auto MakeContributor = [this, Source, BoundEntityCardId, &BoundStatusId, ContributorProbBonusBp, BoundMainSealId]() -> FHeroKillSkillContributor
 	{
 		FHeroKillSkillContributor Contrib;
 		Contrib.ContributorId = NextContributorId;
@@ -399,6 +402,7 @@ bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
 		Contrib.SourceCategoryName = CategoryNameOf(Source);
 		Contrib.BoundEntityCardId = BoundEntityCardId;
 		Contrib.BoundStatusId = BoundStatusId;
+		Contrib.BoundMainSealId = BoundMainSealId;
 		Contrib.ProbBonusBp = ContributorProbBonusBp;
 		Contrib.bPresent = true;
 		return Contrib;
@@ -437,15 +441,17 @@ bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
 				Initial.SourceCategoryName = Existing->SourceCategoryName;
 				Initial.BoundEntityCardId = Existing->BoundEntityCardId;
 				Initial.BoundStatusId = Existing->BoundStatusId;
+				Initial.BoundMainSealId = Existing->BoundMainSealId;
 				Initial.bPresent = Existing->bPresent;
 				Existing->Contributors.Add(Initial);
 			}
 			// 防止完全相同的来源锚点重复追加为同一贡献者。
 			const bool bDupAnchor = Existing->Contributors.ContainsByPredicate(
-				[Source, BoundEntityCardId, &BoundStatusId](const FHeroKillSkillContributor& C)
+				[Source, BoundEntityCardId, &BoundStatusId, BoundMainSealId](const FHeroKillSkillContributor& C)
 				{
 					return C.bPresent && C.Source == Source
 						&& C.BoundEntityCardId == BoundEntityCardId
+						&& C.BoundMainSealId == BoundMainSealId
 						&& C.BoundStatusId == BoundStatusId;
 				});
 			if (bDupAnchor)
@@ -471,6 +477,7 @@ bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
 				&& Instance.bPresent
 				&& Instance.Source == Source
 				&& Instance.BoundEntityCardId == BoundEntityCardId
+				&& Instance.BoundMainSealId == BoundMainSealId
 				&& Instance.BoundStatusId == BoundStatusId)
 			{
 				OutError = TEXT("独立判定技能已存在完全相同的在位来源实例");
@@ -488,6 +495,7 @@ bool FHeroKillSkillRegistry::TryRegisterWithPolicy(
 	Created.SourceCategoryName = CategoryNameOf(Source);
 	Created.BoundEntityCardId = BoundEntityCardId;
 	Created.BoundStatusId = BoundStatusId;
+	Created.BoundMainSealId = BoundMainSealId;
 	const FHeroKillSkillContributor Initial = MakeContributor();
 	Created.Contributors.Add(Initial);
 	Instances.Add(Created);
@@ -569,6 +577,7 @@ int32 FHeroKillSkillRegistry::GetMergedActiveProbBonusBp(const FHeroKillBattle& 
 				Instance.DefId,
 				Contributor.BoundEntityCardId,
 				Contributor.BoundStatusId,
+				Contributor.BoundMainSealId,
 				*Owner))
 		{
 			TotalBonusBp += Contributor.ProbBonusBp;

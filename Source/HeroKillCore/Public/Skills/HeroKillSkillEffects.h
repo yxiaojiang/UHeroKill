@@ -49,7 +49,7 @@ public:
 	 * 参数：Def - 技能定义；FinalThreshold - 最终万分比阈值。
 	 * 返回值：带 SourceId、JudgmentUnit 与 FinalThreshold 的漏斗键。
 	 */
-	static FHeroKillFunnelKey MakeFunnelKey(const FHeroKillSkillDefinition& Def, int32 FinalThreshold);
+	static FHeroKillFunnelKey MakeFunnelKey(const FHeroKillSkillDefinition& Def, int32 FinalThreshold, int32 SkillLevel = 0);
 
 	/**
 	 * 从效果参数读取可选分支列表（逗号分隔的 ChoiceBranches 字符串）。

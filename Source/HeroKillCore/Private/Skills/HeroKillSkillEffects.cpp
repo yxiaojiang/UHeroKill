@@ -158,11 +158,11 @@ bool FHeroKillSkillEffects::ValidateSkillCostCards(
 	return true;
 }
 
-FHeroKillFunnelKey FHeroKillSkillEffects::MakeFunnelKey(const FHeroKillSkillDefinition& Def, int32 FinalThreshold)
+FHeroKillFunnelKey FHeroKillSkillEffects::MakeFunnelKey(const FHeroKillSkillDefinition& Def, int32 FinalThreshold, int32 SkillLevel)
 {
 	FHeroKillFunnelKey Key;
 	Key.SourceId = Def.SkillId;
-	Key.Level = 0;
+	Key.Level = SkillLevel;
 	Key.JudgmentUnit = HeroKillSkillEffectsInternal::JudgmentUnitToString(Def.JudgmentUnit);
 	Key.FinalThreshold = FinalThreshold;
 	return Key;
@@ -362,7 +362,7 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 		InOutRecord.bTargetLostAfterRoll = true;
 		InOutRecord.bEffectApplied = false;
 		Battle.SkillFunnel.Record(
-			MakeFunnelKey(Def, InOutRecord.FinalThreshold),
+			MakeFunnelKey(Def, InOutRecord.FinalThreshold, InOutRecord.SkillLevel),
 			InOutRecord.bForcedTest ? EHeroKillFunnelPath::ForcedTest : EHeroKillFunnelPath::NaturalSuccessTargetLost);
 		OutError.Reset();
 		return true;
@@ -508,7 +508,7 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 
 	InOutRecord.bEffectApplied = true;
 	Battle.SkillFunnel.Record(
-		MakeFunnelKey(Def, InOutRecord.FinalThreshold),
+		MakeFunnelKey(Def, InOutRecord.FinalThreshold, InOutRecord.SkillLevel),
 		InOutRecord.bForcedTest ? EHeroKillFunnelPath::ForcedTest : EHeroKillFunnelPath::NaturalSuccessApplied);
 	OutError.Reset();
 	return true;

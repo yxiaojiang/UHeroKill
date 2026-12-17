@@ -51,6 +51,9 @@ struct HEROKILLCORE_API FHeroKillSkillExecutionRecord
 	/** 确认时锁定的最终万分比阈值。 */
 	int32 FinalThreshold = 0;
 
+	/** 确认时锁定的主印授予技能等级，普通技能沿用等级 0。 */
+	int32 SkillLevel = 0;
+
 	/** 概率判定是否成功。 */
 	bool bRollSuccess = false;
 
@@ -148,6 +151,9 @@ struct FHeroKillSkillTriggerContinuation
 	/** 当前等待目标/分支选择时暂存的执行记录（已含锁定阈值、扣费、计次与判定结果）。 */
 	FHeroKillSkillExecutionRecord PendingEffectRecord;
 
+	/** 等待目标或分支选择时锁定的技能定义，避免挂起期间换印改写已确认效果。 */
+	TOptional<FHeroKillSkillDefinition> PendingEffectDefinition;
+
 	/** 重置续体全部字段。 */
 	void Reset()
 	{
@@ -172,6 +178,7 @@ struct FHeroKillSkillTriggerContinuation
 		bResumeParentOnChildFinish = false;
 		ExecutingInstanceId = 0ULL;
 		PendingEffectRecord = FHeroKillSkillExecutionRecord();
+		PendingEffectDefinition.Reset();
 	}
 };
 

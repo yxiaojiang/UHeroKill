@@ -45,6 +45,9 @@ struct HEROKILLCORE_API FHeroKillSkillContributor
 	/** 临时状态来源绑定的持续状态 ID（非临时状态来源为空）。 */
 	FString BoundStatusId;
 
+	/** 主印装配身份，随对应槽位卸下或替换失效。 */
+	uint64 BoundMainSealId = 0;
+
 	/** 该贡献者额外提供的万分比概率修正（合并时按仍在位贡献者汇总，移除后立即重算）。 */
 	int32 ProbBonusBp = 0;
 
@@ -80,6 +83,9 @@ struct HEROKILLCORE_API FHeroKillSkillInstance
 
 	/** 临时状态来源绑定的持续状态 ID（非临时状态来源为空）。 */
 	FString BoundStatusId;
+
+	/** 主印装配身份，独立实例以此区分同名主印来源。 */
+	uint64 BoundMainSealId = 0;
 
 	/** 本回合已用次数（每回合重置型技能在回合末归零）。 */
 	int32 UsedThisTurn = 0;
@@ -263,7 +269,7 @@ public:
 	 *   OwnerSeat - 持有者座位（0 或 1）；
 	 *   Source - 来源类别；
 	 *   Def - 技能定义（读取 SkillId 与 SameNamePolicy）；
-	 *   BoundEntityCardId / BoundStatusId - 真实来源锚点；
+	 *   BoundEntityCardId / BoundStatusId / BoundMainSealId - 分别为装备、状态、主印的真实来源锚点；
 	 *   ContributorProbBonusBp - 该贡献者附带的万分比概率增量（用于 Merge 策略移除后重算）；
 	 *   OutInstance - 输出注册或合并后的主技能实例；
 	 *   OutContributorId - 输出本次分配的贡献者 ID；
@@ -279,7 +285,8 @@ public:
 		int32 ContributorProbBonusBp,
 		FHeroKillSkillInstance& OutInstance,
 		uint64& OutContributorId,
-		FString& OutError);
+		FString& OutError,
+		uint64 BoundMainSealId = 0);
 
 	/**
 	 * 从合并技能实例中移除单个贡献者并重算剩余在位状态（Step 21）。

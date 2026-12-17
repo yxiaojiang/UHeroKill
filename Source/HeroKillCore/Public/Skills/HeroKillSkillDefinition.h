@@ -123,6 +123,9 @@ struct HEROKILLCORE_API FHeroKillSkillDefinition
 	/** 显示名。 */
 	FString Name;
 
+	/** 可供辅印选择的稳定技能标签。 */
+	TArray<FString> Tags;
+
 	/** 定义来源类别。 */
 	EHeroKillSkillDefSource SourceCategory = EHeroKillSkillDefSource::Innate;
 

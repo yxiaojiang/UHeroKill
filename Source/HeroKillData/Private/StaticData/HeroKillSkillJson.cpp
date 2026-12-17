@@ -379,6 +379,23 @@ namespace HeroKillDataLoaderInternal
 				AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("cost"), TEXT("强制触发技能不支持需要玩家选牌的费用配置"));
 			}
 
+			if ((*Obj)->HasField(TEXT("tags")))
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Tags = nullptr;
+				if (ReadArrayField(*Obj, TEXT("tags"), LogicalPath, SkillId, Diagnostics, Tags, false))
+				{
+					for (const TSharedPtr<FJsonValue>& Value : *Tags)
+					{
+						FString Tag;
+						if (!Value.IsValid() || Value->Type != EJson::String || !Value->TryGetString(Tag)
+							|| Tag.TrimStartAndEnd().IsEmpty() || Skill.Tags.Contains(Tag))
+						{
+							AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("tags"), TEXT("技能标签必须为非空且不重复的字符串"));
+						}
+						else Skill.Tags.Add(MoveTemp(Tag));
+					}
+				}
+			}
 			if ((*Obj)->HasField(TEXT("conditionIds")))
 			{
 				const TArray<TSharedPtr<FJsonValue>>* Conditions = nullptr;

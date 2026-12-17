@@ -361,8 +361,31 @@ namespace HeroKillDataLoaderInternal
 		const FString EntryId = OutModifier.ModifierId.IsEmpty() ? SealId : OutModifier.ModifierId;
 		FString ScopeText, KindText, OpText;
 		if (ReadStringField(Obj, TEXT("scope"), Path, EntryId, Diagnostics, ScopeText, false) && !TryParseScope(ScopeText, OutModifier.Scope)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("scope"), TEXT("未知修正绑定作用域"));
-		ReadStringField(Obj, TEXT("target"), Path, EntryId, Diagnostics, OutModifier.TargetSkillId, false);
-		if (!OutModifier.TargetSkillId.IsEmpty() && !Skills.Contains(OutModifier.TargetSkillId)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("target"), FString::Printf(TEXT("目标技能 %s 不存在"), *OutModifier.TargetSkillId));
+		FString Target;
+		if (ReadStringField(Obj, TEXT("target"), Path, EntryId, Diagnostics, Target, false))
+		{
+			if (Target.RemoveFromStart(TEXT("Tag:"), ESearchCase::CaseSensitive))
+			{
+				bool bKnown = false;
+				for (const auto& Skill : Skills)
+				{
+					if (Skill.Value.Tags.Contains(Target)) { bKnown = true; break; }
+				}
+				if (!bKnown) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("target"), FString::Printf(TEXT("目标技能标签 %s 不存在"), *Target));
+				OutModifier.TargetSkillTag = MoveTemp(Target);
+			}
+			else
+			{
+				if (!Skills.Contains(Target)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("target"), FString::Printf(TEXT("目标技能 %s 不存在"), *Target));
+				OutModifier.TargetSkillId = MoveTemp(Target);
+			}
+		}
+		if (Obj->HasField(TEXT("mainSlotIndex"))
+			&& ReadIntField(Obj, TEXT("mainSlotIndex"), Path, EntryId, Diagnostics, OutModifier.TargetMainSlotIndex)
+			&& (OutModifier.Scope != EHeroKillSealBindingScope::OwnerMainSeal || OutModifier.TargetMainSlotIndex < 0))
+		{
+			AddDiagnostic(Diagnostics, Path, EntryId, TEXT("mainSlotIndex"), TEXT("仅 OwnerMainSeal 可指定非负主槽编号"));
+		}
 		const bool bKindRead = ReadStringField(Obj, TEXT("kind"), Path, EntryId, Diagnostics, KindText, false);
 		const bool bKindValid = bKindRead && TryParseKind(KindText, OutModifier.Kind);
 		if (bKindRead && !bKindValid) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("kind"), TEXT("未知四类修正 kind"));

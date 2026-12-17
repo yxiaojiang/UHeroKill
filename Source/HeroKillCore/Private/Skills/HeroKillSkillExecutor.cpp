@@ -695,7 +695,7 @@ bool FHeroKillSkillExecutor::ContinueAfterConfirmResponse(
 bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	FHeroKillBattle& Battle,
 	const FHeroKillSkillInstance& Instance,
-	const FHeroKillSkillDefinition& Def,
+	const FHeroKillSkillDefinition& BaseDefinition,
 	const FString& ListenTiming,
 	uint64 EventId,
 	const TArray<int32>& CostEntityCardIds,
@@ -708,7 +708,10 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	bOutSuspendedForChoice = false;
 
 	// 1. 立即锁定本次修正并汇总最终阈值（槽位顺序无关定点 int64 流水线；含合并同名技能贡献者加成）。
+	FHeroKillSkillDefinition Def = BaseDefinition;
+	const int32 SkillLevel = Battle.ApplyMainSealSkillLevel(Instance, Def);
 	TArray<FHeroKillProbModifier> EffectiveModifiers = Modifiers;
+	Battle.AppendSealProbabilityModifiers(Instance, bHasPreboundTarget ? PreboundTargetSeat : INDEX_NONE, EffectiveModifiers);
 	const int32 MergedBonusBp = Battle.SkillRegistry.GetMergedActiveProbBonusBp(Battle, Instance);
 	if (MergedBonusBp != 0)
 	{
@@ -793,6 +796,7 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	Record.TriggerMode = Def.TriggerMode;
 	Record.bConfirmed = true;
 	Record.FinalThreshold = PipelineResult.Final;
+	Record.SkillLevel = SkillLevel;
 	Record.bRollSuccess = RollResult.bSuccess;
 	Record.bConsumedSkillStream = RollResult.bConsumedSkillStream;
 	Record.bForcedTest = (RollResult.Kind == EHeroKillPermyriadKind::ForcedTest);
@@ -805,7 +809,7 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	if (!RollResult.bSuccess)
 	{
 		Battle.SkillFunnel.Record(
-			FHeroKillSkillEffects::MakeFunnelKey(Def, PipelineResult.Final),
+			FHeroKillSkillEffects::MakeFunnelKey(Def, PipelineResult.Final, Record.SkillLevel),
 			Record.bForcedTest ? EHeroKillFunnelPath::ForcedTest : EHeroKillFunnelPath::NaturalFail);
 		Battle.SkillExecutionLog.Add(Record);
 		OutError.Reset();
@@ -832,6 +836,7 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 		Battle.SkillTrigger.bWaitingBranchSelection = (AllowedBranches.Num() > 0);
 		Record.ChosenTargetSeat = LockedTarget;
 		Battle.SkillTrigger.PendingEffectRecord = Record;
+		Battle.SkillTrigger.PendingEffectDefinition = MoveTemp(Def);
 		if (!Battle.TrySuspendForDecision(
 			Instance.OwnerSeat,
 			EHeroKillRequestKind::SkillEffectTarget,
@@ -842,7 +847,7 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 			return false;
 		}
 		Battle.OpenRequest.SkillInstanceId = Instance.StableInstanceId;
-		Battle.OpenRequest.SkillDefId = Def.SkillId;
+		Battle.OpenRequest.SkillDefId = Record.DefId;
 		Battle.OpenRequest.AllowedTargetSeats = AllowedTargets;
 		Battle.OpenRequest.AllowedBranches = AllowedBranches;
 		bOutSuspendedForChoice = true;
@@ -884,8 +889,9 @@ bool FHeroKillSkillExecutor::ContinueAfterTargetResponse(
 	FHeroKillSkillExecutionRecord Record = Battle.SkillTrigger.PendingEffectRecord;
 	Battle.SkillTrigger.PendingEffectRecord = FHeroKillSkillExecutionRecord();
 
-	const FHeroKillSkillDefinition* Def = Battle.FindSkillDefinition(Record.DefId);
-	if (Def == nullptr)
+	TOptional<FHeroKillSkillDefinition> Def = MoveTemp(Battle.SkillTrigger.PendingEffectDefinition);
+	Battle.SkillTrigger.PendingEffectDefinition.Reset();
+	if (!Def.IsSet())
 	{
 		OutError = TEXT("局内缺少正在结算的技能定义");
 		return false;
