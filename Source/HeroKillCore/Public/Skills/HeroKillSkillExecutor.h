@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Probability/HeroKillFunnel.h"
 #include "Probability/HeroKillPermyriad.h"
 #include "Probability/HeroKillProbPipeline.h"
 #include "Skills/HeroKillSkillRegistry.h"
@@ -86,6 +87,9 @@ struct HEROKILLCORE_API FHeroKillSkillExecutionRecord
 
 	/** 确认时锁定的修正流水线日志。 */
 	TArray<FString> LockedModifierLog;
+
+	/** 本次随父事件单独压栈执行的辅印追加子效果轨迹（ChildEventId:ParentEventId:SourceKey:ModifierId:HandlerId）。 */
+	TArray<FString> ExecutedSubEffectTrace;
 };
 
 /**
@@ -154,6 +158,23 @@ struct FHeroKillSkillTriggerContinuation
 	/** 等待目标或分支选择时锁定的技能定义，避免挂起期间换印改写已确认效果。 */
 	TOptional<FHeroKillSkillDefinition> PendingEffectDefinition;
 
+	/** true 表示因嵌套子时点挂起，当前技能的辅印追加子效果延后至子时点弹栈恢复后执行（Step 25）。 */
+	bool bHasPendingAppendedEffects = false;
+
+	/** 延后执行的辅印追加子效果快照（挂起瞬间锁定，避免挂起期间换印改写）。 */
+	TArray<FHeroKillSealAppendedRuntimeEffect> PendingAppendedEffects;
+
+	/** 对应主技能执行记录在 SkillExecutionLog 中的下标，用于恢复后回写子效果轨迹与生效标记。 */
+	int32 PendingAppendedLogIndex = INDEX_NONE;
+
+	/** 延后追加子效果的作用目标座位与分支名。 */
+	int32 PendingAppendedTargetSeat = -1;
+	FString PendingAppendedChosenBranch;
+
+	/** 延后写入七级漏斗所需的键与强制测试标记。 */
+	FHeroKillFunnelKey PendingAppendedFunnelKey;
+	bool bPendingAppendedForcedTest = false;
+
 	/** 重置续体全部字段。 */
 	void Reset()
 	{
@@ -179,6 +200,13 @@ struct FHeroKillSkillTriggerContinuation
 		ExecutingInstanceId = 0ULL;
 		PendingEffectRecord = FHeroKillSkillExecutionRecord();
 		PendingEffectDefinition.Reset();
+		bHasPendingAppendedEffects = false;
+		PendingAppendedEffects.Reset();
+		PendingAppendedLogIndex = INDEX_NONE;
+		PendingAppendedTargetSeat = -1;
+		PendingAppendedChosenBranch.Reset();
+		PendingAppendedFunnelKey = FHeroKillFunnelKey();
+		bPendingAppendedForcedTest = false;
 	}
 };
 

@@ -1,10 +1,13 @@
-# Step 25 实施与自测记录（IMPLEMENTATION）
+# Step 26 实施与自测记录（IMPLEMENTATION）
 
-> 当前任务为 Step 25，Step 24 的完整实施、审核和延期项记录见 [归档索引](archive/2026-12-17_Step24_印槽装卸隔离与主辅印绑定审核/INDEX.md)。
+> 当前任务为 Step 26，Step 25 的完整实施、审核和延期项记录见 [归档索引](archive/2026-12-17_Step25_跨来源四象限联动与等价辅槽交换审核/INDEX.md)。
 
-## Step 25 启动记录（2026-12-17）
+## Step 26 启动记录（2026-12-17）
 
-- **前置状态**　Step 24 第 2 轮 `L2` 独立复审已 `APPROVED`，121/121 无头用例通过，`S24-R1-01`～`04` 与 `S19B-D01` 已全部核销并完成独立提交。
-- **计划范围**　接通辅印 `NumericParam`、`QuotaCostCondition`、`AppendedSubEffect` 三类修正的运行时结算；建立英雄自带技能 + 主印授予技能 + 辅印的四象限战斗夹具，覆盖目标存活与阵亡；验证等价辅槽交换前后阈值、数值、事件顺序、费用、限次与有效分母逐项一致。
-- **接入策略**　沿用 Step 24 的来源锚点、作用域与确定性排序，优先在 `Seals/` 模块新增修正收集、预检和结算辅助，技能执行器/注册表仅保留最小接入点。严禁把三类修正逻辑直接堆入当前 990 行的 `HeroKillSkillExecutor.cpp` 或 952 行的 `HeroKillSkillRegistry.cpp`。
-- **未开始项**　尚未修改 Step 25 业务代码，尚未产生 `HeroKill.S25.*` 回归报告；完成实现后补充门禁命令、报告路径与未验证边界，再交第 1 轮 L2 独立审核。
+- **前置状态**　Step 25 第 3 轮 `L2` 独立复审已 `APPROVED`，独立全量复跑 130/130 通过，`S25-R1-01`～`05` 已全部核销并完成独立提交与归档。
+- **计划范围**　
+  1. 在 `HeroKill.uproject` 启用内置 `SQLiteCore` 插件，在 `HeroKillData` 构建 `Storage/` 管理 `%LOCALAPPDATA%\HeroKill\player.db`（支持测试注入隔离目录）、`Logs\` 与 `Backups\`；
+  2. 单事务一次建齐 V1 全量表：`SchemaVersions`、`PlayerProfiles`、`GameSettings`、`HeroLoadouts`、`LoadoutSeals`（`(LoadoutId, SlotIndex)` 唯一）、`CustomDecks`、`CustomDeckCards`、`BattleRecords`（`BattleId` 唯一）、`BattleActions`（`(BattleId, ActionSeq)` 唯一）、`SkillStatistics`；
+  3. 落实 L2 存储异常防护（自动建目录、不可写报错并保留内存态、双连接短锁退避重试与失败回滚、一致性备份与损坏自动恢复、高版本库拒绝写入）；
+  4. 回读已存方案时重走当前静态数据校验并精确指出失效槽位（保留原方案供修复），完成当前版四类清单逐印、逐冲突规则与重点组合无头配装回归（`HeroKill.S26.*`）。
+- **未开始项**　尚未修改 `HeroKill.uproject` 与 `HeroKillData` 源码，尚未产生 `HeroKill.S26.*` 回归报告；完成实现并通过五项门禁后更新本记录，再交第 1 轮 L2 独立审核。

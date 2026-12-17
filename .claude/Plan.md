@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md)。在 Step 19 后增加 19A、19B，Step 20～36 沿用原编号。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　**Step 25 主印、辅印跨来源四象限联动与等价辅槽交换不变性**。Step 24 已通过第 2 轮 L2 独立复审并归档。辅印三类修正运行时结算优先放在 `Seals/`，避免继续扩展已达 990 行预警线的 `HeroKillSkillExecutor.cpp` 与 952 行的 `HeroKillSkillRegistry.cpp`。
+> - **当前活跃焦点**　**Step 26 启用内置 `SQLiteCore` 一次建齐 V1 全表、故障恢复演练与全量配装回归**。Step 25 已通过第 3 轮 L2 独立复审并归档（130/130 通过）。本地数据库、备份与恢复逻辑收口于 `Source/HeroKillData/{Public,Private}/Storage/`，严禁向 `HeroKillCore` 引入文件 IO 或数据库依赖。
 
 ---
 
@@ -221,7 +221,7 @@
   - **收口边界**：本步验收槽位隔离、主印换级与授予技能的等级参数锁定、辅印绑定及概率结算。`Target` 仅取判定前已锁定目标座位的辅印，按当前施术技能匹配；缺少目标时结算和诊断预览均未激活。
   - **单步验收标准**：`HeroKill.S24.*` 覆盖错槽/超槽/互斥/非法英雄拦截且旧方案不丢、装卸单槽不误伤同名其他来源、换级阈值即时同步、三种同名策略复测，以及孤儿辅印「允许保存 → 输出 `Inactive: TargetSkillMissing` → 装上对应主印后自动激活」全链路。
 
-- [ ] **Step 25｜验证英雄 + 主印 + 辅印跨来源四象限联动与等价辅槽交换不变性（追溯原编号：81、82）**
+- [x] ~~**Step 25｜验证英雄 + 主印 + 辅印跨来源四象限联动与等价辅槽交换不变性（追溯原编号：81、82）**~~（2026-12-17 第 3 轮 L2 独立复审 `APPROVED`，130/130 通过；详见 [CRDocs 归档](../CRDocs/archive/2026-12-17_Step25_跨来源四象限联动与等价辅槽交换审核/INDEX.md)）
   - **涉及路径**：`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillCore/Private/Battle/`、`Source/HeroKillTests/`。
   - **运行时接入**：复用 Step 24 的绑定与来源追踪，接通并验收辅印的 `NumericParam`、`QuotaCostCondition`、`AppendedSubEffect` 三类修正，再执行以下完整联动与槽位交换验证。
   - **详细实施内容**：

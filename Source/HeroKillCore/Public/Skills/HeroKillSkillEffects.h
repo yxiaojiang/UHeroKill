@@ -104,6 +104,25 @@ public:
 		int32& OutTargetSeat);
 
 	/**
+	 * 只读判定单条效果处理器是否实际消费指定的整数 NumericParam（运行时写入与绑定诊断共用唯一口径）。
+	 * 参数：Battle - 当前对局（用于解析转化虚拟牌定义）；Effect - 单条效果规格；ParamName - 参数名。
+	 * 返回值：该效果处理器实际读取此数值参数返回 true，否则返回 false。
+	 */
+	static bool DoesEffectConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillEffectSpec& Effect, const FString& ParamName);
+
+	/**
+	 * 只读判定技能定义（含目标规则与各主效果处理器）是否实际消费指定的整数 NumericParam。
+	 */
+	static bool DoesSkillConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillSkillDefinition& Def, const FString& ParamName);
+
+	/**
+	 * 嵌套子时点挂起并弹栈恢复后，按原父事件压栈并继续执行延后的辅印追加子效果。
+	 * 参数：Battle - 当前对局；OutError - 预算超限或通道异常时的中文原因。
+	 * 返回值：全部追加子效果完成返回 true；预算超限或异常返回 false。
+	 */
+	static bool ResumePendingAppendedEffects(FHeroKillBattle& Battle, FString& OutError);
+
+	/**
 	 * 在判定成功后落地执行技能效果列表并写入七级漏斗（若目标已失效则记录 NaturalSuccessTargetLost 且绝不撤销判定与计次）。
 	 * 参数：
 	 *   Battle - 当前对局；
@@ -125,4 +144,26 @@ public:
 		FHeroKillSkillExecutionRecord& InOutRecord,
 		FString& OutError,
 		bool* bOutChildSuspended = nullptr);
+
+private:
+	/** 执行单条已校验的效果规格（内部共用，支持主效果与辅印追加子效果）。 */
+	static bool ExecuteSingleEffect(
+		FHeroKillBattle& Battle,
+		const FHeroKillEffectSpec& Effect,
+		uint64 CurrentEventId,
+		int32 EffectSeat,
+		const FString& ChosenBranch,
+		FHeroKillSkillExecutionRecord& InOutRecord,
+		FString& OutError,
+		bool& bOutSuspendedByChild);
+
+	/** 依次为辅印追加子效果压入父子事件、扣减操作级预算并校验实际栈顶父事件一致。 */
+	static bool ExecuteAppendedSealEffects(
+		FHeroKillBattle& Battle,
+		const TArray<FHeroKillSealAppendedRuntimeEffect>& AppendedList,
+		uint64 ParentEventId,
+		int32 EffectSeat,
+		const FString& ChosenBranch,
+		FHeroKillSkillExecutionRecord& InOutRecord,
+		FString& OutError);
 };

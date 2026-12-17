@@ -137,6 +137,12 @@ struct HEROKILLCORE_API FHeroKillSkillRecheckContext
 
 	/** 关联的事件号。 */
 	uint64 EventId = 0ULL;
+
+	/** 当前实际触发时点（主动技统一填 ActivePlayPhase，被动填监听时点）。 */
+	FString TriggerTiming;
+
+	/** 是否在重验内部直接校验生效效果可执行性与强制技选牌费用（初筛阶段若由调用方记录跳过则传 false）。 */
+	bool bEnforceExecutableAndMandatoryCost = true;
 };
 
 /**

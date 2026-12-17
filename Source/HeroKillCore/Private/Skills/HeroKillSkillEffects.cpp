@@ -36,15 +36,14 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 		OutError = FString::Printf(TEXT("技能 %s 缺少可执行的效果定义"), *Def.SkillId);
 		return false;
 	}
-	for (int32 Index = 0; Index < Def.Effects.Num(); ++Index)
+	auto ValidateOneEffect = [&Def, &OutError](const FHeroKillEffectSpec& Effect, bool bIsAppended, bool bIsLastPrimary) -> bool
 	{
-		const FHeroKillEffectSpec& Effect = Def.Effects[Index];
 		if (Effect.HandlerId == TEXT("EFF_VIRTUAL_CARD_CONVERT"))
 		{
-			// 转化独占主动提交入口和根事件，普通效果循环无法承接转化或执行伴生效果。
-			if (Def.TriggerMode != EHeroKillSkillTriggerMode::Active || Def.Effects.Num() != 1)
+			// 转化独占主动提交入口和根事件，普通效果循环或辅印追加子效果无法承接转化，转化技亦不支持辅印追加子效果。
+			if (bIsAppended || Def.TriggerMode != EHeroKillSkillTriggerMode::Active || Def.Effects.Num() != 1 || !Def.AppendedSealEffects.IsEmpty())
 			{
-				OutError = FString::Printf(TEXT("技能 %s 的 EFF_VIRTUAL_CARD_CONVERT 只能作为主动技能的唯一效果"), *Def.SkillId);
+				OutError = FString::Printf(TEXT("技能 %s 的 EFF_VIRTUAL_CARD_CONVERT 只能作为主动技能的唯一效果且不支持辅印追加子效果"), *Def.SkillId);
 				return false;
 			}
 		}
@@ -56,12 +55,23 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 				OutError = TEXT("命中装备效果的监听时点或目标规则非法");
 				return false;
 			}
+			if (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE"))
+			{
+				FString FollowupId;
+				const auto* FollowupParam = Effect.Params.Find(TEXT("FollowupCardId"));
+				if (FollowupParam == nullptr || !FollowupParam->TryGetString(FollowupId) || FollowupId.IsEmpty())
+				{
+					OutError = TEXT("追击杀效果缺少有效的 FollowupCardId 字符串参数");
+					return false;
+				}
+			}
 		}
 		else if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && Def.ListenTiming == TEXT("BeforeStrikeDamage"))
 		{
 			const auto* Param = Effect.Params.Find(TEXT("DamageDelta"));
 			int32 Delta = 0;
-			if (Def.TargetRule != TEXT("Other") || Param == nullptr || !Param->TryGetInt(Delta))
+			if ((Def.TargetRule != TEXT("Other") && Def.TargetRule != TEXT("Self"))
+				|| Param == nullptr || !Param->TryGetInt(Delta))
 			{
 				OutError = TEXT("伤害修正需要指向受伤角色并指定整数增量");
 				return false;
@@ -79,19 +89,76 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 		}
 		else if (Effect.HandlerId == TEXT("EFF_TRIGGER_TIMING"))
 		{
-			// 异步续体只保存下一条技能的游标，因此派发子时点后不能再有同技能效果。
-			if (Index != Def.Effects.Num() - 1)
+			// 异步续体只保存下一条技能的游标，因此派发子时点只能位于主效果序列末尾且不可作为追加子效果。
+			if (bIsAppended || !bIsLastPrimary)
 			{
 				OutError = FString::Printf(TEXT("技能 %s 的 EFF_TRIGGER_TIMING 必须位于效果序列末尾"), *Def.SkillId);
 				return false;
 			}
+			if (const auto* TimingParam = Effect.Params.Find(TEXT("ChildTiming")))
+			{
+				FString ChildTiming;
+				if (!TimingParam->TryGetString(ChildTiming) || ChildTiming.IsEmpty())
+				{
+					OutError = TEXT("嵌套触发效果的 ChildTiming 参数必须为非空字符串");
+					return false;
+				}
+			}
+			if (const auto* ReuseParam = Effect.Params.Find(TEXT("SameEventDedupTest")))
+			{
+				bool bReuse = false;
+				if (!ReuseParam->TryGetBool(bReuse))
+				{
+					OutError = TEXT("嵌套触发效果的 SameEventDedupTest 参数必须为布尔值");
+					return false;
+				}
+			}
 		}
-		else if (Effect.HandlerId != TEXT("EFF_DRAW_CARDS") && Effect.HandlerId != TEXT("EFF_HEAL_HP"))
+		else if (Effect.HandlerId == TEXT("EFF_DRAW_CARDS"))
+		{
+			if (const auto* Param = Effect.Params.Find(TEXT("DrawCount")))
+			{
+				int32 DrawCount = 0;
+				if (!Param->TryGetInt(DrawCount) || DrawCount < 0)
+				{
+					OutError = TEXT("摸牌效果的 DrawCount 参数必须为非负整数");
+					return false;
+				}
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_HEAL_HP"))
+		{
+			if (const auto* Param = Effect.Params.Find(TEXT("Heal")))
+			{
+				int32 HealAmount = 0;
+				if (!Param->TryGetInt(HealAmount) || HealAmount < 0)
+				{
+					OutError = TEXT("回复效果的 Heal 参数必须为非负整数");
+					return false;
+				}
+			}
+		}
+		else
 		{
 			OutError = FString::Printf(
 				TEXT("技能 %s 包含当前阶段尚未实现的效果处理器 %s，拒绝发动"),
 				*Def.SkillId,
 				*Effect.HandlerId);
+			return false;
+		}
+		return true;
+	};
+	for (int32 Index = 0; Index < Def.Effects.Num(); ++Index)
+	{
+		if (!ValidateOneEffect(Def.Effects[Index], false, Index == Def.Effects.Num() - 1))
+		{
+			return false;
+		}
+	}
+	for (const FHeroKillSealAppendedRuntimeEffect& Appended : Def.AppendedSealEffects)
+	{
+		if (!ValidateOneEffect(Appended.Effect, true, false))
+		{
 			return false;
 		}
 	}
@@ -339,44 +406,22 @@ void FHeroKillSkillEffects::ResolveDamageSkillEffectTarget(
 	}
 }
 
-bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
+bool FHeroKillSkillEffects::ExecuteSingleEffect(
 	FHeroKillBattle& Battle,
-	const FHeroKillSkillDefinition& Def,
-	uint64 EventId,
-	int32 TargetSeat,
+	const FHeroKillEffectSpec& Effect,
+	uint64 CurrentEventId,
+	int32 EffectSeat,
 	const FString& ChosenBranch,
 	FHeroKillSkillExecutionRecord& InOutRecord,
 	FString& OutError,
-	bool* bOutChildSuspended)
-{
-	if (bOutChildSuspended != nullptr)
-	{
-		*bOutChildSuspended = false;
-	}
-	InOutRecord.ChosenTargetSeat = TargetSeat;
-	InOutRecord.ChosenBranch = ChosenBranch;
-
-	// 判定成功后目标若已失效：绝不撤销已完成判定、费用与计次，记为 NaturalSuccessTargetLost。
-	if (!IsTargetStillValidForEffect(Battle, InOutRecord.OwnerSeat, Def.TargetRule, TargetSeat))
-	{
-		InOutRecord.bTargetLostAfterRoll = true;
-		InOutRecord.bEffectApplied = false;
-		Battle.SkillFunnel.Record(
-			MakeFunnelKey(Def, InOutRecord.FinalThreshold, InOutRecord.SkillLevel),
-			InOutRecord.bForcedTest ? EHeroKillFunnelPath::ForcedTest : EHeroKillFunnelPath::NaturalSuccessTargetLost);
-		OutError.Reset();
-		return true;
-	}
-
-	const int32 EffectSeat = (TargetSeat >= 0) ? TargetSeat : InOutRecord.OwnerSeat;
-	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	bool& bOutSuspendedByChild)
 	{
 		if (Effect.HandlerId == TEXT("EFF_DRAW_CARDS"))
 		{
 			// 若玩家选了分支且不是 Draw 分支（例如 Heal），跳过摸牌效果。
 			if (!ChosenBranch.IsEmpty() && ChosenBranch.Equals(TEXT("Heal"), ESearchCase::IgnoreCase))
 			{
-				continue;
+				return true;
 			}
 			int32 DrawCount = 1;
 			if (const FHeroKillEffectParamValue* Param = Effect.Params.Find(TEXT("DrawCount")))
@@ -385,7 +430,7 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 			}
 			if (DrawCount > 0)
 			{
-				const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, DrawCount, EventId);
+				const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, DrawCount, CurrentEventId);
 				if (!Drawn.bSuccess)
 				{
 					OutError = Drawn.ErrorReason;
@@ -397,7 +442,7 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 		{
 			if (!ChosenBranch.IsEmpty() && ChosenBranch.Equals(TEXT("Draw"), ESearchCase::IgnoreCase))
 			{
-				continue;
+				return true;
 			}
 			int32 HealAmount = 1;
 			if (const FHeroKillEffectParamValue* Param = Effect.Params.Find(TEXT("Heal")))
@@ -419,7 +464,12 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 		else if (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE"))
 		{
 			FString CardId;
-			Effect.Params.FindChecked(TEXT("FollowupCardId")).TryGetString(CardId);
+			const FHeroKillEffectParamValue* Param = Effect.Params.Find(TEXT("FollowupCardId"));
+			if (Param == nullptr || !Param->TryGetString(CardId))
+			{
+				OutError = TEXT("追击杀效果缺少 FollowupCardId 参数");
+				return false;
+			}
 			FHeroKillStrikePlay::ScheduleFollowup(Battle, CardId);
 		}
 		else if (Effect.HandlerId == TEXT("EFF_DISCARD_ON_HIT"))
@@ -430,7 +480,7 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 			{
 				const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(Equipment[0]);
 				FHeroKillCardMoveBatchRequest Request;
-				Request.BatchEventId = EventId;
+				Request.BatchEventId = CurrentEventId;
 				Request.ReasonTag = TEXT("SkillDiscardOnHit");
 				auto& Item = Request.Items.AddDefaulted_GetRef();
 				Item.EntityCardId = Card->EntityCardId;
@@ -448,14 +498,27 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 		else if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE"))
 		{
 			int32 Delta = 0;
-			Effect.Params.FindChecked(TEXT("DamageDelta")).TryGetInt(Delta);
-			Battle.Strike.SourceModifier = static_cast<int32>(FMath::Clamp<int64>(
-				static_cast<int64>(Battle.Strike.SourceModifier) + Delta, MIN_int32, MAX_int32));
+			const FHeroKillEffectParamValue* Param = Effect.Params.Find(TEXT("DamageDelta"));
+			if (Param == nullptr || !Param->TryGetInt(Delta))
+			{
+				OutError = TEXT("伤害修正效果缺少整数 DamageDelta 参数");
+				return false;
+			}
+			int32& ModifierSlot = (InOutRecord.OwnerSeat == Battle.Strike.DefenderSeat)
+				? Battle.Strike.TargetModifier
+				: Battle.Strike.SourceModifier;
+			ModifierSlot = static_cast<int32>(FMath::Clamp<int64>(
+				static_cast<int64>(ModifierSlot) + Delta, MIN_int32, MAX_int32));
 		}
 		else if (Effect.HandlerId == TEXT("EFF_JUDGMENT_DRAW"))
 		{
 			FString Color;
-			Effect.Params.FindChecked(TEXT("JudgmentColor")).TryGetString(Color);
+			const FHeroKillEffectParamValue* Param = Effect.Params.Find(TEXT("JudgmentColor"));
+			if (Param == nullptr || !Param->TryGetString(Color) || (Color != TEXT("Red") && Color != TEXT("Black")))
+			{
+				OutError = TEXT("判定摸牌效果需要指定红色或黑色");
+				return false;
+			}
 			FHeroKillJudgmentPredicate Predicate;
 			Predicate.bMatchColor = true;
 			Predicate.Color = Color == TEXT("Red") ? EHeroKillCardColor::Red : EHeroKillCardColor::Black;
@@ -466,7 +529,7 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 			}
 			if (Judgment.Status == EHeroKillJudgmentStatus::Success)
 			{
-				const auto Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, 1, EventId);
+				const auto Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, 1, CurrentEventId);
 				if (!Drawn.bSuccess)
 				{
 					OutError = Drawn.ErrorReason;
@@ -493,17 +556,214 @@ bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
 				EffectSeat >= 0,
 				EffectSeat,
 				bReuseSameEventId,
-				EventId,
+				CurrentEventId,
 				bChildSuspended,
 				OutError))
 			{
 				return false;
 			}
-			if (bChildSuspended && bOutChildSuspended != nullptr)
+			if (bChildSuspended)
 			{
-				*bOutChildSuspended = true;
+				bOutSuspendedByChild = true;
 			}
 		}
+		return true;
+	}
+
+	/** 依次为辅印追加子效果压入父子事件并扣减操作级预算，校验实际栈顶父事件与传入父事件一致。 */
+bool FHeroKillSkillEffects::ExecuteAppendedSealEffects(
+	FHeroKillBattle& Battle,
+	const TArray<FHeroKillSealAppendedRuntimeEffect>& AppendedList,
+	uint64 ParentEventId,
+	int32 EffectSeat,
+	const FString& ChosenBranch,
+	FHeroKillSkillExecutionRecord& InOutRecord,
+	FString& OutError)
+{
+	for (const FHeroKillSealAppendedRuntimeEffect& Appended : AppendedList)
+	{
+		if (Battle.EventStack.IsEmpty() || Battle.EventStack.Last().EventId != ParentEventId)
+		{
+			OutError = TEXT("辅印追加子效果执行时父事件栈顶不匹配");
+			return false;
+		}
+		if (!Battle.TryPushChildEvent(OutError))
+		{
+			return false;
+		}
+		const uint64 ChildEventId = Battle.EventStack.Last().EventId;
+		const uint64 ActualParentEventId = Battle.EventStack.Last().ParentEventId;
+		FHeroKillSkillChain::AppendTriggerTrace(
+			Battle,
+			ChildEventId,
+			TEXT("SealSubEffect"),
+			Appended.ModifierId,
+			InOutRecord.OwnerSeat);
+		bool bDummySuspended = false;
+		if (!ExecuteSingleEffect(Battle, Appended.Effect, ChildEventId, EffectSeat, ChosenBranch, InOutRecord, OutError, bDummySuspended))
+		{
+			FString PopError;
+			Battle.TryPopChildEvent(PopError);
+			return false;
+		}
+		InOutRecord.ExecutedSubEffectTrace.Add(FString::Printf(
+			TEXT("%llu:%llu:%s:%s:%s"),
+			ChildEventId,
+			ActualParentEventId,
+			*Appended.SourceKey,
+			*Appended.ModifierId,
+			*Appended.Effect.HandlerId));
+		if (!Battle.TryPopChildEvent(OutError))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FHeroKillSkillEffects::DoesEffectConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillEffectSpec& Effect, const FString& ParamName)
+{
+	if (Effect.HandlerId == TEXT("EFF_DRAW_CARDS")) return ParamName == TEXT("DrawCount");
+	if (Effect.HandlerId == TEXT("EFF_HEAL_HP")) return ParamName == TEXT("Heal");
+	if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE")) return ParamName == TEXT("DamageDelta");
+	if (Effect.HandlerId == TEXT("EFF_VIRTUAL_CARD_CONVERT") && (ParamName == TEXT("Distance") || ParamName == TEXT("AttackRange")))
+	{
+		FString VirtualId;
+		const auto* IdParam = Effect.Params.Find(TEXT("VirtualCardId"));
+		const FHeroKillCardDefinition* CardDef = (IdParam != nullptr && IdParam->TryGetString(VirtualId))
+			? Battle.FindCardDefinition(VirtualId) : nullptr;
+		return CardDef != nullptr && !CardDef->Effects.IsEmpty() && CardDef->Effects[0].HandlerId == TEXT("EFF_DEAL_DAMAGE");
+	}
+	return false;
+}
+
+bool FHeroKillSkillEffects::DoesSkillConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillSkillDefinition& Def, const FString& ParamName)
+{
+	if (ParamName == TEXT("TargetCount"))
+	{
+		return Def.TargetRule != TEXT("None");
+	}
+	for (const FHeroKillEffectSpec& Eff : Def.Effects)
+	{
+		if (DoesEffectConsumeNumericParam(Battle, Eff, ParamName))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool FHeroKillSkillEffects::ResumePendingAppendedEffects(FHeroKillBattle& Battle, FString& OutError)
+{
+	if (!Battle.SkillTrigger.bHasPendingAppendedEffects)
+	{
+		OutError.Reset();
+		return true;
+	}
+	const uint64 ParentEventId = Battle.SkillTrigger.EventId;
+	const TArray<FHeroKillSealAppendedRuntimeEffect> AppendedList = MoveTemp(Battle.SkillTrigger.PendingAppendedEffects);
+	const int32 LogIndex = Battle.SkillTrigger.PendingAppendedLogIndex;
+	const int32 TargetSeat = Battle.SkillTrigger.PendingAppendedTargetSeat;
+	const FString ChosenBranch = MoveTemp(Battle.SkillTrigger.PendingAppendedChosenBranch);
+	const FHeroKillFunnelKey FunnelKey = Battle.SkillTrigger.PendingAppendedFunnelKey;
+	const bool bForcedTest = Battle.SkillTrigger.bPendingAppendedForcedTest;
+	Battle.SkillTrigger.bHasPendingAppendedEffects = false;
+	Battle.SkillTrigger.PendingAppendedEffects.Reset();
+	Battle.SkillTrigger.PendingAppendedLogIndex = INDEX_NONE;
+	Battle.SkillTrigger.PendingAppendedTargetSeat = -1;
+	Battle.SkillTrigger.PendingAppendedChosenBranch.Reset();
+
+	if (!Battle.SkillExecutionLog.IsValidIndex(LogIndex))
+	{
+		OutError = TEXT("延后追加子效果缺少对应的技能执行记录");
+		return false;
+	}
+	FHeroKillSkillExecutionRecord& Record = Battle.SkillExecutionLog[LogIndex];
+	const int32 EffectSeat = (TargetSeat >= 0) ? TargetSeat : Record.OwnerSeat;
+	if (!ExecuteAppendedSealEffects(
+		Battle, AppendedList, ParentEventId, EffectSeat, ChosenBranch, Record, OutError))
+	{
+		return false;
+	}
+	Record.bEffectApplied = true;
+	Battle.SkillFunnel.Record(
+		FunnelKey,
+		bForcedTest ? EHeroKillFunnelPath::ForcedTest : EHeroKillFunnelPath::NaturalSuccessApplied);
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillSkillEffects::ApplyEffectsAndFinishRecord(
+	FHeroKillBattle& Battle,
+	const FHeroKillSkillDefinition& Def,
+	uint64 EventId,
+	int32 TargetSeat,
+	const FString& ChosenBranch,
+	FHeroKillSkillExecutionRecord& InOutRecord,
+	FString& OutError,
+	bool* bOutChildSuspended)
+{
+	if (bOutChildSuspended != nullptr)
+	{
+		*bOutChildSuspended = false;
+	}
+	InOutRecord.ChosenTargetSeat = TargetSeat;
+	InOutRecord.ChosenBranch = ChosenBranch;
+
+	// 判定成功后目标若已失效或目标数被压至 0：绝不撤销已完成判定、费用与计次，记为 NaturalSuccessTargetLost。
+	if ((Def.TargetRule != TEXT("None") && 1LL + static_cast<int64>(Def.SealTargetCountDelta) <= 0)
+		|| !IsTargetStillValidForEffect(Battle, InOutRecord.OwnerSeat, Def.TargetRule, TargetSeat))
+	{
+		InOutRecord.bTargetLostAfterRoll = true;
+		InOutRecord.bEffectApplied = false;
+		Battle.SkillFunnel.Record(
+			MakeFunnelKey(Def, InOutRecord.FinalThreshold, InOutRecord.SkillLevel),
+			InOutRecord.bForcedTest ? EHeroKillFunnelPath::ForcedTest : EHeroKillFunnelPath::NaturalSuccessTargetLost);
+		OutError.Reset();
+		return true;
+	}
+
+	const int32 EffectSeat = (TargetSeat >= 0) ? TargetSeat : InOutRecord.OwnerSeat;
+	bool bSuspendedByChild = false;
+	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	{
+		if (!ExecuteSingleEffect(
+			Battle, Effect, EventId, EffectSeat, ChosenBranch, InOutRecord, OutError, bSuspendedByChild))
+		{
+			return false;
+		}
+	}
+	if (bSuspendedByChild && bOutChildSuspended != nullptr)
+	{
+		*bOutChildSuspended = true;
+	}
+
+	// 若末尾嵌套子时点已挂起等待玩家响应，将辅印追加子效果延后至子时点弹栈恢复后，确保挂在原父事件下并按跨响应预算扣减。
+	if (bSuspendedByChild && !Def.AppendedSealEffects.IsEmpty())
+	{
+		for (int32 ParentIdx = Battle.ParentSkillTriggerStack.Num() - 1; ParentIdx >= 0; --ParentIdx)
+		{
+			FHeroKillSkillTriggerContinuation& SavedParent = Battle.ParentSkillTriggerStack[ParentIdx];
+			if (SavedParent.EventId == EventId && SavedParent.bResumeParentOnChildFinish && !SavedParent.bHasPendingAppendedEffects)
+			{
+				SavedParent.bHasPendingAppendedEffects = true;
+				SavedParent.PendingAppendedEffects = Def.AppendedSealEffects;
+				SavedParent.PendingAppendedLogIndex = Battle.SkillExecutionLog.Num();
+				SavedParent.PendingAppendedTargetSeat = TargetSeat;
+				SavedParent.PendingAppendedChosenBranch = ChosenBranch;
+				SavedParent.PendingAppendedFunnelKey = MakeFunnelKey(Def, InOutRecord.FinalThreshold, InOutRecord.SkillLevel);
+				SavedParent.bPendingAppendedForcedTest = InOutRecord.bForcedTest;
+				break;
+			}
+		}
+		OutError.Reset();
+		return true;
+	}
+
+	if (!ExecuteAppendedSealEffects(
+		Battle, Def.AppendedSealEffects, EventId, EffectSeat, ChosenBranch, InOutRecord, OutError))
+	{
+		return false;
 	}
 
 	InOutRecord.bEffectApplied = true;

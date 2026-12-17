@@ -64,16 +64,13 @@ bool FHeroKillSkillExecutor::TryCommitActiveSkill(
 		OutError = TEXT("该技能不是主动技能，不能通过主动意图提交");
 		return false;
 	}
-	if (!FHeroKillSkillEffects::ValidateExecutableEffects(*Def, OutError))
-	{
-		return false;
-	}
+	FHeroKillSkillDefinition EffectiveDef;
+	const FString ActiveTiming = TEXT("ActivePlayPhase");
+	Battle.ResolveEffectiveSkillDefinition(*Instance, *Def, TargetSeat >= 0 ? TargetSeat : INDEX_NONE, EffectiveDef, &ActiveTiming);
+	if (!FHeroKillSkillEffects::ValidateExecutableEffects(EffectiveDef, OutError)) return false;
 
 	// 2. 提交确认点实时重验（只读，失败零变更）。
-	FHeroKillSkillRecheckContext Context;
-	Context.Battle = &Battle;
-	Context.bHasTargetSeat = (TargetSeat >= 0);
-	Context.TargetSeat = TargetSeat;
+	FHeroKillSkillRecheckContext Context{ &Battle, TargetSeat >= 0, TargetSeat, 0ULL, ActiveTiming, true };
 	FHeroKillSkillSkip Skip;
 	if (!Battle.SkillRegistry.TryRecheck(InstanceId, Context, Skip))
 	{
@@ -81,21 +78,12 @@ bool FHeroKillSkillExecutor::TryCommitActiveSkill(
 		return false;
 	}
 	// Step 21：若为转化技（EFF_VIRTUAL_CARD_CONVERT），交由专用转化结算模块执行底牌锁定与目标牌派发。
-	if (FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+	if (FHeroKillVirtualCardConvert::IsConversionSkill(EffectiveDef))
 	{
 		return FHeroKillVirtualCardConvert::TryCommitConversion(
-			Battle,
-			*Instance,
-			*Def,
-			CostCards,
-			TargetSeat,
-			Modifiers,
-			OutError);
+			Battle, *Instance, EffectiveDef, CostCards, TargetSeat, Modifiers, OutError);
 	}
-	if (!FHeroKillSkillEffects::ValidateSkillCostCards(Battle, Seat, *Def, CostCards, OutError))
-	{
-		return false;
-	}
+	if (!FHeroKillSkillEffects::ValidateSkillCostCards(Battle, Seat, EffectiveDef, CostCards, OutError)) return false;
 
 	// 3. 正式开启根操作并分配根事件帧。
 	const FString CommandTag = FString::Printf(
@@ -217,27 +205,29 @@ bool FHeroKillSkillExecutor::TryTriggerTiming(
 			continue;
 		}
 
-		FHeroKillSkillRecheckContext PreContext;
-		PreContext.Battle = &Battle;
-		PreContext.bHasTargetSeat = bHasTargetSeat;
-		PreContext.TargetSeat = TargetSeat;
+		FHeroKillSkillRecheckContext PreContext{ &Battle, bHasTargetSeat, TargetSeat, 0ULL, TimingName, false };
 		FHeroKillSkillSkip Skip;
-		if (!Battle.SkillRegistry.TryRecheck(Instance.StableInstanceId, PreContext, Skip))
-		{
-			continue;
-		}
+		if (!Battle.SkillRegistry.TryRecheck(Instance.StableInstanceId, PreContext, Skip)) continue;
 
-		// 直接调用时点入口：强制触发技配置选牌费用在分配任何事件与写入任何日志前明确拒绝。
-		if (Def->TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
-			&& (Def->Cost.CardCount > 0 || Def->Cost.DiscardCount > 0))
+		FHeroKillSkillDefinition EffectiveDef;
+		Battle.ResolveEffectiveSkillDefinition(Instance, *Def, bHasTargetSeat ? TargetSeat : INDEX_NONE, EffectiveDef, &TimingName);
+		// 强制触发技被辅印加上选牌费用：已在正式结算事件栈内（如杀响应后时点）时隔离跳过，避免已提交响应进入内部故障；直接空栈调用时拒绝整批且零日志变更。
+		if (EffectiveDef.TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
+			&& (EffectiveDef.Cost.CardCount > 0 || EffectiveDef.Cost.DiscardCount > 0))
 		{
-			OutError = FString::Printf(TEXT("强制触发技能 %s 不支持需要玩家选牌的费用配置"), *Def->SkillId);
+			const FString CostErr = FString::Printf(TEXT("强制触发技能 %s 不支持需要玩家选牌的费用配置"), *Def->SkillId);
+			if (!Battle.EventStack.IsEmpty())
+			{
+				PendingSkips.Add({ Instance.StableInstanceId, Instance.DefId, Instance.OwnerSeat, Def, CostErr });
+				continue;
+			}
+			OutError = CostErr;
 			return false;
 		}
 
 		// 单个尚不可执行的被动技能先暂存隔离记录，待整批受理通过后再落盘。
 		FString EffectError;
-		if (!FHeroKillSkillEffects::ValidateExecutableEffects(*Def, EffectError))
+		if (!FHeroKillSkillEffects::ValidateExecutableEffects(EffectiveDef, EffectError))
 		{
 			FPendingPassiveSkip Pending;
 			Pending.StableInstanceId = Instance.StableInstanceId;
@@ -354,33 +344,24 @@ bool FHeroKillSkillExecutor::TryDispatchPostDamage(
 			EffectTargetSeat);
 
 		// 3. 在分配子事件前先执行资格重验：已禁用、不在位、阵亡或条件不满足的实例直接跳过，不占事件预算。
-		FHeroKillSkillRecheckContext PreContext;
-		PreContext.Battle = &Battle;
-		PreContext.bHasTargetSeat = bHasEffectTarget;
-		PreContext.TargetSeat = EffectTargetSeat;
+		FHeroKillSkillRecheckContext PreContext{ &Battle, bHasEffectTarget, EffectTargetSeat, 0ULL, Def->ListenTiming, false };
 		FHeroKillSkillSkip Skip;
-		if (!Battle.SkillRegistry.TryRecheck(Instance.StableInstanceId, PreContext, Skip))
-		{
-			continue;
-		}
+		if (!Battle.SkillRegistry.TryRecheck(Instance.StableInstanceId, PreContext, Skip)) continue;
 
+		FHeroKillSkillDefinition EffectiveDef;
+		Battle.ResolveEffectiveSkillDefinition(Instance, *Def, bHasEffectTarget ? EffectTargetSeat : INDEX_NONE, EffectiveDef, &Def->ListenTiming);
 		// 4. 正式已提交伤害结算中的错误隔离：单个不支持费用或尚不可执行的监听者仅跳过自身，不中断伤害结算与其他合格技能。
-		if (Def->TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
-			&& (Def->Cost.CardCount > 0 || Def->Cost.DiscardCount > 0))
+		if (EffectiveDef.TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
+			&& (EffectiveDef.Cost.CardCount > 0 || EffectiveDef.Cost.DiscardCount > 0))
 		{
 			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
-				Battle,
-				Instance.StableInstanceId,
-				Instance.DefId,
-				Instance.OwnerSeat,
-				Def->ListenTiming,
-				Def,
+				Battle, Instance.StableInstanceId, Instance.DefId, Instance.OwnerSeat, Def->ListenTiming, Def,
 				FString::Printf(TEXT("强制触发技能 %s 不支持需要玩家选牌的费用配置"), *Def->SkillId));
 			continue;
 		}
 
 		FString EffectError;
-		if (!FHeroKillSkillEffects::ValidateExecutableEffects(*Def, EffectError))
+		if (!FHeroKillSkillEffects::ValidateExecutableEffects(EffectiveDef, EffectError))
 		{
 			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 				Battle,
@@ -482,6 +463,7 @@ bool FHeroKillSkillExecutor::TryBuildTriggerRecheckContext(
 	OutContext.bHasTargetSeat = Trigger.bHasEffectTargetSeat;
 	OutContext.TargetSeat = Trigger.EffectTargetSeat;
 	OutContext.EventId = Battle.SkillTrigger.BaseContextEventId;
+	OutContext.TriggerTiming = !Trigger.ListenTiming.IsEmpty() ? Trigger.ListenTiming : Battle.SkillTrigger.ListenTiming;
 	return true;
 }
 
@@ -707,9 +689,10 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 {
 	bOutSuspendedForChoice = false;
 
-	// 1. 立即锁定本次修正并汇总最终阈值（槽位顺序无关定点 int64 流水线；含合并同名技能贡献者加成）。
-	FHeroKillSkillDefinition Def = BaseDefinition;
-	const int32 SkillLevel = Battle.ApplyMainSealSkillLevel(Instance, Def);
+	// 1. 立即锁定本次修正并汇总最终阈值（槽位顺序无关定点 int64 流水线；含主印等级、辅印三类修正与合并同名贡献者加成）。
+	FHeroKillSkillDefinition Def;
+	const int32 SkillLevel = Battle.ResolveEffectiveSkillDefinition(
+		Instance, BaseDefinition, bHasPreboundTarget ? PreboundTargetSeat : INDEX_NONE, Def, &ListenTiming);
 	TArray<FHeroKillProbModifier> EffectiveModifiers = Modifiers;
 	Battle.AppendSealProbabilityModifiers(Instance, bHasPreboundTarget ? PreboundTargetSeat : INDEX_NONE, EffectiveModifiers);
 	const int32 MergedBonusBp = Battle.SkillRegistry.GetMergedActiveProbBonusBp(Battle, Instance);
@@ -966,6 +949,12 @@ bool FHeroKillSkillExecutor::FinishSkillTriggerContinuation(FHeroKillBattle& Bat
 		Battle.SkillTrigger.ExecutingInstanceId = 0ULL;
 		if (bAsyncResume)
 		{
+			// 若父技能因嵌套子时点挂起而延后了辅印追加子效果，先在恢复后的原父事件栈顶完成执行与预算校验。
+			if (Battle.SkillTrigger.bHasPendingAppendedEffects
+				&& !FHeroKillSkillEffects::ResumePendingAppendedEffects(Battle, OutError))
+			{
+				return false;
+			}
 			// 同事件去重可能让多层队列共用事件帧，只有各自保存的队列游标不会被内层覆盖。
 			// 主动技的空队列也由推进入口统一收尾。
 			Battle.SkillTrigger.Cursor += 1;

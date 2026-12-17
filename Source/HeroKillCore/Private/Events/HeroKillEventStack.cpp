@@ -116,7 +116,10 @@ bool FHeroKillBattle::TrySetActiveSkillIntent(
 		OutError = TEXT("只有主动技能可以在出牌阶段设置发动意图");
 		return false;
 	}
-	if (!FHeroKillSkillExecutor::ValidateExecutableEffects(*Def, OutError))
+	FHeroKillSkillDefinition EffectiveDef;
+	const FString ActiveTiming = TEXT("ActivePlayPhase");
+	ResolveEffectiveSkillDefinition(*Instance, *Def, TargetSeat >= 0 ? TargetSeat : INDEX_NONE, EffectiveDef, &ActiveTiming);
+	if (!FHeroKillSkillExecutor::ValidateExecutableEffects(EffectiveDef, OutError))
 	{
 		return false;
 	}
@@ -124,20 +127,21 @@ bool FHeroKillBattle::TrySetActiveSkillIntent(
 	Context.Battle = this;
 	Context.bHasTargetSeat = (TargetSeat >= 0);
 	Context.TargetSeat = TargetSeat;
+	Context.TriggerTiming = ActiveTiming;
 	FHeroKillSkillSkip Skip;
 	if (!SkillRegistry.TryRecheck(StableInstanceId, Context, Skip))
 	{
 		OutError = Skip.Reason.IsEmpty() ? TEXT("主动技能发动条件、限次或费用不满足") : Skip.Reason;
 		return false;
 	}
-	if (FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+	if (FHeroKillVirtualCardConvert::IsConversionSkill(EffectiveDef))
 	{
-		if (!FHeroKillVirtualCardConvert::ValidatePrecheck(*this, Seat, *Def, CostEntityCardIds, TargetSeat, OutError))
+		if (!FHeroKillVirtualCardConvert::ValidatePrecheck(*this, Seat, EffectiveDef, CostEntityCardIds, TargetSeat, OutError))
 		{
 			return false;
 		}
 	}
-	else if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Seat, *Def, CostEntityCardIds, OutError))
+	else if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Seat, EffectiveDef, CostEntityCardIds, OutError))
 	{
 		return false;
 	}
@@ -660,7 +664,10 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 					OutError = TEXT("待确认技能实例或定义缺失");
 					return false;
 				}
-				if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Response.ResponderSeat, *Def, Response.CostEntityCardIds, OutError))
+				FHeroKillSkillDefinition EffectiveDef;
+				ResolveEffectiveSkillDefinition(*Instance, *Def, Context.bHasTargetSeat ? Context.TargetSeat : INDEX_NONE, EffectiveDef,
+					Context.TriggerTiming.IsEmpty() ? nullptr : &Context.TriggerTiming);
+				if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Response.ResponderSeat, EffectiveDef, Response.CostEntityCardIds, OutError))
 				{
 					return false;
 				}

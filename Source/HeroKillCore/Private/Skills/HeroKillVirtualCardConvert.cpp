@@ -253,7 +253,12 @@ bool FHeroKillVirtualCardConvert::ValidatePrecheck(
 			OutError = TargetCheck.Error;
 			return false;
 		}
-		const FHeroKillDistanceInput Distance = FHeroKillEquipmentPlay::GetDistance(Battle, OwnerSeat, TargetSeat);
+		FHeroKillDistanceInput Distance = FHeroKillEquipmentPlay::GetDistance(Battle, OwnerSeat, TargetSeat);
+		if (Def.SealAttackRangeDelta != 0)
+		{
+			Distance.AttackRange = static_cast<int32>(FMath::Clamp<int64>(
+				static_cast<int64>(Distance.AttackRange) + Def.SealAttackRangeDelta, 1, MAX_int32));
+		}
 		if (!FHeroKillCombatRules::IsWithinAttackRange(Distance))
 		{
 			OutError = TEXT("转化进攻目标超出攻击距离");

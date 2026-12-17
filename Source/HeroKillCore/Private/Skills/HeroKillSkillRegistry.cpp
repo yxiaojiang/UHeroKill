@@ -8,6 +8,7 @@
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
 #include "Effects/HeroKillStrikePlay.h"
+#include "Skills/HeroKillSkillEffects.h"
 #include "Skills/HeroKillVirtualCardConvert.h"
 
 namespace
@@ -93,6 +94,11 @@ namespace
 		if (TargetRule == TEXT("None"))
 		{
 			return true;
+		}
+		if (1LL + static_cast<int64>(Def.SealTargetCountDelta) <= 0)
+		{
+			OutSkipReason = TEXT("目标数量修正后无合法目标");
+			return false;
 		}
 		if (!Context.bHasTargetSeat)
 		{
@@ -693,13 +699,18 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 		OutSkip.Reason = TEXT("技能实例不存在");
 		return false;
 	}
-	const FHeroKillSkillDefinition* Def = Context.Battle->FindSkillDefinition(Instance->DefId);
-	if (Def == nullptr)
+	const FHeroKillSkillDefinition* BaseDef = Context.Battle->FindSkillDefinition(Instance->DefId);
+	if (BaseDef == nullptr)
 	{
 		OutSkip.bSkipped = true;
 		OutSkip.Reason = TEXT("局内缺少技能定义");
 		return false;
 	}
+	FHeroKillSkillDefinition ResolvedDef;
+	bool bTurnLimitZeroed = false, bMatchLimitZeroed = false;
+	Context.Battle->ResolveEffectiveSkillDefinition(*Instance, *BaseDef, Context.bHasTargetSeat ? Context.TargetSeat : INDEX_NONE,
+		ResolvedDef, Context.TriggerTiming.IsEmpty() ? nullptr : &Context.TriggerTiming, &bTurnLimitZeroed, &bMatchLimitZeroed);
+	const FHeroKillSkillDefinition* Def = &ResolvedDef;
 	if (!Def->bEnabled || Instance->bDisabled)
 	{
 		OutSkip.bSkipped = true;
@@ -728,34 +739,34 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 		return false;
 	}
 
-	// 真实杀的上下文在初筛、出队和确认三个位置共用，避免旁路派发或已结束的杀消费费用。
-	for (const FHeroKillEffectSpec& Effect : Def->Effects)
+	// 真实杀的上下文在初筛、出队和确认三个位置共用，避免旁路派发或已结束的杀消费费用（含辅印追加子效果）。
+	auto CheckCombatEffect = [&](const FHeroKillEffectSpec& Effect) -> bool
 	{
-		bool bAllowed = true;
 		if (Effect.HandlerId == TEXT("EFF_FOLLOWUP_STRIKE"))
 		{
 			const auto* Param = Effect.Params.Find(TEXT("FollowupCardId"));
 			FString CardId;
-			bAllowed = Context.bHasTargetSeat && Param != nullptr && Param->TryGetString(CardId)
+			return Context.bHasTargetSeat && Param != nullptr && Param->TryGetString(CardId)
 				&& FHeroKillStrikePlay::CanApplyHitEffect(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat, &CardId);
 		}
-		else if (Effect.HandlerId == TEXT("EFF_DISCARD_ON_HIT"))
+		if (Effect.HandlerId == TEXT("EFF_DISCARD_ON_HIT"))
 		{
-			bAllowed = Context.bHasTargetSeat
-				&& FHeroKillStrikePlay::CanApplyHitEffect(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat, nullptr)
+			return Context.bHasTargetSeat && FHeroKillStrikePlay::CanApplyHitEffect(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat, nullptr)
 				&& !Context.Battle->GetZones().GetAllEquipmentCards(Context.TargetSeat).IsEmpty();
 		}
-		else if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && Def->ListenTiming == TEXT("BeforeStrikeDamage"))
+		if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && Def->ListenTiming == TEXT("BeforeStrikeDamage"))
 		{
-			bAllowed = Context.bHasTargetSeat && FHeroKillStrikePlay::CanModifyPendingDamage(
-				*Context.Battle, Instance->OwnerSeat, Context.TargetSeat);
+			return Context.bHasTargetSeat && FHeroKillStrikePlay::CanModifyPendingDamage(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat);
 		}
-		if (!bAllowed)
-		{
-			OutSkip.bSkipped = true;
-			OutSkip.Reason = TEXT("当前进攻不满足技能触发条件");
-			return false;
-		}
+		return true;
+	};
+	for (const FHeroKillEffectSpec& Effect : Def->Effects)
+	{
+		if (!CheckCombatEffect(Effect)) { OutSkip = { true, TEXT("当前进攻不满足技能触发条件") }; return false; }
+	}
+	for (const FHeroKillSealAppendedRuntimeEffect& Appended : Def->AppendedSealEffects)
+	{
+		if (!CheckCombatEffect(Appended.Effect)) { OutSkip = { true, TEXT("当前进攻不满足技能触发条件") }; return false; }
 	}
 
 	// 逐条执行已登记条件谓词。
@@ -849,18 +860,36 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 		}
 	}
 
-	// 严格遵守零值不限契约：仅当 LimitPerTurn > 0 / LimitPerMatch > 0 时比较已用次数。
-	if (Def->LimitPerTurn > 0 && Instance->UsedThisTurn >= Def->LimitPerTurn)
+	// 严格遵守零值不限契约：仅当 LimitPerTurn > 0 / LimitPerMatch > 0 时比较已用次数；若原有限次被辅印压至 0 则视为已耗尽。
+	if (bTurnLimitZeroed || (Def->LimitPerTurn > 0 && Instance->UsedThisTurn >= Def->LimitPerTurn))
 	{
 		OutSkip.bSkipped = true;
 		OutSkip.Reason = TEXT("本回合技能使用次数已耗尽");
 		return false;
 	}
-	if (Def->LimitPerMatch > 0 && Instance->UsedThisMatch >= Def->LimitPerMatch)
+	if (bMatchLimitZeroed || (Def->LimitPerMatch > 0 && Instance->UsedThisMatch >= Def->LimitPerMatch))
 	{
 		OutSkip.bSkipped = true;
 		OutSkip.Reason = TEXT("整局技能使用次数已耗尽");
 		return false;
+	}
+
+	if (Context.bEnforceExecutableAndMandatoryCost)
+	{
+		if (Def->TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger && TotalNeededCards > 0)
+		{
+			OutSkip = { true, TEXT("强制触发技能不支持需要玩家选牌的费用配置") };
+			return false;
+		}
+		if (!Def->AppendedSealEffects.IsEmpty())
+		{
+			FString EffectError;
+			if (!FHeroKillSkillEffects::ValidateExecutableEffects(*Def, EffectError))
+			{
+				OutSkip = { true, EffectError };
+				return false;
+			}
+		}
 	}
 
 	OutSkip.bSkipped = false;

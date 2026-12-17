@@ -109,6 +109,19 @@ struct HEROKILLCORE_API FHeroKillSkillCost
 	EHeroKillCardColor RequiredColor = EHeroKillCardColor::None;
 };
 
+/** 辅印追加到生效技能定义上的运行时子效果条目（执行时单独分配父子事件并计入预算）。 */
+struct HEROKILLCORE_API FHeroKillSealAppendedRuntimeEffect
+{
+	/** 稳定来源键（与辅槽装配顺序无关）。 */
+	FString SourceKey;
+
+	/** 辅印修正 ID。 */
+	FString ModifierId;
+
+	/** 已注册子效果处理器与参数。 */
+	FHeroKillEffectSpec Effect;
+};
+
 /**
  * 一条技能定义。
  * 职责：保存加载后的静态字段、强类型费用与强类型效果参数。缺省字段使用构造值。
@@ -185,6 +198,15 @@ struct HEROKILLCORE_API FHeroKillSkillDefinition
 
 	/** 强类型效果列表（按文件顺序保留 HandlerId 与带类型校验的参数）。 */
 	TArray<FHeroKillEffectSpec> Effects;
+
+	/** 辅印按确定性顺序追加的子效果（运行时随父事件单独压栈计预算，不污染基础 Effects）。 */
+	TArray<FHeroKillSealAppendedRuntimeEffect> AppendedSealEffects;
+
+	/** 辅印 NumericParam 对攻击/转化距离的整数增量合计。 */
+	int32 SealAttackRangeDelta = 0;
+
+	/** 辅印 NumericParam 对有效目标数的整数增量合计。 */
+	int32 SealTargetCountDelta = 0;
 
 	/** 效果处理器 ID，按文件顺序（与 Effects 同步，兼容既有访问）。 */
 	TArray<FString> EffectHandlerIds;

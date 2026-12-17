@@ -2,22 +2,20 @@
 
 ## 已验收基线
 
-Step 23 于 2026-12-17 通过第 2 轮 L2 独立复审，114/114 无头用例通过；Step 24 于同日通过第 2 轮 L2 独立复审，121/121 通过，均已完成独立提交与 CRDocs 归档。[Step 24 归档](../../CRDocs/archive/2026-12-17_Step24_印槽装卸隔离与主辅印绑定审核/INDEX.md)
+Step 23（114/114）、Step 24（121/121）与 Step 25（130/130）均已通过 L2 独立复审、完成独立 Git 提交并归档至 `CRDocs/archive/`。[Step 25 归档](../../CRDocs/archive/2026-12-17_Step25_跨来源四象限联动与等价辅槽交换审核/INDEX.md)
 
-- `HeroKillCore/Public/Seals/` 与 `Private/Seals/` 承载主辅印定义、等级、作用域、来源锚点、槽位装配与绑定诊断。主辅印等级通过安全查表读取；默认印路径兼容旧版无印夹具，自定义缺失文件明确报错。
-- `HeroKillData` 负责 JSON 元数据、等级连续性、技能/英雄/谓词/效果引用及运算符校验，整批失败不替换旧快照。
-- Step 24 已闭环槽位容量/类别/英雄限制/互斥/同名策略、主印换级确认锁定、英雄自带与主印授予技能绑定、`Scope::Target` 运行态与预览态一致、孤儿 `Inactive: TargetSkillMissing` 诊断，以及 `S19B-D01` 出队/确认双点实时来源校验。
+- `HeroKillCore/Public/Seals/` 与 `Private/Seals/` 承载主辅印定义、等级、作用域、来源锚点、槽位装配、绑定诊断与运行时修正解析。
+- Step 24 已闭环槽位容量/类别/英雄限制/互斥/同名策略、主印换级确认锁定、孤儿辅印 `Inactive: TargetSkillMissing` 诊断及 `S19B-D01` 双点实时来源校验。
+- Step 25 已闭环辅印 `NumericParam`（含 `Distance`/`TargetCount` 及共用处理器消费判定 `DoesEffectConsumeNumericParam`）、`QuotaCostCondition`（限次/费用/条件替换与追加，含正式杀响应强制加费隔离）与 `AppendedSubEffect`（独立父子事件、嵌套挂起延后恢复与跨响应预算）的运行时结算，以及跨来源四象限/阵亡联动与等价辅槽交换不变性（9 项 `HeroKill.S25.*` 全过）。
 
-## Step 25 当前入口
+## Step 26 联动接口
 
-- 当前目标是跨来源四象限联动与等价辅槽交换不变性。辅印 `NumericParam`、`QuotaCostCondition`、`AppendedSubEffect` 三类修正的运行时结算优先独立放在 `Seals/`，复用既有技能注册、效果预检、概率流水线和事件预算。
-- 绑定顺序固定为英雄自带技能、主印授予技能、辅印来源；`Target` 只接受判定前锁定的目标座位。跨来源回归须验证双方成败、目标存活/阵亡、费用、限次、事件顺序和三路随机流均不发生非预期消耗。
-- 等价辅槽交换必须保持最终阈值、数值结果、追加效果、日志和有效分母一致；独立/合并/覆盖策略按稳定来源键排序，不依赖装配先后。
-- `HeroKillSkillExecutor.cpp` 当前 990 行，`HeroKillSkillRegistry.cpp` 当前 952 行；新增逻辑不得直接堆入这两个文件，必要接入点保持最小。
+- Step 26 持久化 `HeroLoadouts` 与 `LoadoutSeals`（`(LoadoutId, SlotIndex)` 唯一约束）后，回读已存配装方案须重走当前静态数据与 `HeroKillSealLoadout` 校验（英雄、印 ID、等级、互斥及缺失引用精确到槽位，保留原方案供用户修复）。
+- 配装与失效校验仍由 `HeroKillCore/Seals` 与 `HeroKillData` 分工承担，数据库读写与备份恢复严格收口在 `Source/HeroKillData/{Public,Private}/Storage/`。
 
 ## 相关入口
 
 - `HeroKillSealLoadout.*`：候选配装、槽位原子提交、主印等级与来源锚点。
 - `HeroKillSealBinding.cpp`：技能 ID/标签/主槽绑定、作用域匹配、诊断与概率修正收集。
-- `HeroKillBattle.*`：对局内印快照、辅印修正接入点和挂起判定的上下文。
-- `HeroKillS24SealLoadoutTest.cpp`：Step 24 回归夹具；Step 25 新增用例应保持单文件职责清晰并优先在独立测试文件或 `Seals/` 测试辅助中承载。
+- `HeroKillSealRuntime.cpp`：只读确定性生效定义求解（`(Priority 降序, SourceKey 升序, ModifierId 升序)`）与三类辅印修正汇总。
+- `HeroKillS24SealLoadoutTest.cpp` / `HeroKillS25CrossSourceAndSwapTest.cpp` / `HeroKillS25SealRuntimeGatesTest.cpp`：Step 24/25 回归夹具；Step 26 全量配装与存储回归优先置于 `HeroKillS26StorageAndLoadoutTest.cpp`（按单文件行数约束拆分）。

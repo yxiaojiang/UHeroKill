@@ -2,14 +2,14 @@
 
 > 按实际业务模块逐步补充上下文文档，在模块源码落盘前不预先堆砌空白文件。全局架构契约见 [`ProjectMemory.md`](../ProjectMemory.md)。
 
-当前已验收基线为 Step 23 第 2 轮 L2 独立复审（2026-12-17，114/114 无头用例通过）。Step 24 开始接入印槽装卸与实时绑定。[开发计划](../Plan.md)
+当前已验收基线为 Step 25 第 3 轮 L2 独立复审（2026-12-17，130/130 无头用例通过）。Step 26 开始在 `HeroKillData` 启用内置 `SQLiteCore` 建齐 V1 全表并验证故障恢复与配装回归。[开发计划](../Plan.md)
 
 | 模块名称 | 计划源码路径 | 引入步骤 | 职责范围与当前状态 | 上下文文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| `HeroKillCore` | `Source/HeroKillCore/` | Step 01（已建） | 纯 C++ 规则核心（仅依赖 UE `Core`）：已落盘卡牌、随机流、七大区域、英雄、双座位对局、六阶段回合、统一行动响应与跨挂起预算。Step 19B～22 已完成技能派发、主动/被动发动、实时光环、底牌转化、装备触发与装备来源注销。Step 23 的印修正优先放入 `Seals/`，不继续扩展临界行数文件 | 直接读 `Source/HeroKillCore/Public/` |
+| `HeroKillCore` | `Source/HeroKillCore/` | Step 01（已建） | 纯 C++ 规则核心（仅依赖 UE `Core`）：已落盘卡牌、随机流、七大区域、英雄、双座位对局、六阶段回合、统一行动响应与跨挂起预算。Step 19B～25 已完成技能派发、发动时点、转化、触发型装备、主辅印装卸绑定与三类修正运行时联动；核心保持零数据库/路径依赖 | 直接读 `Source/HeroKillCore/Public/` |
 | `HeroKill` | `Source/HeroKill/` | Step 01（已建，UI 自 Step 27） | 主游戏模块（`Runtime`）：Step 01 已落盘最小主模块入口；后续承载 `UGameInstanceSubsystem` 对局桥接、UMG/Slate 界面与简单电脑对手调度 | 骨架阶段，直接读 `Source/HeroKill/Public/` |
-| `HeroKillTests` | `Source/HeroKillTests/` | Step 01（已建） | Editor 专属 `AutomationTest` 模块（不进正式包）：Step 23 验收基线共 114 项无头用例，含主辅印加载、等级和四类修正用例 | 直接读 `Source/HeroKillTests/Private/` |
-| `HeroKillData` | `Source/HeroKillData/` | Step 04（已建，库自 Step 26） | Runtime 数据模块（依赖 `Core`/`HeroKillCore`/`Json`）：加载器已按规则/卡牌/牌表/共用读取职责拆分，支持强类型技能 `cost`/`params` 与防溢出校验、整批原子校验与只读快照。`SQLiteCore` 待 Step 26 | 直接读 `Source/HeroKillData/Public/StaticData/` |
+| `HeroKillTests` | `Source/HeroKillTests/` | Step 01（已建） | Editor 专属 `AutomationTest` 模块（不进正式包）：Step 25 验收基线共 130 项无头用例，含 9 项 `HeroKill.S25.*` 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant` | 直接读 `Source/HeroKillTests/Private/` |
+| `HeroKillData` | `Source/HeroKillData/` | Step 04（已建，库自 Step 26） | Runtime 数据模块（依赖 `Core`/`HeroKillCore`/`Json`）：加载器已按规则/卡牌/牌表/共用读取职责拆分，支持强类型技能与主辅印校验、整批原子切换与只读快照。Step 26 启用 `SQLiteCore` 落盘 `%LOCALAPPDATA%\HeroKill\player.db` 与备份恢复 | 直接读 `Source/HeroKillData/Public/` |
 | `Tools` | `Tools/` | Step 01（已修复扩展） | 本地回环网页构建面板与 UE 5.4.3 编译/无头测试/只读 Git 门禁白名单脚本（`BuildPanelServer.py` 已补本机带端口 `Host` 校验，`Ue5Tool.py`、`*.bat` 已闭环） | 直接读 `Tools/Scripts/` |
 
-| `Seals` | `Source/HeroKillCore/Public/Seals/`、`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillData/` | Step 23 已验收 | 主印与辅印静态定义、品质等级、作用域和四类修正已完成纯值模型与原子加载校验；Step 24 接入槽位装卸与实时绑定 | [`seals.md`](seals.md) |
+| `Seals` | `Source/HeroKillCore/Public/Seals/`、`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillData/` | Step 23～25 已验收 | 主辅印定义、槽位隔离绑定、孤儿诊断、`NumericParam`/`QuotaCostCondition`/`AppendedSubEffect` 运行时结算、四象限联动与等价辅槽交换不变性已验收 | [`seals.md`](seals.md) |

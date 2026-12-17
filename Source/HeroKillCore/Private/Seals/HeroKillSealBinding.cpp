@@ -5,6 +5,7 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Probability/HeroKillProbPipeline.h"
+#include "Skills/HeroKillSkillEffects.h"
 
 bool FHeroKillBattle::MatchesSealModifier(int32 SealSeat, const FHeroKillSealModifierDefinition& Modifier,
 	const FHeroKillSkillInstance& Instance, int32 TargetSeat) const
@@ -54,16 +55,35 @@ TArray<FHeroKillSealBindingDiagnostic> FHeroKillBattle::GetSealBindingDiagnostic
 		if (Entry.Slot.Category != EHeroKillSealCategory::Support) continue;
 		for (const FHeroKillSealModifierDefinition& Modifier : SupportSealsById.FindChecked(Entry.Slot.SealId).Modifiers)
 		{
-			if (!SkillRegistry.GetAllInstances().ContainsByPredicate([&](const FHeroKillSkillInstance& Instance)
+			bool bMatchedSkill = false;
+			bool bConsumedNumeric = (Modifier.Kind != EHeroKillSealModifierKind::NumericParam);
+			for (const FHeroKillSkillInstance& Instance : SkillRegistry.GetAllInstances())
 			{
-				return MatchesSealModifier(Seat, Modifier, Instance, TargetSeat);
-			}))
+				if (!MatchesSealModifier(Seat, Modifier, Instance, TargetSeat)) continue;
+				bMatchedSkill = true;
+				if (!bConsumedNumeric)
+				{
+					const FHeroKillSkillDefinition* Def = FindSkillDefinition(Instance.DefId);
+					// 与运行时解析共用实际效果处理器消费规则，避免存在但无人读取的参数误报生效。
+					if (Def != nullptr && FHeroKillSkillEffects::DoesSkillConsumeNumericParam(*this, *Def, Modifier.Parameter))
+					{
+						bConsumedNumeric = true;
+					}
+				}
+			}
+			if (!bMatchedSkill || !bConsumedNumeric)
 			{
 				FHeroKillSealBindingDiagnostic& Diagnostic = Diagnostics.AddDefaulted_GetRef();
 				Diagnostic.OwnerSeat = Seat;
 				Diagnostic.Slot = Entry.Slot;
 				Diagnostic.ModifierId = Modifier.ModifierId;
-				Diagnostic.Target = Modifier.TargetSkillTag.IsEmpty() ? Modifier.TargetSkillId : Modifier.TargetSkillTag;
+				Diagnostic.Target = !bMatchedSkill
+					? (Modifier.TargetSkillTag.IsEmpty() ? Modifier.TargetSkillId : Modifier.TargetSkillTag)
+					: Modifier.Parameter;
+				if (bMatchedSkill && !bConsumedNumeric)
+				{
+					Diagnostic.Reason = TEXT("Inactive: UnsupportedNumericParam");
+				}
 			}
 		}
 	}

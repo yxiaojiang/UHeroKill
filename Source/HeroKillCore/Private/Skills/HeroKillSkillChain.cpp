@@ -129,14 +129,26 @@ bool FHeroKillSkillChain::TryTriggerNestedTiming(
 		PreContext.bHasTargetSeat = bHasTargetSeat;
 		PreContext.TargetSeat = TargetSeat;
 		PreContext.EventId = ParentEventId;
+		PreContext.TriggerTiming = TimingName;
+		PreContext.bEnforceExecutableAndMandatoryCost = false;
 		FHeroKillSkillSkip Skip;
 		if (!Battle.SkillRegistry.TryRecheck(Instance.StableInstanceId, PreContext, Skip))
 		{
 			continue;
 		}
 
+		FHeroKillSkillDefinition EffectiveDef;
+		Battle.ResolveEffectiveSkillDefinition(Instance, *Def, bHasTargetSeat ? TargetSeat : INDEX_NONE, EffectiveDef, &TimingName);
+		if (EffectiveDef.TriggerMode == EHeroKillSkillTriggerMode::MandatoryTrigger
+			&& (EffectiveDef.Cost.CardCount > 0 || EffectiveDef.Cost.DiscardCount > 0))
+		{
+			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
+				Battle, Instance.StableInstanceId, Instance.DefId, Instance.OwnerSeat, TimingName, Def,
+				FString::Printf(TEXT("强制触发技能 %s 不支持需要玩家选牌的费用配置"), *Def->SkillId));
+			continue;
+		}
 		FString EffectError;
-		if (!FHeroKillSkillEffects::ValidateExecutableEffects(*Def, EffectError))
+		if (!FHeroKillSkillEffects::ValidateExecutableEffects(EffectiveDef, EffectError))
 		{
 			FHeroKillSkillEffects::AppendSkippedPassiveRecord(
 				Battle, Instance.StableInstanceId, Instance.DefId, Instance.OwnerSeat, TimingName, Def, EffectError);

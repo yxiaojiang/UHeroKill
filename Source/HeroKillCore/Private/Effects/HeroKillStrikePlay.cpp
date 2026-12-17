@@ -99,7 +99,9 @@ int32 FHeroKillStrikePlay::GetIgnoredArmor(const FHeroKillBattle& Battle, int32 
 
 bool FHeroKillStrikePlay::CanModifyPendingDamage(const FHeroKillBattle& Battle, int32 OwnerSeat, int32 TargetSeat)
 {
-	return Battle.Strike.bAwaitingDamage && Battle.Strike.AttackerSeat == OwnerSeat && Battle.Strike.DefenderSeat == TargetSeat;
+	return Battle.Strike.bAwaitingDamage
+		&& Battle.Strike.DefenderSeat == TargetSeat
+		&& (Battle.Strike.AttackerSeat == OwnerSeat || Battle.Strike.DefenderSeat == OwnerSeat);
 }
 
 void FHeroKillStrikePlay::ScheduleFollowup(FHeroKillBattle& Battle, const FString& CardId)

@@ -429,6 +429,21 @@ public:
 	void AppendSealProbabilityModifiers(const FHeroKillSkillInstance& Instance, int32 TargetSeat,
 		TArray<FHeroKillProbModifier>& OutModifiers) const;
 
+	/**
+	 * 实时生成技能实例本次生效的定义副本（依次应用主印等级与辅印数值、限次/费用/条件、追加子效果修正）。
+	 * 参数：Instance - 技能实例；BaseDefinition - 基础技能定义；TargetSeat - 已锁定目标座位（无则传 INDEX_NONE）；
+	 *       OutEffective - 输出生效定义；TriggerTiming - 可选当前触发时点；bOutTurnLimitZeroed/bOutMatchLimitZeroed - 限次被修正压至 0 标记。
+	 * 返回值：主印授予技能等级（非主印来源返回 0）。
+	 */
+	int32 ResolveEffectiveSkillDefinition(
+		const FHeroKillSkillInstance& Instance,
+		const FHeroKillSkillDefinition& BaseDefinition,
+		int32 TargetSeat,
+		FHeroKillSkillDefinition& OutEffective,
+		const FString* TriggerTiming = nullptr,
+		bool* bOutTurnLimitZeroed = nullptr,
+		bool* bOutMatchLimitZeroed = nullptr) const;
+
 	/** 只读获取局内卡牌定义快照表。 */
 	const TMap<FString, FHeroKillCardDefinition>& GetCardDefinitions() const { return CardsById; }
 
