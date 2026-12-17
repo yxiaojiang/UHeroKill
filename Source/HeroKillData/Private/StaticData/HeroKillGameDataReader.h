@@ -126,22 +126,24 @@ namespace HeroKillDataLoaderInternal
 		TMap<FString, FHeroKillSkillDefinition>& InOutSkills,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics);
 
-	/** 解析主印定义、等级表、英雄作用域与授予技能引用。 */
+	/** 解析主印文件，按批次版本、作用域及英雄和技能表校验；成功写入 OutMainSeals，错误加入 Diagnostics。 */
 	void LoadMainSealDefinitions(
 		const FString& MainSealsFullPath,
 		const FString& LogicalPath,
 		const FString& ExpectedContentVersion,
 		const FString& ExpectedScope,
+		const TMap<FString, FHeroKillHeroDefinition>& Heroes,
 		const TMap<FString, FHeroKillSkillDefinition>& Skills,
 		TMap<FString, FHeroKillMainSealDefinition>& OutMainSeals,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics);
 
-	/** 解析辅印定义及四类修正，校验目标技能、谓词与效果处理器引用。 */
+	/** 解析辅印文件，按批次版本、作用域、英雄表、技能表与处理器表校验；成功写入 OutSupportSeals，错误加入 Diagnostics。 */
 	void LoadSupportSealDefinitions(
 		const FString& SupportSealsFullPath,
 		const FString& LogicalPath,
 		const FString& ExpectedContentVersion,
 		const FString& ExpectedScope,
+		const TMap<FString, FHeroKillHeroDefinition>& Heroes,
 		const TMap<FString, FHeroKillSkillDefinition>& Skills,
 		const TSet<FString>& KnownHandlers,
 		TMap<FString, FHeroKillSupportSealDefinition>& OutSupportSeals,

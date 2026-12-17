@@ -12,6 +12,7 @@
       "bindingScope": "Owner",
       "applicableHeroIds": [],
       "excludedHeroIds": [],
+      "duplicatePolicy": "Reject",
       "exclusiveGroup": "",
       "enabled": true,
       "levels": [
@@ -43,6 +44,7 @@
       "bindingScope": "Owner",
       "applicableHeroIds": [],
       "excludedHeroIds": [],
+      "duplicatePolicy": "Reject",
       "exclusiveGroup": "",
       "enabled": true,
       "levels": [
@@ -74,6 +76,7 @@
       "bindingScope": "Owner",
       "applicableHeroIds": [],
       "excludedHeroIds": [],
+      "duplicatePolicy": "Reject",
       "exclusiveGroup": "",
       "enabled": true,
       "levels": [
@@ -105,6 +108,7 @@
       "bindingScope": "Owner",
       "applicableHeroIds": [],
       "excludedHeroIds": [],
+      "duplicatePolicy": "Reject",
       "exclusiveGroup": "",
       "enabled": true,
       "levels": [

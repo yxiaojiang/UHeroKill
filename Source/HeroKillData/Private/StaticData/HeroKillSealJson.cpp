@@ -41,7 +41,29 @@ namespace HeroKillDataLoaderInternal
 		if (Text == TEXT("Override")) { OutValue = EHeroKillSealModifierOp::Override; return true; }
 		if (Text == TEXT("Add")) { OutValue = EHeroKillSealModifierOp::Add; return true; }
 		if (Text == TEXT("AppendEffect")) { OutValue = EHeroKillSealModifierOp::AppendEffect; return true; }
+		if (Text == TEXT("AppendCondition")) { OutValue = EHeroKillSealModifierOp::AppendCondition; return true; }
+		if (Text == TEXT("ReplaceCondition")) { OutValue = EHeroKillSealModifierOp::ReplaceCondition; return true; }
 		return false;
+	}
+
+	static bool IsAllowedModifierOp(EHeroKillSealModifierKind Kind, EHeroKillSealModifierOp Op)
+	{
+		using EKind = EHeroKillSealModifierKind;
+		using EOp = EHeroKillSealModifierOp;
+		switch (Kind)
+		{
+		case EKind::Probability:
+			return Op == EOp::AddBp || Op == EOp::AddRelativeBp || Op == EOp::ClampMin
+				|| Op == EOp::ClampMax || Op == EOp::Override;
+		case EKind::NumericParam:
+			return Op == EOp::Add;
+		case EKind::QuotaCostCondition:
+			return Op == EOp::Add || Op == EOp::AppendCondition || Op == EOp::ReplaceCondition;
+		case EKind::AppendedSubEffect:
+			return Op == EOp::AppendEffect;
+		default:
+			return false;
+		}
 	}
 
 	static bool TryParseDuplicatePolicy(const FString& Text, EHeroKillSameNameConflictPolicy& OutValue)
@@ -92,7 +114,7 @@ namespace HeroKillDataLoaderInternal
 		const FString& EntryId,
 		EHeroKillSealQuality Quality,
 		int32 MaxLevel,
-		bool bMainSeal,
+		const TArray<FString>* GrantedSkillIds,
 		TArray<FHeroKillSealLevelDefinition>& OutLevels,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics)
 	{
@@ -105,6 +127,7 @@ namespace HeroKillDataLoaderInternal
 		if (MaxLevel < QualityMin || MaxLevel > QualityMax)
 		{
 			AddDiagnostic(Diagnostics, Path, EntryId, TEXT("maxLevel"), FString::Printf(TEXT("maxLevel %d 超出品质 %s 的合法范围 %d..%d"), MaxLevel, *FHeroKillSealQualityTable::ToString(Quality), QualityMin, QualityMax));
+			return;
 		}
 
 		const TArray<TSharedPtr<FJsonValue>>* Levels = nullptr;
@@ -149,18 +172,24 @@ namespace HeroKillDataLoaderInternal
 					AddDiagnostic(Diagnostics, Path, EntryId, TEXT("levels.parameters"), TEXT("等级 parameters 必须为对象"));
 				}
 			}
-			if (bMainSeal && (*LevelObj)->HasField(TEXT("skillLevels")))
+			if (GrantedSkillIds != nullptr && (*LevelObj)->HasField(TEXT("skillLevels")))
 			{
 				const TSharedPtr<FJsonObject>* SkillLevels = nullptr;
 				if ((*LevelObj)->TryGetObjectField(TEXT("skillLevels"), SkillLevels) && SkillLevels != nullptr && SkillLevels->IsValid())
 				{
 					for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*SkillLevels)->Values)
 					{
+						const FString Field = FString::Printf(TEXT("levels.skillLevels.%s"), *Pair.Key);
+						if (!GrantedSkillIds->Contains(Pair.Key))
+						{
+							AddDiagnostic(Diagnostics, Path, LevelEntry, Field, TEXT("技能不在该主印的 grantedSkillIds 中"));
+							continue;
+						}
 						int32 SkillLevel = 0;
 						FString Reason;
 						if (!TryExtractStrictInt32(Pair.Value, SkillLevel, Reason) || SkillLevel < 1)
 						{
-							AddDiagnostic(Diagnostics, Path, EntryId, FString::Printf(TEXT("levels.skillLevels.%s"), *Pair.Key), Reason.IsEmpty() ? TEXT("技能等级必须为正整数") : Reason);
+							AddDiagnostic(Diagnostics, Path, LevelEntry, Field, Reason.IsEmpty() ? TEXT("技能等级必须为正整数") : Reason);
 						}
 						else
 						{
@@ -182,6 +211,10 @@ namespace HeroKillDataLoaderInternal
 				AddDiagnostic(Diagnostics, Path, EntryId, TEXT("levels"), FString::Printf(TEXT("等级表缺少连续等级 %d"), Expected));
 			}
 		}
+		OutLevels.Sort([](const FHeroKillSealLevelDefinition& A, const FHeroKillSealLevelDefinition& B)
+		{
+			return A.Level < B.Level;
+		});
 	}
 
 	static bool ReadSealHeader(
@@ -214,12 +247,14 @@ namespace HeroKillDataLoaderInternal
 		const TSharedPtr<FJsonObject>& Obj,
 		const FString& Path,
 		const FString& SealId,
+		const TMap<FString, FHeroKillHeroDefinition>& Heroes,
 		EHeroKillSealQuality& OutQuality,
 		int32& OutLevel,
 		int32& OutMaxLevel,
 		EHeroKillSealBindingScope& OutScope,
 		TArray<FString>& OutApplicable,
 		TArray<FString>& OutExcluded,
+		EHeroKillSameNameConflictPolicy& OutDuplicatePolicy,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics)
 	{
 		FString QualityText;
@@ -242,10 +277,27 @@ namespace HeroKillDataLoaderInternal
 		ParseStringArray(Obj, TEXT("excludedHeroIds"), Path, SealId, OutExcluded, Diagnostics);
 		for (const FString& HeroId : OutApplicable)
 		{
+			if (!Heroes.Contains(HeroId))
+			{
+				AddDiagnostic(Diagnostics, Path, SealId, TEXT("applicableHeroIds"), FString::Printf(TEXT("未知英雄 %s"), *HeroId));
+			}
 			if (OutExcluded.Contains(HeroId))
 			{
 				AddDiagnostic(Diagnostics, Path, SealId, TEXT("heroScope"), FString::Printf(TEXT("英雄 %s 同时出现在白名单和黑名单"), *HeroId));
 			}
+		}
+		for (const FString& HeroId : OutExcluded)
+		{
+			if (!Heroes.Contains(HeroId))
+			{
+				AddDiagnostic(Diagnostics, Path, SealId, TEXT("excludedHeroIds"), FString::Printf(TEXT("未知英雄 %s"), *HeroId));
+			}
+		}
+		FString PolicyText;
+		if (ReadStringField(Obj, TEXT("duplicatePolicy"), Path, SealId, Diagnostics, PolicyText, false)
+			&& !TryParseDuplicatePolicy(PolicyText, OutDuplicatePolicy))
+		{
+			AddDiagnostic(Diagnostics, Path, SealId, TEXT("duplicatePolicy"), FString::Printf(TEXT("未知同名叠加策略 %s"), *PolicyText));
 		}
 	}
 
@@ -254,6 +306,7 @@ namespace HeroKillDataLoaderInternal
 		const FString& LogicalPath,
 		const FString& ExpectedContentVersion,
 		const FString& ExpectedScope,
+		const TMap<FString, FHeroKillHeroDefinition>& Heroes,
 		const TMap<FString, FHeroKillSkillDefinition>& Skills,
 		TMap<FString, FHeroKillMainSealDefinition>& OutMainSeals,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics)
@@ -277,12 +330,8 @@ namespace HeroKillDataLoaderInternal
 			if (Parsed.Contains(SealId)) { AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("sealId"), TEXT("存在重复的主印 ID")); continue; }
 			Seal.SealId = SealId;
 			ReadStringField(*Obj, TEXT("name"), LogicalPath, SealId, Diagnostics, Seal.Name, false);
-			ParseCommonFields(*Obj, LogicalPath, SealId, Seal.Quality, Seal.Level, Seal.MaxLevel, Seal.BindingScope, Seal.ApplicableHeroIds, Seal.ExcludedHeroIds, Diagnostics);
-			FString PolicyText;
-			if (ReadStringField(*Obj, TEXT("duplicatePolicy"), LogicalPath, SealId, Diagnostics, PolicyText, false) && !TryParseDuplicatePolicy(PolicyText, Seal.DuplicatePolicy))
-			{
-				AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("duplicatePolicy"), FString::Printf(TEXT("未知同名叠加策略 %s"), *PolicyText));
-			}
+			ParseCommonFields(*Obj, LogicalPath, SealId, Heroes, Seal.Quality, Seal.Level, Seal.MaxLevel, Seal.BindingScope,
+				Seal.ApplicableHeroIds, Seal.ExcludedHeroIds, Seal.DuplicatePolicy, Diagnostics);
 			ReadStringField(*Obj, TEXT("exclusiveGroup"), LogicalPath, SealId, Diagnostics, Seal.ExclusiveGroup, true);
 			ReadBoolField(*Obj, TEXT("enabled"), LogicalPath, SealId, Diagnostics, Seal.bEnabled);
 			ParseStringArray(*Obj, TEXT("grantedSkillIds"), LogicalPath, SealId, Seal.GrantedSkillIds, Diagnostics);
@@ -293,7 +342,7 @@ namespace HeroKillDataLoaderInternal
 				if (Skill == nullptr) AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("grantedSkillIds"), FString::Printf(TEXT("授予技能 %s 不存在"), *SkillId));
 				else if (Skill->SourceCategory != EHeroKillSkillDefSource::MainSeal) AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("grantedSkillIds"), FString::Printf(TEXT("技能 %s 来源不是 MainSeal"), *SkillId));
 			}
-			ParseLevelTable(*Obj, LogicalPath, SealId, Seal.Quality, Seal.MaxLevel, true, Seal.Levels, Diagnostics);
+			ParseLevelTable(*Obj, LogicalPath, SealId, Seal.Quality, Seal.MaxLevel, &Seal.GrantedSkillIds, Seal.Levels, Diagnostics);
 			Parsed.Add(SealId, MoveTemp(Seal));
 		}
 		if (Diagnostics.Num() == 0) OutMainSeals = MoveTemp(Parsed);
@@ -314,9 +363,19 @@ namespace HeroKillDataLoaderInternal
 		if (ReadStringField(Obj, TEXT("scope"), Path, EntryId, Diagnostics, ScopeText, false) && !TryParseScope(ScopeText, OutModifier.Scope)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("scope"), TEXT("未知修正绑定作用域"));
 		ReadStringField(Obj, TEXT("target"), Path, EntryId, Diagnostics, OutModifier.TargetSkillId, false);
 		if (!OutModifier.TargetSkillId.IsEmpty() && !Skills.Contains(OutModifier.TargetSkillId)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("target"), FString::Printf(TEXT("目标技能 %s 不存在"), *OutModifier.TargetSkillId));
-		if (ReadStringField(Obj, TEXT("kind"), Path, EntryId, Diagnostics, KindText, false) && !TryParseKind(KindText, OutModifier.Kind)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("kind"), TEXT("未知四类修正 kind"));
+		const bool bKindRead = ReadStringField(Obj, TEXT("kind"), Path, EntryId, Diagnostics, KindText, false);
+		const bool bKindValid = bKindRead && TryParseKind(KindText, OutModifier.Kind);
+		if (bKindRead && !bKindValid) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("kind"), TEXT("未知四类修正 kind"));
 		ReadStringField(Obj, TEXT("parameter"), Path, EntryId, Diagnostics, OutModifier.Parameter, false);
-		if (ReadStringField(Obj, TEXT("op"), Path, EntryId, Diagnostics, OpText, false) && !TryParseOp(OpText, OutModifier.Op)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("op"), TEXT("未知修正运算符"));
+		const bool bOpRead = ReadStringField(Obj, TEXT("op"), Path, EntryId, Diagnostics, OpText, false);
+		const bool bOpValid = bOpRead && TryParseOp(OpText, OutModifier.Op);
+		if (bOpRead && !bOpValid) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("op"), TEXT("未知修正运算符"));
+		if (!bKindValid || !bOpValid) return;
+		if (!IsAllowedModifierOp(OutModifier.Kind, OutModifier.Op))
+		{
+			AddDiagnostic(Diagnostics, Path, EntryId, TEXT("op"), FString::Printf(TEXT("修正类型 %s 不允许使用运算符 %s"), *KindText, *OpText));
+			return;
+		}
 		if (Obj->HasField(TEXT("priority"))) ReadIntField(Obj, TEXT("priority"), Path, EntryId, Diagnostics, OutModifier.Priority);
 		const TSharedPtr<FJsonValue> Value = Obj->TryGetField(TEXT("value"));
 		if (!Value.IsValid()) { AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value"), TEXT("修正 value 缺失")); return; }
@@ -343,6 +402,23 @@ namespace HeroKillDataLoaderInternal
 			OutModifier.Value.Type = FHeroKillSealModifierValue::EType::SubEffect;
 			OutModifier.Value.SubEffect = MoveTemp(SubEffect);
 		}
+		else if (OutModifier.Op == EHeroKillSealModifierOp::AppendCondition || OutModifier.Op == EHeroKillSealModifierOp::ReplaceCondition)
+		{
+			FString ConditionId;
+			if (Value->Type != EJson::String || !Value->TryGetString(ConditionId) || ConditionId.IsEmpty())
+			{
+				AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value"), TEXT("条件修正的 value 必须为非空谓词 ID 字符串"));
+			}
+			else if (!IsKnownCondition(ConditionId))
+			{
+				AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value"), FString::Printf(TEXT("未知条件 %s"), *ConditionId));
+			}
+			else
+			{
+				OutModifier.Value.Type = FHeroKillSealModifierValue::EType::String;
+				OutModifier.Value.StringValue = MoveTemp(ConditionId);
+			}
+		}
 		else
 		{
 			int32 IntValue = 0;
@@ -350,8 +426,6 @@ namespace HeroKillDataLoaderInternal
 			if (!TryExtractStrictInt32(Value, IntValue, Reason)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value"), Reason);
 			else OutModifier.Value = FHeroKillSealModifierValue::MakeInt(IntValue);
 		}
-		const bool bAppendedOp = OutModifier.Op == EHeroKillSealModifierOp::AppendEffect;
-		if ((OutModifier.Kind == EHeroKillSealModifierKind::AppendedSubEffect) != bAppendedOp) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("op"), TEXT("AppendedSubEffect 只能使用 AppendEffect，其他修正不得使用 AppendEffect"));
 	}
 
 	void LoadSupportSealDefinitions(
@@ -359,6 +433,7 @@ namespace HeroKillDataLoaderInternal
 		const FString& LogicalPath,
 		const FString& ExpectedContentVersion,
 		const FString& ExpectedScope,
+		const TMap<FString, FHeroKillHeroDefinition>& Heroes,
 		const TMap<FString, FHeroKillSkillDefinition>& Skills,
 		const TSet<FString>& KnownHandlers,
 		TMap<FString, FHeroKillSupportSealDefinition>& OutSupportSeals,
@@ -379,10 +454,11 @@ namespace HeroKillDataLoaderInternal
 			if (Parsed.Contains(SealId)) { AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("sealId"), TEXT("存在重复的辅印 ID")); continue; }
 			Seal.SealId = SealId;
 			ReadStringField(*Obj, TEXT("name"), LogicalPath, SealId, Diagnostics, Seal.Name, false);
-			ParseCommonFields(*Obj, LogicalPath, SealId, Seal.Quality, Seal.Level, Seal.MaxLevel, Seal.BindingScope, Seal.ApplicableHeroIds, Seal.ExcludedHeroIds, Diagnostics);
+			ParseCommonFields(*Obj, LogicalPath, SealId, Heroes, Seal.Quality, Seal.Level, Seal.MaxLevel, Seal.BindingScope,
+				Seal.ApplicableHeroIds, Seal.ExcludedHeroIds, Seal.DuplicatePolicy, Diagnostics);
 			ReadStringField(*Obj, TEXT("exclusiveGroup"), LogicalPath, SealId, Diagnostics, Seal.ExclusiveGroup, true);
 			ReadBoolField(*Obj, TEXT("enabled"), LogicalPath, SealId, Diagnostics, Seal.bEnabled);
-			ParseLevelTable(*Obj, LogicalPath, SealId, Seal.Quality, Seal.MaxLevel, false, Seal.Levels, Diagnostics);
+			ParseLevelTable(*Obj, LogicalPath, SealId, Seal.Quality, Seal.MaxLevel, nullptr, Seal.Levels, Diagnostics);
 			const TArray<TSharedPtr<FJsonValue>>* Modifiers = nullptr;
 			if (ReadArrayField(*Obj, TEXT("modifiers"), LogicalPath, SealId, Diagnostics, Modifiers, true))
 			{

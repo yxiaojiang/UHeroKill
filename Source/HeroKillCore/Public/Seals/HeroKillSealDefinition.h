@@ -52,7 +52,9 @@ enum class EHeroKillSealModifierOp : uint8
 	ClampMax,
 	Override,
 	Add,
-	AppendEffect
+	AppendEffect,
+	AppendCondition,
+	ReplaceCondition
 };
 
 /** 固定品质等级范围表，拒绝越过产品冻结范围的等级。 */
@@ -157,6 +159,9 @@ struct HEROKILLCORE_API FHeroKillMainSealDefinition
 	FString ExclusiveGroup;
 	TArray<FHeroKillSealLevelDefinition> Levels;
 	bool bEnabled = true;
+
+	/** 按 RequestedLevel 查询等级参数。成功时返回 true，OutDefinition 指向本定义内的表项，OutReason 清空；失败时返回 false，指针清空并写入越界或缺项原因。指针在等级表修改或销毁后失效。 */
+	bool TryGetLevelDefinition(int32 RequestedLevel, const FHeroKillSealLevelDefinition*& OutDefinition, FString& OutReason) const;
 };
 
 /** 辅印静态定义。 */
@@ -171,8 +176,12 @@ struct HEROKILLCORE_API FHeroKillSupportSealDefinition
 	EHeroKillSealBindingScope BindingScope = EHeroKillSealBindingScope::Owner;
 	TArray<FString> ApplicableHeroIds;
 	TArray<FString> ExcludedHeroIds;
+	EHeroKillSameNameConflictPolicy DuplicatePolicy = EHeroKillSameNameConflictPolicy::Reject;
 	FString ExclusiveGroup;
 	TArray<FHeroKillSealLevelDefinition> Levels;
 	TArray<FHeroKillSealModifierDefinition> Modifiers;
 	bool bEnabled = true;
+
+	/** 按 RequestedLevel 查询等级参数。成功时返回 true，OutDefinition 指向本定义内的表项，OutReason 清空；失败时返回 false，指针清空并写入越界或缺项原因。指针在等级表修改或销毁后失效。 */
+	bool TryGetLevelDefinition(int32 RequestedLevel, const FHeroKillSealLevelDefinition*& OutDefinition, FString& OutReason) const;
 };

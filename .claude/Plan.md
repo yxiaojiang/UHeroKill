@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md)。在 Step 19 后增加 19A、19B，Step 20～36 沿用原编号。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　**Step 23 已实施，待第 1 轮 L2 独立审核**。第五阶段已全部完成并归档。`Seals/` 已落地主印/辅印定义加载、品质等级表、绑定作用域和四类修正模型；运行时槽位装卸与实时绑定留给 Step 24，避免继续扩展 `HeroKillSkillExecutor.cpp`（984 行）与 `HeroKillSkillRegistry.cpp`（943 行）。
+> - **当前活跃焦点**　**Step 24 印槽装卸、绑定与同名策略**。Step 23 已通过第 2 轮 L2 独立复审。装配校验、槽位来源、辅印绑定与诊断优先放在 `Seals/`，技能执行器与注册表只增加必要接入点。本步复核 `S19B-D01` 出队和确认两点的主印在位判定。
 
 ---
 
@@ -200,7 +200,7 @@
 
 ## 第六阶段：主印、辅印联动与本地持久化（Step 23 ～ Step 26）
 
-- [ ] **Step 23｜实现主印与辅印定义加载、品质等级表、绑定作用域与四类修正模型（追溯原编号：71、72、77）**
+- [x] ~~**Step 23｜实现主印与辅印定义加载、品质等级表、绑定作用域与四类修正模型（追溯原编号：71、72、77）**~~（2026-12-17 验收通过，第 2 轮 L2 独立复审，初始 Commit: `eec10a9`，收口提交见 [审核归档](../CRDocs/archive/2026-12-17_Step23_主辅印模型品质等级表与四类修正加载审核/INDEX.md)）
   - **涉及路径**：`Source/HeroKillCore/Public/Seals/`、`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillData/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. 定义主印与辅印静态结构：印 ID、类别（`Main` / `Support`）、品质、等级参数表（最低级～最高级）、适用英雄白名单/黑名单、互斥组 ID、同名叠加策略。

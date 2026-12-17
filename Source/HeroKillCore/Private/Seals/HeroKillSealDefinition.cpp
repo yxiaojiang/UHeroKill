@@ -1,9 +1,53 @@
 // 版权与工程归属：HeroKill
-// 职责：实现主辅印品质等级表的固定解析与范围查询。
+// 职责：实现主辅印品质等级表的固定解析、范围查询与定义查表。
 // 依赖：HeroKillSealDefinition.h 与 UE Core。
 // 生命周期边界：纯函数，无全局可变状态。
 
 #include "Seals/HeroKillSealDefinition.h"
+
+namespace
+{
+	bool TryFindSealLevel(
+		int32 RequestedLevel,
+		int32 MaxLevel,
+		const TArray<FHeroKillSealLevelDefinition>& Levels,
+		const FHeroKillSealLevelDefinition*& OutDefinition,
+		FString& OutReason)
+	{
+		OutDefinition = nullptr;
+		if (RequestedLevel < 1 || RequestedLevel > MaxLevel)
+		{
+			OutReason = FString::Printf(TEXT("等级 %d 不在合法范围 1..%d 内"), RequestedLevel, MaxLevel);
+			return false;
+		}
+
+		// 值模型也可直接构造，按实际等级匹配可安全处理未排序或不完整的表。
+		OutDefinition = Levels.FindByPredicate([RequestedLevel](const FHeroKillSealLevelDefinition& Definition)
+		{
+			return Definition.Level == RequestedLevel;
+		});
+		if (OutDefinition == nullptr)
+		{
+			OutReason = FString::Printf(TEXT("等级表缺少等级 %d"), RequestedLevel);
+			return false;
+		}
+
+		OutReason.Reset();
+		return true;
+	}
+}
+
+bool FHeroKillMainSealDefinition::TryGetLevelDefinition(
+	int32 RequestedLevel, const FHeroKillSealLevelDefinition*& OutDefinition, FString& OutReason) const
+{
+	return TryFindSealLevel(RequestedLevel, MaxLevel, Levels, OutDefinition, OutReason);
+}
+
+bool FHeroKillSupportSealDefinition::TryGetLevelDefinition(
+	int32 RequestedLevel, const FHeroKillSealLevelDefinition*& OutDefinition, FString& OutReason) const
+{
+	return TryFindSealLevel(RequestedLevel, MaxLevel, Levels, OutDefinition, OutReason);
+}
 
 bool FHeroKillSealQualityTable::TryParse(const FString& Text, EHeroKillSealQuality& OutQuality)
 {

@@ -118,26 +118,30 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 		Snapshot->SkillsById,
 		Diagnostics);
 
-	// 印文件在旧版只含规则/牌/英雄/技能的隔离夹具中允许缺省；文件一旦存在就必须完整通过 Step 23 校验。
-	// 这样保留旧快照批次的向后兼容，同时保证正式演示目录中的主辅印不会被静默跳过。
-	if (FPaths::FileExists(MainSealsFullPath))
+	// 旧版无印夹具沿用默认请求；自定义路径直接交给读取器报告缺失文件。
+	const FHeroKillDataBatchRequest DefaultRequest;
+	if (!Request.MainSealsRelativePath.Equals(DefaultRequest.MainSealsRelativePath, ESearchCase::CaseSensitive)
+		|| FPaths::FileExists(MainSealsFullPath))
 	{
 		LoadMainSealDefinitions(
 			MainSealsFullPath,
 			Request.MainSealsRelativePath,
 			RulesContentVer,
 			RulesScope,
+			Snapshot->HeroesById,
 			Snapshot->SkillsById,
 			Snapshot->MainSealsById,
 			Diagnostics);
 	}
-	if (FPaths::FileExists(SupportSealsFullPath))
+	if (!Request.SupportSealsRelativePath.Equals(DefaultRequest.SupportSealsRelativePath, ESearchCase::CaseSensitive)
+		|| FPaths::FileExists(SupportSealsFullPath))
 	{
 		LoadSupportSealDefinitions(
 			SupportSealsFullPath,
 			Request.SupportSealsRelativePath,
 			RulesContentVer,
 			RulesScope,
+			Snapshot->HeroesById,
 			Snapshot->SkillsById,
 			Snapshot->RegisteredEffectHandlers,
 			Snapshot->SupportSealsById,

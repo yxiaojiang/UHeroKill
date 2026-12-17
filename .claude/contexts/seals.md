@@ -1,20 +1,15 @@
 # Seals 模块上下文
 
-## 当前状态
+## 已验收基线
 
-Step 23 执行者实现已完成并交接第 1 轮 L2 独立审核。`HeroKillGameDataLoader` 已将主印、辅印纳入只读快照，包含品质/等级连续性、作用域、英雄范围、主印授予技能和辅印四类修正校验；运行时装配尚未开始。Step 22 的 `S19B-D01` 主印来源实时绑定仍延期至 Step 24。
+Step 23 于 2026-12-17 通过第 2 轮 L2 独立复审，114/114 无头用例通过。[审核归档](../../CRDocs/archive/2026-12-17_Step23_主辅印模型品质等级表与四类修正加载审核/INDEX.md)
 
-## Step 23 边界
+- `HeroKillCore/Public/Seals/` 和 `Private/Seals/` 承载主辅印值模型、品质等级表、作用域和四类修正。主辅印通过 `TryGetLevelDefinition` 安全读取等级参数。
+- `HeroKillData` 负责印 JSON 元数据、等级连续性、技能/英雄/谓词/效果引用与运算符校验，按等级升序构建并原子发布静态数据。仅默认印路径兼容旧版无印夹具。
+- 主辅印均声明同名策略与英雄范围。辅印修正以 `Scope + Target + Kind + Parameter + Op + Value + Priority + ModifierId` 表达。
 
-- `HeroKillCore/Public/Seals/` 与 `Private/Seals/` 已承载纯 C++ 值模型、枚举、固定品质等级表和四类修正结构。
-- `HeroKillData` 已负责主印/辅印 JSON 的路径安全、版本作用域一致性、字段类型、等级连续性、引用和修正参数原子校验，并在整批无诊断时原子发布。
-- `Probability` 修正复用现有万分比流水线的数据契约。`NumericParam`、`QuotaCostCondition`、`AppendedSubEffect` 先以结构化值保存，Step 24 再接入运行时绑定和应用。
-- 主印定义需要表达授予技能、适用英雄、互斥组、同名策略和品质等级参数。辅印修正统一保存 `Scope + Target + Kind + Parameter + Op + Value + Priority + ModifierId` 八元组。
+## Step 24 实施入口
 
-## 依赖和风险
-
-`HeroKillSkillExecutor.cpp` 当前 984 行，`HeroKillSkillRegistry.cpp` 当前 943 行。Step 23 不向这两个文件追加印解析和装配分支。现有 `FHeroKillSkillDefinition`、`FHeroKillProbModifier` 与 `HeroKillData` 分段加载器是只读依赖。正式主辅印清单仍是 DEMO，不能把演示覆盖率写成正式 V1 覆盖率。
-
-## 计划入口
-
-Step 23 已完成上述结构、原子发布与 `HeroKill.S23.*` 最低/最高等级、越界等级、未知引用、四类修正和失败保旧快照回归。下一步是 Reviewer 独立审核；审核通过后再进入 Step 24 的槽位与实时绑定实现。
+- 装配从槽位、等级、英雄范围、互斥与同名策略校验开始。保留槽位来源身份及未变更技能计次，换级重建修正。
+- 运行时由本座英雄自带技能与当前主印授予技能解析辅印目标。孤儿辅印允许保留，诊断为 `Inactive: TargetSkillMissing`。`S19B-D01` 的复核点为出队与确认，验证原主槽下的原授予来源及零消耗跳过。
+- 装配、绑定与修正留在 `Seals/`，复用技能注册/触发和概率流水线。Step 23 基线的技能执行器 984 行、注册表 943 行接近预警。正式版清单另行验收。
