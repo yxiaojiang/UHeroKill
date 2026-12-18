@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md)。在 Step 19 后增加 19A、19B，Step 20～36 沿用原编号。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　**Step 26 启用内置 `SQLiteCore` 一次建齐 V1 全表、故障恢复演练与全量配装回归**。Step 25 已通过第 3 轮 L2 独立复审并归档（130/130 通过）。本地数据库、备份与恢复逻辑收口于 `Source/HeroKillData/{Public,Private}/Storage/`，严禁向 `HeroKillCore` 引入文件 IO 或数据库依赖。
+> - **当前活跃焦点**　2026-12-18 用户暂停 Step 26 整改与后续开发，先按[需求对齐纪要](contexts/requirements-2026-12-18.md)从 **B62** 继续讨论。Step 25 已验收，Step 26 [第 3 轮 L2 复审](../CRDocs/STATUS.md)仍有两项 P1。下文保留原计划和验收细项，双座位、牌组编辑、多套实际配装及存储结构等待后续 PlanDocs 评审调整。
 
 ---
 
