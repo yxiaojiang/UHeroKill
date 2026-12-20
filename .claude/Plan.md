@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md) · [HK-CORE-003 重排定稿](../PlanDocs/HK-CORE-003/PROPOSAL.md) · [HK-CORE-004 局部重构定稿](../PlanDocs/HK-CORE-004/PROPOSAL.md)。保留 19A、19B，增设 28A、28B。003 玩法与验收条件不变，重构顺序以 004 为准。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　2026-12-20 采纳 [HK-CORE-004 第 2 轮 L2](../PlanDocs/HK-CORE-004/STATUS.md)。已验收至 Step 25（130/130，`9483ed2`），余 16 个独立 L2 提交点。下一步仅做 [Step 26 第 6 轮整改](../CRDocs/REVIEW.md)，先归档第 3 轮，仅闭 `S26-R1-03` 后停审。方案采纳未启动代码实施。
+> - **当前活跃焦点**　2026-12-20 已验收收口 **Step 26**（第 6 轮 L2 `APPROVED`，独立复跑 140/140，`S26-R1-01`～`05` 全部核销，无 P0/P1/P2 阻断项），余 15 个独立 L2 提交点。当前停在 Step 26 验收点，待用户明确指令后再进入 Step 27。
 
 ---
 
@@ -229,7 +229,7 @@
     2. **等价辅槽置换不变性**：在多枚辅印同时叠加（含固定概率 + 相对概率、数值参数增减、限次修改、追加子效果）下，交换辅槽 1 与辅槽 2 的装配位置，全面比对最终概率阈值、修正后数值、事件触发顺序、费用与限次消耗及统计有效分母。
   - **单步验收标准**：`HeroKill.S25.*` 逐例核对四象限成败与目标死亡场景下的体力、手牌、触发顺序、随机流推进次数、限次计数与有效分母 100% 吻合预期；交换等价辅槽前后所有输出指标零差异。
 
-- [ ] **Step 26｜收口 V1 SQLiteCore 备份恢复与全量配装回归（第 6 轮整改停点｜Review Tier: `L2`）**
+- [x] ~~**Step 26｜收口 V1 SQLiteCore 备份恢复与全量配装回归（第 6 轮整改停点｜Review Tier: `L2`）**~~（2026-12-20 第 6 轮 L2 独立复审 `APPROVED`，140/140 通过，无 P0/P1/P2 阻断项；Commit 见 Git `Step 26:` 提交，详见 [CRDocs STATUS](../CRDocs/STATUS.md) 与 [REVIEW](../CRDocs/REVIEW.md)）
   - **涉及路径**：`HeroKill.uproject`、`Source/HeroKillData/HeroKillData.Build.cs`、`Source/HeroKillData/Public/Storage/`、`Source/HeroKillData/Private/Storage/`、`Source/HeroKillTests/`、`CRDocs/`。
   - **详细实施内容**：
     1. 保留工作区 V1 十表、只读 VFS、锁退避、事务内版本保护与全量配装实现。按 [CRDocs](../CRDocs/README.md) 先归档第 3 轮并更新索引，再写第 6 轮材料。仅修 `S26-R1-03`，不夹带架构拆分、V2 或养成业务。

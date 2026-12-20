@@ -26,7 +26,8 @@ public class HeroKillData : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
-			"Json"
+			"Json",
+			"SQLiteCore"
 		});
 	}
 }

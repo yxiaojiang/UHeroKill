@@ -23,6 +23,7 @@ public class HeroKillTests : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Json",
+			"SQLiteCore",
 			"HeroKillCore",
 			"HeroKillData"
 		});

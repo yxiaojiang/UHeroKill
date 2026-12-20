@@ -1,18 +1,21 @@
 # 当前任务 — Step 26：启用内置 `SQLiteCore` 一次建齐 V1 全表、故障恢复与全量配装回归
 
-- **审查状态**　`IDLE`
-- **轮次／Review Tier**　未开始／`L2`
-- **日期／分支**　2026-12-17／`main`，Step 25 已通过第 3 轮 L2 复审并完成归档与独立提交。
-- **当前负责人**　Executor
-- **范围**　在 `HeroKill.uproject` 启用内置 `SQLiteCore` 插件，于 `HeroKillData` 实现 `%LOCALAPPDATA%\HeroKill\player.db`（测试支持隔离临时目录）、`Logs\` 与 `Backups\` 管理；单事务一次建齐 V1 全量 10 张表；实现 L2 存储异常防护、双连接短锁退避重试、一致性备份与损坏自愈、高版本库拒绝写入；读取已存配装时重校验静态数据并精确定位失效槽位；完成四类清单全量印、冲突规则与重点组合的无头配装回归。[Step 26 计划](../.claude/Plan.md#L232)
-- **前置基线**　Step 25 第 3 轮 L2 独立复审 `APPROVED`，130/130 通过（含 9 项 `HeroKill.S25.*` 与 S19B Fuzz），`S25-R1-01`～`05` 全部核销；[完整归档](archive/2026-12-17_Step25_跨来源四象限联动与等价辅槽交换审核/INDEX.md)。
-- **实现约束**　`SQLiteCore` 仅引入 `Source/HeroKillData/`（`Storage/` 子目录），严禁污染 `HeroKillCore`；不触碰已近 1000 行的 `HeroKillSkillRegistry.cpp`（981 行）、`HeroKillSkillExecutor.cpp`（979 行）与 `HeroKillEventStack.cpp`（909 行）。
-- **验收门禁**　全中文注释、单文件 1000/1500 行、UE 5.4.3 编译、`HeroKill.S26.*` 全量无头回归（含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`）及工作/暂存区 `git diff --check`。
-- **证据边界**　桌面 UI 接入（Step 27～31）、人机闭环历史落库（Step 33）、正式清单 100% 终验（Step 34）与独立发布包（Step 35～36）仍按后续步骤验收。
-- **下一步**　核查 UE 5.4.3 `SQLiteCore` 接口并实现 `HeroKillData/Storage/` V1 建表、配装持久化、故障恢复与 `HeroKill.S26.*` 回归，通过五项硬门禁后提交第 1 轮 L2 独立审核。
+- **审查状态**　`APPROVED`
+- **轮次／Review Tier**　第 6 轮独立复审／`L2`
+- **日期／分支**　2026-12-20／`main`，基线为 Step 25 收口提交 `9483ed2`。
+- **当前负责人**　已收口（Step 26 独立 Git 提交，停在验收点）
+- **范围**　只整改第 5 轮遗留 `S26-R1-03`；最新备份暂不可读时保留待恢复状态，目标体检暂不可读时停止备份发布，保留全部 V1 回归及既有保护。[Step 26 计划](../.claude/Plan.md#L232)
+- **独立复审结论**　`S26-R1-03` 已核销（`RESOLVED`）。实际备份占用与 I/O 故障时停止恢复、不回退旧设置；显式及自动备份目标体检失败时均拒绝覆盖，高版本备份原字节保留，主库提交与备份结果分别报告。`S26-R1-01`、`02`、`04`、`05` 保持核销，无 P0/P1/P2 阻断项。[第 6 轮独立复审](REVIEW.md) · [实施与自测](IMPLEMENTATION.md)
+- **独立验证**　五项硬门禁通过。UE 5.4.3 编译与 `-NoUBTMakefiles` 复核均退出 0、目标已最新；[独立全量报告 140/140](../AutomationReports/Run_20261220_183306_fb71c9/index.json)，原 138 项无缺失，仅新增两项 S26，与送审集合完全一致，10 项 S26 与 S19B Fuzz 通过，0 警告、失败、漏跑、进行中。159 个手写文件最长 992 行，Git 双差异检查通过。审核时 HEAD `089c718`。
+- **证据边界**　Windows Editor 无头、Saved 隔离目录、实际 SQLite 锁、只读 VFS 故障注入及模拟高版本元数据。备份读取 ACL 拒绝仅复核代码分支，未独立注入；`.prev` 使用模拟中断。V2 业务、人机历史落库、桌面 UI、独立发布包按后续计划验收。
+- **下一步**　Step 26 已完成核对、项目记忆刷新、计划勾选与独立 Git 提交（见 Git 历史 `Step 26:` 提交）。暂停于 Step 26 验收点，未修改业务代码，不进入 Step 27。[第 6 轮独立复审](REVIEW.md)
 
 ## 最近 3 轮索引
 
 | 轮次 | 日期 | Review Tier | 结论 | 摘要 |
 | --- | --- | --- | --- | --- |
-| 尚未开始 | — | `L2` | `IDLE` | Step 26 尚未产生实施或审核记录。 |
+| 第 6 轮 | 2026-12-20 | `L2` | `APPROVED` | 独立 140/140，`S26-R1-03` 核销，01～05 全部关闭。[独立复审](REVIEW.md) · [实施与自测](IMPLEMENTATION.md) |
+| 第 5 轮 | 2026-12-20 | `L2` | `REJECTED` | 混合版本反例通过，备份暂不可读仍有 P1。[独立复审](REVIEW.md#step-26-第-5-轮独立复审2026-12-20review-tier-l2rejected) · [实施与自测](IMPLEMENTATION.md#第-4-轮整改与第-5-轮送审2026-12-20) |
+| 第 4 轮 | 2026-12-20 | `L2` | `REJECTED` | 核销 `S26-R1-02`，`03` 仍有 1 项 P1。[独立复审](REVIEW.md#step-26-第-4-轮独立复审2026-12-20review-tier-l2rejected) · [实施与自测](IMPLEMENTATION.md#第-3-轮整改与第-4-轮送审2026-12-20) |
+
+> 第 1～3 轮实施与独立复审分别见 [第 1 轮归档](archive/2026-12-20_Step26_第1轮SQLite存储与故障恢复审核/INDEX.md)、[第 2 轮归档](archive/2026-12-20_Step26_第2轮整改与送审审核/INDEX.md) 与 [第 3 轮归档](archive/2026-12-20_Step26_第3轮整改与独立复审审核/INDEX.md)。
