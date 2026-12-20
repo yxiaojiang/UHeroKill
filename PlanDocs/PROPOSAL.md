@@ -1,6 +1,7 @@
 # 当前方案提案（PROPOSAL）
 
-当前无进行中的方案提案（`STATUS` 为 `IDLE`）。
+当前无进行中的方案提案（[状态](STATUS.md) 为 `IDLE`）。
 
-- 最近已采纳话题：[`HK-CORE-003`](HK-CORE-003/PROPOSAL.md)（见 [`DECISIONS.md`](DECISIONS.md)）
-- 发起新话题时，请提案方按 [`README.md`](README.md) 的七个固定二级标题编写本文件。
+最近采纳的 [HK-CORE-004 第 2 轮提案](HK-CORE-004/PROPOSAL.md) 已归档。[收口状态](HK-CORE-004/STATUS.md) · [已采纳决定](DECISIONS.md)
+
+新话题按 [README](README.md) 的七个固定二级标题编写。
