@@ -175,7 +175,7 @@ bool FHeroKillSkillChain::TryTriggerNestedTiming(
 		return true;
 	}
 
-	Queue.Sort(Battle.ActiveSeat >= 0 ? Battle.ActiveSeat : 0);
+	Queue.Sort(Battle.ActiveSeat >= 0 ? Battle.ActiveSeat : 0, Battle.GetSeatCount());
 
 	// 2. 压栈保存父技能续体，并在父事件帧记下“下一游标 = Cursor + 1”。
 	int32 SavedParentIndex = INDEX_NONE;

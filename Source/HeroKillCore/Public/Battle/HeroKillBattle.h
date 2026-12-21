@@ -23,8 +23,32 @@
 #include "Turns/HeroKillTurnPhase.h"
 
 /**
+ * 单个座位的开局配置（Step 28：2～7 人双阵营开局入口）。
+ */
+struct HEROKILLCORE_API FHeroKillBattleSeatConfig
+{
+	/** 该座位英雄定义。 */
+	FHeroKillHeroDefinition Hero;
+
+	/** 该座位所属公开阵营（我方/敌方）。 */
+	EHeroKillBattleFaction Faction = EHeroKillBattleFaction::Ally;
+
+	/** 是否为真人座位（最多一名真人）。 */
+	bool bIsHuman = false;
+
+	/** 英雄星级（正式模式决定槽位容量）。 */
+	int32 HeroStar = 1;
+
+	/** 英雄等级（正式模式限制辅印等级上限）。 */
+	int32 HeroLevel = 1;
+
+	/** 该座位开局印槽配装。 */
+	TArray<FHeroKillSealSlot> Seals;
+};
+
+/**
  * 开局请求。
- * 职责：携带对局 ID、规则与内容版本、最小卡牌定义表，以及即将被深拷贝的牌表和双方英雄。
+ * 职责：携带对局 ID、规则与内容版本、最小卡牌定义表、牌表，以及 2～7 座位配置（或兼容双座位演示字段）。
  * 依赖：卡牌定义、牌表定义、英雄定义。
  * 生命周期边界：调用方持有的值。TryStart 只读取它，并在对局内部另存副本。
  */
@@ -65,10 +89,16 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 	int32 Seat1HeroStar = 1;
 	int32 Seat1HeroLevel = 1;
 
-	/** 座位 0 的英雄定义。 */
+	/** 多人双阵营开局座位配置（2～7 人）；非空时启用团队模式并忽略兼容双座位字段。 */
+	TArray<FHeroKillBattleSeatConfig> Seats;
+
+	/** 任意指定先手座位号（团队模式下须满足 0 <= FirstActiveSeat < Seats.Num()）。 */
+	int32 FirstActiveSeat = 0;
+
+	/** 座位 0 的英雄定义（兼容双座位演示模式）。 */
 	FHeroKillHeroDefinition Seat0Hero;
 
-	/** 座位 1 的英雄定义。 */
+	/** 座位 1 的英雄定义（兼容双座位演示模式）。 */
 	FHeroKillHeroDefinition Seat1Hero;
 
 	/** 本局随机种子。Deck.bShuffle 为 true 时用于开局洗牌，亦用于后续弃牌回收。 */
@@ -80,8 +110,8 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 	/** 每回合自动摸牌张数。必须大于 0。 */
 	int32 DrawPerTurn = 2;
 
-	/** 满轮平局的轮数上限。缺省 200。 */
-	int32 MaxRounds = 200;
+	/** 满轮平局的轮数上限。缺省 100（JSON 可配）。 */
+	int32 MaxRounds = 100;
 
 	/** 单次根操作的跨挂起事件预算上限。缺省 256。 */
 	int32 EventStackBudget = 256;
@@ -113,6 +143,8 @@ struct FHeroKillStrikeContinuation
 	bool bWasDefended = false;
 	bool bAwaitingDamage = false;
 	bool bResolvingDamage = false;
+	/** 修订版 B76 预留单技能豁免标志：为 true 时发起者阵亡后仍继续追加攻击。 */
+	bool bContinueAfterActorDeath = false;
 	FString PendingFollowupCardId;
 	TArray<FString> ResponseCardIds;
 
@@ -130,6 +162,7 @@ struct FHeroKillStrikeContinuation
 		bWasDefended = false;
 		bAwaitingDamage = false;
 		bResolvingDamage = false;
+		bContinueAfterActorDeath = false;
 		PendingFollowupCardId.Reset();
 		ResponseCardIds.Reset();
 	}
@@ -151,6 +184,12 @@ struct FHeroKillDyingContinuation
 	uint64 EventId = 0ULL;
 	bool bDamageRootOwned = false;
 	uint64 DamageRootEventId = 0ULL;
+	/** B81 多人求药：当前轮逆时针询问序、游标、本轮是否实际回复及吕雉鸩杀敌方求药预留钩子。 */
+	int32 RoundStartSeat = -1;
+	TArray<int32> AskOrder;
+	int32 AskIndex = 0;
+	bool bHealedThisRound = false;
+	bool bAskEnemiesInRange = false;
 	TArray<FString> RescueCardIds;
 
 	void Reset()
@@ -163,6 +202,11 @@ struct FHeroKillDyingContinuation
 		EventId = 0ULL;
 		bDamageRootOwned = false;
 		DamageRootEventId = 0ULL;
+		RoundStartSeat = -1;
+		AskOrder.Reset();
+		AskIndex = 0;
+		bHealedThisRound = false;
+		bAskEnemiesInRange = false;
 		RescueCardIds.Reset();
 	}
 };
@@ -178,6 +222,10 @@ struct FHeroKillTrickContinuation
 	bool bActive = false;
 	bool bWaitingDamage = false;
 	uint64 EventId = 0ULL;
+	/** 发起本张锦囊的座位号（用于修订版 B76 中途阵亡即停判断）。 */
+	int32 SourceSeat = -1;
+	/** 修订版 B76 预留单技能豁免标志：为 true 时发起者中途阵亡仍继续剩余目标。 */
+	bool bContinueAfterActorDeath = false;
 	/** 原始结算底牌。实体锦囊为一张，转化锦囊为零至多张。 */
 	TArray<int32> BaseCardIds;
 	int32 Cursor = 0;
@@ -192,6 +240,8 @@ struct FHeroKillTrickContinuation
 		bActive = false;
 		bWaitingDamage = false;
 		EventId = 0ULL;
+		SourceSeat = -1;
+		bContinueAfterActorDeath = false;
 		BaseCardIds.Reset();
 		Cursor = 0;
 		TargetSeats.Reset();
@@ -368,8 +418,41 @@ public:
 	/** 只读共享牌区。 */
 	const FHeroKillCardZoneManager& GetZones() const { return Zones; }
 
-	/** 按座位只读查找玩家（仅接受 0 或 1）。 */
+	/** 按座位只读查找玩家（有效范围 0..SeatCount-1）。 */
 	const FHeroKillPlayerState* FindPlayer(int32 Seat) const;
+
+	/** 当前总座位数（2..7）。 */
+	int32 GetSeatCount() const { return Players.Num(); }
+
+	/** 是否为多人双阵营团队模式。 */
+	bool IsTeamBattle() const { return bTeamBattle; }
+
+	/** 真人控制座位号（无真人时为 -1）。 */
+	int32 GetHumanSeat() const { return HumanSeat; }
+
+	/** 开局指定的先手座位号。 */
+	int32 GetFirstActiveSeat() const { return FirstActiveSeat; }
+
+	/** 校验座位号是否在当前对局有效范围内。 */
+	bool IsValidSeat(int32 Seat) const { return Seat >= 0 && Seat < Players.Num(); }
+
+	/** 从 FromSeat 出发逆时针查找下一名存活座位；全部阵亡时返回 INDEX_NONE。 */
+	int32 FindNextAliveSeat(int32 FromSeat) const;
+
+	/** 从 FromSeat 出发逆时针查找默认敌方存活目标（无敌方时回退其他存活座位）。 */
+	int32 FindDefaultOpponentSeat(int32 FromSeat) const;
+
+	/** 计算两名存活座位之间的环形最短基础距离（同座为 0，非法或已阵亡返回 INDEX_NONE）。 */
+	int32 ComputeBaseRingDistance(int32 ActorSeat, int32 TargetSeat) const;
+
+	/** 判断两座位是否同属一个公开阵营。 */
+	bool IsAlliesWith(int32 SeatA, int32 SeatB) const;
+
+	/** 安排指定存活座位跳过下一次完整回合（保留过点到期时钟）。 */
+	void ScheduleSkipFullTurn(int32 Seat);
+
+	/** B132：回合归属者中途非终局阵亡后的安全收尾（清回合状态、重置限次并移交下一存活座位）。 */
+	bool HandleTurnOwnerDeathCleanup(FString& OutError);
 
 	/** 当前行动座位。未开局时为 -1。 */
 	int32 GetActiveSeat() const { return ActiveSeat; }
@@ -703,12 +786,16 @@ private:
 		int32 Level = 0;
 	};
 	EHeroKillLoadoutMode LoadoutMode = EHeroKillLoadoutMode::Demo;
-	int32 SeatHeroStars[2] = { 1, 1 };
-	int32 SeatHeroLevels[2] = { 1, 1 };
+	bool bTeamBattle = false;
+	int32 HumanSeat = -1;
+	int32 FirstActiveSeat = 0;
+	TSet<int32> CompletedRoundSeats;
+	TArray<int32> SeatHeroStars;
+	TArray<int32> SeatHeroLevels;
 	TArray<FBoundSealModifier> CollectSealModifiers(const FHeroKillSkillInstance& Instance, int32 TargetSeat) const;
 	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
 	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;
-	TArray<FEquippedSeal> EquippedSeals[2];
+	TArray<TArray<FEquippedSeal>> EquippedSeals;
 	uint64 NextSealAnchorId = 1;
 	FHeroKillDeckDefinition DeckCopy;
 	/** 提交可能涉及装备的移牌批次。失败返回诊断，牌区和技能注册表均保持原状。 */

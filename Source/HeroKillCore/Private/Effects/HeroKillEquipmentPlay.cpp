@@ -234,14 +234,15 @@ FHeroKillDistanceInput FHeroKillEquipmentPlay::GetDistance(const FHeroKillBattle
 	using namespace HeroKillEquipInternal;
 
 	FHeroKillDistanceInput Distance;
-	const bool bActorOk = ActorSeat == 0 || ActorSeat == 1;
-	const bool bTargetOk = TargetSeat == 0 || TargetSeat == 1;
-	Distance.BaseDistance = 1;
+	const bool bActorOk = Battle.IsValidSeat(ActorSeat);
+	const bool bTargetOk = Battle.IsValidSeat(TargetSeat);
+	const int32 RingDist = (bActorOk && bTargetOk) ? Battle.ComputeBaseRingDistance(ActorSeat, TargetSeat) : INDEX_NONE;
+	Distance.BaseDistance = (RingDist >= 0) ? RingDist : 1;
 	Distance.AttackRange = bActorOk ? DeriveAttackRange(Battle, ActorSeat) : 1;
 	Distance.OffensiveModifier = bActorOk ? DeriveDistanceDelta(Battle, ActorSeat, EHeroKillEquipmentSlot::OffensiveHorse) : 0;
 	Distance.DefensiveModifier = bTargetOk ? DeriveDistanceDelta(Battle, TargetSeat, EHeroKillEquipmentSlot::DefensiveHorse) : 0;
 
-	// Step 21：实时叠加双方当前有效被动光环的距离与攻击范围修正（禁用即刻消失、恢复绝不重影）。
+	// Step 21/28：实时叠加双方当前有效被动光环的距离与攻击范围修正（禁用即刻消失、恢复绝不重影）。
 	if (bActorOk)
 	{
 		const FHeroKillSkillAuraSummary ActorAura = FHeroKillSkillAuras::DeriveSeatAura(Battle, ActorSeat);

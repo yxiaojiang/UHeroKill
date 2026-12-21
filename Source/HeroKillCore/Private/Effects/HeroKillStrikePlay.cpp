@@ -249,12 +249,19 @@ bool FHeroKillStrikePlay::TryCompleteAfterDamage(FHeroKillBattle& Battle, FStrin
 	}
 	const int32 Attacker = Battle.Strike.AttackerSeat;
 	const int32 Defender = Battle.Strike.DefenderSeat;
+	const bool bContinueAfterActorDeath = Battle.Strike.bContinueAfterActorDeath;
 	const FHeroKillCardDefinition* Followup = Battle.FindCardDefinition(Battle.Strike.PendingFollowupCardId);
 	if (!FinishAttackCards(Battle, OutError))
 	{
 		return false;
 	}
 	if (Followup == nullptr || Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		return true;
+	}
+	// 修订版 B76：攻击发起者中途阵亡时默认停止追加攻击（单技能豁免标志除外）。
+	const FHeroKillPlayerState* AttackerPlayer = Battle.FindPlayer(Attacker);
+	if (!bContinueAfterActorDeath && (AttackerPlayer == nullptr || !AttackerPlayer->bAlive))
 	{
 		return true;
 	}

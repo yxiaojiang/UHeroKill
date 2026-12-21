@@ -284,7 +284,8 @@ TArray<int32> FHeroKillSkillEffects::CollectAllowedTargetSeats(const FHeroKillBa
 	{
 		return Result;
 	}
-	for (int32 Seat = 0; Seat < 2; ++Seat)
+	const int32 SeatCount = Battle.GetSeatCount();
+	for (int32 Seat = 0; Seat < SeatCount; ++Seat)
 	{
 		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
 		if (Player == nullptr || !Player->bAlive)

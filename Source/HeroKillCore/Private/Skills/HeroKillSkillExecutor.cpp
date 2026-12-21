@@ -272,7 +272,7 @@ bool FHeroKillSkillExecutor::TryTriggerTiming(
 		return true;
 	}
 
-	Queue.Sort(Battle.ActiveSeat >= 0 ? Battle.ActiveSeat : 0);
+	Queue.Sort(Battle.ActiveSeat >= 0 ? Battle.ActiveSeat : 0, Battle.GetSeatCount());
 	return LaunchTriggerQueue(Battle, TimingName, MoveTemp(Queue), bHasTargetSeat, TargetSeat, Modifiers, OutError);
 }
 
@@ -394,7 +394,7 @@ bool FHeroKillSkillExecutor::TryDispatchPostDamage(
 		return true;
 	}
 
-	Queue.Sort(Battle.ActiveSeat >= 0 ? Battle.ActiveSeat : 0);
+	Queue.Sort(Battle.ActiveSeat >= 0 ? Battle.ActiveSeat : 0, Battle.GetSeatCount());
 	return LaunchTriggerQueue(Battle, TEXT("PostDamage"), MoveTemp(Queue), DamageTargetSeat >= 0, DamageTargetSeat, Modifiers, OutError);
 }
 

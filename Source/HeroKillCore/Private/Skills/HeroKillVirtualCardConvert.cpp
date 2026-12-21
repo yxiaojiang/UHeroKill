@@ -598,9 +598,18 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 		const int32 EffectSeat = (TargetSeat >= 0) ? TargetSeat : Seat;
 		if (!TargetCardDef->ResponseCardIds.IsEmpty())
 		{
-			// 无目标锦囊由对手响应、行动者摸牌。技能预绑自身也不能给无目标牌增设目标。
+			// 无目标锦囊由默认敌方响应、行动者摸牌。技能预绑自身也不能给无目标牌增设目标。
+			const int32 DefaultResponder = (TargetSeat >= 0 && TargetCardDef->MaxTargets > 0)
+				? TargetSeat
+				: Battle.FindDefaultOpponentSeat(Seat);
+			if (!Battle.IsValidSeat(DefaultResponder))
+			{
+				OutError = TEXT("找不到可用的默认抵消响应座位");
+				Battle.MarkInternalFault(OutError);
+				return false;
+			}
 			FHeroKillTrickTarget Target;
-			Target.Seat = TargetSeat >= 0 && TargetCardDef->MaxTargets > 0 ? TargetSeat : 1 - Seat;
+			Target.Seat = DefaultResponder;
 			Target.EffectSeat = EffectSeat;
 			Target.Amount = DrawCount;
 			return FHeroKillTrickPlay::TryBeginLocked(

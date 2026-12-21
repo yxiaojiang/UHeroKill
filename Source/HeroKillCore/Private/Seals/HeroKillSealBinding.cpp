@@ -94,7 +94,7 @@ TArray<FHeroKillBattle::FBoundSealModifier> FHeroKillBattle::CollectSealModifier
 	const FHeroKillSkillInstance& Instance, int32 TargetSeat) const
 {
 	TArray<FBoundSealModifier> Result;
-	for (int32 Seat = 0; Seat < UE_ARRAY_COUNT(EquippedSeals); ++Seat)
+	for (int32 Seat = 0; Seat < EquippedSeals.Num(); ++Seat)
 	{
 		for (const FEquippedSeal& Entry : EquippedSeals[Seat])
 		{

@@ -208,6 +208,9 @@ struct HEROKILLCORE_API FHeroKillSkillSkip
 class HEROKILLCORE_API FHeroKillSkillRegistry
 {
 public:
+	/** 核心当前支持的最大座位数上限（2～7 人局座位号 0..6）。 */
+	static constexpr int32 MaxSupportedSeats = 7;
+
 	/**
 	 * 登记一份来源。
 	 * 参数：OwnerSeat、Source、DefId 组成唯一来源；OutInstance - 新实例；OutError - 重复登记的原因。
@@ -368,10 +371,16 @@ public:
 	void Add(const FHeroKillSkillTrigger& Trigger);
 
 	/**
-	 * 按阶段、优先级、座次和稳定键排序。
+	 * 按阶段、优先级、座次和稳定键排序（兼容双座位默认调用）。
 	 * 参数：ActiveSeat - 当前行动者。座次从他起算。
 	 */
 	void Sort(int32 ActiveSeat);
+
+	/**
+	 * 按阶段、优先级、N 人环形逆时针座次和稳定键排序（Step 28）。
+	 * 参数：ActiveSeat - 当前行动者；SeatCount - 本局总座位数（2..7）。
+	 */
+	void Sort(int32 ActiveSeat, int32 SeatCount);
 
 	/** 排序后的只读序列。 */
 	const TArray<FHeroKillSkillTrigger>& GetOrdered() const { return Ordered; }

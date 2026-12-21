@@ -86,7 +86,8 @@ bool FHeroKillBattle::EnsureCanAct(
 
 void FHeroKillBattle::FinishTurn()
 {
-	if (FHeroKillPlayerState* Player = FindPlayerMutable(ActiveSeat))
+	const int32 EndingSeat = ActiveSeat;
+	if (FHeroKillPlayerState* Player = FindPlayerMutable(EndingSeat))
 	{
 		// 只删本回合有效的状态。跨回合状态和已完成回合数都留下来。
 		Player->OngoingStatuses.RemoveAll([](const FHeroKillOngoingStatus& Status)
@@ -102,13 +103,41 @@ void FHeroKillBattle::FinishTurn()
 	StrikeUsesThisTurn = 0;
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
+	if (IsValidSeat(EndingSeat))
+	{
+		CompletedRoundSeats.Add(EndingSeat);
+	}
 
-	// 双人局任一方已死亡时，立即判死亡终局，绝不把下一回合交给死亡座位。
-	const FHeroKillPlayerState* Seat0 = FindPlayer(0);
-	const FHeroKillPlayerState* Seat1 = FindPlayer(1);
-	const bool bSeat0Alive = Seat0 != nullptr && Seat0->bAlive;
-	const bool bSeat1Alive = Seat1 != nullptr && Seat1->bAlive;
-	if (!bSeat0Alive || !bSeat1Alive)
+	// 先检查是否已满足阵营全灭/真人阵亡/双人死亡终局，绝不把下一回合交给死人或已终局对局。
+	const int32 SeatCount = Players.Num();
+	bool bAnySideFinished = false;
+	if (bTeamBattle)
+	{
+		const bool bHumanDead = (HumanSeat >= 0 && IsValidSeat(HumanSeat) && !Players[HumanSeat].bAlive);
+		bool bAllyAlive = false;
+		bool bEnemyAlive = false;
+		for (const FHeroKillPlayerState& P : Players)
+		{
+			if (!P.bAlive) continue;
+			if (P.Faction == EHeroKillBattleFaction::Ally) bAllyAlive = true;
+			else bEnemyAlive = true;
+		}
+		bAnySideFinished = bHumanDead || !bAllyAlive || !bEnemyAlive;
+	}
+	else
+	{
+		for (int32 Seat = 0; Seat < SeatCount; ++Seat)
+		{
+			const FHeroKillPlayerState* P = FindPlayer(Seat);
+			if (P == nullptr || !P->bAlive)
+			{
+				bAnySideFinished = true;
+				break;
+			}
+		}
+	}
+
+	if (bAnySideFinished)
 	{
 		if (EventStack.Num() == 0 && MatchOutcome == EHeroKillMatchOutcome::None)
 		{
@@ -118,19 +147,107 @@ void FHeroKillBattle::FinishTurn()
 		return;
 	}
 
-	const bool bRoundComplete = (ActiveSeat == 1);
-	ActiveSeat = bRoundComplete ? 0 : 1;
-	Phase = EHeroKillTurnPhase::Start;
-	if (bRoundComplete)
+	// 真实“全体存活各完一回合计 1 轮”：当所有当前存活座位均已完成本轮回合时递增 CompletedRounds。
+	auto CheckAndCompleteRound = [this]()
 	{
-		CompletedRounds += 1;
-		// 限次归零和阶段切回起始已经做完。它们不算进展，所以在判定前不改 bRoundProgress。
-		if (EventStack.Num() == 0 && MatchOutcome == EHeroKillMatchOutcome::None)
+		bool bAllAliveDone = true;
+		for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
 		{
-			MatchOutcome = EvaluateRoundEnd();
+			if (Players[Seat].bAlive && !CompletedRoundSeats.Contains(Seat))
+			{
+				bAllAliveDone = false;
+				break;
+			}
 		}
-		bRoundProgress = false;
+		if (bAllAliveDone)
+		{
+			CompletedRounds += 1;
+			CompletedRoundSeats.Reset();
+			if (EventStack.Num() == 0 && MatchOutcome == EHeroKillMatchOutcome::None)
+			{
+				MatchOutcome = EvaluateRoundEnd();
+			}
+			bRoundProgress = false;
+		}
+	};
+
+	CheckAndCompleteRound();
+	if (MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		return;
 	}
+
+	// 逆时针移交下一名存活座位；若目标安排了“跳过整回合”，仍结算过点到期时钟后继续顺延。
+	int32 SearchFrom = EndingSeat;
+	for (int32 Guard = 0; Guard < SeatCount; ++Guard)
+	{
+		const int32 NextSeat = FindNextAliveSeat(SearchFrom);
+		if (NextSeat == INDEX_NONE)
+		{
+			if (EventStack.Num() == 0 && MatchOutcome == EHeroKillMatchOutcome::None)
+			{
+				MatchOutcome = EvaluateRoundEnd();
+			}
+			return;
+		}
+		FHeroKillPlayerState& NextPlayer = Players[NextSeat];
+		if (!NextPlayer.bSkipFullTurn)
+		{
+			ActiveSeat = NextSeat;
+			Phase = EHeroKillTurnPhase::Start;
+			return;
+		}
+
+		// 跳整回合：不执行任何阶段效果，但必须结算过点到期状态时钟并计入本轮已过回合。
+		NextPlayer.bSkipFullTurn = false;
+		NextPlayer.OngoingStatuses.RemoveAll([](const FHeroKillOngoingStatus& Status)
+		{
+			return Status.bExpiresAtTurnEnd;
+		});
+		NextPlayer.PerTurnCounter = 0;
+		NextPlayer.CompletedTurnCount += 1;
+		RoundCount += 1;
+		CompletedRoundSeats.Add(NextSeat);
+		CheckAndCompleteRound();
+		if (MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			ActiveSeat = NextSeat;
+			Phase = EHeroKillTurnPhase::Start;
+			return;
+		}
+		SearchFrom = NextSeat;
+	}
+
+	const int32 FallbackSeat = FindNextAliveSeat(EndingSeat);
+	if (FallbackSeat != INDEX_NONE)
+	{
+		ActiveSeat = FallbackSeat;
+		Phase = EHeroKillTurnPhase::Start;
+	}
+}
+
+bool FHeroKillBattle::HandleTurnOwnerDeathCleanup(FString& OutError)
+{
+	// B132：回合归属者在自己回合内非终局死亡时，立即清理本回合状态、限次与待确认意图，并安全移交给下一存活座位。
+	if (bInternalFaulted)
+	{
+		OutError = InternalFaultReason;
+		return false;
+	}
+	if (MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		OutError.Reset();
+		return true;
+	}
+	const FHeroKillPlayerState* Owner = FindPlayer(ActiveSeat);
+	if (Owner == nullptr || Owner->bAlive)
+	{
+		OutError = TEXT("当前回合归属者尚未死亡，无需执行 B132 中途死亡收尾");
+		return false;
+	}
+	FinishTurn();
+	OutError.Reset();
+	return true;
 }
 
 bool FHeroKillBattle::TryAdvancePhase(FString& OutError)

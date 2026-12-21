@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md) · [HK-CORE-003 重排定稿](../PlanDocs/HK-CORE-003/PROPOSAL.md) · [HK-CORE-004 局部重构定稿](../PlanDocs/HK-CORE-004/PROPOSAL.md)。保留 19A、19B，增设 28A、28B。003 玩法与验收条件不变，重构顺序以 004 为准。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　2026-12-20 已验收收口 **Step 26**（第 6 轮 L2 `APPROVED`，独立复跑 140/140，`S26-R1-01`～`05` 全部核销，无 P0/P1/P2 阻断项），余 15 个独立 L2 提交点。当前停在 Step 26 验收点，待用户明确指令后再进入 Step 27。
+> - **当前活跃焦点**　2026-12-21 已验收收口 **Step 28**（第 2 轮 L2 `APPROVED`，独立复跑 145/145，`S28-R1-01`～`06` 全部核销，无 P0/P1/P2 阻断项），余 13 个独立 L2 提交点。下一步进入 **Step 28A**。
 
 ---
 
@@ -251,7 +251,7 @@
 
 ## 第七阶段：多人全链路核心、106 张正式牌库、39 英雄与战术 AI（Step 28、28A、28B ～ Step 33）
 
-- [ ] **Step 28｜扩展 `HeroKillCore` 至 2～7 人双阵营全链路、多人响应/距离/默认目标改造与注册限次封锁拆分（`HK-CORE-004` 调整｜Review Tier: `L2`）**
+- [x] ~~**Step 28｜扩展 `HeroKillCore` 至 2～7 人双阵营全链路、多人响应/距离/默认目标改造与注册限次封锁拆分（`HK-CORE-004` 调整｜Review Tier: `L2`）**~~（2026-12-21 第 2 轮 L2 独立复审 `APPROVED`，145/145 通过，`S28-R1-01`～`06` 全部核销，无 P0/P1/P2 阻断项；详见 [CRDocs STATUS](../CRDocs/STATUS.md) 与 [REVIEW](../CRDocs/REVIEW.md)）
   - **涉及路径**：`Source/HeroKillCore/Public/Battle/`、`Source/HeroKillCore/Private/Battle/`、`Source/HeroKillCore/Private/Turns/`、`Source/HeroKillCore/Private/Effects/`、`Source/HeroKillCore/Private/Events/`、`Source/HeroKillCore/Private/Skills/`、`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillData/Private/Storage/HeroKillLoadoutValidator.cpp`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. **非穷举全仓双席清扫与动态 2～7 人环形语义**：升级 `FHeroKillBattle` 支持 `2..7` 座位、我/敌双公开阵营皆有人、正式局全场 `HeroId` 禁重、任意指定先手 `FirstActiveSeat`、逆时针跳过死者轮转与真实“全体存活各完一回合计 1 轮”（默认 `MaxRounds = 100`，JSON 可配）；同步清扫全仓双席/模 2/固定距离 1/`1 - Seat` 默认目标假设（涵盖开局与 `EquippedSeals`、轮转、挂起响应席 `EventStack:427`、技能注册与排序 `SkillRegistry:30,109,254,391`、`SealRuntime:37`、`SkillEffects:287`、锦囊目标与多层抵消 `TrickPlay:81,162-164`、装备跨环距离 `EquipmentPlay:237-255`、濒死起点与求药 `DamagePlay:201,308,366,388`、实体与转化默认目标 `CardPlayDispatcher:195` / `VirtualCardConvert:603` 及胜负诊断 `EventStack:318-325,878-897`），保留双座位演示兼容构造。

@@ -117,6 +117,12 @@ bool FHeroKillBattle::TrySetActiveSkillIntent(
 		return false;
 	}
 	FHeroKillSkillDefinition EffectiveDef;
+	// 显式目标座位仅允许 INDEX_NONE（-1，表示无目标）或本局有效座位号，拒绝 -2 / 越界座位。
+	if (TargetSeat != INDEX_NONE && !IsValidSeat(TargetSeat))
+	{
+		OutError = FString::Printf(TEXT("主动技能目标座位 %d 越界（允许 -1 表示无目标或 0..%d）"), TargetSeat, Players.Num() - 1);
+		return false;
+	}
 	const FString ActiveTiming = TEXT("ActivePlayPhase");
 	ResolveEffectiveSkillDefinition(*Instance, *Def, TargetSeat >= 0 ? TargetSeat : INDEX_NONE, EffectiveDef, &ActiveTiming);
 	if (!FHeroKillSkillExecutor::ValidateExecutableEffects(EffectiveDef, OutError))
@@ -323,6 +329,13 @@ bool FHeroKillBattle::CheckEventBudget(int32 NeededEvents, FString& OutError)
 		}
 		BudgetDiagnostic.Seat0HandCount = Zones.GetHandCards(0).Num();
 		BudgetDiagnostic.Seat1HandCount = Zones.GetHandCards(1).Num();
+		BudgetDiagnostic.SeatHps.Reset(Players.Num());
+		BudgetDiagnostic.SeatHandCounts.Reset(Players.Num());
+		for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
+		{
+			BudgetDiagnostic.SeatHps.Add(Players[Seat].CurrentHp);
+			BudgetDiagnostic.SeatHandCounts.Add(Zones.GetHandCards(Seat).Num());
+		}
 		BudgetDiagnostic.DrawPileCount = Zones.GetDrawPile().Num();
 		BudgetDiagnostic.DiscardPileCount = Zones.GetDiscardPile().Num();
 		// 仅当当前根命令尚未写入本局输入历史时（如根命令首次分配事件即超限，或判定推进尚未提交阶段切换）补录一次，
@@ -424,9 +437,9 @@ bool FHeroKillBattle::TrySuspendForDecision(
 		OutError = TEXT("已有未完成的决策请求");
 		return false;
 	}
-	if (ResponderSeat != 0 && ResponderSeat != 1)
+	if (!IsValidSeat(ResponderSeat))
 	{
-		OutError = TEXT("响应座位必须是 0 或 1");
+		OutError = FString::Printf(TEXT("响应座位 %d 不存在（有效范围 0..%d）"), ResponderSeat, Players.Num() - 1);
 		return false;
 	}
 	if (SourceEventId == 0ULL || EventStack.Last().EventId != SourceEventId)
@@ -873,27 +886,58 @@ EHeroKillMatchOutcome FHeroKillBattle::EvaluateRoundEnd() const
 		return EHeroKillMatchOutcome::BudgetExceeded;
 	}
 
-	int32 DeadCount = 0;
-	int32 AliveSeat = -1;
-	for (int32 Seat = 0; Seat < 2; ++Seat)
+	if (bTeamBattle)
 	{
-		const FHeroKillPlayerState* Player = FindPlayer(Seat);
-		if (Player == nullptr || !Player->bAlive)
+		// B83/C6：真人席阵亡立即判我方失败（优先于其余阵营全灭判定）。
+		if (HumanSeat >= 0 && IsValidSeat(HumanSeat) && !Players[HumanSeat].bAlive)
 		{
-			DeadCount += 1;
+			return EHeroKillMatchOutcome::EnemyWin;
 		}
-		else
+		bool bAllyAlive = false;
+		bool bEnemyAlive = false;
+		for (const FHeroKillPlayerState& P : Players)
 		{
-			AliveSeat = Seat;
+			if (!P.bAlive) continue;
+			if (P.Faction == EHeroKillBattleFaction::Ally) bAllyAlive = true;
+			else bEnemyAlive = true;
+		}
+		if (!bAllyAlive && !bEnemyAlive)
+		{
+			return EHeroKillMatchOutcome::TieDeath;
+		}
+		if (bAllyAlive && !bEnemyAlive)
+		{
+			return EHeroKillMatchOutcome::AllyWin;
+		}
+		if (!bAllyAlive && bEnemyAlive)
+		{
+			return EHeroKillMatchOutcome::EnemyWin;
 		}
 	}
-	if (DeadCount == 2)
+	else
 	{
-		return EHeroKillMatchOutcome::TieDeath;
-	}
-	if (DeadCount == 1)
-	{
-		return AliveSeat == 0 ? EHeroKillMatchOutcome::Seat0Win : EHeroKillMatchOutcome::Seat1Win;
+		int32 DeadCount = 0;
+		int32 AliveSeat = -1;
+		for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
+		{
+			const FHeroKillPlayerState* Player = FindPlayer(Seat);
+			if (Player == nullptr || !Player->bAlive)
+			{
+				DeadCount += 1;
+			}
+			else
+			{
+				AliveSeat = Seat;
+			}
+		}
+		if (DeadCount == Players.Num())
+		{
+			return EHeroKillMatchOutcome::TieDeath;
+		}
+		if (Players.Num() == 2 && DeadCount == 1)
+		{
+			return AliveSeat == 0 ? EHeroKillMatchOutcome::Seat0Win : EHeroKillMatchOutcome::Seat1Win;
+		}
 	}
 
 	const bool bBothPilesEmpty = Zones.GetDrawPile().Num() == 0 && Zones.GetDiscardPile().Num() == 0;

@@ -1,120 +1,91 @@
-# Step 27 实施与自测记录（IMPLEMENTATION）
+# Step 28 实施与自测记录（IMPLEMENTATION）
 
-> 基线提交为 `40f2876`（Step 26 收口）。Step 27 第 3 轮已完整归档至 [第 3 轮归档](archive/2026-12-20_Step27_第3轮跨作用域绑定完整配表与只读保护审核/INDEX.md)；第 2 轮已完整归档至 [第 2 轮归档](archive/2026-12-20_Step27_第2轮单将诊断严格配表与模拟隔离审核/INDEX.md)；第 1 轮已完整归档至 [第 1 轮归档](archive/2026-12-20_Step27_第1轮单将双模式迁移与养成经济审核/INDEX.md)；Step 26 第 4～6 轮审核记录已归档至 [第 4～6 轮归档](archive/2026-12-20_Step26_第4至6轮整改与终审通过审核/INDEX.md)。
+> 基线提交为 `5395e9c`（Step 27 收口）。Step 27 第 4～6 轮已完整归档至 [Step 27 终审归档](archive/2026-12-21_Step27_第4至6轮整改与终审通过审核/INDEX.md)。
 
-## 第 5 轮整改与第 6 轮送审（2026-12-21｜Review Tier `L2`）
+## 第 1 轮整改与第 2 轮送审（2026-12-21｜Review Tier `L2`）
 
-### 逐项整改说明与证据（仅闭合 `S27-R1-05`；保留已核销 `01`、`02`、`03`、`04`、`06`）
+### 逐项整改说明与证据（闭合 `S28-R1-01`～`06`）
 
-- **`S27-R1-05`（双人非模拟结算强制完整双席声明、一一对应参与者与对立阵营核验）**：
-  - [HeroKillBattleSettlement.cpp](../Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp)：
-    - `SettleAndRecordBattleOutcome` 对当前双人非模拟结算（`!Request.bIsSimulation`）在进入写事务前强制核验：
-      1. `Seat0HeroId` 与 `Seat1HeroId` 均非空；
-      2. `Participants` 恰好包含 2 名参与者，座位号严格覆盖 `0` 与 `1`（拒绝缺敌席、多出或越界座位号）；
-      3. 参与者 `0`/`1` 的 `HeroId` 分别与声明的 `Seat0HeroId`/`Seat1HeroId` 严格一致；
-      4. 双方去首尾空白后的 `Faction` 均非空且相互对立（忽略大小写判重，拒绝双方同属我方）；
-      5. 唯一真人（`HumanCount == 1`），`Victory` 须真人席位获胜，`Defeat` 须明确指定非真人（敌方）获胜席位，`Draw*` 须 `WinnerSeat < 0`；
-      6. `RewardHeroShards > 0` 时增加 `HumanPart != nullptr` 防护并按去空白阵营核对奖励英雄归属。
-    - 上述任一校验失败均直接返回 `EHeroKillStorageErrorCode::InvalidInput`，不打开写事务、不写主库或备份、不占用 `BattleId`。
-    - 保留 `bIsSimulation` 提前隔离逻辑与主库提交但备份失败后的同 `BattleId` 幂等重试刷新备份语义；未提前实现 Step 28 多人模式。
-  - [HeroKillS27EconomyAndSettlementTest.cpp](../Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp)（`HeroKill.S27.Economy.UpgradeDetachShopDebugAndSettlement`）：
-    - 新增第三部分独立隔离库 `SettlementR5`（初始金币严格为 500），将第 5 轮两项独立反例及声明不匹配负例纳入正式回归：
-      - `BattleId=501`：使用 `ComputeDeterministicBattleReward(501, 777, 0, "HERO_S27_A", ...)` 后仅删除敌方座位 `1` 参与者，断言返回 `InvalidInput` 且不发奖、不占局号；
-      - `BattleId=502`：两席均登记为 `我方` 且存活、赢家设为电脑座位 `1`，断言返回 `InvalidInput` 且不发奖、不占局号；
-      - `BattleId=503`：声明 `Seat1HeroId` 与参与者 `1` 的 `HeroId` 不一致，断言返回 `InvalidInput`；
-      - 全部拒收后逐项断言战绩四表（`BattleRecords`/`BattleParticipants`/`BattleActions`/`SkillStatistics`）均为 0 行，钱包、双将元神、材料、印库存及主库/备份原始字节零变化；
-      - 分别以修正后的完整合法请求重提交 `BattleId=501` 与 `BattleId=502`，断言首次提交 `bSuccess && bPrimaryCommitted && bRewardsApplied && !bAlreadySettled` 且精确发放一次奖励（501 校验金/银/元神/材料/掉印全量增量，502 校验金币精确增量）；紧接着各重复回调一次，断言 `bSuccess && bAlreadySettled && !bRewardsApplied` 且零重复发奖。
-- **已核销项保持不变**：未修改 `S27-R1-01`、`02`、`03`、`04`、`06` 相关业务代码与回归用例。
+- **`S28-R1-01`（B132 回合归属者非终局阵亡自动交接）**：
+  - [HeroKillDamagePlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp)：在 `CompleteDeferredParent` 结清全部合法待处理效果后，若 `EventStack` 为空、无挂起请求、未故障且未终局，且当前回合归属者 `ActiveSeat` 已阵亡，则自动调用 `Battle.HandleTurnOwnerDeathCleanup(OutError)`（清理到期状态/限次、跳过未进入阶段并移交一次，无正常回合末奖励、无提前换席、终局优先）。
+  - 正式回归：`HeroKill.S28.Multiplayer.RoundRotationB81B132B76AndHumanDeath` 改为走真实伤害与求药放弃链击杀当前行动席 `2`，断言求药挂起期间行动席仍为 `2`、结清后无需手动收尾自动移交 `3`、`RoundCount` 仅 `+1`、回合末状态清空且非终局正常清区。
+- **`S28-R1-02`（B83 末敌阵亡先判终局再决定是否清区）**：
+  - [HeroKillDamagePlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp)：团队模式死亡确认时先写入死亡态并立即调用 `EvaluateRoundEnd()`；只要触发终局（真人阵亡 `EnemyWin`、末敌阵亡 `AllyWin` 或 `TieDeath`），立即锁定终局、关闭请求、跳过 `ClearSeatZones` 并记录 B83 中断日志；非终局阵亡仍正常清区。旧双席演示模式保持 `S13`/`S19A` 既有清区断言不变。
+  - 正式回归：新增第 5 节末敌三人局（末敌 `2` 同时持有手牌、武器装备与判定牌），击倒放弃求药后断言 `AllyWin` 且三区全未清区、记录 B83 中断日志；保留真人阵亡保牌与非终局清区用例。
+- **`S28-R1-03`（B81 同人连续给药与二轮求药）**：
+  - [HeroKillDamagePlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp)：团队模式下救援给药后若目标仍 `<= 0`，不再强制递增 `AskIndex`，允许当前救援者继续给药或主动 `Pass` 让过；整轮结束且曾有实际回复时重开新一轮求药。保留旧双席演示模式 `S13` 兼容行为。
+  - 正式回归：拆分 `B81-2A`（同人连续两桃 `-1→0→1` 救回）、`B81-2B`（给首桃后主动让过、`1` 也放弃后重开第 2 轮并由先前放弃者 `0` 交第二桃救回）与 `B81-2C`（整轮无回复直接判 `EnemyWin`）。
+- **`S28-R1-04`（旧双席正式禁重、真人必归我方、显式来源与目标座位校验）**：
+  - [HeroKillBattle.cpp](../Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp)：旧双席 `Official` 分支同步禁止 `Seat0Hero.HeroId == Seat1Hero.HeroId`（演示模式保持兼容）；团队模式强制 `bIsHuman` 座位必须为 `Ally`（纯电脑模拟 `HumanCount == 0` 保留）。
+  - [HeroKillDamagePlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp)：`Apply` 在任何副作用前校验 `SourceSeat == INDEX_NONE || IsValidSeat(SourceSeat)`（拒绝 `7`/`-2`，放行 `-1` 无来源哨兵）。
+  - [HeroKillEventStack.cpp](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp)：新回归顺带捕获并修复 `TrySetActiveSkillIntent` 把 `-2` 当作无目标放行的问题，现强制校验 `TargetSeat == INDEX_NONE || IsValidSeat(TargetSeat)`。
+  - 正式回归：补齐旧双席正式禁重、旧双席演示兼容、真人配敌方拒收、纯电脑开局正例、`ApplyDamageForTest` 拒绝 `7`/`-2` 零副作用与 `-1` 放行，以及转化技拒绝 `7`/`-2` 零副作用。
+- **`S28-R1-05`（七人转化默认响应与非零被动技能光环正式联验）**：
+  - [HeroKillS28MultiplayerCoreTest.cpp](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp)：
+    - 在七人局（先手 `6`）为座位 `6` 登记 `SK_S28_CONV_DRAW`（`EFF_VIRTUAL_CARD_CONVERT` → `CARD_DRAW_TRICK`），验证无显式目标（`-1`）默认由敌对座位 `0` 响应、放行后费用牌只弃 1 张且受益方座位 `6` 摸 1 张、挂起与事件栈清空；
+    - 在七人局 `6→2` 装备距离 `3` 基础上注册带真实持续状态锚点的被动光环 `SK_S28_AURA_RANGE`（攻击范围 `+2` → `5`）与 `SK_S28_AURA_OFF`（进攻距离 `-5` → 距离最低托底 `1`），禁用后精确恢复攻击范围 `3` 与距离 `2`。
+- **`S28-R1-06`（两处英文流程注释改为中文）**：
+  - [HeroKillS28MultiplayerCoreTest.cpp](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp)：`EnterPlayPhase` 与 `PassTurn` 流程注释均改为中文说明（保留枚举名对照）。
 
-### 五项硬门禁自测（第 6 轮送审）
-
-| 门禁 | 自测结果与证据 |
-| --- | --- |
-| 中文注释 | 本轮仅修改 `HeroKillBattleSettlement.cpp` 与 `HeroKillS27EconomyAndSettlementTest.cpp`，新增与修改正文注释均为中文（原有 `// 1. BattleRecords` 等四行表名标记保持不变）。 |
-| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 手写文件（`.h/.cpp/.cs/.py/.bat/.html/.ps1`，排除 `__pycache__` 与外部未跟踪 `Tools/bundle.py`）共 **172** 个，**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行；本轮改动文件 `HeroKillBattleSettlement.cpp` 786 行、`HeroKillS27EconomyAndSettlementTest.cpp` 550 行。 |
-| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（7/7 动作，6.14 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
-| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**143/143** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含 10 项 S26、3 项 S27 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 运行前后均不存在。[第 6 轮送审报告](../AutomationReports/Run_20261221_093042_c40037/index.json) |
-| Git 检查 | `git diff --check` 与 `git diff --cached --check` 均退出 0（仅原有 LF/CRLF 提示）；两份修改源码尾随空白为 0；未触碰外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md`。 |
-
-### 验证边界与停审
-
-- 仅在本机 Windows Editor 无头环境与 `Saved/TempS27Tests` / `Saved/TempS26EdgeTests` 隔离目录验证；仅整改 `S27-R1-05`，未接入 UI、未提交验收、未进入 Step 28。待第 6 轮 L2 独立复审。
-
----
-
-## 第 4 轮整改与第 5 轮送审（2026-12-21｜Review Tier `L2`）
-
-### 逐项整改说明与证据（仅闭合 `S27-R1-02`、`05` 与 `06` 回归转正；保留已核销 `01`、`03`、`04`）
-
-- **`S27-R1-02`（严格配表发布强制依赖真实主/辅印静态定义表）**：
-  - [HeroKillProgressionConfig.h](../Source/HeroKillData/Public/StaticData/HeroKillProgressionConfig.h) / [HeroKillProgressionJson.cpp](../Source/HeroKillData/Private/StaticData/HeroKillProgressionJson.cpp)：`LoadFromJsonString` 入口强制要求 `OptionalMainSeals != nullptr && OptionalSupportSeals != nullptr`；缺少任一定义表时立即输出诊断并返回 `false`，严禁以未验证商品或掉印候选替换已验证的旧配置。同步更新头文件契约注释。
-  - [HeroKillS27ProgressionAndMigrationTest.cpp](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp)（`HeroKill.S27.Migration.PureV1ToV2AndV3Guard`）：将第 4 轮 `ReviewS27R4.ConfigReference` 反例转为正式回归——以缺定义表重载含 `UNKNOWN_SEAL` 商品与候选的 JSON（以及合法 JSON 缺定义表），均拒载且完整保留 `bSealDefinitionsVerified == true`、旧合法商品 `MSEAL_B` 及旧掉印目录 `MSEAL_B`。
-- **`S27-R1-05`（非模拟结算强制完整参与者与唯一真人获胜授权）**：
-  - [HeroKillBattleSettlement.cpp](../Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp)：`SettleAndRecordBattleOutcome` 对所有非模拟结算（无论奖励是金币、元宝、元神、材料还是掉印）均强制要求非空有效 `Participants`、严格唯一真人席位（`HumanCount == 1`）以及赢家与真人阵营对应；缺参与者、全电脑伪真人胜利与双真人模糊身份一律返回 `InvalidInput` 且零写盘。
-  - [HeroKillS27EconomyAndSettlementTest.cpp](../Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp)（`HeroKill.S27.Economy.UpgradeDetachShopDebugAndSettlement`）：将第 4 轮 `ReviewS27R4.SettlementIdentity` 两条反例及双真人负例转为正式回归，断言三类非法请求均返回 `InvalidInput`，且主库字节、备份字节、战绩数（`0`）与钱包零变更；紧接着同局号 `BattleId=100` 以有效真人胜利请求正常结算成功。
-- **`S27-R1-06`（V2 必需表缺失拒收回归转正；未修改迁移保护业务代码）**：
-  - [HeroKillS27ProgressionAndMigrationTest.cpp](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp)：将已独立验证通过的 `V2MissingTable` 探针转为正式回归——在新建 V2 隔离库删除唯一最新备份并移除必需表 `BattleParticipants`，重开 `OpenOrInitialize` 明确拒收并返回 `DatabaseCorruptNoBackup`。
-- **已核销项保持不变**：`S27-R1-01`（四入口一致、独立辅印实触发与跨作用域诊断）、`S27-R1-03`（权威阵营与经济事务）、`S27-R1-04`（模拟局字节隔离）及 `06` 其余已通过迁移/只读/V3 字节保护全部保留。
-
-### 五项硬门禁自测（第 5 轮送审）
+### 五项硬门禁自测（第 2 轮送审）
 
 | 门禁 | 自测结果与证据 |
 | --- | --- |
-| 中文注释 | 本轮修改源码与测试注释均为中文，入口约束与失败边界说明清晰。 |
-| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 共 **171** 个手写文件（不含外部未跟踪 `Tools/bundle.py`），**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行。 |
-| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（10/10 动作，33.08 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
-| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**143/143** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含 10 项 S26、3 项 S27 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 运行前后均不存在。[第 5 轮送审报告](../AutomationReports/Run_20261221_091221_dd5fdf/index.json) |
+| 中文注释 | 本轮所有改动文件（`HeroKillBattle.cpp`、`HeroKillDamagePlay.cpp`、`HeroKillEventStack.cpp`、`HeroKillS28MultiplayerCoreTest.cpp`）正文注释均为中文，无英文流程注释与尾随空白。 |
+| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 共 **176** 个手写文件（不含 `__pycache__` 与外部未跟踪 `Tools/bundle.py`），**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行；本轮改动文件 `HeroKillBattle.cpp` 503 行、`HeroKillDamagePlay.cpp` 492 行、`HeroKillS28MultiplayerCoreTest.cpp` 799 行。 |
+| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（7/7 动作，5.16 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
+| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**145/145** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含全部 10 项 S26、3 项 S27、2 项 S28 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 不存在。[第 2 轮送审报告](../AutomationReports/Run_20261221_095842_fe091f/index.json) |
 | Git 检查 | `git diff --check` 与 `git diff --cached --check` 均退出 0（仅原有 LF/CRLF 提示）；未触碰外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md`。 |
 
 ### 验证边界与停审
 
-- 仅在本机 Windows Editor 无头环境与 `Saved/TempS27Tests` / `Saved/TempS26EdgeTests` 隔离目录验证；未修改范围外业务代码、未接入 UI、未提交验收、未进入 Step 28。待第 5 轮 L2 独立复审。
+- 限本机 Windows Editor 无头与纯内存隔离夹具，未接入 UI、未提交验收、未进入 Step 28A。待第 2 轮 L2 独立复审。
 
 ---
 
-## 第 3 轮整改与第 4 轮送审（2026-12-20｜Review Tier `L2`）
+## 第 1 轮送审（2026-12-21｜Review Tier `L2`）
 
-### 逐项整改说明与证据（`S27-R1-01`、`02`、`03`、`05`、`06`；保留已核销 `S27-R1-04`）
+### 实施内容与对应代码
 
-- **`S27-R1-01`（跨作用域绑定上下文依赖诊断、四入口一致性与正式独立辅印实触发）**：
-  - [HeroKillSingleHeroLoadout.cpp](../Source/HeroKillCore/Private/Seals/HeroKillSingleHeroLoadout.cpp)：`Global` 作用域改为先核验单将自身在位来源，不再遍历全局静态表直接计作 Active；当 `Global`/`Target` 缺少实际来源或目标上下文时，分别输出 `Inactive: GlobalSourceContextRequired` / `Inactive: TargetContextRequired`（静态定义缺失或禁用仍输出 `Inactive: TargetSkillMissing`）。保留共用数值参数消费规则。
-  - [HeroKillS27ProgressionAndMigrationTest.cpp](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp)（`HeroKill.S27.Loadout.DualModeSingleHeroConsistency`）：补齐同夹具四入口正反例（Core 预览、AI、Data 校验、Data 持久化写入 `EquipSealToHero` 与 `Battle::TryStart`）；新增无主印正式五星十级独立辅印（`SSEAL_OFFICIAL_ACT`）实触发断言 `FinalThreshold == 4900`（`1000 + 3900`）、锁定修正日志含 `MOD_OFF_ACT_PROB` 且额外摸 1 牌；纳入第 3 轮 `Global` 无来源、`Global` 有本将主印来源、`Target` 无目标上下文与静态缺失四组断言，保留演示同印双槽、孤儿与 `UnsupportedNumericParam` 回归。
-- **`S27-R1-02`（完整 12 配方、B440 精确元神成本、兼容单材料阵营一致性与掉印候选校验）**：
-  - [HeroKillProgressionConfig.h](../Source/HeroKillData/Public/StaticData/HeroKillProgressionConfig.h) / [HeroKillProgressionJson.cpp](../Source/HeroKillData/Private/StaticData/HeroKillProgressionJson.cpp)：统一复用 `FHeroKillPreFixedSealDrop`；新增 `DropSealCatalogById` 与 `bSealDefinitionsVerified`（仅在同时传入真实主/辅印静态定义表且整批通过时置 `true`）。升星规则禁止空阵营通配、强制 `requiredHeroShards` 严格等于 B440 梯度 `20 / 50 / 120 / 250`、强制 `君/臣/民 × 1→2..4→5` 共 12 条完整配方齐全、数组与兼容单材料分支共用阵营归属/重复/正数校验并禁止混用；商店校验禁用状态与星级严格一致；奖励档位校验材料数量一致性并解析校验 `candidateDropSealIds`（空数组表示显式无掉印，拒绝重复/禁用/原生专属/未知候选）。`OutDiagnostics` 改为按入口计数判断。
-  - 回归证据：`HeroKill.S27.Migration.PureV1ToV2AndV3Guard` 新增完整有效 JSON 正例与 7 项单变量拒载负例（缺 `民 4→5` 配方、错元神 `1≠20`、重复材料、错阵营材料数组、兼容单材料错阵营、未知掉印候选、原生专属掉印候选），逐项验证旧配置保持 12 条配方与 9 种材料。
-- **`S27-R1-03`（英雄真实静态阵营、禁用/未校验印拦截、查询失败闭合与影响行数核验）**：
-  - [HeroKillStorageInternal.h](../Source/HeroKillData/Private/Storage/HeroKillStorageInternal.h) / [HeroKillStorageProgression.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageProgression.cpp)：新增 `QueryLastChangeCountInTx`（`SELECT changes();`）。
-  - [HeroKillProgressionService.cpp](../Source/HeroKillData/Private/Storage/HeroKillProgressionService.cpp)：`UpgradeHeroStar` 强制读取绑定 `StaticSnapshot` 的英雄真实启用阵营为权威来源（拒绝空快照、禁用英雄、错阵营参数及跨阵营材料）；`InsertSealInstanceInTx` 快照分支拒绝禁用/原生专属/星级不符，无快照分支仅放行 `bSealDefinitionsVerified == true` 的已校验配表；`PurchaseSealFromShop` 显式拒绝未知 `ItemType`；`UpgradeSupportSealLevel`、`EquipSealToHero`、`DetachSealFromHero`、`GetMaterialQuantity`、`SpendCurrencyInTx`、`UpgradeHeroLevel` 与 `InsertSealInstanceInTx` 全部补齐查询失败闭合与 `changes() == 1` 核验。
-  - [HeroKillS27EconomyAndSettlementTest.cpp](../Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp)：新增真实 4 星辅印 `SSEAL_FOUR_STAR` 商店直购（元宝扣 50）、余额不足拒升、第 3 轮错阵营升星反例（星级/元神/材料/金币零变更）、禁用印拦截、辅印 34→35 金币 / 35→36 元宝与不超持有者等级、替换扣费后写入失败触发器回滚（元宝未扣且原主印仍在槽 0）、B30 免费降级卸 36 级超等级辅印、B30 二次确认重置及关闭重启回读。
-- **`S27-R1-04`（保持 `RESOLVED`）**：模拟局仍在真实写事务前隔离返回；补齐模拟局前后主库与备份原始字节零变化断言。
-- **`S27-R1-05`（JSON 预固定掉印解析、赢家/真人身份/元神英雄校验与全量结算证据）**：
-  - [HeroKillBattleSettlement.cpp](../Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp)：`DebugSetHeroStarAndLevel` 与 `DebugGrantCurrency` 补齐查询闭合与 `changes() == 1`，`DebugGrantMaterial` 校验材料存在；`SettleAndRecordBattleOutcome` 校验平局 `WinnerSeat < 0`、真人胜利 `WinnerSeat >= 0`、参与者座位/启用英雄、赢家与真人阵营对齐、元神奖励英雄合法性及存在性（无快照时禁凭空创建未知英雄行）、掉印枚举与定义一致、写入确定性 `RewardSummaryJson` 并核验钱包更新行数；`ComputeDeterministicBattleReward` 从 `DropSealCatalogById`（回退 `ShopPricesByItemId`）解析预固定掉印，非空候选无定义时显式报错、空候选显式 0 掉印。
-  - 回归证据：`HeroKill.S27.Migration.PureV1ToV2AndV3Guard` 验证 JSON 单候选 `MSEAL_B` 产出 1 枚一致掉印及显式空候选产出 0 枚；`HeroKill.S27.Economy.UpgradeDetachShopDebugAndSettlement` 真实填充参与者/行动/统计，验证 `UNKNOWN_HERO`、敌方赢家 Victory、带赢家平局、负奖励、`UNKNOWN_SEAL` 拒绝，验证第 2 枚掉印失败后四表及钱包/元神/材料/印库存全零变更，新增真实文件句柄占用导致主库提交但备份失败、释放后同 `BattleId` 幂等重试刷新备份且零重复发奖，保留三类零奖局全资产零变动与模拟局隔离。
-- **`S27-R1-06`（受保护迁移只读标记、旧牌组回读与统一纯 V1 十表夹具）**：
-  - [HeroKillStorageService.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp)：`SaveSetting` 大小写不敏感并去空白拦截保留键 `LegacyV1ReadOnly`（返回 `InvalidInput`）。
-  - [HeroKillStorageProgression.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageProgression.cpp) / [HeroKillStorageLoadouts.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageLoadouts.cpp)：迁移检测 `HeroLoadouts` 或 `CustomDecks` 非空时同步写入 `GameSettings.LegacyV1ReadOnly='1'` 与 `SchemaVersions.Description` 中的 `[legacy_readonly=1]` 审计标记；新增失败闭合助手 `IsLegacyV1ReadOnlyInTx` 供 `SaveLoadout` / `DeleteLoadout` 共用，拦截覆写、新增与删除。
-  - [HeroKillPureV1TestFixture.h](../Source/HeroKillTests/Private/HeroKillPureV1TestFixture.h)：统一提供纯 V1 十表建库与 `VerifyPureV1Structure`（双元数据 `user_version` + `SchemaVersions`、精确十表、无 V2 新表或扩展列）。
-  - [HeroKillS26StorageEdgeAndFaultTest.cpp](../Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp)：三处旧版本构造（`PreMigrateV0`、`MixedHighAndPreMigrate`、`LatestBackupUnavailable`）全部替换为纯 V1 十表夹具并核验源库及迁移前快照结构。
-  - `HeroKill.S27.Migration.PureV1ToV2AndV3Guard`：核验源库双元数据及纯十表无 V2 列，回读旧 `LoadoutSeals` 与 `CustomDecks`/`CustomDeckCards`，验证公开 `SaveSetting("LegacyV1ReadOnly"/"legacyv1readonly","0")` 均被拒且 `DeleteLoadout`/`SaveLoadout` 均拦截；迁移失败后复核原库双元数据、纯十表及全部历史设置/方案/牌组/战绩完好；保留启动/在途 V3 主备原始字节不变验证。
+1. **动态 2～7 人双阵营环形对局与任意先手（保留双座位演示兼容）**：
+   - [HeroKillPlayerState.h](../Source/HeroKillCore/Public/Players/HeroKillPlayerState.h)：增补公开阵营 `EHeroKillBattleFaction`（`Ally`/`Enemy`）、`bIsHuman`、`bSkipFullTurn`。
+   - [HeroKillEventTypes.h](../Source/HeroKillCore/Public/Events/HeroKillEventTypes.h)：`EHeroKillMatchOutcome` 增补 `AllyWin`/`EnemyWin`（保留原有 `Seat0Win`/`Seat1Win`/`TieDeath` 等枚举）；`FHeroKillBudgetDiagnostic` 增补动态 `SeatHps`/`SeatHandCounts` 并保留旧双座位字段。
+   - [HeroKillBattle.h](../Source/HeroKillCore/Public/Battle/HeroKillBattle.h) / [HeroKillBattle.cpp](../Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp)：
+     - 增补 `FHeroKillBattleSeatConfig` 与 `Request.Seats` / `Request.FirstActiveSeat`（默认 `MaxRounds = 100`，可被调用方或 JSON 覆盖）；
+     - 校验 `2..7` 座位、`0 <= FirstActiveSeat < SeatCount`、双阵营皆有人、最多 1 名真人、正式模式全场 `HeroId` 禁重；
+     - `SeatHeroStars`/`SeatHeroLevels`/`EquippedSeals` 改为动态 `TArray` 按 `SeatCount` 分配；
+     - 新增 `GetSeatCount`/`IsTeamBattle`/`GetHumanSeat`/`GetFirstActiveSeat`/`IsValidSeat`/`FindNextAliveSeat`/`FindDefaultOpponentSeat`/`ComputeBaseRingDistance`/`IsAlliesWith`/`ScheduleSkipFullTurn`/`HandleTurnOwnerDeathCleanup`。
+2. **全仓双席假设清扫与多人胜负/求药/中断契约**：
+   - [HeroKillTurnFlow.cpp](../Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp)：以 `CompletedRoundSeats` 实现真实“全体存活各完一回合计 1 轮”、逆时针跳过死者、`bSkipFullTurn` 跳整回合仍结算过点到期时钟，以及 `B132` 回合归属者中途非终局阵亡收尾。
+   - [HeroKillEventStack.cpp](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp)：`BudgetDiagnostic` 填充全座位状态、`TrySuspendForDecision` 改用 `IsValidSeat`、`EvaluateRoundEnd` 接入团队胜负与 `B83/C6` 真人阵亡立即判敌胜。
+   - [HeroKillEquipmentPlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillEquipmentPlay.cpp)：`GetDistance` 接入 `ComputeBaseRingDistance`（存活环形最短路径基础距离 + 武器/坐骑/光环修正，他人间仍由 `ComputeDistance` 下限托底 `1`）。
+   - [HeroKillTrickPlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp)：改用 `IsValidSeat`、N 人逆时针目标排序，并落实修订版 `B76`（记录 `SourceSeat` 与预留 `bContinueAfterActorDeath` 豁免，发起者中途阵亡即停后续目标）。
+   - [HeroKillStrikePlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp)：落实修订版 `B76`（攻击发起者阵亡默认不追加攻击，预留 `bContinueAfterActorDeath` 豁免）。
+   - [HeroKillDamagePlay.cpp](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp)：`TrySettleDeathOutcome` 动态遍历全座位；濒死求药自回合归属者起逆时针跳过敌方（预留 `bAskEnemiesInRange` 吕雉鸩杀钩子），落实 `B81`（整轮求药有人实际回复仍 `<= 0` 时重开新一轮求药）；落实 `B83/C6`（团队模式真人阵亡立即判 `EnemyWin` 并中止死亡专属移牌 `ClearSeatZones`）。
+   - [HeroKillCardPlayDispatcher.cpp](../Source/HeroKillCore/Private/Effects/HeroKillCardPlayDispatcher.cpp) / [HeroKillVirtualCardConvert.cpp](../Source/HeroKillCore/Private/Skills/HeroKillVirtualCardConvert.cpp)：默认响应目标改用 `FindDefaultOpponentSeat(Seat)`（彻底移除 `1 - Seat`）。
+   - [HeroKillSealRuntime.cpp](../Source/HeroKillCore/Private/Seals/HeroKillSealRuntime.cpp) / [HeroKillSealBinding.cpp](../Source/HeroKillCore/Private/Seals/HeroKillSealBinding.cpp) / [HeroKillSkillEffects.cpp](../Source/HeroKillCore/Private/Skills/HeroKillSkillEffects.cpp) / [HeroKillSkillChain.cpp](../Source/HeroKillCore/Private/Skills/HeroKillSkillChain.cpp) / [HeroKillSkillExecutor.cpp](../Source/HeroKillCore/Private/Skills/HeroKillSkillExecutor.cpp)：动态遍历 `SeatCount` 并向 `FHeroKillSkillQueue::Sort` 传入 `Battle.GetSeatCount()`。
+3. **按生命周期拆分 `HeroKillSkillRegistry.cpp`（原 981 行）**：
+   - [HeroKillSkillRegistry.h](../Source/HeroKillCore/Public/Skills/HeroKillSkillRegistry.h)：新增 `MaxSupportedSeats = 7` 与 `Sort(int32 ActiveSeat, int32 SeatCount)` 重载。
+   - [HeroKillSkillRegistryInternal.h](../Source/HeroKillCore/Private/Skills/HeroKillSkillRegistryInternal.h)：内部共享纯函数声明。
+   - [HeroKillSkillRegistry.cpp](../Source/HeroKillCore/Private/Skills/HeroKillSkillRegistry.cpp)：注册、同名冲突策略、来源贡献者与锚点校验（拒收 `-1`/`7` 越界座位）。
+   - [HeroKillSkillUsageAndDisable.cpp](../Source/HeroKillCore/Private/Skills/HeroKillSkillUsageAndDisable.cpp)：限次累加、回合重置、禁用/恢复与持有者阵亡标记。
+   - [HeroKillSkillRecheckAndQueue.cpp](../Source/HeroKillCore/Private/Skills/HeroKillSkillRecheckAndQueue.cpp)：离线/实时双点重验、动态座位 `ValidateTargetRule` 与 N 人环形逆时针稳定排序。
+4. **新增 `HeroKill.S28.*` 正式无头回归**：
+   - [HeroKillS28MultiplayerCoreTest.cpp](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp)：
+     - `HeroKill.S28.Multiplayer.SevenSeatFullChainAndDistance`：覆盖非法开局拒收（1/8 人、单阵营、越界先手、正式重复英雄）、7 人局 `FirstActiveSeat=6`、注册表 `-1`/`7` 零副作用拒收、末席 `6` 队列排序 `6→0→1→2→3→4→5`、跨环基础距离 `3` + 武器/`±1` 马 + 阵亡缩短为 `2`、座位 `6` 发起锦囊→座位 `2` 抵消挂起恢复、实体默认目标 `6→0`、求药自座位 `6` 起跳过敌方首问 `0`、Step 27 单将预览兼容。
+     - `HeroKill.S28.Multiplayer.RoundRotationB81B132B76AndHumanDeath`：覆盖四人局非零先手真实整轮计数、跳过整回合仍结算到期状态时钟、`B132` 回合归属者中途死亡安全收尾、`B81` 整轮回复仍 `<= 0` 二轮求药救回、修订版 `B76` 发起者中途阵亡中止剩余目标、`B83/C6` 真人即死判 `EnemyWin` 且不执行死亡专属移牌。
 
-### 五项硬门禁自测（第 4 轮送审）
+### 五项硬门禁自测（第 1 轮送审）
 
 | 门禁 | 自测结果与证据 |
 | --- | --- |
-| 中文注释 | 本轮新增与修改源码注释均为中文，职责、事务与只读保护边界说明清晰。 |
-| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 共 **171** 个手写文件（不含外部未跟踪 `Tools/bundle.py`），**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行；`HeroKillS26StorageEdgeAndFaultTest.cpp` 943 行、`HeroKillProgressionService.cpp` 933 行。 |
-| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（20/20 动作，25.54 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
-| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**143/143** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含 10 项 S26、3 项 S27 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 运行前后均不存在。[第 4 轮送审报告](../AutomationReports/Run_20261220_231723_7bc4a1/index.json) |
-| Git 检查 | `git diff --check` 与 `git diff --cached --check` 均退出 0（存在既有 LF/CRLF 提示）；新增未跟踪源码文件尾随空白为 0；外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md` 未触碰。 |
+| 中文注释 | 本轮新增与修改源码注释均为中文，核心职责、生命周期与规则边界说明清晰。 |
+| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 共 **176** 个手写文件（`.h/.cpp/.cs/.py/.bat/.html/.ps1`，不含 `__pycache__` 与外部未跟踪 `Tools/bundle.py`），**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行；原 `HeroKillSkillRegistry.cpp`（981 行）已拆分为 4 个小文件。 |
+| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
+| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**145/145** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含全部 10 项 S26、3 项 S27、2 项新增 S28 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 不存在。[第 1 轮送审报告](../AutomationReports/Run_20261221_094624_c08637/index.json) |
+| Git 检查 | `git diff --check` 退出 0（仅既有 LF/CRLF 提示）；未触碰外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md`。 |
 
-### 验证边界与停审
+### 验证边界与待审说明
 
-- 仅在本机 Windows Editor 无头环境、`Saved/TempS27Tests` 与 `Saved/TempS26EdgeTests` 隔离目录验证；未修改范围外业务代码、未接入 UI、未提交验收、未进入 Step 28。待第 4 轮 L2 独立复审。
-
----
-
-> 第 3 轮实施与送审记录已完整归档至 [第 3 轮归档](archive/2026-12-20_Step27_第3轮跨作用域绑定完整配表与只读保护审核/IMPLEMENTATION.md)。
->
-> 第 2 轮实施与送审记录已完整归档至 [第 2 轮归档](archive/2026-12-20_Step27_第2轮单将诊断严格配表与模拟隔离审核/IMPLEMENTATION.md)。
->
-> 第 1 轮实施与送审记录已完整归档至 [第 1 轮归档](archive/2026-12-20_Step27_第1轮单将双模式迁移与养成经济审核/IMPLEMENTATION.md)。
+- 本步未引入正式 106 牌/39 英雄/UI；`bAskEnemiesInRange`（吕雉鸩杀破例）与 `bContinueAfterActorDeath`（修订版 B76 单技能豁免）保留明确钩子，待后续 Step 28A/28B/32 联验。
+- 待第 1 轮 L2 独立审核，重点可核验转化默认目标、多目标锦囊/求药与 `B76`/`B81`/`B132`/`B83` 边界。

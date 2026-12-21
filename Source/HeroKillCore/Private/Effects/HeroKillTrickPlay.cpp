@@ -78,9 +78,14 @@ bool FHeroKillTrickPlay::TryBegin(
 	}
 	for (const FHeroKillTrickTarget& Target : Targets)
 	{
-		if ((Target.Seat != 0 && Target.Seat != 1) || (Target.EffectKind != 0 && Target.EffectKind != 1) || Target.Amount <= 0)
+		if (!Battle.IsValidSeat(Target.Seat) || (Target.EffectKind != 0 && Target.EffectKind != 1) || Target.Amount <= 0)
 		{
 			OutError = TEXT("目标、效果或数量不合法");
+			return false;
+		}
+		if (Target.EffectSeat >= 0 && !Battle.IsValidSeat(Target.EffectSeat))
+		{
+			OutError = TEXT("效果承受座位越界");
 			return false;
 		}
 	}
@@ -154,14 +159,18 @@ bool FHeroKillTrickPlay::TryBeginLocked(
 	Battle.Trick.bActive = true;
 	Battle.Trick.bWaitingDamage = false;
 	Battle.Trick.EventId = EventId;
+	Battle.Trick.SourceSeat = Battle.ActiveSeat;
+	Battle.Trick.bContinueAfterActorDeath = false;
 	Battle.Trick.BaseCardIds = BaseCardIds;
 	Battle.Trick.Cursor = 0;
 	Battle.Trick.NullifyCardIds = NullifyCardIds;
 	Battle.TrickSkipNotes.Reset();
 	Battle.SettlementSkipNotes.Reset();
-	for (int32 Step = 0; Step < 2; ++Step)
+	const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
+	const int32 StartSeat = Battle.IsValidSeat(Battle.ActiveSeat) ? Battle.ActiveSeat : 0;
+	for (int32 Step = 0; Step < SeatCount; ++Step)
 	{
-		const int32 Seat = (Battle.ActiveSeat + Step) % 2;
+		const int32 Seat = (StartSeat + Step) % SeatCount;
 		for (const FHeroKillTrickTarget& Target : Targets)
 		{
 			if (Target.Seat != Seat)
@@ -191,6 +200,17 @@ bool FHeroKillTrickPlay::AskOrFinish(FHeroKillBattle& Battle, FString& OutError)
 	while (Battle.Trick.Cursor < Battle.Trick.TargetSeats.Num())
 	{
 		const int32 Seat = Battle.Trick.TargetSeats[Battle.Trick.Cursor];
+		// 修订版 B76：发起者中途阵亡时立即停止剩余未结算目标（单技能豁免标志除外）。
+		if (!Battle.Trick.bContinueAfterActorDeath && Battle.Trick.SourceSeat >= 0)
+		{
+			const FHeroKillPlayerState* SourcePlayer = Battle.FindPlayer(Battle.Trick.SourceSeat);
+			if (SourcePlayer == nullptr || !SourcePlayer->bAlive)
+			{
+				Battle.TrickSkipNotes.Add(FString::Printf(TEXT("发起者 %d 已阵亡，中止后续目标 %d（修订版 B76）"), Battle.Trick.SourceSeat, Seat));
+				Battle.Trick.Cursor = Battle.Trick.TargetSeats.Num();
+				break;
+			}
+		}
 		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
 		if (Player == nullptr || !Player->bAlive)
 		{

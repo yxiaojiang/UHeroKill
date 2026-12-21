@@ -34,7 +34,8 @@ namespace HeroKillSealRuntimeInternal
 			}
 			if (TargetSeat == INDEX_NONE)
 			{
-				for (int32 Seat = 0; Seat < 2; ++Seat)
+				const int32 SeatCount = Battle.GetSeatCount();
+				for (int32 Seat = 0; Seat < SeatCount; ++Seat)
 				{
 					const FHeroKillPlayerState* Candidate = Battle.FindPlayer(Seat);
 					if (Candidate == nullptr || !Candidate->bAlive) continue;

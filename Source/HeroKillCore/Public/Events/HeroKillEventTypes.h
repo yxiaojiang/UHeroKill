@@ -262,11 +262,17 @@ enum class EHeroKillMatchOutcome : uint8
 	/** 双堆皆空且这一轮没有实质进展。 */
 	DrawExhausted,
 
-	/** 已完成轮数达到上限，且前面的终局条件都不成立。 */
+	/** 满轮平局的轮数上限，且前面的终局条件都不成立。 */
 	DrawRoundLimit,
 
 	/** 单次操作超过事件预算。这是异常暂停，不是平局。 */
-	BudgetExceeded
+	BudgetExceeded,
+
+	/** 多人双阵营模式：敌方全灭且我方/真人存活。 */
+	AllyWin,
+
+	/** 多人双阵营模式：真人阵亡（立即终局）或我方全灭且敌方存活。 */
+	EnemyWin
 };
 
 /**
@@ -325,11 +331,13 @@ struct HEROKILLCORE_API FHeroKillBudgetDiagnostic
 	/** 当前根操作期间按顺序记录的技能触发事件链描述（Step 21：用于定位异常递归/互锁循环）。 */
 	TArray<FString> TriggerEventTrace;
 
-	/** 超限拦截瞬间的局面快照：双方体力、手牌张数、摸牌堆与弃牌堆余量（Step 21）。 */
+	/** 超限拦截瞬间的局面快照：兼容保留双座位字段，并记录 2～7 人全部座位体力与手牌数。 */
 	int32 Seat0Hp = 0;
 	int32 Seat1Hp = 0;
 	int32 Seat0HandCount = 0;
 	int32 Seat1HandCount = 0;
+	TArray<int32> SeatHps;
+	TArray<int32> SeatHandCounts;
 	int32 DrawPileCount = 0;
 	int32 DiscardPileCount = 0;
 };

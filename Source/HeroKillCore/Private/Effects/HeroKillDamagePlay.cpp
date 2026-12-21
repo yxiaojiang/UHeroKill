@@ -69,6 +69,18 @@ bool FHeroKillDamagePlay::CompleteDeferredParent(
 	{
 		return false;
 	}
+	// B132：当全部合法待处理效果结清（栈空、无挂起、未故障、未终局）且回合归属者已阵亡时，自动执行中途死亡收尾并移交一次。
+	if (Battle.EventStack.Num() == 0
+		&& !Battle.OpenRequest.bOpen
+		&& !Battle.bInternalFaulted
+		&& Battle.MatchOutcome == EHeroKillMatchOutcome::None)
+	{
+		const FHeroKillPlayerState* TurnOwner = Battle.FindPlayer(Battle.ActiveSeat);
+		if (TurnOwner != nullptr && !TurnOwner->bAlive)
+		{
+			return Battle.HandleTurnOwnerDeathCleanup(OutError);
+		}
+	}
 	OutError.Reset();
 	return true;
 }
@@ -197,8 +209,9 @@ bool FHeroKillDamagePlay::TryArmStrikeModifiers(
 
 bool FHeroKillDamagePlay::TrySettleDeathOutcome(FHeroKillBattle& Battle, FString& OutError)
 {
+	const int32 SeatCount = Battle.GetSeatCount();
 	bool bSomeoneDead = false;
-	for (int32 Seat = 0; Seat < 2; ++Seat)
+	for (int32 Seat = 0; Seat < SeatCount; ++Seat)
 	{
 		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
 		if (Player == nullptr || !Player->bAlive)
@@ -216,7 +229,13 @@ bool FHeroKillDamagePlay::TrySettleDeathOutcome(FHeroKillBattle& Battle, FString
 		OutError = TEXT("终局已经结算过");
 		return false;
 	}
-	Battle.MatchOutcome = Battle.EvaluateRoundEnd();
+	const EHeroKillMatchOutcome Outcome = Battle.EvaluateRoundEnd();
+	if (Outcome == EHeroKillMatchOutcome::None)
+	{
+		OutError.Reset();
+		return true;
+	}
+	Battle.MatchOutcome = Outcome;
 	Battle.DeathOutcomeAssignmentCount += 1;
 	OutError.Reset();
 	return true;
@@ -237,6 +256,12 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 	if (Battle.Dying.bActive)
 	{
 		OutError = TEXT("已有未结束的濒死求救");
+		return false;
+	}
+	// 校验显式伤害来源座位：仅允许 INDEX_NONE（-1，表示无来源）或本局有效座位号，防止非法来源产生副作用。
+	if (Request.SourceSeat != INDEX_NONE && !Battle.IsValidSeat(Request.SourceSeat))
+	{
+		OutError = FString::Printf(TEXT("伤害来源座位 %d 越界（允许 -1 表示无来源或 0..%d）"), Request.SourceSeat, Battle.GetSeatCount() - 1);
 		return false;
 	}
 	FHeroKillPlayerState* Target = Battle.FindPlayerMutable(Request.TargetSeat);
@@ -303,9 +328,38 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 	Battle.Dying.DyingSeat = Request.TargetSeat;
 	Battle.Dying.EventId = Battle.EventStack.Last().EventId;
 	Battle.Dying.ConsecutivePasses = 0;
+	Battle.Dying.bHealedThisRound = false;
 	// 统一从本局 CardsById 生成共用可救援牌名单，覆盖杀、锦囊等所有伤害入口。
 	Battle.Dying.RescueCardIds = Battle.GetSharedRescueCardIds();
-	Battle.Dying.AskSeat = (Battle.ActiveSeat == 0 || Battle.ActiveSeat == 1) ? Battle.ActiveSeat : 0;
+	const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
+	const int32 StartSeat = Battle.IsValidSeat(Battle.ActiveSeat) ? Battle.ActiveSeat : 0;
+	Battle.Dying.RoundStartSeat = StartSeat;
+	Battle.Dying.AskOrder.Reset();
+	for (int32 Step = 0; Step < SeatCount; ++Step)
+	{
+		const int32 Seat = (StartSeat + Step) % SeatCount;
+		const FHeroKillPlayerState* Candidate = Battle.FindPlayer(Seat);
+		if (Candidate == nullptr || !Candidate->bAlive)
+		{
+			continue;
+		}
+		if (Battle.IsTeamBattle())
+		{
+			const bool bIsAllySide = (Candidate->Faction == Target->Faction);
+			// 默认跳过敌方；预留吕雉【鸩杀】破例钩子 bAskEnemiesInRange（仅询问伤害来源攻击范围内的敌方）。
+			if (!bIsAllySide && !Battle.Dying.bAskEnemiesInRange)
+			{
+				continue;
+			}
+		}
+		Battle.Dying.AskOrder.Add(Seat);
+	}
+	if (Battle.Dying.AskOrder.IsEmpty())
+	{
+		Battle.Dying.AskOrder.Add(Request.TargetSeat);
+	}
+	Battle.Dying.AskIndex = 0;
+	Battle.Dying.AskSeat = Battle.Dying.AskOrder[0];
 	return AskRescue(Battle, OutError);
 }
 
@@ -356,21 +410,69 @@ bool FHeroKillDamagePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		}
 		const int64 SumHp = static_cast<int64>(DyingPlayer->CurrentHp) + static_cast<int64>(HealAmount);
 		const int32 NextHp = static_cast<int32>(FMath::Min<int64>(DyingPlayer->MaxHp, SumHp));
+		const bool bActuallyHealed = (NextHp > DyingPlayer->CurrentHp);
 		DyingPlayer->ApplyResolutionHp(NextHp, true);
 		Battle.bRoundProgress = true;
 		Battle.Dying.ConsecutivePasses = 0;
+		if (bActuallyHealed)
+		{
+			Battle.Dying.bHealedThisRound = true;
+		}
 		if (NextHp > 0)
 		{
 			return FinishParent(Battle, true, OutError);
 		}
-		Battle.Dying.AskSeat = (Responder + 1) % 2;
+		// B81：团队模式下当前救援者给药后目标仍 <= 0 时，不强制换席，允许同人继续给药或主动放弃后再推进。
+		if (!Battle.IsTeamBattle())
+		{
+			Battle.Dying.AskIndex += 1;
+			if (Battle.Dying.AskIndex >= Battle.Dying.AskOrder.Num())
+			{
+				Battle.Dying.bHealedThisRound = false;
+				Battle.Dying.AskIndex = 0;
+			}
+		}
+		Battle.Dying.AskSeat = Battle.Dying.AskOrder[Battle.Dying.AskIndex];
 		return AskRescue(Battle, OutError);
 	}
 
-	// Pass：累计连续放弃次数；一圈无人救回时严格按“清区 → 判死亡 → 写终局 → 收尾父事件”顺序执行。
+	// Pass：累计当前轮放弃进度；整轮结束且无实际回复时判死亡。
 	Battle.Dying.ConsecutivePasses += 1;
-	if (Battle.Dying.ConsecutivePasses >= 2)
+	Battle.Dying.AskIndex += 1;
+	if (Battle.Dying.AskIndex >= Battle.Dying.AskOrder.Num())
 	{
+		if (Battle.Dying.bHealedThisRound)
+		{
+			// B81：本轮曾有实际回复且体力仍 <= 0，重开新一轮求药。
+			Battle.Dying.bHealedThisRound = false;
+			Battle.Dying.ConsecutivePasses = 0;
+			Battle.Dying.AskIndex = 0;
+			Battle.Dying.AskSeat = Battle.Dying.AskOrder[0];
+			return AskRescue(Battle, OutError);
+		}
+
+		// B83/C6：团队模式下先写入死亡并评估终局；只要触发终局（真人阵亡或任一阵营全灭）立即停止清区与剩余效果。
+		if (Battle.IsTeamBattle())
+		{
+			DyingPlayer->ApplyResolutionHp(0, false);
+			Battle.bRoundProgress = true;
+			const EHeroKillMatchOutcome PendingOutcome = Battle.EvaluateRoundEnd();
+			if (PendingOutcome != EHeroKillMatchOutcome::None)
+			{
+				Battle.MatchOutcome = PendingOutcome;
+				Battle.DeathOutcomeAssignmentCount += 1;
+				Battle.OpenRequest.bOpen = false;
+				Battle.TrickSkipNotes.Add(FString::Printf(TEXT("死亡确认触发终局（%u），中止死亡移牌与剩余效果（B83）"), static_cast<uint32>(PendingOutcome)));
+				return FinishParent(Battle, false, OutError);
+			}
+			// 非终局阵亡：正常清理死者牌区并继续对局。
+			if (!ClearSeatZones(Battle, Battle.Dying.DyingSeat, OutError))
+			{
+				return false;
+			}
+			return FinishParent(Battle, false, OutError);
+		}
+
 		if (!ClearSeatZones(Battle, Battle.Dying.DyingSeat, OutError))
 		{
 			return false;
@@ -385,6 +487,6 @@ bool FHeroKillDamagePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		return FinishParent(Battle, false, OutError);
 	}
 
-	Battle.Dying.AskSeat = (Responder + 1) % 2;
+	Battle.Dying.AskSeat = Battle.Dying.AskOrder[Battle.Dying.AskIndex];
 	return AskRescue(Battle, OutError);
 }

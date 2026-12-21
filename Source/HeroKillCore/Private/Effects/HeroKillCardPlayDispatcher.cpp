@@ -188,11 +188,17 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 			return false;
 		}
 		const int32 EffectSeat = TargetSeats.Num() == 1 ? TargetSeats[0] : Seat;
-		// 若卡牌配置了可抵消白名单（如测试态无懈可击场景），走正式锦囊抵消挂起路径（由对手响应抵消，效果归行动方）。
+		// 若卡牌配置了可抵消白名单（如测试态无懈可击场景），走正式锦囊抵消挂起路径（由默认敌方响应抵消，效果归行动方）。
 		if (Def->ResponseCardIds.Num() > 0)
 		{
+			const int32 DefaultResponder = (TargetSeats.Num() == 1) ? TargetSeats[0] : Battle.FindDefaultOpponentSeat(Seat);
+			if (!Battle.IsValidSeat(DefaultResponder))
+			{
+				OutError = TEXT("找不到可用的默认抵消响应座位");
+				return false;
+			}
 			FHeroKillTrickTarget TrickTarget;
-			TrickTarget.Seat = (TargetSeats.Num() == 1) ? TargetSeats[0] : (1 - Seat);
+			TrickTarget.Seat = DefaultResponder;
 			TrickTarget.EffectKind = 0;
 			TrickTarget.Amount = DrawCount;
 			TrickTarget.EffectSeat = EffectSeat;

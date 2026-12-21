@@ -28,15 +28,36 @@ struct HEROKILLCORE_API FHeroKillOngoingStatus
 };
 
 /**
+ * 对局公开阵营（Step 28：2～7 人双阵营）。
+ */
+enum class EHeroKillBattleFaction : uint8
+{
+	/** 我方阵营（真人默认所在阵营）。 */
+	Ally = 0,
+
+	/** 敌方阵营。 */
+	Enemy = 1
+};
+
+/**
  * 局内玩家状态。
- * 职责：绑定英雄快照、体力、存活标志、本座位牌区视图、持续状态，以及尚未推进的回合计数。
+ * 职责：绑定英雄快照、阵营/真人身份、体力、存活标志、本座位牌区视图、持续状态，以及回合计数与整回合跳过标志。
  * 依赖：FHeroKillHeroDefinition、FHeroKillCardZoneManager。
- * 生命周期边界：对局拥有两个独立实例。修改其中一个不会写入另一个。
+ * 生命周期边界：对局为 2～7 个座位各持独立实例。修改其中一个不会写入另一个。
  */
 struct HEROKILLCORE_API FHeroKillPlayerState
 {
-	/** 座位号。双座位对局只使用 0 和 1。 */
+	/** 座位号（0..6）。 */
 	int32 Seat = 0;
+
+	/** 该座位所属公开阵营（我方/敌方）。 */
+	EHeroKillBattleFaction Faction = EHeroKillBattleFaction::Ally;
+
+	/** 是否为真人控制座位。 */
+	bool bIsHuman = false;
+
+	/** 是否安排跳过下一次完整回合（仍结算过点到期时钟，不执行阶段效果）。 */
+	bool bSkipFullTurn = false;
 
 	/** 进入对局时深拷贝的英雄定义。之后改局外配置不会改到这份快照。 */
 	FHeroKillHeroDefinition Hero;
