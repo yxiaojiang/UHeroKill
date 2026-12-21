@@ -1,12 +1,35 @@
 // 版权与工程归属：HeroKill
-// 职责：实现延时牌的放入、后入先判、一次结算、离区清理绑定与部分提交后的内部故障封口。
-// 依赖：HeroKillDelayedPlay.h、HeroKillBattle.h、判定翻牌与摸牌入口。
-// 生命周期边界：NoJudgmentCard 也要弃置延时牌并清理绑定；弃置后摸牌失败时走统一内部故障封口。
+// 职责：实现延时牌放入（含生效牌名统一禁重）、同步与交互式四步判定结算、结算区驻留/取牌/留置/传递与六阶段挂起窗口。
+// 依赖：HeroKillDelayedPlay.h、HeroKillBattle.h、HeroKillDamagePlay.h、HeroKillJudgment.h、HeroKillZoneEffects.h。
+// 生命周期边界：NoJudgmentCard 也要按规则收尾且不计失败；手捧雷无合法接收者留回原主并停判防死循环。
 
 #include "Effects/HeroKillDelayedPlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillZoneEffects.h"
+
+namespace
+{
+	bool SeatHasDelayedCardName(const FHeroKillBattle& Battle, int32 Seat, const FString& CardName)
+	{
+		if (CardName.IsEmpty())
+		{
+			return false;
+		}
+		for (const int32 ExistingId : Battle.GetZones().GetJudgmentCards(Seat))
+		{
+			for (const FHeroKillDelayedBinding& Binding : Battle.GetDelayedBindings())
+			{
+				if (Binding.EntityCardId == ExistingId && Binding.CardName == CardName)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+}
 
 bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDelayedBinding& Binding, int32 TargetSeat, FString& OutError)
 {
@@ -26,18 +49,23 @@ bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDela
 		OutError = TEXT("延时牌不在当前行动方手牌中");
 		return false;
 	}
+	// S28A-R1-07：按显式生效牌名对目标判定区统一禁重（正式派发入口已必填 Def->CardId）；
+	// 低层历史 S19A 夹具未填 CardName 时保持兼容，不误拦截旧预算测试。
+	if (!Binding.CardName.IsEmpty() && SeatHasDelayedCardName(Battle, TargetSeat, Binding.CardName))
+	{
+		OutError = FString::Printf(TEXT("目标座位 %d 判定区已存在同名延时牌 %s，禁止重复放置"), TargetSeat, *Binding.CardName);
+		return false;
+	}
 	if (Binding.DrawOnSuccess < 0)
 	{
 		OutError = TEXT("延时牌判定生效摸牌数不能为负数");
 		return false;
 	}
-	// 在分配事件号和移动实体牌之前，严格按实际判定规则预检谓词，避免非法延时牌落入判定区卡住目标回合。
 	if (!FHeroKillJudgment::ValidatePredicate(Binding.Predicate, OutError))
 	{
 		return false;
 	}
 
-	// 记录根操作（保留完整判定谓词与效果参数）并先检事件预算、分配 EventId，再移动延时牌进入目标判定区。
 	const FString CommandTag = FString::Printf(
 		TEXT("DelayPlace(Seat=%d,Card=%d,Target=%d,MatchSuit=%d,Suit=%u,MatchColor=%d,Color=%u,MatchRank=%d,Rank=%d..%d,SkipPlay=%d,Draw=%d)"),
 		Battle.ActiveSeat,
@@ -76,7 +104,6 @@ bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDela
 		return false;
 	}
 
-	// 防御性清理同实体旧绑定，再写入新绑定，避免同 ID 回收再贴命中历史绑定。
 	Battle.CleanupDelayedBinding(Binding.EntityCardId);
 	Battle.DelayedBindings.Add(Binding);
 	Battle.bRoundProgress = true;
@@ -88,15 +115,530 @@ bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDela
 
 bool FHeroKillDelayedPlay::BeginJudgmentPhase(FHeroKillBattle& Battle, FString& OutError)
 {
-	// 新的判定阶段才允许这些牌再结算。同一次阶段里的重复调用不能清标记。
 	Battle.SettledDelayedIds.Reset();
-	// 外层判定推进持有完整根操作周期，防止子流程 TryFlip 提前清零 OperationEventCount。
 	const FString CommandTag = FString::Printf(TEXT("AdvancePhase(Seat=%d,Start->Judgment)"), Battle.ActiveSeat);
 	Battle.BeginRootOperation(CommandTag);
+
+	// Step 28A：显式开启交互式四步判定时走异步逐牌栈帧流程；否则保持旧用例同步兼容。
+	if (Battle.PhaseHookConfig.bEnableInteractiveJudgment)
+	{
+		const TArray<int32>& Zone = Battle.Zones.GetJudgmentCards(Battle.ActiveSeat);
+		TArray<int32> Queue;
+		for (int32 Index = Zone.Num() - 1; Index >= 0; --Index)
+		{
+			Queue.Add(Zone[Index]);
+		}
+		if (Queue.IsEmpty())
+		{
+			Battle.EndRootOperation();
+			OutError.Reset();
+			return true;
+		}
+		Battle.DelayedActive.Reset();
+		Battle.DelayedActive.InitialJudgmentOrder = Zone;
+		Battle.DelayedActive.PendingDelayedQueue = MoveTemp(Queue);
+		Battle.DelayedActive.PendingQueueIndex = 0;
+		return StartNextInteractiveDelayed(Battle, OutError);
+	}
+
 	const bool bOk = TryResolveJudgmentPhase(Battle, OutError);
-	// 正常完成或未进入故障/超限时结束根操作；预算超限或内部故障时 EndRootOperation 自动保留诊断上下文。
 	Battle.EndRootOperation();
 	return bOk;
+}
+
+bool FHeroKillDelayedPlay::StartNextInteractiveDelayed(FHeroKillBattle& Battle, FString& OutError)
+{
+	while (Battle.DelayedActive.PendingQueueIndex < Battle.DelayedActive.PendingDelayedQueue.Num())
+	{
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			Battle.DelayedActive.Reset();
+			OutError.Reset();
+			return true;
+		}
+		// S28A-R2-01 (B132)：回合归属者已阵亡则立即停止后续延时牌并转入统一死亡收尾。
+		const FHeroKillPlayerState* ActivePlayer = Battle.FindPlayer(Battle.ActiveSeat);
+		if (ActivePlayer == nullptr || !ActivePlayer->bAlive)
+		{
+			break;
+		}
+		const int32 CardId = Battle.DelayedActive.PendingDelayedQueue[Battle.DelayedActive.PendingQueueIndex];
+		Battle.DelayedActive.PendingQueueIndex += 1;
+
+		if (Battle.SettledDelayedIds.Contains(CardId))
+		{
+			continue;
+		}
+		const FHeroKillEntityCard* DelayedCard = Battle.Zones.FindEntityCard(CardId);
+		if (DelayedCard == nullptr || DelayedCard->Location != FHeroKillCardLocation::MakeJudgment(Battle.ActiveSeat))
+		{
+			continue;
+		}
+		const FHeroKillDelayedBinding* BindingPtr = Battle.DelayedBindings.FindByPredicate([CardId](const FHeroKillDelayedBinding& Item)
+		{
+			return Item.EntityCardId == CardId;
+		});
+		if (BindingPtr == nullptr)
+		{
+			OutError = TEXT("判定区里的牌没有延时结算约定");
+			return false;
+		}
+		const FHeroKillDelayedBinding Copy = *BindingPtr;
+		const FString EffectiveName = Copy.CardName.IsEmpty() ? DelayedCard->CardId : Copy.CardName;
+		// S28A-R1-07：若本阶段已有一张同名传递型延时牌无合法接收者留回原主，仅跳过后续同名传递牌，不截断其他非同名延时牌。
+		if (Copy.bTransferOnFailOrNoCard && Battle.DelayedActive.StoppedTransferCardNames.Contains(EffectiveName))
+		{
+			continue;
+		}
+
+		uint64 EventId = 0ULL;
+		if (!Battle.TryAllocateEventId(EventId, OutError))
+		{
+			return false;
+		}
+		FHeroKillEventFrame Frame;
+		Frame.EventId = EventId;
+		Frame.ParentEventId = Battle.EventStack.Num() > 0 ? Battle.EventStack.Last().EventId : 0ULL;
+		Frame.FrameKind = EHeroKillEventFrameKind::DelayedCard;
+		Battle.EventStack.Add(Frame);
+
+		// 保留队列进度、原始判定区顺序快照与已停手同名传递牌集合，只刷新单牌运行字段。
+		const TArray<int32> SavedQueue = Battle.DelayedActive.PendingDelayedQueue;
+		const int32 SavedIndex = Battle.DelayedActive.PendingQueueIndex;
+		const TArray<int32> SavedInitialOrder = Battle.DelayedActive.InitialJudgmentOrder;
+		const TSet<FString> SavedStoppedNames = Battle.DelayedActive.StoppedTransferCardNames;
+		Battle.DelayedActive.Reset();
+		Battle.DelayedActive.PendingDelayedQueue = SavedQueue;
+		Battle.DelayedActive.PendingQueueIndex = SavedIndex;
+		Battle.DelayedActive.InitialJudgmentOrder = SavedInitialOrder;
+		Battle.DelayedActive.StoppedTransferCardNames = SavedStoppedNames;
+
+		Battle.DelayedActive.bActive = true;
+		Battle.DelayedActive.EventId = EventId;
+		Battle.DelayedActive.HolderSeat = Battle.ActiveSeat;
+		Battle.DelayedActive.EntityCardId = CardId;
+		Battle.DelayedActive.CardName = EffectiveName;
+		Battle.DelayedActive.Predicate = Copy.Predicate;
+		Battle.DelayedActive.DrawOnSuccess = Copy.DrawOnSuccess;
+		Battle.DelayedActive.bSkipPlayOnFail = Copy.bSkipPlayOnFail;
+		Battle.DelayedActive.bTransferOnFailOrNoCard = Copy.bTransferOnFailOrNoCard;
+		Battle.DelayedActive.OriginSeat = Copy.OriginSeat >= 0 ? Copy.OriginSeat : Battle.ActiveSeat;
+		Battle.DelayedActive.bDamageDelayed = Copy.bDamageDelayed;
+		Battle.DelayedActive.DamageAmount = Copy.DamageAmount;
+		Battle.DelayedActive.bAllowTakeAfterRescue = Copy.bAllowTakeAfterRescue;
+		Battle.DelayedActive.TakeCardSeat = Battle.ActiveSeat;
+		Battle.DelayedActive.Stage = 0;
+		Battle.DelayedActive.NullifyCardIds = Battle.PhaseHookConfig.DelayedNullifyCardIds.Num() > 0
+			? Battle.PhaseHookConfig.DelayedNullifyCardIds
+			: TArray<FString>{ TEXT("CARD_NULLIFY") };
+
+		// 生效期间延时牌暂驻本延时事件的结算区，救回后取牌窗口结束再决定归宿。
+		FHeroKillCardMoveBatchRequest MoveReq;
+		MoveReq.BatchEventId = EventId;
+		MoveReq.ReasonTag = TEXT("DelayedActivate");
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = CardId;
+		Item.FromLocation = DelayedCard->Location;
+		Item.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
+		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+		MoveReq.Items.Add(Item);
+		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(MoveReq);
+		if (!Moved.bSuccess)
+		{
+			OutError = Moved.ErrorReason;
+			return false;
+		}
+		Battle.bRoundProgress = true;
+
+		// 构建无懈链逆时针询问序。
+		Battle.DelayedActive.NullifyAskOrder.Reset();
+		if (Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Num() > 0)
+		{
+			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
+			for (int32 Step = 0; Step < SeatCount; ++Step)
+			{
+				const int32 Seat = (Battle.ActiveSeat + Step) % SeatCount;
+				const FHeroKillPlayerState* P = Battle.FindPlayer(Seat);
+				if (P != nullptr && P->bAlive && Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Contains(Seat))
+				{
+					Battle.DelayedActive.NullifyAskOrder.Add(Seat);
+				}
+			}
+		}
+		Battle.DelayedActive.NullifyAskIndex = 0;
+		return ResumeDelayedCardFrame(Battle, 0, OutError);
+	}
+
+	// 全部延时牌结算完成：若回合归属者已非终局阵亡，执行 B132 死亡收尾移交；否则切换 Judgment 阶段。
+	Battle.DelayedActive.Reset();
+	if (Battle.MatchOutcome == EHeroKillMatchOutcome::None
+		&& !Battle.bInternalFaulted
+		&& Battle.EventStack.Num() == 0
+		&& !Battle.OpenRequest.bOpen)
+	{
+		const FHeroKillPlayerState* TurnOwner = Battle.FindPlayer(Battle.ActiveSeat);
+		if (TurnOwner != nullptr && !TurnOwner->bAlive)
+		{
+			// S28A-R2-01 (B132)：结清合法效果与延时牌后执行一次死亡收尾（无普通末奖，直接移交下一活席 Start）。
+			if (!Battle.HandleTurnOwnerDeathCleanup(OutError))
+			{
+				return false;
+			}
+			Battle.EndRootOperation();
+			OutError.Reset();
+			return true;
+		}
+		if (Battle.Phase == EHeroKillTurnPhase::Start)
+		{
+			Battle.Phase = EHeroKillTurnPhase::Judgment;
+		}
+	}
+	Battle.EndRootOperation();
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillDelayedPlay::ResumeDelayedCardFrame(FHeroKillBattle& Battle, uint8 ChildOutcome, FString& OutError)
+{
+	while (Battle.DelayedActive.bActive)
+	{
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			// 终局优先：立即停止后续结算与传递。
+			const uint64 EventId = Battle.DelayedActive.EventId;
+			if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
+			{
+				Battle.EventStack.Pop();
+			}
+			Battle.DelayedActive.Reset();
+			OutError.Reset();
+			return true;
+		}
+
+		// Stage 0：延时牌先结无懈链（奇数层抵消）。
+		if (Battle.DelayedActive.Stage == 0)
+		{
+			if (Battle.DelayedActive.NullifyAskIndex < Battle.DelayedActive.NullifyAskOrder.Num())
+			{
+				const int32 Seat = Battle.DelayedActive.NullifyAskOrder[Battle.DelayedActive.NullifyAskIndex];
+				return Battle.TrySuspendForDecision(
+					Seat,
+					EHeroKillRequestKind::TrickNullify,
+					Battle.DelayedActive.EventId,
+					{ TEXT("Nullify"), TEXT("Resolve") },
+					OutError);
+			}
+			if ((Battle.DelayedActive.NullifyCount % 2) == 1)
+			{
+				// 被无懈抵消：按未生效结果收尾（传递型尝试传递，否则弃置）。
+				Battle.DelayedActive.JudgmentStatus = static_cast<uint8>(EHeroKillJudgmentStatus::Fail);
+				Battle.DelayedActive.Stage = 4;
+				continue;
+			}
+			Battle.DelayedActive.Stage = 1;
+			Battle.TrySetResumeCursor(Battle.DelayedActive.EventId, 1, OutError);
+			if (!FHeroKillJudgment::TryBeginInteractive(
+				Battle,
+				Battle.DelayedActive.HolderSeat,
+				EHeroKillJudgmentSourceKind::Delayed,
+				Battle.DelayedActive.CardName.IsEmpty() ? FString::FromInt(Battle.DelayedActive.EntityCardId) : Battle.DelayedActive.CardName,
+				0ULL,
+				Battle.DelayedActive.Predicate,
+				Battle.PhaseHookConfig.JudgmentCancelEligibleSeats,
+				Battle.PhaseHookConfig.JudgmentModifyEligibleSeats,
+				Battle.PhaseHookConfig.EffectiveSuitOverride,
+				Battle.PhaseHookConfig.bAllowTakeJudgmentCard,
+				Battle.DelayedActive.EventId,
+				0ULL,
+				OutError))
+			{
+				return false;
+			}
+			if (Battle.GetOpenRequest() != nullptr || Battle.Judgment.bActive)
+			{
+				return true;
+			}
+			continue;
+		}
+
+		// Stage 1：判定子帧刚返回（JudgmentStatus 已写入）。
+		if (Battle.DelayedActive.Stage == 1)
+		{
+			const uint8 Status = Battle.DelayedActive.JudgmentStatus;
+			if (Status == 3)
+			{
+				// 翻牌前取消：原位留置、本阶段跳过且不传递（B187～B192）。
+				Battle.DelayedActive.Stage = 4;
+				continue;
+			}
+			if (Status == static_cast<uint8>(EHeroKillJudgmentStatus::NoJudgmentCard))
+			{
+				// 无牌可判不计失败；传递型尝试传递。
+				Battle.DelayedActive.Stage = 4;
+				continue;
+			}
+			if (Status == static_cast<uint8>(EHeroKillJudgmentStatus::Success) && Battle.DelayedActive.bDamageDelayed && Battle.DelayedActive.DamageAmount > 0)
+			{
+				Battle.DelayedActive.Stage = 2;
+				Battle.TrySetResumeCursor(Battle.DelayedActive.EventId, 2, OutError);
+				FHeroKillDamageRequest Dmg;
+				Dmg.SourceSeat = INDEX_NONE; // 手捧雷为无来源伤害。
+				Dmg.TargetSeat = Battle.DelayedActive.HolderSeat;
+				Dmg.BaseDamage = Battle.DelayedActive.DamageAmount;
+				if (!FHeroKillDamagePlay::Apply(Battle, Dmg, OutError))
+				{
+					return false;
+				}
+				if (Battle.IsDying() || Battle.SkillTrigger.bActive || Battle.GetOpenRequest() != nullptr)
+				{
+					return true;
+				}
+				continue;
+			}
+			if (Status == static_cast<uint8>(EHeroKillJudgmentStatus::Success) && Battle.DelayedActive.DrawOnSuccess > 0)
+			{
+				const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(
+					Battle, Battle.DelayedActive.HolderSeat, Battle.DelayedActive.DrawOnSuccess, Battle.DelayedActive.EventId);
+				if (!Drawn.bSuccess)
+				{
+					OutError = Drawn.ErrorReason;
+					return false;
+				}
+			}
+			if (Status == static_cast<uint8>(EHeroKillJudgmentStatus::Fail) && Battle.DelayedActive.bSkipPlayOnFail)
+			{
+				Battle.bSkipPlayThisTurn = true;
+			}
+			Battle.DelayedActive.Stage = 4;
+			continue;
+		}
+
+		// Stage 2：延时伤害及濒死救回已结清；存活且配置取牌窗口时开放取牌。
+		if (Battle.DelayedActive.Stage == 2)
+		{
+			const FHeroKillPlayerState* Holder = Battle.FindPlayer(Battle.DelayedActive.HolderSeat);
+			const TArray<int32> StillInSettlement = Battle.Zones.GetSettlementCardsByEvent(Battle.DelayedActive.EventId);
+			if (Holder != nullptr && Holder->bAlive && Battle.DelayedActive.bAllowTakeAfterRescue
+				&& StillInSettlement.Contains(Battle.DelayedActive.EntityCardId))
+			{
+				Battle.DelayedActive.Stage = 3;
+				return Battle.TrySuspendForDecision(
+					Battle.DelayedActive.TakeCardSeat,
+					EHeroKillRequestKind::TakeSettlementCard,
+					Battle.DelayedActive.EventId,
+					{ TEXT("TakeCard"), TEXT("Pass") },
+					OutError);
+			}
+			Battle.DelayedActive.Stage = 4;
+			continue;
+		}
+
+		// Stage 3：取牌窗口完成，转入最终归宿。
+		if (Battle.DelayedActive.Stage == 3)
+		{
+			Battle.DelayedActive.Stage = 4;
+			continue;
+		}
+
+		// Stage 4：处理最终牌去向并弹出 DelayedCard 帧。
+		return FinalizeDelayedCardDestination(Battle, OutError);
+	}
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillDelayedPlay::ContinueAfterNullifyResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
+{
+	if (Response.ChosenAction == TEXT("Nullify"))
+	{
+		const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(Response.EntityCardId);
+		if (Card != nullptr)
+		{
+			FHeroKillCardMoveBatchRequest Req;
+			Req.BatchEventId = Battle.DelayedActive.EventId;
+			Req.ReasonTag = TEXT("DelayedNullify");
+			FHeroKillCardMoveItem Item;
+			Item.EntityCardId = Response.EntityCardId;
+			Item.FromLocation = Card->Location;
+			Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+			Req.Items.Add(Item);
+			const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Req);
+			if (!Moved.bSuccess)
+			{
+				OutError = Moved.ErrorReason;
+				return false;
+			}
+		}
+		Battle.DelayedActive.NullifyCount += 1;
+		// S28A-R1-05：每次打出无懈后，从出牌者下家起重新开启完整合法反制环，保证前席也有反制机会。
+		Battle.DelayedActive.NullifyAskOrder.Reset();
+		if (Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Num() > 0)
+		{
+			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
+			for (int32 Step = 1; Step <= SeatCount; ++Step)
+			{
+				const int32 Cand = (Response.ResponderSeat + Step) % SeatCount;
+				const FHeroKillPlayerState* P = Battle.FindPlayer(Cand);
+				if (P != nullptr && P->bAlive && Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Contains(Cand))
+				{
+					Battle.DelayedActive.NullifyAskOrder.Add(Cand);
+				}
+			}
+		}
+		Battle.DelayedActive.NullifyAskIndex = 0;
+		return ResumeDelayedCardFrame(Battle, 0, OutError);
+	}
+	Battle.DelayedActive.NullifyAskIndex += 1;
+	return ResumeDelayedCardFrame(Battle, 0, OutError);
+}
+
+bool FHeroKillDelayedPlay::ContinueAfterTakeCardResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
+{
+	if (Response.ChosenAction == TEXT("TakeCard"))
+	{
+		FHeroKillCardMoveBatchRequest Req;
+		Req.BatchEventId = Battle.DelayedActive.EventId;
+		Req.ReasonTag = TEXT("TakeDelayedCard");
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = Response.EntityCardId;
+		Item.FromLocation = FHeroKillCardLocation::MakeSettlement(Battle.DelayedActive.EventId);
+		Item.ToLocation = FHeroKillCardLocation::MakeHand(Response.ResponderSeat);
+		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+		Req.Items.Add(Item);
+		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Req);
+		if (!Moved.bSuccess)
+		{
+			OutError = Moved.ErrorReason;
+			return false;
+		}
+		Battle.bRoundProgress = true;
+	}
+	Battle.DelayedActive.Stage = 4;
+	return ResumeDelayedCardFrame(Battle, 0, OutError);
+}
+
+bool FHeroKillDelayedPlay::FinalizeDelayedCardDestination(FHeroKillBattle& Battle, FString& OutError)
+{
+	const uint64 EventId = Battle.DelayedActive.EventId;
+	const int32 CardId = Battle.DelayedActive.EntityCardId;
+	const int32 HolderSeat = Battle.DelayedActive.HolderSeat;
+	const uint8 Status = Battle.DelayedActive.JudgmentStatus;
+	const bool bTransfer = Battle.DelayedActive.bTransferOnFailOrNoCard;
+	const int32 OriginSeat = Battle.DelayedActive.OriginSeat;
+	const FString CardName = Battle.DelayedActive.CardName;
+	TArray<int32> SavedQueue = Battle.DelayedActive.PendingDelayedQueue;
+	const int32 SavedIndex = Battle.DelayedActive.PendingQueueIndex;
+	TArray<int32> SavedInitialOrder = Battle.DelayedActive.InitialJudgmentOrder;
+	TSet<FString> SavedStoppedNames = Battle.DelayedActive.StoppedTransferCardNames;
+	bool bStopSameName = false;
+
+	const TArray<int32> StillThere = Battle.Zones.GetSettlementCardsByEvent(EventId);
+	if (StillThere.Contains(CardId))
+	{
+		FHeroKillCardLocation Dest = FHeroKillCardLocation::MakeDiscardPile();
+		bool bKeepBinding = false;
+
+		if (Status == 3)
+		{
+			// 翻前取消：原位留置，本阶段跳过且不传递。
+			Dest = FHeroKillCardLocation::MakeJudgment(HolderSeat);
+			bKeepBinding = true;
+		}
+		else if (bTransfer && (Status == static_cast<uint8>(EHeroKillJudgmentStatus::Fail)
+			|| Status == static_cast<uint8>(EHeroKillJudgmentStatus::NoJudgmentCard)))
+		{
+			// 传递型延时牌：逆时针寻找下一合法（存活且无同名延时牌）接收者。
+			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
+			int32 Receiver = INDEX_NONE;
+			for (int32 Step = 1; Step < SeatCount; ++Step)
+			{
+				const int32 Candidate = (HolderSeat + Step) % SeatCount;
+				const FHeroKillPlayerState* P = Battle.FindPlayer(Candidate);
+				if (P != nullptr && P->bAlive && !SeatHasDelayedCardName(Battle, Candidate, CardName))
+				{
+					Receiver = Candidate;
+					break;
+				}
+			}
+			if (Receiver != INDEX_NONE)
+			{
+				Dest = FHeroKillCardLocation::MakeJudgment(Receiver);
+				bKeepBinding = true;
+			}
+			else
+			{
+				// S28A-R1-07：绕场无合法接收者时留回当前持有者 HolderSeat（非初始 OriginSeat），
+				// 仅标记本阶段跳过后续同名传递牌防死循环，继续结算队列中其他非同名延时牌。
+				Dest = FHeroKillCardLocation::MakeJudgment(HolderSeat);
+				bKeepBinding = true;
+				bStopSameName = true;
+				SavedStoppedNames.Add(CardName);
+				Battle.TrickSkipNotes.Add(FString::Printf(TEXT("传递型延时牌 %s 绕场无合法接收者，留回当前持有者 %d 并跳过本阶段后续同名牌"), *CardName, HolderSeat));
+			}
+		}
+
+		FHeroKillCardMoveBatchRequest Req;
+		Req.BatchEventId = EventId;
+		Req.ReasonTag = bKeepBinding ? TEXT("DelayedKeepOrTransfer") : TEXT("DelayedDiscard");
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = CardId;
+		Item.FromLocation = FHeroKillCardLocation::MakeSettlement(EventId);
+		Item.ToLocation = Dest;
+		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+		// S28A-R1-07：延时牌原位留置回原持有者判定区时，按阶段初快照恢复相对顺序（杜绝 [A,B] 取消后变成 [B,A]）。
+		if (bKeepBinding && Dest == FHeroKillCardLocation::MakeJudgment(HolderSeat))
+		{
+			const int32 OrigPos = SavedInitialOrder.IndexOfByKey(CardId);
+			if (OrigPos != INDEX_NONE)
+			{
+				const TArray<int32>& CurrentZone = Battle.Zones.GetJudgmentCards(HolderSeat);
+				int32 RestoreIdx = CurrentZone.Num();
+				for (int32 CurIdx = 0; CurIdx < CurrentZone.Num(); ++CurIdx)
+				{
+					const int32 OtherOrigPos = SavedInitialOrder.IndexOfByKey(CurrentZone[CurIdx]);
+					if (OtherOrigPos != INDEX_NONE && OtherOrigPos > OrigPos)
+					{
+						RestoreIdx = CurIdx;
+						break;
+					}
+				}
+				Item.TargetInsertIndex = RestoreIdx;
+			}
+		}
+		Req.Items.Add(Item);
+		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Req);
+		if (!Moved.bSuccess)
+		{
+			OutError = Moved.ErrorReason;
+			return false;
+		}
+		if (!bKeepBinding)
+		{
+			Battle.CleanupDelayedBinding(CardId);
+		}
+	}
+	else
+	{
+		// 延时牌已被救回后取牌等窗口取走：跳过弃置并清理旧绑定。
+		Battle.SettlementSkipNotes.Add(FString::Printf(TEXT("延时牌 %d 已被取走，跳过默认弃置/传递"), CardId));
+		Battle.CleanupDelayedBinding(CardId);
+	}
+
+	Battle.SettledDelayedIds.Add(CardId);
+	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
+	{
+		Battle.EventStack.Pop();
+	}
+
+	Battle.DelayedActive.Reset();
+	(void)bStopSameName;
+	(void)OriginSeat;
+	Battle.DelayedActive.PendingDelayedQueue = MoveTemp(SavedQueue);
+	Battle.DelayedActive.PendingQueueIndex = SavedIndex;
+	Battle.DelayedActive.InitialJudgmentOrder = MoveTemp(SavedInitialOrder);
+	Battle.DelayedActive.StoppedTransferCardNames = MoveTemp(SavedStoppedNames);
+	return StartNextInteractiveDelayed(Battle, OutError);
 }
 
 bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FString& OutError)
@@ -138,13 +680,11 @@ bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FStr
 			}
 			return false;
 		}
-		// 复制绑定值后再继续，避免后续清理 DelayedBindings 时指针悬空。
 		const FHeroKillDelayedBinding BindingCopy = *BindingPtr;
 
 		FHeroKillJudgmentResult Flip;
 		if (!FHeroKillJudgment::TryFlip(Battle, BindingCopy.Predicate, Flip, OutError))
 		{
-			// 若阶段内先前已提交操作、随后遇到非预算超限的不可恢复内部错误，按 §2.5 统一内部故障封口。
 			if (Battle.MatchOutcome != EHeroKillMatchOutcome::BudgetExceeded && !Battle.bInternalFaulted && bPhaseMutated)
 			{
 				Battle.MarkInternalFault(OutError);
@@ -187,7 +727,6 @@ bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FStr
 			return false;
 		}
 
-		// 延时牌弃置离区：立即记入本轮进展并清理绑定，防止同实体回收再贴命中旧绑定。
 		bPhaseMutated = true;
 		Battle.bRoundProgress = true;
 		Battle.CleanupDelayedBinding(CardId);
@@ -195,14 +734,12 @@ bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FStr
 
 		if (Flip.Status == EHeroKillJudgmentStatus::NoJudgmentCard)
 		{
-			// 没有翻牌结果可用。跳过乐思或摸牌，不能把无牌记成判定失败。
 			continue;
 		}
 		if (Flip.Status == EHeroKillJudgmentStatus::Success && BindingCopy.DrawOnSuccess > 0)
 		{
 			if (Battle.FaultInjection == EHeroKillFaultInjectionPoint::DelayedAfterDiscardBeforeDraw)
 			{
-				// 仅用于 19A 故障注入测试：模拟延时判定已完成翻牌与弃置延时牌后、摸牌步骤失败。
 				Battle.FaultInjection = EHeroKillFaultInjectionPoint::None;
 				OutError = TEXT("测试注入：延时判定已翻牌并弃置延时牌，但后续摸牌步骤发生不可恢复失败");
 				Battle.MarkInternalFault(OutError);
@@ -215,7 +752,6 @@ bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FStr
 				FinishEventId);
 			if (!Drawn.bSuccess)
 			{
-				// 翻牌和弃置延时牌均已提交，后续摸牌失败必须走统一内部故障封口，杜绝残态继续推进。
 				OutError = Drawn.ErrorReason;
 				Battle.MarkInternalFault(OutError);
 				return false;
@@ -226,6 +762,153 @@ bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FStr
 			Battle.bSkipPlayThisTurn = true;
 		}
 	}
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillDelayedPlay::TryOpenPhaseWindow(
+	FHeroKillBattle& Battle,
+	EHeroKillTurnPhase PendingPhase,
+	const TArray<FString>& AllowedActions,
+	const TArray<int32>& AllowedSeats,
+	FString& OutError)
+{
+	Battle.BeginRootOperation(FString::Printf(TEXT("PhaseWindow(Seat=%d,Phase=%u)"), Battle.ActiveSeat, static_cast<uint32>(PendingPhase)));
+	uint64 EventId = 0ULL;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+	FHeroKillEventFrame Frame;
+	Frame.EventId = EventId;
+	Frame.FrameKind = EHeroKillEventFrameKind::TurnPhase;
+	Frame.ResumeCursor = static_cast<int32>(PendingPhase);
+	Battle.EventStack.Add(Frame);
+
+	Battle.TurnPhaseCont.Reset();
+	Battle.TurnPhaseCont.bActive = true;
+	Battle.TurnPhaseCont.EventId = EventId;
+	Battle.TurnPhaseCont.TurnSeat = Battle.ActiveSeat;
+	Battle.TurnPhaseCont.PendingPhase = PendingPhase;
+
+	if (!Battle.TrySuspendForDecision(Battle.ActiveSeat, EHeroKillRequestKind::PhaseChoice, EventId, AllowedActions, OutError))
+	{
+		return false;
+	}
+	Battle.OpenRequest.AllowedTargetSeats = AllowedSeats;
+	return true;
+}
+
+bool FHeroKillDelayedPlay::ContinueAfterPhaseChoice(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
+{
+	if (!Battle.TurnPhaseCont.bActive)
+	{
+		OutError = TEXT("没有活跃的阶段挂起窗口");
+		return false;
+	}
+	const EHeroKillTurnPhase P = Battle.TurnPhaseCont.PendingPhase;
+	if (P == EHeroKillTurnPhase::Judgment)
+	{
+		if (Response.ChosenAction == TEXT("DrawReplace"))
+		{
+			// 替代摸牌成立后不再补常规摸牌。
+			Battle.TurnPhaseCont.bDrawReplaced = true;
+			Battle.bDrawConsumedThisTurn = true;
+			Battle.bRoundProgress = true;
+		}
+		else if (Response.ChosenAction == TEXT("DrawModify"))
+		{
+			Battle.TurnPhaseCont.DrawDelta = 1;
+		}
+	}
+	else if (P == EHeroKillTurnPhase::Discard)
+	{
+		if (Response.ChosenAction == TEXT("Swap") && Battle.Zones.GetDrawPile().Num() > 0)
+		{
+			const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, Battle.TurnPhaseCont.TurnSeat, 1, Battle.TurnPhaseCont.EventId);
+			if (!Drawn.bSuccess)
+			{
+				OutError = Drawn.ErrorReason;
+				return false;
+			}
+		}
+	}
+	else if (P == EHeroKillTurnPhase::End)
+	{
+		if (Response.ChosenAction == TEXT("EndDraw"))
+		{
+			const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, Battle.TurnPhaseCont.TurnSeat, 1, Battle.TurnPhaseCont.EventId);
+			if (!Drawn.bSuccess)
+			{
+				OutError = Drawn.ErrorReason;
+				return false;
+			}
+		}
+		else if (Response.ChosenAction == TEXT("EndSelect") && Battle.IsValidSeat(Response.ChosenTargetSeat))
+		{
+			Battle.ScheduleSkipFullTurn(Response.ChosenTargetSeat);
+		}
+	}
+	Battle.TurnPhaseCont.bWindowResolved = true;
+	return ResumeTurnPhaseWindow(Battle, OutError);
+}
+
+bool FHeroKillDelayedPlay::ResumeTurnPhaseWindow(FHeroKillBattle& Battle, FString& OutError)
+{
+	if (!Battle.TurnPhaseCont.bActive)
+	{
+		OutError.Reset();
+		return true;
+	}
+	const uint64 EventId = Battle.TurnPhaseCont.EventId;
+	const EHeroKillTurnPhase P = Battle.TurnPhaseCont.PendingPhase;
+	const bool bReplaced = Battle.TurnPhaseCont.bDrawReplaced;
+	const int32 DrawDelta = Battle.TurnPhaseCont.DrawDelta;
+	const int32 Seat = Battle.TurnPhaseCont.TurnSeat;
+
+	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
+	{
+		Battle.EventStack.Pop();
+	}
+	Battle.TurnPhaseCont.Reset();
+
+	if (P == EHeroKillTurnPhase::Judgment)
+	{
+		if (!bReplaced && !Battle.bDrawConsumedThisTurn)
+		{
+			const int32 DrawCount = FMath::Max(0, Battle.DrawPerTurn + DrawDelta);
+			if (DrawCount > 0)
+			{
+				const uint64 MoveSeq = Battle.NextMoveBatchSeq;
+				const FHeroKillDrawResult Drawn = Battle.Zones.DrawCards(Seat, DrawCount, Battle.Rng, MoveSeq);
+				if (!Drawn.bSuccess)
+				{
+					OutError = Drawn.ErrorReason;
+					return false;
+				}
+				Battle.NextMoveBatchSeq = MoveSeq + 1ULL;
+				if (Drawn.DrawnEntityIds.Num() > 0)
+				{
+					Battle.bRoundProgress = true;
+				}
+			}
+			if (FHeroKillPlayerState* Player = Battle.FindPlayerMutable(Seat))
+			{
+				Player->PerTurnCounter += 1;
+			}
+			Battle.bDrawConsumedThisTurn = true;
+		}
+		Battle.Phase = EHeroKillTurnPhase::Draw;
+	}
+	else if (P == EHeroKillTurnPhase::Discard)
+	{
+		Battle.Phase = EHeroKillTurnPhase::End;
+	}
+	else if (P == EHeroKillTurnPhase::End)
+	{
+		Battle.FinishTurn();
+	}
+	Battle.EndRootOperation();
 	OutError.Reset();
 	return true;
 }

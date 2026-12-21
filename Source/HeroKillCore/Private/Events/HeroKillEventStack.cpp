@@ -1,14 +1,11 @@
 // 版权与工程归属：HeroKill
-// 职责：实现待确认意图、统一防重入响应预检与分发、跨挂起操作级事件预算、异常封口、事件栈与轮末终局。
-// 依赖：HeroKillBattle.h、杀/伤害/锦囊续体头文件。
+// 职责：实现待确认意图、跨挂起操作级事件预算、异常封口、事件栈压弹（带 FrameKind 与一次性结果传递）及轮末终局。
+// 依赖：HeroKillBattle.h、杀/锦囊/技能执行器头文件。预检与恢复路由已拆分至 HeroKillDecisionPrecheck.cpp 与 HeroKillEventResumeRouter.cpp。
 // 生命周期边界：预检失败零变更；提交后不可恢复失败立即内部故障封口；预算超限置 BudgetExceeded。
 
 #include "Battle/HeroKillBattle.h"
 
 #include "Effects/HeroKillCardPlayDispatcher.h"
-#include "Effects/HeroKillDamagePlay.h"
-#include "Effects/HeroKillStrikePlay.h"
-#include "Effects/HeroKillTrickPlay.h"
 #include "Skills/HeroKillSkillExecutor.h"
 #include "Skills/HeroKillVirtualCardConvert.h"
 
@@ -57,7 +54,6 @@ bool FHeroKillBattle::TryCancelPlayIntent(int32 Seat, FString& OutError)
 		OutError = TEXT("没有可取消的出牌意图");
 		return false;
 	}
-	// 取消只清掉意图本身。牌、次数和三路随机流都留在原处。
 	PlayIntent = FHeroKillPlayIntent();
 	OutError.Reset();
 	return true;
@@ -152,7 +148,6 @@ bool FHeroKillBattle::TrySetActiveSkillIntent(
 		return false;
 	}
 
-	// 只记录待确认意图：不移牌、不扣费、不计次、不推进随机流。
 	ActiveSkillIntent.bActive = true;
 	ActiveSkillIntent.ActorSeat = Seat;
 	ActiveSkillIntent.StableInstanceId = StableInstanceId;
@@ -173,7 +168,6 @@ bool FHeroKillBattle::TryCancelActiveSkillIntent(int32 Seat, FString& OutError)
 		OutError = TEXT("没有可取消的主动技能意图");
 		return false;
 	}
-	// 取消只清意图本身：费用牌、已用次数与三路随机流均保持原状。
 	ActiveSkillIntent = FHeroKillActiveSkillIntent();
 	OutError.Reset();
 	return true;
@@ -217,7 +211,6 @@ void FHeroKillBattle::RecordCommittedInput(const FString& Entry, bool bIsRootCom
 	{
 		return;
 	}
-	// 无条件追加到本局输入历史，保留真实提交顺序，允许两个独立操作合法提交相同参数。
 	BattleInputHistory.Add(Entry);
 	if (bIsRootCommand)
 	{
@@ -247,31 +240,18 @@ FString FHeroKillBattle::FormatQuotedStringList(const TArray<FString>& Items)
 		}
 		Result.AppendChar(TEXT('"'));
 		const FString& Item = Items[ItemIdx];
-		// 按 FString 实际长度逐字符转义，避免内嵌 U+0000 在 C 风格 %s 格式化中被截断。
 		const int32 Length = Item.Len();
 		for (int32 CharIdx = 0; CharIdx < Length; ++CharIdx)
 		{
 			const TCHAR Ch = Item[CharIdx];
 			switch (Ch)
 			{
-			case TEXT('\\'):
-				Result.Append(TEXT("\\\\"));
-				break;
-			case TEXT('"'):
-				Result.Append(TEXT("\\\""));
-				break;
-			case TEXT('\r'):
-				Result.Append(TEXT("\\r"));
-				break;
-			case TEXT('\n'):
-				Result.Append(TEXT("\\n"));
-				break;
-			case TCHAR(0):
-				Result.Append(TEXT("\\u0000"));
-				break;
-			default:
-				Result.AppendChar(Ch);
-				break;
+			case TEXT('\\'): Result.Append(TEXT("\\\\")); break;
+			case TEXT('"'): Result.Append(TEXT("\\\"")); break;
+			case TEXT('\r'): Result.Append(TEXT("\\r")); break;
+			case TEXT('\n'): Result.Append(TEXT("\\n")); break;
+			case TCHAR(0): Result.Append(TEXT("\\u0000")); break;
+			default: Result.AppendChar(Ch); break;
 			}
 		}
 		Result.AppendChar(TEXT('"'));
@@ -298,9 +278,9 @@ bool FHeroKillBattle::CheckEventBudget(int32 NeededEvents, FString& OutError)
 	}
 	if (OperationEventCount + NeededEvents > EventStackBudget)
 	{
-		// 前置拦截：在移牌、扣血与抽随机数之前置 BudgetExceeded，封锁后续提交并锁定诊断快照。
 		MatchOutcome = EHeroKillMatchOutcome::BudgetExceeded;
 		OpenRequest.bOpen = false;
+		SuspendedRequests.Reset();
 
 		BudgetDiagnostic = FHeroKillBudgetDiagnostic();
 		BudgetDiagnostic.bValid = true;
@@ -338,8 +318,6 @@ bool FHeroKillBattle::CheckEventBudget(int32 NeededEvents, FString& OutError)
 		}
 		BudgetDiagnostic.DrawPileCount = Zones.GetDrawPile().Num();
 		BudgetDiagnostic.DiscardPileCount = Zones.GetDiscardPile().Num();
-		// 仅当当前根命令尚未写入本局输入历史时（如根命令首次分配事件即超限，或判定推进尚未提交阶段切换）补录一次，
-		// 避免跨挂起响应触发超限时重复追加根命令，也避免误吞两次同参数独立操作。
 		if (!CurrentOperationRootCommand.IsEmpty() && !bCurrentRootCommandRecorded)
 		{
 			BudgetDiagnostic.InputSequence.Add(CurrentOperationRootCommand);
@@ -392,8 +370,8 @@ void FHeroKillBattle::MarkInternalFault(const FString& Reason)
 	{
 		InternalFaultReason = Reason.IsEmpty() ? TEXT("未命名内部故障") : Reason;
 	}
-	// 关闭当前挂起请求并清空待确认意图，阻止重复消费或后续推进；绝不伪装成规则平局。
 	OpenRequest.bOpen = false;
+	SuspendedRequests.Reset();
 	PlayIntent = FHeroKillPlayIntent();
 	ActiveSkillIntent = FHeroKillActiveSkillIntent();
 	if (EventStack.Num() > 0)
@@ -461,349 +439,12 @@ bool FHeroKillBattle::TrySuspendForDecision(
 	return true;
 }
 
-bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FString& OutError) const
-{
-	// 只读预检：任一校验失败立即返回，保证请求、牌区、体力、游标与随机流 100% 零变更。
-	if (bInternalFaulted)
-	{
-		OutError = FString::Printf(TEXT("对局已进入内部故障封口状态，拒绝响应：%s"), *InternalFaultReason);
-		return false;
-	}
-	if (MatchOutcome != EHeroKillMatchOutcome::None)
-	{
-		OutError = TEXT("对局已终局或已暂停，拒绝响应");
-		return false;
-	}
-	if (!OpenRequest.bOpen)
-	{
-		OutError = TEXT("没有待响应的请求，拒绝重复提交");
-		return false;
-	}
-	if (EventStack.Num() == 0 || !EventStack.Last().bSuspended || EventStack.Last().EventId != OpenRequest.SourceEventId)
-	{
-		OutError = TEXT("挂起事件帧与当前待响应请求不一致");
-		return false;
-	}
-	if (Response.BattleId != BattleId || Response.BattleId != OpenRequest.BattleId)
-	{
-		OutError = TEXT("对局号不匹配，拒绝旧局或他局回调");
-		return false;
-	}
-	if (Response.RequestSeq != OpenRequest.RequestSeq)
-	{
-		OutError = TEXT("请求序号不匹配，拒绝过期或串号响应");
-		return false;
-	}
-	if (Response.ResponderSeat != OpenRequest.ResponderSeat)
-	{
-		OutError = TEXT("不是指定响应方");
-		return false;
-	}
-	if (Response.Kind != OpenRequest.Kind)
-	{
-		OutError = TEXT("响应类型与当前挂起请求不一致");
-		return false;
-	}
-	if (!OpenRequest.AllowedActions.Contains(Response.ChosenAction))
-	{
-		OutError = TEXT("该动作不在允许列表中");
-		return false;
-	}
-
-	switch (OpenRequest.Kind)
-	{
-	case EHeroKillRequestKind::StrikeDefend:
-	{
-		if (!Strike.bActive || Strike.EventId != OpenRequest.SourceEventId || FindPlayer(Strike.DefenderSeat) == nullptr)
-		{
-			OutError = TEXT("没有等待防御的活动进攻");
-			return false;
-		}
-		if (Response.ChosenAction == TEXT("Defend"))
-		{
-			const FHeroKillEntityCard* DefenseCard = Zones.FindEntityCard(Response.EntityCardId);
-			if (DefenseCard == nullptr || DefenseCard->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
-			{
-				OutError = TEXT("防御牌不在目标手牌中");
-				return false;
-			}
-			// 空白名单明确拒绝交牌类动作；Pass 仍可合法提交。
-			if (Strike.ResponseCardIds.Num() == 0 || !Strike.ResponseCardIds.Contains(DefenseCard->CardId))
-			{
-				OutError = TEXT("这张牌不在当前进攻允许的防御白名单中");
-				return false;
-			}
-		}
-		return true;
-	}
-	case EHeroKillRequestKind::DyingRescue:
-	{
-		if (!Dying.bActive || Dying.EventId != OpenRequest.SourceEventId || FindPlayer(Dying.DyingSeat) == nullptr)
-		{
-			OutError = TEXT("没有正在进行的濒死求救");
-			return false;
-		}
-		if (Response.ChosenAction == TEXT("Rescue"))
-		{
-			const FHeroKillEntityCard* RescueCard = Zones.FindEntityCard(Response.EntityCardId);
-			if (RescueCard == nullptr || RescueCard->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
-			{
-				OutError = TEXT("救援牌不在当前响应者手牌中");
-				return false;
-			}
-			// 空白名单明确拒绝交救援牌；Pass 仍可合法提交。
-			if (Dying.RescueCardIds.Num() == 0 || !Dying.RescueCardIds.Contains(RescueCard->CardId))
-			{
-				OutError = TEXT("这张牌不在本局共用救援牌名单中");
-				return false;
-			}
-			// 提交前解析并校验局内定义的 Heal 参数，非法参数在预检阶段零变更拒绝。
-			int32 HealAmount = 0;
-			if (!TryResolveRescueHealAmount(RescueCard->CardId, HealAmount, OutError))
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-	case EHeroKillRequestKind::TrickNullify:
-	{
-		if (!Trick.bActive || Trick.bWaitingDamage || Trick.EventId != OpenRequest.SourceEventId
-			|| Trick.Cursor < 0 || Trick.Cursor >= Trick.TargetSeats.Num())
-		{
-			OutError = TEXT("没有正在等待抵消的活动锦囊");
-			return false;
-		}
-		if (Response.ChosenAction == TEXT("Nullify"))
-		{
-			const FHeroKillEntityCard* NullifyCard = Zones.FindEntityCard(Response.EntityCardId);
-			if (NullifyCard == nullptr || NullifyCard->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
-			{
-				OutError = TEXT("抵消牌不在当前响应者手牌中");
-				return false;
-			}
-			// 空白名单明确拒绝交抵消牌；Resolve 仍可合法提交。
-			if (Trick.NullifyCardIds.Num() == 0 || !Trick.NullifyCardIds.Contains(NullifyCard->CardId))
-			{
-				OutError = TEXT("这张牌不在当前锦囊允许的抵消白名单中");
-				return false;
-			}
-		}
-		return true;
-	}
-	case EHeroKillRequestKind::SelectTargetCard:
-	{
-		if (!SelectTarget.bActive || SelectTarget.EventId != OpenRequest.SourceEventId
-			|| OpenRequest.TargetSeat != SelectTarget.TargetSeat)
-		{
-			OutError = TEXT("没有正在进行的目标选牌请求");
-			return false;
-		}
-		if (Response.TargetZone != EHeroKillCardZone::Hand
-			&& Response.TargetZone != EHeroKillCardZone::Equipment
-			&& Response.TargetZone != EHeroKillCardZone::Judgment)
-		{
-			OutError = TEXT("选牌目标区域不合法（仅允许手牌区、装备区或判定区）");
-			return false;
-		}
-		if (Response.TargetZone == EHeroKillCardZone::Hand)
-		{
-			const int32* ExpectedEntityId = SelectTarget.HandTokenToEntityId.Find(Response.TargetSlotOrEntityId);
-			if (ExpectedEntityId == nullptr)
-			{
-				OutError = TEXT("暗手牌盲选令牌越界或无效");
-				return false;
-			}
-			// 复验请求打开时锁定的同一实体牌仍在目标手牌区，避免同槽换牌误选另一张牌。
-			const FHeroKillEntityCard* HandCard = Zones.FindEntityCard(*ExpectedEntityId);
-			if (HandCard == nullptr || HandCard->Location != FHeroKillCardLocation::MakeHand(SelectTarget.TargetSeat))
-			{
-				OutError = TEXT("暗手牌候选已失效或已离开目标手牌区");
-				return false;
-			}
-			return true;
-		}
-
-		// 明牌区域（装备区/判定区）：复验候选登记在案且实体仍在目标对应区域。
-		const bool bListed = SelectTarget.Candidates.ContainsByPredicate([&Response](const FHeroKillSelectCandidate& Cand)
-		{
-			return Cand.Zone == Response.TargetZone && Cand.PublicEntityCardId == Response.TargetSlotOrEntityId;
-		});
-		if (!bListed)
-		{
-			OutError = TEXT("指定明牌实体不在本次允许选牌的候选列表中");
-			return false;
-		}
-		const FHeroKillEntityCard* PublicCard = Zones.FindEntityCard(Response.TargetSlotOrEntityId);
-		if (PublicCard == nullptr || PublicCard->Location.Zone != Response.TargetZone
-			|| PublicCard->Location.OwnerSeat != SelectTarget.TargetSeat)
-		{
-			OutError = TEXT("指定明牌实体已离开目标区域");
-			return false;
-		}
-		return true;
-	}
-	case EHeroKillRequestKind::SkillConfirm:
-	{
-		if (!SkillTrigger.bActive || !SkillTrigger.bWaitingConfirm || SkillTrigger.EventId != OpenRequest.SourceEventId)
-		{
-			OutError = TEXT("没有正在等待确认的可选技能请求");
-			return false;
-		}
-		if (Response.ChosenAction == TEXT("Decline"))
-		{
-			if (Response.CostEntityCardIds.Num() > 0)
-			{
-				OutError = TEXT("放弃发动技能时不能提交费用牌");
-				return false;
-			}
-			return true;
-		}
-		if (Response.ChosenAction == TEXT("Activate"))
-		{
-			// 与 ContinueAfterConfirmResponse 共用同一份当前触发器效果目标上下文执行确认前重验；
-			// 若重验仍通过，则提前校验费用牌合法性（预检失败零变更，原请求保持打开以便重新提交）；
-			// 若等待期间来源已失效/死亡/禁用/超限，则放行进入续体按规则安全跳过并推进队列，避免卡死。
-			const int32 Index = SkillTrigger.Cursor;
-			FHeroKillSkillRecheckContext Context;
-			FHeroKillSkillSkip Skip;
-			if (FHeroKillSkillExecutor::TryBuildTriggerRecheckContext(*this, Index, Context)
-				&& SkillTrigger.Queue.TryPrepareConfirm(Index, SkillRegistry, Context, Skip))
-			{
-				const FHeroKillSkillInstance* Instance = SkillRegistry.Find(OpenRequest.SkillInstanceId);
-				const FHeroKillSkillDefinition* Def = (Instance != nullptr) ? FindSkillDefinition(Instance->DefId) : nullptr;
-				if (Instance == nullptr || Def == nullptr)
-				{
-					OutError = TEXT("待确认技能实例或定义缺失");
-					return false;
-				}
-				FHeroKillSkillDefinition EffectiveDef;
-				ResolveEffectiveSkillDefinition(*Instance, *Def, Context.bHasTargetSeat ? Context.TargetSeat : INDEX_NONE, EffectiveDef,
-					Context.TriggerTiming.IsEmpty() ? nullptr : &Context.TriggerTiming);
-				if (!FHeroKillSkillExecutor::ValidateSkillCostCards(*this, Response.ResponderSeat, EffectiveDef, Response.CostEntityCardIds, OutError))
-				{
-					return false;
-				}
-			}
-		}
-		return true;
-	}
-	case EHeroKillRequestKind::SkillEffectTarget:
-	{
-		if (!SkillTrigger.bActive || !SkillTrigger.bWaitingEffectTarget || SkillTrigger.EventId != OpenRequest.SourceEventId)
-		{
-			OutError = TEXT("没有正在等待效果目标或分支选择的技能请求");
-			return false;
-		}
-		// 严格按请求开放字段校验，禁止响应通过额外字段改写已锁定目标或传入未开放分支。
-		if (OpenRequest.AllowedTargetSeats.Num() > 0)
-		{
-			if (!OpenRequest.AllowedTargetSeats.Contains(Response.ChosenTargetSeat))
-			{
-				OutError = TEXT("所选目标座位不在本次允许的效果目标列表中");
-				return false;
-			}
-		}
-		else if (Response.ChosenTargetSeat != -1)
-		{
-			OutError = TEXT("本次请求未开放目标选择，禁止改写目标座位");
-			return false;
-		}
-
-		if (OpenRequest.AllowedBranches.Num() > 0)
-		{
-			if (!OpenRequest.AllowedBranches.Contains(Response.ChosenBranch))
-			{
-				OutError = TEXT("所选效果分支不在本次允许的分支列表中");
-				return false;
-			}
-		}
-		else if (!Response.ChosenBranch.IsEmpty())
-		{
-			OutError = TEXT("本次请求未开放分支选择，禁止传入额外分支");
-			return false;
-		}
-		return true;
-	}
-	default:
-		OutError = TEXT("当前挂起请求不是正式响应类型");
-		return false;
-	}
-}
-
-bool FHeroKillBattle::TrySubmitResponse(const FHeroKillResponse& Response, FString& OutError)
-{
-	if (!ValidateDecision(Response, OutError))
-	{
-		return false;
-	}
-
-	const EHeroKillRequestKind Kind = OpenRequest.Kind;
-	// 预检通过后正式提交：立即关闭请求并解除栈顶挂起标志，禁止同一响应被二次消费。
-	OpenRequest.bOpen = false;
-	EventStack.Last().bSuspended = false;
-	RecordCommittedInput(FString::Printf(
-		TEXT("SubmitResponse(Seq=%llu,Seat=%d,Kind=%u,Action=%s,Card=%d,Zone=%u,Slot=%d)"),
-		Response.RequestSeq,
-		Response.ResponderSeat,
-		static_cast<uint32>(Kind),
-		*Response.ChosenAction,
-		Response.EntityCardId,
-		static_cast<uint32>(Response.TargetZone),
-		Response.TargetSlotOrEntityId));
-
-	if (FaultInjection == EHeroKillFaultInjectionPoint::AfterResponseCommit)
-	{
-		// 仅用于 19A 故障注入测试：模拟响应已提交后续体推进失败，进入统一内部故障封口。
-		FaultInjection = EHeroKillFaultInjectionPoint::None;
-		OutError = TEXT("测试注入：响应已提交后续体推进发生不可恢复失败");
-		MarkInternalFault(OutError);
-		return false;
-	}
-
-	bool bOk = false;
-	switch (Kind)
-	{
-	case EHeroKillRequestKind::StrikeDefend:
-		bOk = FHeroKillStrikePlay::ContinueAfterResponse(*this, Response, OutError);
-		break;
-	case EHeroKillRequestKind::DyingRescue:
-		bOk = FHeroKillDamagePlay::ContinueAfterResponse(*this, Response, OutError);
-		break;
-	case EHeroKillRequestKind::TrickNullify:
-		bOk = FHeroKillTrickPlay::ContinueAfterResponse(*this, Response, OutError);
-		break;
-	case EHeroKillRequestKind::SelectTargetCard:
-		bOk = FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(*this, Response, OutError);
-		break;
-	case EHeroKillRequestKind::SkillConfirm:
-		bOk = FHeroKillSkillExecutor::ContinueAfterConfirmResponse(*this, Response, OutError);
-		break;
-	case EHeroKillRequestKind::SkillEffectTarget:
-		bOk = FHeroKillSkillExecutor::ContinueAfterTargetResponse(*this, Response, OutError);
-		break;
-	default:
-		OutError = TEXT("未知的响应续体类型");
-		bOk = false;
-		break;
-	}
-
-	if (!bOk)
-	{
-		// 预算耗尽由 MatchOutcome = BudgetExceeded 单独表征；其余已提交后的失败全部走内部故障封口。
-		if (MatchOutcome != EHeroKillMatchOutcome::BudgetExceeded && !bInternalFaulted)
-		{
-			MarkInternalFault(OutError);
-		}
-		return false;
-	}
-
-	EndRootOperation();
-	OutError.Reset();
-	return true;
-}
-
 bool FHeroKillBattle::TryPushChildEvent(FString& OutError)
+{
+	return TryPushChildEventWithKind(EHeroKillEventFrameKind::Generic, OutError);
+}
+
+bool FHeroKillBattle::TryPushChildEventWithKind(EHeroKillEventFrameKind Kind, FString& OutError)
 {
 	if (EventStack.Num() == 0)
 	{
@@ -816,9 +457,11 @@ bool FHeroKillBattle::TryPushChildEvent(FString& OutError)
 		return false;
 	}
 	FHeroKillEventFrame& Parent = EventStack.Last();
+	Parent.WaitingChildEventId = ChildEventId;
 	FHeroKillEventFrame Child;
 	Child.EventId = ChildEventId;
 	Child.ParentEventId = Parent.EventId;
+	Child.FrameKind = Kind;
 	Child.SavedParentCursor = Parent.ResumeCursor;
 	Child.bRestoreParentOnPop = true;
 	EventStack.Add(Child);
@@ -828,18 +471,114 @@ bool FHeroKillBattle::TryPushChildEvent(FString& OutError)
 
 bool FHeroKillBattle::TryPopChildEvent(FString& OutError)
 {
+	return TryPopChildEventWithOutcome(0, OutError);
+}
+
+bool FHeroKillBattle::YieldOpenRequestForChild(FString& OutError)
+{
+	if (!OpenRequest.bOpen)
+	{
+		OutError.Reset();
+		return true;
+	}
+	if (EventStack.Num() == 0 || EventStack.Last().EventId != OpenRequest.SourceEventId)
+	{
+		OutError = TEXT("当前挂起请求与栈顶事件不一致，拒绝让位给子事件");
+		return false;
+	}
+	// S28A-R1-01：仅允许受支持的父请求类型让位，否则在关闭父请求前直接拒绝。
+	switch (OpenRequest.Kind)
+	{
+	case EHeroKillRequestKind::StrikeDefend:
+	case EHeroKillRequestKind::DyingRescue:
+	case EHeroKillRequestKind::TrickNullify:
+	case EHeroKillRequestKind::DuelRespond:
+	case EHeroKillRequestKind::BorrowAttackRespond:
+	case EHeroKillRequestKind::PoolSelectCard:
+	case EHeroKillRequestKind::PhaseChoice:
+	case EHeroKillRequestKind::JudgmentBeforeCancel:
+	case EHeroKillRequestKind::JudgmentModify:
+	case EHeroKillRequestKind::TransferDamageRespond:
+	case EHeroKillRequestKind::TakeSettlementCard:
+	case EHeroKillRequestKind::SkillConfirm:
+		break;
+	default:
+		OutError = TEXT("当前挂起请求类型不支持嵌套子事件抢占，拒绝关闭父请求");
+		return false;
+	}
+
+	SuspendedRequests.Add(OpenRequest);
+	if (Strike.bActive && Strike.EventId == OpenRequest.SourceEventId
+		&& OpenRequest.Kind == EHeroKillRequestKind::StrikeDefend)
+	{
+		Strike.bReopenDefendOnChildReturn = true;
+	}
+	EventStack.Last().bSuspended = false;
+	OpenRequest.bOpen = false;
+	OutError.Reset();
+	return true;
+}
+
+void FHeroKillBattle::RestoreLastYieldedRequestOnFailure()
+{
+	if (bInternalFaulted || MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		// S28A-R1-01：终局、预算超限或内部故障后严禁回滚重开任何暂存请求。
+		SuspendedRequests.Reset();
+		OpenRequest.bOpen = false;
+		return;
+	}
+	if (SuspendedRequests.Num() == 0)
+	{
+		return;
+	}
+	const FHeroKillDecisionRequest Saved = SuspendedRequests.Pop();
+	const FHeroKillPlayerState* Responder = FindPlayer(Saved.ResponderSeat);
+	if (EventStack.Num() > 0 && EventStack.Last().EventId == Saved.SourceEventId
+		&& Responder != nullptr && Responder->bAlive)
+	{
+		OpenRequest = Saved;
+		OpenRequest.bOpen = true;
+		EventStack.Last().bSuspended = true;
+		if (Strike.bActive && Strike.EventId == Saved.SourceEventId
+			&& Saved.Kind == EHeroKillRequestKind::StrikeDefend)
+		{
+			Strike.bReopenDefendOnChildReturn = false;
+		}
+	}
+}
+
+bool FHeroKillBattle::TryPopChildEventWithOutcome(uint8 OutcomeCode, FString& OutError)
+{
 	if (EventStack.Num() < 2)
 	{
 		OutError = TEXT("没有可出栈的子事件");
 		return false;
 	}
 	const FHeroKillEventFrame Child = EventStack.Last();
+	FHeroKillEventFrame& Parent = EventStack[EventStack.Num() - 2];
+	// S28A-R1-01：严格核对父子事件号及 WaitingChildEventId，禁止吞帧或错配弹出。
+	if (Child.ParentEventId != Parent.EventId)
+	{
+		OutError = TEXT("子帧 ParentEventId 与父帧 EventId 不一致，拒绝弹出");
+		return false;
+	}
+	if (Parent.WaitingChildEventId != 0ULL && Parent.WaitingChildEventId != Child.EventId)
+	{
+		OutError = TEXT("父帧等待的子事件号与当前栈顶子帧不一致，拒绝弹出");
+		return false;
+	}
+
 	EventStack.Pop();
+	FHeroKillEventFrame& NewTop = EventStack.Last();
 	if (Child.bRestoreParentOnPop)
 	{
 		// 只按压栈时保存的游标写回一次。子帧弹出后标志随之消失，不能再恢复第二遍。
-		EventStack.Last().ResumeCursor = Child.SavedParentCursor;
+		NewTop.ResumeCursor = Child.SavedParentCursor;
 	}
+	NewTop.WaitingChildEventId = 0ULL;
+	NewTop.bChildResultPending = true;
+	NewTop.LastChildOutcome = OutcomeCode;
 	OutError.Reset();
 	return true;
 }

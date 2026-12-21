@@ -100,6 +100,7 @@ void FHeroKillBattle::FinishTurn()
 	PlayIntent = FHeroKillPlayIntent();
 	ActiveSkillIntent = FHeroKillActiveSkillIntent();
 	SkillRegistry.ResetTurnUsage(SkillsById);
+	DisabledJudgmentSourcesThisTurn.Reset();
 	StrikeUsesThisTurn = 0;
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
@@ -261,6 +262,7 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 	{
 	case EHeroKillTurnPhase::Start:
 	{
+		const int32 StartingSeat = ActiveSeat;
 		const FString CommandTag = FString::Printf(TEXT("AdvancePhase(Seat=%d,Start->Judgment)"), ActiveSeat);
 		if (!FHeroKillDelayedPlay::BeginJudgmentPhase(*this, OutError))
 		{
@@ -270,6 +272,18 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 		{
 			OutError = bInternalFaulted ? InternalFaultReason : TEXT("判定阶段期间对局已终局或已暂停");
 			return false;
+		}
+		if (DelayedActive.bActive || OpenRequest.bOpen)
+		{
+			// 交互式四步判定已挂起等待响应，暂不提前切入 Judgment 阶段。
+			OutError.Reset();
+			return true;
+		}
+		if (ActiveSeat != StartingSeat)
+		{
+			// S28A-R2-01 (B132)：判定阶段内原回合归属者非终局阵亡并已完成移交，保持新回合 Start 阶段。
+			OutError.Reset();
+			return true;
 		}
 		Phase = EHeroKillTurnPhase::Judgment;
 		RecordCommittedInput(CommandTag);
@@ -282,6 +296,16 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 		{
 			OutError = TEXT("本回合已经摸过牌，不能再摸第二次");
 			return false;
+		}
+		if (PhaseHookConfig.bEnableDrawWindow)
+		{
+			PhaseHookConfig.bEnableDrawWindow = false;
+			return FHeroKillDelayedPlay::TryOpenPhaseWindow(
+				*this,
+				EHeroKillTurnPhase::Judgment,
+				{ TEXT("DrawReplace"), TEXT("DrawModify"), TEXT("NormalDraw") },
+				{},
+				OutError);
 		}
 		FHeroKillPlayerState* Player = FindPlayerMutable(ActiveSeat);
 		if (Player == nullptr)
@@ -339,12 +363,40 @@ bool FHeroKillBattle::TryAdvancePhase(FString& OutError)
 			OutError = FString::Printf(TEXT("仍需弃置 %d 张超出手牌上限的牌"), CountExcessHandCards(ActiveSeat));
 			return false;
 		}
+		if (PhaseHookConfig.bEnablePostDiscardWindow)
+		{
+			PhaseHookConfig.bEnablePostDiscardWindow = false;
+			return FHeroKillDelayedPlay::TryOpenPhaseWindow(
+				*this,
+				EHeroKillTurnPhase::Discard,
+				{ TEXT("Swap"), TEXT("Pass") },
+				{},
+				OutError);
+		}
 		Phase = EHeroKillTurnPhase::End;
 		RecordCommittedInput(FString::Printf(TEXT("AdvancePhase(Seat=%d,Discard->End)"), ActiveSeat));
 		OutError.Reset();
 		return true;
 	case EHeroKillTurnPhase::End:
 	{
+		if (PhaseHookConfig.bEnableEndWindow)
+		{
+			PhaseHookConfig.bEnableEndWindow = false;
+			TArray<int32> AliveSeats;
+			for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
+			{
+				if (Players[Seat].bAlive && Seat != ActiveSeat)
+				{
+					AliveSeats.Add(Seat);
+				}
+			}
+			return FHeroKillDelayedPlay::TryOpenPhaseWindow(
+				*this,
+				EHeroKillTurnPhase::End,
+				{ TEXT("EndDraw"), TEXT("EndSelect"), TEXT("Pass") },
+				AliveSeats,
+				OutError);
+		}
 		const int32 EndingSeat = ActiveSeat;
 		FinishTurn();
 		RecordCommittedInput(FString::Printf(TEXT("AdvancePhase(Seat=%d,End->NextTurn)"), EndingSeat));

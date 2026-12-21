@@ -10,6 +10,7 @@
 #include "Decks/HeroKillDeckDefinition.h"
 #include "Effects/HeroKillDelayedPlay.h"
 #include "Events/HeroKillEventTypes.h"
+#include "Events/HeroKillResumeTypes.h"
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
@@ -145,6 +146,19 @@ struct FHeroKillStrikeContinuation
 	bool bResolvingDamage = false;
 	/** 修订版 B76 预留单技能豁免标志：为 true 时发起者阵亡后仍继续追加攻击。 */
 	bool bContinueAfterActorDeath = false;
+	/** Step 28A：目标标记（转移或接管后必须按新目标重新求值，严禁继承旧结果）。 */
+	FHeroKillStrikeTargetMarks TargetMarks;
+	/** Step 28A：是否为嵌套攻击（反击/借刀内嵌攻击/重叠两刀第二刀）。 */
+	bool bIsNested = false;
+	/** Step 28A：嵌套攻击父帧事件号（用于精确恢复外层进攻或借刀帧）。 */
+	uint64 ParentContextEventId = 0ULL;
+	/** Step 28A：为 true 表示外层防御请求曾让位给子事件，子事件弹出后须重新签发新 RequestSeq。 */
+	bool bReopenDefendOnChildReturn = false;
+	/** S28A-R1-03：本次攻击有序目标项（同席重叠两刀绝不去重）与已历目标链（防回传）。 */
+	TArray<FHeroKillStrikeTargetItem> TargetItems;
+	int32 CurrentTargetIndex = 0;
+	TArray<int32> VisitedTargetSeats;
+	/** Step 28A：本击允许的防御牌白名单。 */
 	FString PendingFollowupCardId;
 	TArray<FString> ResponseCardIds;
 
@@ -163,6 +177,13 @@ struct FHeroKillStrikeContinuation
 		bAwaitingDamage = false;
 		bResolvingDamage = false;
 		bContinueAfterActorDeath = false;
+		TargetMarks.Reset();
+		bIsNested = false;
+		ParentContextEventId = 0ULL;
+		bReopenDefendOnChildReturn = false;
+		TargetItems.Reset();
+		CurrentTargetIndex = 0;
+		VisitedTargetSeats.Reset();
 		PendingFollowupCardId.Reset();
 		ResponseCardIds.Reset();
 	}
@@ -190,6 +211,8 @@ struct FHeroKillDyingContinuation
 	int32 AskIndex = 0;
 	bool bHealedThisRound = false;
 	bool bAskEnemiesInRange = false;
+	/** S28A-R1-03 (B289)：true 表示本次濒死由非伤害体力流失（如自减体力）引发，救回后不得派发普通受伤技。 */
+	bool bIsHpLoss = false;
 	TArray<FString> RescueCardIds;
 
 	void Reset()
@@ -207,6 +230,7 @@ struct FHeroKillDyingContinuation
 		AskIndex = 0;
 		bHealedThisRound = false;
 		bAskEnemiesInRange = false;
+		bIsHpLoss = false;
 		RescueCardIds.Reset();
 	}
 };
@@ -235,6 +259,30 @@ struct FHeroKillTrickContinuation
 	TArray<uint8> EffectKinds;
 	TArray<FString> NullifyCardIds;
 
+	/** Step 28A：扩展锦囊模式（普通/决斗/借刀/五谷）。 */
+	EHeroKillTrickMode Mode = EHeroKillTrickMode::Standard;
+	/** Step 28A：是否启用多层无懈反制链（奇数抵消、偶数生效；默认 false 保持旧单层回归兼容）。 */
+	bool bEnableMultiLayerNullify = false;
+	/** Step 28A：当前目标已叠加的无懈层数。 */
+	int32 CurrentNullifyLayer = 0;
+	/** Step 28A：决斗双方座位（[0]=发起者，[1]=目标）、各自每轮需求与本轮剩余需出杀数。 */
+	int32 DuelSeats[2] = { -1, -1 };
+	int32 DuelRequiredStrikes[2] = { 1, 1 };
+	int32 DuelRemainingStrikes[2] = { 1, 1 };
+	int32 DuelTurnIndex = 1;
+	/** S28A-R1-05：多层无懈每目标逆时针询问序、游标及本轮是否有人出牌。 */
+	TArray<int32> NullifyAskOrder;
+	int32 NullifyAskIndex = 0;
+	bool bNullifyPlayedThisRound = false;
+	/** Step 28A：决斗或借刀使用的进攻牌 ID 白名单（默认杀）。 */
+	TArray<FString> StrikeCardIds;
+	/** Step 28A：借刀杀人被指定的受击座位。 */
+	int32 BorrowVictimSeat = -1;
+	/** Step 28A：借刀等待内嵌攻击子帧结束。 */
+	bool bWaitingBorrowAttack = false;
+	/** Step 28A：五谷丰登公共亮牌池实体 ID 列表（暂驻本事件结算区）。 */
+	TArray<int32> PoolCardIds;
+
 	void Reset()
 	{
 		bActive = false;
@@ -249,6 +297,23 @@ struct FHeroKillTrickContinuation
 		EffectAmounts.Reset();
 		EffectKinds.Reset();
 		NullifyCardIds.Reset();
+		Mode = EHeroKillTrickMode::Standard;
+		bEnableMultiLayerNullify = false;
+		CurrentNullifyLayer = 0;
+		DuelSeats[0] = -1;
+		DuelSeats[1] = -1;
+		DuelRequiredStrikes[0] = 1;
+		DuelRequiredStrikes[1] = 1;
+		DuelRemainingStrikes[0] = 1;
+		DuelRemainingStrikes[1] = 1;
+		DuelTurnIndex = 1;
+		NullifyAskOrder.Reset();
+		NullifyAskIndex = 0;
+		bNullifyPlayedThisRound = false;
+		StrikeCardIds.Reset();
+		BorrowVictimSeat = -1;
+		bWaitingBorrowAttack = false;
+		PoolCardIds.Reset();
 	}
 };
 
@@ -585,6 +650,27 @@ public:
 	/** 当前未完成的决策请求。没有时返回空。 */
 	const FHeroKillDecisionRequest* GetOpenRequest() const;
 
+	/** Step 28A：只读获取当前判定区绑定列表（供生效牌名统一禁重与测试断言）。 */
+	const TArray<FHeroKillDelayedBinding>& GetDelayedBindings() const { return DelayedBindings; }
+
+	/** Step 28A：只读查询指定技能来源是否因翻前取消被封锁至本回合末。 */
+	bool IsJudgmentSourceDisabledThisTurn(int32 Seat, const FString& SourceId) const
+	{
+		return DisabledJudgmentSourcesThisTurn.Contains(FString::Printf(TEXT("%d:%s"), Seat, *SourceId));
+	}
+
+	/** Step 28A：只读获取防具判定被翻前取消的累计次数。 */
+	int32 GetArmorJudgeCancelCount() const { return ArmorJudgeCancelCount; }
+
+	/** Step 28A：只读获取当前活动攻击目标标记（B222/B273）。 */
+	const FHeroKillStrikeTargetMarks& GetActiveStrikeMarks() const { return Strike.TargetMarks; }
+
+	/** Step 28A：只读获取当前活跃攻击目标座位号（无活动攻击返回 -1）。 */
+	int32 GetActiveStrikeDefenderSeat() const { return Strike.bActive ? Strike.DefenderSeat : INDEX_NONE; }
+
+	/** Step 28A：只读获取当前事件栈深度。 */
+	int32 GetEventStackDepth() const { return EventStack.Num(); }
+
 	/** 只读获取局内技能注册表（Step 20）。 */
 	const FHeroKillSkillRegistry& GetSkillRegistry() const { return SkillRegistry; }
 
@@ -673,8 +759,23 @@ private:
 	/** 在栈顶压入子事件并保存父帧恢复游标（统一走 TryAllocateEventId）。 */
 	bool TryPushChildEvent(FString& OutError);
 
+	/** Step 28A：压入带显式 FrameKind 的子事件并记录父帧 WaitingChildEventId。 */
+	bool TryPushChildEventWithKind(EHeroKillEventFrameKind Kind, FString& OutError);
+
 	/** 弹出栈顶子事件并恰好恢复父帧游标一次。 */
 	bool TryPopChildEvent(FString& OutError);
+
+	/** Step 28A：弹出栈顶子事件并向父帧传递一次性结果码。 */
+	bool TryPopChildEventWithOutcome(uint8 OutcomeCode, FString& OutError);
+
+	/** S28A-R1-01：子事件抢占前暂存的父级挂起请求，返回父帧时重新签发新 RequestSeq 恢复。 */
+	bool YieldOpenRequestForChild(FString& OutError);
+
+	/** S28A-R1-01：回滚最近一次暂存的父级挂起请求（仅在压入子帧失败时使用）。 */
+	void RestoreLastYieldedRequestOnFailure();
+
+	/** S28A-R1-01：按栈顶 FrameKind + EventId + ResumeCursor 统一路由恢复，禁止依赖全局活动标志猜测父流程。 */
+	bool ResumeTopFrame(FString& OutError);
 
 	/** 修改指定事件帧恢复游标。 */
 	bool TrySetResumeCursor(uint64 EventId, int32 Cursor, FString& OutError);
@@ -732,11 +833,26 @@ private:
 	int32 PostDamageDispatchCount = 0;
 	int32 DeathOutcomeAssignmentCount = 0;
 	FHeroKillStrikeContinuation Strike;
+	TArray<FHeroKillStrikeContinuation> SuspendedStrikes;
 	FHeroKillDyingContinuation Dying;
+	TArray<FHeroKillDyingContinuation> SuspendedDyings;
+	FHeroKillDeferredSkillDamage DeferredSkillDamage;
 	FHeroKillTrickContinuation Trick;
+	TArray<FHeroKillTrickContinuation> SuspendedTricks;
+	FHeroKillDamageContinuation ActiveDamage;
+	TArray<FHeroKillDamageContinuation> SuspendedDamages;
+	FHeroKillJudgmentContinuation Judgment;
+	TArray<FHeroKillJudgmentContinuation> SuspendedJudgments;
+	FHeroKillDelayedActiveContinuation DelayedActive;
+	FHeroKillTurnPhaseContinuation TurnPhaseCont;
+	FHeroKillPhaseHookConfig PhaseHookConfig;
 	FHeroKillSelectTargetContinuation SelectTarget;
 	TArray<FString> TrickSkipNotes;
 	TArray<FString> SettlementSkipNotes;
+	/** Step 28A：本回合被翻前取消封锁的技能来源键（Format: "Seat:SourceId"），回合末清理。 */
+	TSet<FString> DisabledJudgmentSourcesThisTurn;
+	/** Step 28A：本防御机会已因翻前取消消耗的防具判定次数记录。 */
+	int32 ArmorJudgeCancelCount = 0;
 	TArray<FHeroKillDelayedBinding> DelayedBindings;
 	TArray<int32> SettledDelayedIds;
 	bool bSkipPlayThisTurn = false;
@@ -763,6 +879,7 @@ private:
 	int32 TestSkillRollSample = 0;
 #endif
 	FHeroKillDecisionRequest OpenRequest;
+	TArray<FHeroKillDecisionRequest> SuspendedRequests;
 	TArray<FHeroKillEventFrame> EventStack;
 	TMap<FString, FHeroKillCardDefinition> CardsById;
 	TMap<FString, FHeroKillSkillDefinition> SkillsById;

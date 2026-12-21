@@ -10,7 +10,7 @@
 
 /**
  * 挂起决策请求的类型。
- * 职责：将防御、濒死求救、锦囊抵消与目标选牌四类挂起请求显式区分，防止跨类型误提交。
+ * 职责：将防御、濒死求救、锦囊抵消、目标选牌与 Step 28A 判定/阶段/嵌套响应显式区分，防止跨类型误提交。
  * 依赖：无。
  * 生命周期边界：编译期枚举常量。
  */
@@ -35,7 +35,88 @@ enum class EHeroKillRequestKind : uint8
 	SkillConfirm,
 
 	/** 技能判定成功后的后续效果目标或分支选择请求（Step 20 启用）。 */
-	SkillEffectTarget
+	SkillEffectTarget,
+
+	/** Step 28A：翻牌判定前的取消询问（Cancel / Pass）。 */
+	JudgmentBeforeCancel,
+
+	/** Step 28A：翻牌判定后的改判询问（Modify / Pass）。 */
+	JudgmentModify,
+
+	/** Step 28A：六阶段挂起窗口（摸牌替代/修正、弃牌后换牌、结束摸牌/选人）。 */
+	PhaseChoice,
+
+	/** Step 28A：决斗轮询出杀响应（PlayStrike / Pass）。 */
+	DuelRespond,
+
+	/** Step 28A：借刀内嵌攻击响应（Attack / Pass）。 */
+	BorrowAttackRespond,
+
+	/** Step 28A：五谷亮牌池选牌响应（Pick）。 */
+	PoolSelectCard,
+
+	/** Step 28A：实伤前整笔转伤询问（Transfer / Pass）。 */
+	TransferDamageRespond,
+
+	/** Step 28A：伤害/救回后的取牌窗口（TakeCard / Pass）。 */
+	TakeSettlementCard
+};
+
+/**
+ * 事件栈帧类型（Step 28A）。
+ * 职责：由栈顶 FrameKind + EventId + ResumeCursor 唯一决定恢复路由，替代全局活动标志猜测。
+ * 依赖：无。
+ * 生命周期边界：编译期枚举常量。
+ */
+enum class EHeroKillEventFrameKind : uint8
+{
+	/** 兼容原有测试夹具的通用帧。 */
+	Generic = 0,
+
+	/** 六阶段推进与挂起窗口帧。 */
+	TurnPhase,
+
+	/** 延时锦囊结算帧（持有暂驻结算区的延时牌）。 */
+	DelayedCard,
+
+	/** 四步真实翻牌判定帧。 */
+	Judgment,
+
+	/** 基础攻击/嵌套攻击/借刀攻击帧。 */
+	Strike,
+
+	/** 伤害结算与整笔转伤帧。 */
+	Damage,
+
+	/** 濒死求药帧。 */
+	Dying,
+
+	/** 锦囊/决斗/借刀/五谷/多层无懈帧。 */
+	Trick,
+
+	/** 技能触发队列帧。 */
+	SkillTrigger,
+
+	/** 目标选牌帧。 */
+	CardSelect
+};
+
+/**
+ * 判定来源类型（Step 28A）。
+ * 职责：区分延时牌留置、技能来源回合末封锁与防具仅本次机会禁重判三种取消语义。
+ * 依赖：无。
+ * 生命周期边界：编译期枚举常量。
+ */
+enum class EHeroKillJudgmentSourceKind : uint8
+{
+	/** 延时锦囊：翻前取消后原位留置、本阶段跳过且不传递。 */
+	Delayed = 0,
+
+	/** 英雄/装备技能：翻前取消后封锁该持有者该来源至本回合末。 */
+	Skill,
+
+	/** 防具判定：翻前取消仅消耗本次防御机会的判定，仍可打闪，下次独立机会可再判。 */
+	Armor
 };
 
 /**
@@ -118,8 +199,20 @@ struct HEROKILLCORE_API FHeroKillEventFrame
 	/** 父事件号。根事件为 0。 */
 	uint64 ParentEventId = 0ULL;
 
+	/** 本帧语义类型，由栈顶统一恢复路由读取（Step 28A）。 */
+	EHeroKillEventFrameKind FrameKind = EHeroKillEventFrameKind::Generic;
+
 	/** 本帧恢复到的步骤游标。 */
 	int32 ResumeCursor = 0;
+
+	/** 当前正在等待的子事件号；0 表示未等待特定子事件（Step 28A）。 */
+	uint64 WaitingChildEventId = 0ULL;
+
+	/** 为 true 时子事件刚出栈并留下一次性待消费结果，消费后立即清零（Step 28A）。 */
+	bool bChildResultPending = false;
+
+	/** 子事件带回的轻量结果码（各帧按约定解释，无堆分配）。 */
+	uint8 LastChildOutcome = 0;
 
 	/** 压入子事件时从父帧抄下的游标。只在该子事件第一次出栈时写回父帧。 */
 	int32 SavedParentCursor = 0;
@@ -195,6 +288,21 @@ struct HEROKILLCORE_API FHeroKillDecisionRequest
 
 	/** SkillEffectTarget 阶段允许选择的分支名列表（Step 20）。 */
 	TArray<FString> AllowedBranches;
+
+	/** Step 28A：五谷等亮牌池选牌请求的公开候选实体 ID 列表。 */
+	TArray<int32> PoolCardIds;
+
+	/** Step 28A：判定前取消或改判窗口当前展示的实体牌 ID。 */
+	int32 JudgmentEntityCardId = 0;
+
+	/** Step 28A：判定来源类型（延时/技能/防具）。 */
+	EHeroKillJudgmentSourceKind JudgmentSourceKind = EHeroKillJudgmentSourceKind::Delayed;
+
+	/** Step 28A：判定来源标识（延时牌名/技能来源 ID/防具 ID）。 */
+	FString JudgmentSourceId;
+
+	/** S28A-R1-06：翻后改判窗口当前询问的独立来源标识（配合 ResponderSeat 构成唯一来源键）。 */
+	FString JudgmentModifySourceId;
 };
 
 /**

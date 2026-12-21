@@ -140,6 +140,7 @@ bool FHeroKillTrickPlay::TryBegin(
 
 	FHeroKillEventFrame Frame;
 	Frame.EventId = EventId;
+	Frame.FrameKind = EHeroKillEventFrameKind::Trick;
 	Frame.ParentEventId = Battle.EventStack.Num() > 0 ? Battle.EventStack.Last().EventId : 0ULL;
 	Battle.EventStack.Add(Frame);
 	Battle.bRoundProgress = true;
@@ -280,7 +281,8 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 		MoveRequest.ReasonTag = TEXT("Nullify");
 		FHeroKillCardMoveItem ToSettlement;
 		ToSettlement.EntityCardId = Response.EntityCardId;
-		ToSettlement.FromLocation = FHeroKillCardLocation::MakeHand(AskedSeat);
+		// 多层无懈时反制者可能是发起方或第三方，必须从实际响应者手牌移出。
+		ToSettlement.FromLocation = FHeroKillCardLocation::MakeHand(Response.ResponderSeat);
 		ToSettlement.ToLocation = FHeroKillCardLocation::MakeSettlement(ChildEventId);
 		ToSettlement.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		MoveRequest.Items.Add(ToSettlement);
@@ -303,10 +305,71 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 		{
 			return false;
 		}
-		// 被抵消的目标不做摸牌或伤害。费用牌和抵消牌都在收尾或子结算里进入弃牌堆。
+		// S28A-R1-05：若启用多层无懈，按当前目标保存层次，每次出牌后从出牌者下家起重新开启完整反制环。
+		if (Battle.Trick.bEnableMultiLayerNullify)
+		{
+			Battle.Trick.CurrentNullifyLayer += 1;
+			Battle.Trick.bNullifyPlayedThisRound = true;
+			Battle.Trick.NullifyAskOrder.Reset();
+			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
+			for (int32 Step = 1; Step <= SeatCount; ++Step)
+			{
+				const int32 Cand = (Response.ResponderSeat + Step) % SeatCount;
+				const FHeroKillPlayerState* P = Battle.FindPlayer(Cand);
+				if (P != nullptr && P->bAlive)
+				{
+					Battle.Trick.NullifyAskOrder.Add(Cand);
+				}
+			}
+			Battle.Trick.NullifyAskIndex = 0;
+			if (Battle.Trick.NullifyAskOrder.Num() > 0)
+			{
+				const int32 NextCounter = Battle.Trick.NullifyAskOrder[0];
+				return Battle.TrySuspendForDecision(
+					NextCounter,
+					EHeroKillRequestKind::TrickNullify,
+					Battle.Trick.EventId,
+					{ TEXT("Nullify"), TEXT("Resolve") },
+					OutError);
+			}
+		}
+		Battle.Trick.CurrentNullifyLayer = 0;
+		Battle.Trick.NullifyAskOrder.Reset();
+		Battle.Trick.NullifyAskIndex = 0;
+		Battle.Trick.bNullifyPlayedThisRound = false;
 		Battle.Trick.Cursor += 1;
 		return AskOrFinish(Battle, OutError);
 	}
+
+	// S28A-R1-05：多层无懈模式下，若处于反制轮，只有整轮全部存活席位放弃后才按奇偶结算本目标。
+	if (Battle.Trick.bEnableMultiLayerNullify && Battle.Trick.CurrentNullifyLayer > 0)
+	{
+		Battle.Trick.NullifyAskIndex += 1;
+		if (Battle.Trick.NullifyAskIndex < Battle.Trick.NullifyAskOrder.Num())
+		{
+			const int32 NextCounter = Battle.Trick.NullifyAskOrder[Battle.Trick.NullifyAskIndex];
+			return Battle.TrySuspendForDecision(
+				NextCounter,
+				EHeroKillRequestKind::TrickNullify,
+				Battle.Trick.EventId,
+				{ TEXT("Nullify"), TEXT("Resolve") },
+				OutError);
+		}
+		if ((Battle.Trick.CurrentNullifyLayer % 2) == 1)
+		{
+			Battle.TrickSkipNotes.Add(FString::Printf(TEXT("目标 %d 被 %d 层无懈最终抵消"), AskedSeat, Battle.Trick.CurrentNullifyLayer));
+			Battle.Trick.CurrentNullifyLayer = 0;
+			Battle.Trick.NullifyAskOrder.Reset();
+			Battle.Trick.NullifyAskIndex = 0;
+			Battle.Trick.bNullifyPlayedThisRound = false;
+			Battle.Trick.Cursor += 1;
+			return AskOrFinish(Battle, OutError);
+		}
+	}
+	Battle.Trick.CurrentNullifyLayer = 0;
+	Battle.Trick.NullifyAskOrder.Reset();
+	Battle.Trick.NullifyAskIndex = 0;
+	Battle.Trick.bNullifyPlayedThisRound = false;
 
 	// Resolve：若效果目标已死亡则跳过；否则执行摸牌或伤害。
 	const int32 EffectSeat = EffectSeatOf(AskedSeat, Battle.Trick.EffectSeats[Index]);
@@ -350,4 +413,23 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 	}
 	Battle.Trick.Cursor += 1;
 	return AskOrFinish(Battle, OutError);
+}
+
+bool FHeroKillTrickPlay::TryBeginMultiLayerNullify(
+	FHeroKillBattle& Battle,
+	int32 TrickCardId,
+	const TArray<FHeroKillTrickTarget>& Targets,
+	const TArray<FString>& NullifyCardIds,
+	FString& OutError)
+{
+	if (!TryBegin(Battle, TrickCardId, Targets, NullifyCardIds, OutError))
+	{
+		return false;
+	}
+	if (Battle.Trick.bActive)
+	{
+		Battle.Trick.bEnableMultiLayerNullify = true;
+		Battle.Trick.CurrentNullifyLayer = 0;
+	}
+	return true;
 }

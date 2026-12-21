@@ -55,6 +55,7 @@ private:
 	friend class FHeroKillBattle;
 	friend class FHeroKillStrikePlay;
 	friend class FHeroKillTrickPlay;
+	friend class FHeroKillDelayedPlay;
 	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
 
@@ -85,6 +86,36 @@ private:
 
 	/** 由 FHeroKillBattle::TrySubmitResponse 在预检通过并关闭请求后调用的濒死求救续体。 */
 	static bool ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+
+	/** Step 28A：带实伤前整笔转伤窗口的伤害入口（保留原 SourceSeat，仅转移整笔伤害至新目标）。 */
+	static bool TryApplyWithTransfer(
+		FHeroKillBattle& Battle,
+		const FHeroKillDamageRequest& Request,
+		bool bAllowWholeTransfer,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
+	/** Step 28A：处理整笔转伤响应（Transfer / Pass）并恢复活跃伤害帧。 */
+	static bool ContinueAfterTransferResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+
+	/** Step 28A：从栈顶 Damage 帧继续执行实伤与收尾。 */
+	static bool ResumeActiveDamage(FHeroKillBattle& Battle, FString& OutError);
+
+	/** S28A-R1-01 (K16)：嵌套打断返回濒死帧后，跳过已死救援席位并继续推进或收尾当前求药轮次。 */
+	static bool ResumeDyingRescue(FHeroKillBattle& Battle, FString& OutError);
+
+	/** S28A-R1-01 (K16)：推进求药轮次（重开新轮或确认死亡/B83 终局并收尾父帧），与 ContinueAfterResponse 共用。 */
+	static bool AdvanceOrFinalizeDyingRound(FHeroKillBattle& Battle, struct FHeroKillPlayerState* DyingPlayer, FString& OutError);
+
+	/** S28A-R1-03 (B289)：自减体力（非伤害体力流失）后结算独立技能伤害（支持 1 血自减濒死与终局中断）。 */
+	static bool TrySelfLossThenSkillDamage(
+		FHeroKillBattle& Battle,
+		int32 ActorSeat,
+		int32 LossAmount,
+		int32 TargetSeat,
+		int32 SkillDamageAmount,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
 
 	static bool MoveOne(
 		FHeroKillBattle& Battle,

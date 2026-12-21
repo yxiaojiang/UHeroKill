@@ -558,7 +558,15 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 		Battle.Strike.CardId = BaseEntityCardIds.Num() > 0 ? BaseEntityCardIds[0] : 0;
 		Battle.Strike.BaseDamage = Damage;
 		Battle.Strike.ResponseCardIds = TargetCardDef->ResponseCardIds;
+		Battle.Strike.VisitedTargetSeats = { TargetSeat };
+		Battle.Strike.TargetItems = { { TargetSeat, Damage, false } };
+		Battle.Strike.CurrentTargetIndex = 0;
 		Battle.StrikeUsesThisTurn += 1;
+		// S28A-R1-01：转化杀同样标记 FrameKind = Strike，保证栈顶恢复路由精确命中。
+		if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == RootEventId)
+		{
+			Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::Strike;
+		}
 		if (!Battle.TrySuspendForDecision(
 			TargetSeat,
 			EHeroKillRequestKind::StrikeDefend,
@@ -612,6 +620,11 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 			Target.Seat = DefaultResponder;
 			Target.EffectSeat = EffectSeat;
 			Target.Amount = DrawCount;
+			// S28A-R1-01：转化锦囊同样标记 FrameKind = Trick，保证栈顶恢复路由精确命中。
+			if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == RootEventId)
+			{
+				Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::Trick;
+			}
 			return FHeroKillTrickPlay::TryBeginLocked(
 				Battle, RootEventId, BaseEntityCardIds, { Target }, TargetCardDef->ResponseCardIds, OutError);
 		}

@@ -435,6 +435,7 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		}
 		FHeroKillDelayedBinding Binding;
 		Binding.EntityCardId = EntityCardId;
+		Binding.CardName = Def->CardId;
 		Binding.Predicate.bMatchSuit = true;
 		Binding.Predicate.Suit = SafeSuit;
 		Binding.bSkipPlayOnFail = true;

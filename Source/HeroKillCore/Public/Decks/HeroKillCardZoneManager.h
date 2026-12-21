@@ -45,6 +45,9 @@ struct HEROKILLCORE_API FHeroKillCardMoveItem
 
 	/** 插入目标区域容器的位置（默认 Back）。 */
 	EHeroKillZoneInsertPosition InsertPosition = EHeroKillZoneInsertPosition::Back;
+
+	/** 可选的精确插入下标（INDEX_NONE 表示按 InsertPosition 插入；非负值仅用于非装备顺序容器原位保序）。 */
+	int32 TargetInsertIndex = INDEX_NONE;
 };
 
 /**
@@ -400,8 +403,12 @@ private:
 	/** 从源位置移除指定实体牌（前置校验已保证必存在）。 */
 	void RemoveFromLocationInternal(int32 EntityCardId, const FHeroKillCardLocation& Location);
 
-	/** 将指定实体牌插入目标位置（前置校验已保证合法且槽位无冲突）。 */
-	void InsertIntoLocationInternal(int32 EntityCardId, const FHeroKillCardLocation& Location, EHeroKillZoneInsertPosition InsertPos);
+	/** 将指定实体牌插入目标位置（前置校验已保证合法且槽位无冲突；TargetInsertIndex 非负时按钳制下标插入）。 */
+	void InsertIntoLocationInternal(
+		int32 EntityCardId,
+		const FHeroKillCardLocation& Location,
+		EHeroKillZoneInsertPosition InsertPos,
+		int32 TargetInsertIndex = INDEX_NONE);
 
 	int32 SeatCount = 0;
 	int32 NextEntityCardId = 1;

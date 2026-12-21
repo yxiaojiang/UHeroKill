@@ -23,6 +23,7 @@ class HEROKILLCORE_API FHeroKillStrikePlay
 private:
 	friend class FHeroKillBattle;
 	friend class FHeroKillDamagePlay;
+	friend class FHeroKillTrickPlay;
 	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillSkillEffects;
@@ -51,11 +52,41 @@ private:
 		int32 LimitPerTurn,
 		FString& OutError);
 
+	/**
+	 * S28A-R1-03 (B274/B76/B289)：有序多目标进攻入口（支持同席重叠两刀绝不去重，底牌只移入结算区一次并统一收尾）。
+	 */
+	static bool TryBeginMultiTarget(
+		FHeroKillBattle& Battle,
+		int32 AttackCardId,
+		const TArray<int32>& TargetSeats,
+		int32 BaseDamage,
+		const TArray<FString>& ResponseCardIds,
+		int32 LimitPerTurn,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
 	/** 由 FHeroKillBattle::TrySubmitResponse 在预检通过并关闭请求后调用的防御续体。 */
 	static bool ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
 
 	/** 伤害或濒死已经结束时，收尾仍挂在本次进攻上的结算牌。 */
 	static bool TryCompleteAfterDamage(FHeroKillBattle& Battle, FString& OutError);
+
+	/** Step 28A：启动嵌套进攻（反击/借刀内嵌攻击/重叠两刀第二刀），保存外层进攻帧并在结束时精确恢复。 */
+	static bool TryBeginNestedStrike(
+		FHeroKillBattle& Battle,
+		int32 AttackerSeat,
+		int32 DefenderSeat,
+		int32 BaseDamage,
+		const TArray<FString>& ResponseCardIds,
+		uint64 ParentContextEventId,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
+	/** Step 28A：转移或接管当前攻击目标，并按新目标重新求值防御/强命/无视防具标记（B222/B273）。 */
+	static bool TryTransferTarget(FHeroKillBattle& Battle, int32 NewTargetSeat, FString& OutError);
+
+	/** Step 28A：按当前 DefenderSeat 纯函数重新计算目标标记（严禁继承旧目标结果）。 */
+	static void RecalculateTargetMarks(const FHeroKillBattle& Battle, struct FHeroKillStrikeContinuation& InOutStrike);
 
 	/** 校验命中效果是否仍绑定本次杀。CardId 为空时只检查命中，传入牌种时同时校验虚拟追加攻击。 */
 	static bool CanApplyHitEffect(const FHeroKillBattle& Battle, int32 OwnerSeat, int32 TargetSeat, const FString* FollowupCardId);

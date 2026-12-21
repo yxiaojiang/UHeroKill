@@ -7,6 +7,7 @@
 
 #include "CoreMinimal.h"
 #include "Cards/HeroKillRuntimeCards.h"
+#include "Events/HeroKillEventTypes.h"
 
 class FHeroKillBattle;
 
@@ -98,19 +99,66 @@ private:
 	friend class FHeroKillDelayedPlay;
 	friend class FHeroKillSkillEffects;
 	friend class FHeroKillCardPlayDispatcher;
+	friend class FHeroKillStrikePlay;
+	friend class FHeroKillBattle;
 	friend class FHeroKillBattleTestAccessor;
 
 	/**
 	 * 内部翻牌入口（仅限延时判定续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。
-	 * 参数：Predicate - 经 ValidatePredicate 校验的判定谓词；OutResult - 三种结局；OutError - 移牌失败原因。
-	 * 返回值：判定过程结束返回 true，包括无牌可翻。移牌失败返回 false。
-	 * 无牌时 OutResult.Status 为 NoJudgmentCard，不改牌，不把失败次数加一，也不再翻第二次。
 	 */
 	static bool TryFlip(
 		FHeroKillBattle& Battle,
 		const FHeroKillJudgmentPredicate& Predicate,
 		FHeroKillJudgmentResult& OutResult,
 		FString& OutError);
+
+	/**
+	 * Step 28A：启动四步真实翻牌判定（翻前取消→翻牌入结算区→逐人改判→重算有效花色与去向）。
+	 */
+	static bool TryBeginInteractive(
+		FHeroKillBattle& Battle,
+		int32 JudgeSeat,
+		EHeroKillJudgmentSourceKind SourceKind,
+		const FString& SourceId,
+		uint64 SkillInstanceId,
+		const FHeroKillJudgmentPredicate& Predicate,
+		const TArray<int32>& CancelEligibleSeats,
+		const TArray<int32>& ModifyEligibleSeats,
+		EHeroKillCardSuit EffectiveSuitOverride,
+		bool bAllowTakeFinalCard,
+		uint64 ParentDelayedEventId,
+		uint64 ParentStrikeEventId,
+		FString& OutError);
+
+	/**
+	 * S28A-R1-06：以显式“持有者 + 独立来源标识”列表启动四步真实判定，支持同席多来源与异席同名来源。
+	 */
+	static bool TryBeginInteractiveWithSources(
+		FHeroKillBattle& Battle,
+		int32 JudgeSeat,
+		EHeroKillJudgmentSourceKind SourceKind,
+		const FString& SourceId,
+		uint64 SkillInstanceId,
+		const FHeroKillJudgmentPredicate& Predicate,
+		const TArray<int32>& CancelEligibleSeats,
+		const TArray<struct FHeroKillJudgmentModifySource>& ModifyEligibleSources,
+		EHeroKillCardSuit EffectiveSuitOverride,
+		bool bAllowTakeFinalCard,
+		uint64 ParentDelayedEventId,
+		uint64 ParentStrikeEventId,
+		FString& OutError);
+
+	/** Step 28A：继续推进当前活动四步判定状态机。 */
+	static bool ResumeInteractiveJudgment(FHeroKillBattle& Battle, FString& OutError);
+
+	/** Step 28A：处理翻牌前取消响应。 */
+	static bool ContinueAfterBeforeCancelResponse(FHeroKillBattle& Battle, const struct FHeroKillResponse& Response, FString& OutError);
+
+	/** Step 28A：处理翻牌后改判响应。 */
+	static bool ContinueAfterModifyResponse(FHeroKillBattle& Battle, const struct FHeroKillResponse& Response, FString& OutError);
+
+	/** Step 28A：收尾当前四步判定，弹出 Judgment 帧并经栈顶路由恢复父帧。 */
+	static bool FinishInteractiveJudgment(FHeroKillBattle& Battle, FString& OutError);
 
 	static bool MoveOne(
 		FHeroKillBattle& Battle,

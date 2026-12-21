@@ -97,6 +97,55 @@ private:
 	/** 从当前游标起询问下一个存活目标；若已终局或无剩余目标则立即收尾。 */
 	static bool AskOrFinish(FHeroKillBattle& Battle, FString& OutError);
 
+	/** Step 28A：启用多层无懈反制链的多目标锦囊入口（奇数抵消、偶数生效）。 */
+	static bool TryBeginMultiLayerNullify(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		const TArray<FHeroKillTrickTarget>& Targets,
+		const TArray<FString>& NullifyCardIds,
+		FString& OutError);
+
+	/** Step 28A：决斗轮询（双方交替出杀，各自维护剩余需出杀数）。 */
+	static bool TryBeginDuel(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		int32 TargetSeat,
+		const TArray<FString>& StrikeCardIds,
+		int32 InitiatorNeedStrikes,
+		int32 TargetNeedStrikes,
+		FString& OutError);
+	static bool ContinueAfterDuelResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+
+	/** Step 28A：借刀杀人内嵌攻击（目标可对受害者发起嵌套进攻，或放弃并交出武器）。 */
+	static bool TryBeginBorrowKnife(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		int32 HolderSeat,
+		int32 VictimSeat,
+		const TArray<FString>& StrikeCardIds,
+		FString& OutError);
+	static bool ContinueAfterBorrowResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+	static bool ContinueBorrowAfterEmbeddedAttack(FHeroKillBattle& Battle, uint8 ChildOutcome, FString& OutError);
+
+	/** Step 28A：五谷丰登公共亮牌池逐人选取，收尾弃置剩余池牌。 */
+	static bool TryBeginHarvestPool(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		const TArray<int32>& TargetSeats,
+		int32 PoolCount,
+		FString& OutError);
+	static bool ContinueAfterPoolSelectResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+
 	/** 只弃仍在本事件结算区的费用牌，然后弹出锦囊帧并清空续体。 */
 	static bool FinishTrick(FHeroKillBattle& Battle, FString& OutError);
+
+	/** Step 28A：统一移动锦囊相关卡牌（含装备离区同步注销）。 */
+	static bool MoveTrickCard(
+		FHeroKillBattle& Battle,
+		int32 EntityCardId,
+		const FHeroKillCardLocation& From,
+		const FHeroKillCardLocation& To,
+		uint64 EventId,
+		const TCHAR* Reason,
+		FString& OutError);
 };

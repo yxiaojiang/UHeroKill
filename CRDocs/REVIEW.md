@@ -1,104 +1,64 @@
 # 独立审核记录（REVIEW）
 
-## Step 28 第 2 轮独立复审（2026-12-21｜Review Tier `L2`｜`APPROVED`）
+## Step 28A 第 5 轮独立复审（2026-12-21 · L2）
 
-**S28-R1-01～06 全部 RESOLVED，无 P0/P1/P2 阻断，无活动延期项。** 基线 `main@5395e9c`。按 [Step 28](../.claude/Plan.md#L254) 核对[本轮实施](IMPLEMENTATION.md)、代码、调用链及正式回归。第 1 轮七条失败断言对应路径均已通过。
+**REJECTED**。第 4 轮 3 项均 RESOLVED，已核销 7 项未见回归。P0、P1 均为 0。新增 1 项 P2，唯一未过的是[全中文注释硬门禁](../.claude/Plan.md#L11)。基线 `main@a5cf980`。本轮没有发现需要修改玩法逻辑的问题。
 
-### 逐项结论
+### P2 · OPEN
 
-- **S28-R1-01 · P1 · RESOLVED**　[B132 伤害父事件收尾](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L54) 先处理攻击、伤害根帧和锦囊续体，在无栈、无请求、无故障、未终局且原行动席死亡时才[清理并移交](../Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp#L229)。[四人正式回归](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L561) 走致命伤害和放弃求药，挂起期间仍为 2，死亡后自动移至 3，回合计数只增 1，到期状态和死者手牌清空。非零先手、跳整回合及整轮计数通过。
-- **S28-R1-02 · P1 · RESOLVED**　[团队死亡分支](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L454) 在清区前评估胜负，终局关闭请求并记录 B83 中断原因。[正式回归](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L718) 验证真人死判 EnemyWin 并保留手牌，末敌死判 AllyWin，预置非空手牌、武器和判定区的数量均不变。独立探针补验终局不再询问下一目标。
-- **S28-R1-03 · P1 · RESOLVED**　[B81 团队救援](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L410) 实际回复后若仍濒死则保留当前询问席，Pass 推进，轮末按本轮是否实际回复决定重开。[正式三例](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L592) 覆盖同人两药 −1 → 0 → 1、主动让过后重开再救、全轮无回复死亡。独立探针另验盟友救援。
-- **S28-R1-04 · P1 · RESOLVED**　[开局](../Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp#L98) 新旧入口 Official 均拒重复英雄，真人只能为 Ally，旧演示同将及纯电脑双阵营正例保留。[显式伤害来源](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L261) 和[主动技能目标](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp#L121) 在扣血或写意图前按本局人数校验。正式 7、−2 拒绝，−1 分别作为无来源、无显式目标放行。独立三席局再验来源 3 被拒，目标仍为 4 血。
-- **S28-R1-05 · P1 · RESOLVED**　[七人转化](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L429) 座位 6 经主动技意图提交，无显式目标时由 0 响应，放行后 6 手牌净变动 0、弃牌堆加 1、请求与事件栈清空。[被动光环](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L303) 以 6→2 基础环距 3 配武器和坐骑，带状态锚点的范围光环使 3 → 5，减距光环使距离托底为 1，禁用后恢复范围 3、距离 2。原实体默认响应、末席排序、跨环死者缩距及 6→2 锦囊恢复均通过。
-- **S28-R1-06 · P2 · RESOLVED**　[出牌前](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L129)及[回合末](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L530)的两处阶段说明已改为中文并保留枚举对照。
+**S28A-R5-01　两处行尾注释遗漏中文。** 对 22 个跟踪差异和 9 个新增源码逐个提取行注释及块注释，包含行尾。独立注释行未见纯英文，行尾另有 2 处，均为本步新增的 `OutcomeStatus = 3; // Cancelled`，见 [HeroKillJudgment.cpp 第 536 行](../Source/HeroKillCore/Private/Effects/HeroKillJudgment.cpp#L536)和[第 681 行](../Source/HeroKillCore/Private/Effects/HeroKillJudgment.cpp#L681)。[结果码定义](../Source/HeroKillCore/Public/Events/HeroKillResumeTypes.h#L168)已列出对应关系。请将两处改为“翻牌前已取消（Cancelled）”或删除冗余注释，再按含行尾的口径复扫。送审记录的零命中未能复现。
 
-### 独立交叉验证
+### RESOLVED 与独立复测
 
-[HeroKill.Review28R2.TrickDeath 报告](../AutomationReports/Run_20261221_100220_a88db2/index.json) 1/1，零警告，退出 0。三席纯内存夹具中 0 为真人、1 为我方电脑、2 为末敌。由行动席 1 发起两目标测试锦囊，首项造成伤害，后项为摸牌。通过正式响应入口处理放行与救援，未手改生死或手调交接。三例均验证底牌入弃牌堆、无挂起、父子栈清空。
+[独立探针](../AutomationReports/Run_20261221_115153_372a1b/index.json)复用三席建局，独立编排响应与断言，1 项内 22 个场景全部通过，退出 0。首次扩展夹具把子时点放在摸牌之前，违反[效果末位校验](../Source/HeroKillCore/Private/Skills/HeroKillSkillEffects.cpp#L90)，[该次结果](../AutomationReports/Run_20261221_115111_a5c592/index.json)不用于判定业务缺陷。仅调整临时夹具后复跑。
 
-| 首项结果 | 观察结果 |
-| --- | --- |
-| 1 受 4 点伤害，座位 1、0 依次放弃救援 | 来源死亡，按[修订版 B76](../Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp#L203)停止后续目标，行动席 1 → 2，回合只增 1。 |
-| 2 受 4 点伤害并放弃 | AllyWin，末敌手牌不变，行动席仍为 1，回合增量 0。 |
-| 1 受 5 点伤害，0 救至 0 后让过，第二轮再救至 1 | 恢复后续目标，2 可放行，原行动席 1 保持不变，回合增量 0。 |
+- **S28A-R1-01**　[队列收尾](../Source/HeroKillCore/Private/Skills/HeroKillSkillDamageAndPhaseHooks.cpp#L145)区分同步返回、异步父子链和已让位的外层确认。[救回收尾](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L189)按派发前后事件号绑定新队列。场景 13 席 0、2 均有可选受伤摸牌，0 拒绝独立确认后双方各 3 血。场景 14 仅 2 有受伤技，反击 4 伤后 0 放弃自救、1 给药，0 回 1 血、2 仍 3 血。两路均脱离濒死，恢复席 2 原 SourceEventId、栈深 2，RequestSeq 递增，拒绝旧响应后原窗口仍在，补刀至 2 血并拒绝二次确认，栈空、无请求、无故障。
+- **同步与子链**　场景 16 强制摸牌只增 1 张。17～21 分别覆盖强制父技接可选子技、救回后接子技、可选父子均发动、父子均强制及复用事件帧。父子各摸 1 张，恢复原确认时净增 2 张，继续补刀并清栈，未见双重推进。
+- **S28A-R1-03**　[体力流失标志](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L171)隔离普通受伤派发。场景 15 席 0 与敌 1 均持普通受伤摸牌技，0 从 1 血自减后由 2 救回，直接收到席 1 的 SkillConfirm，0、1 分别为 1、3 血。未向 0 发确认，1 拒绝后无请求、无濒死、栈深 0。
+- **S28A-R4-01**　原[回归夹具 159](../Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp#L159)及[阶段夹具 169](../Source/HeroKillTests/Private/HeroKillS28AResumeAndJudgmentTest.cpp#L169)已补中文阶段说明。
+- **既有 7 项**　S28A-R1-02、04、05、06、07、S28A-R2-01、S28A-R3-01 维持核销。[永久回归](../Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp)覆盖转伤、决斗、反制环、改判来源、双取消顺序及雷击移交。独立探针另复测 K16、K18～K21、求药前中打断及 B289 四分支，含 K20 非终局栈空仅移交一次、终局不移交。
 
-### 五项硬门禁与边界
+### 其余门禁与归档
 
-| 门禁 | 独立结果 |
-| --- | --- |
-| 中文注释 | 扫描 19 个已跟踪变更及 4 个新增 Source 文件，复核整改处，原两处问题已消除。 |
-| 行数 | Source/Tools 手写文件 176 个，排除范围外 bundle.py，最长 S19A 992 行，无文件达到 1000 行。 |
-| 编译 | UE 5.4.3 `D:/Ga/UEEngine/UnrealEngine-5.4.3-release`，VS2022 MSVC 14.38.33145、SDK 10.0.19041.0。Build.bat HeroKillEditor Win64 Development -NoUBTMakefiles，探针编译 4/4、删除后重链 3/3，均退出 0、零编译警告。 |
-| 无头回归 | 移除探针后 RunHeadlessTests.bat [独立全量 145/145](../AutomationReports/Run_20261221_100247_369761/index.json)，进程与完成日志退出 0，失败、含警告成功、漏跑、进行中均为 0。与[第 2 轮送审](../AutomationReports/Run_20261221_095842_fe091f/index.json)和[第 1 轮复跑](../AutomationReports/Run_20261221_095051_78816b/index.json)逐名一致，保留 [Step 27 全部 143 项](../AutomationReports/Run_20261221_093426_087695/index.json)，含 S26 十项、S27 三项、S19B Fuzz 与面板 Host 检查，另有 S28 两项。 |
-| Git | git diff --check 与 git diff --cached --check 均退出 0，无新增尾随空白或构建污染。范围外 Tools/bundle.py、Tools/HeroKill_Bundle.md 未动。 |
+- 行数按 Source、Tools 下 h/cpp/cs/py/bat 计 184 个，另 1 个 HTML，排除缓存和外部 bundle.py。最长 HeroKillS19ARegressionTest.cpp 992 行，均低于 1000。
+- 移除临时源码后以 -NoUBTMakefiles 重链 5/5，Tools/Scripts/BuildEditor.bat 退出 0，未见编译警告。UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145、SDK 10.0.19041.0。
+- RunHeadlessTests.bat [独立全量](../AutomationReports/Run_20261221_115251_ba0793/index.json)完成日志及进程退出 0，154/154，失败、警告成功、漏跑、进行中均为 0。与[第 4 轮基准](../AutomationReports/Run_20261221_113857_d9b877/index.json)、[本轮送审](../AutomationReports/Run_20261221_114635_ea3c0c/index.json)按 fullTestPath 比对，三份各 154 个唯一名称，双向差集为空，含 S28A 9 项与 S19B Fuzz。
+- Git 两项 diff --check 通过，无构建产物混入，运行前后 %LOCALAPPDATA% 下均无 HeroKill。核验[归档总索引](archive/INDEX.md)、[第 2 轮目录索引](archive/2026-12-21_Step28A_第2轮整改与独立复审审核/INDEX.md)、实施和审核原文及链接，活动区保留第 3～5 轮。限 Windows Editor 无头与内存夹具，未验 UI、正式牌将或发布包。
 
-验证限本机 Windows Editor 无头及隔离夹具，真实 %LOCALAPPDATA%/HeroKill 前后不存在。团队死亡与求药按 Seats 入口核验，旧双席保留演示兼容。独立探针以测试目标构造伤害，未验正式角色反击、多层无懈、UI 或发布包。临时探针已移除，仅回写审核与状态，未提交验收、未进入 Step 28A。
+**下一步**　仅处理 S28A-R5-01，保留本轮玩法核销结果。第 6 轮送审前归档第 3 轮并更新两级索引。停在 Step 28A。
 
-### 下一份提示词
+## Step 28A 第 4 轮独立复审（2026-12-21 · L2）
 
-> 读取 CRDocs，依据 Step 28 第 2 轮 L2 APPROVED 做 Step 28 验收收口，核对提交范围、刷新项目记忆和计划并独立提交。停在 Step 28，不进入 Step 28A。
+**REJECTED**。原 3 项中 S28A-R3-01 核销，S28A-R1-01、S28A-R1-03 仍 OPEN。P0 为 0、P1 为 2，另有 1 项 P2 注释问题。基线 `main@a5cf980`，核对 21 个已跟踪源码差异和 9 个新增源码。依据 [004 恢复契约](../PlanDocs/HK-CORE-004/PROPOSAL.md#L27)及[玩法纪要](../.claude/contexts/requirements-2026-12-18.md)。行号按本轮工作树。
 
----
+### P1 · OPEN
 
-## Step 28 第 1 轮独立审核（2026-12-21｜Review Tier `L2`｜`REJECTED`）
+**S28A-R1-01　反击引出第二个确认或被救回时，原掉血窗口无法恢复。** [独立复跑](../AutomationReports/Run_20261221_113738_40dfe6/index.json)和[扩展探针](../AutomationReports/Run_20261221_113809_fc7b82/index.json)均复现。三席 0 真人、1 友、2 敌，0→2，2 放弃防御实扣至 3 血，停在 2 的 AfterTakeDamage 可选摸牌确认（事件 2），插入 2→0 反击。以下两路响应均成功，随后无请求、无故障、已脱离濒死，栈深却为 3，无法再补刀。
 
-**5 项 P1 OPEN、1 项 P2 OPEN，无 P0。** 基线 `main@5395e9c`。按 [Step 28 验收标准](../.claude/Plan.md#L254)与 [HK-CORE-004](../PlanDocs/HK-CORE-004/PROPOSAL.md#L109) 核对[送审实现](IMPLEMENTATION.md)。正式全量复跑最终 145/145，但独立探针有 7 条失败断言，不能验收。
+- 场景 13 给 0 也配置相同受伤技。反击 1 伤，0 放弃防御，确实先收到独立事件的 SkillConfirm，选择 Decline 后双方各 3 血。[伤害后队列 137–142、181–203](../Source/HeroKillCore/Private/Skills/HeroKillSkillDamageAndPhaseHooks.cpp#L181) 弹回旧技能后在非异步标志分支直接返回。[弹子帧](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp#L551) 仅登记结果，仍需推进反击帧。
+- 场景 14 只有 2 持受伤技。反击 4 伤，0 放弃防御和自救，1 给药。0 回到 1 血、2 仍为 3 血。[救回收尾 184–203](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L184) 仅凭 SkillTrigger.bActive 将外层让位队列误作本次新挂起，提前返回。
+- 须区分本次新触发、外层让位和同步调用者，按实际事件归属只推进一次。两例均补永久断言，反击结清后原 SourceEventId 不变、重签 RequestSeq、拒旧响应，再补刀至 2 血，最终无请求且栈空。
 
-[独立探针 HeroKill.Review28.DeathAndSeats](../AutomationReports/Run_20261221_094937_fe9eef/index.json) 使用 S28 同源纯内存牌组。除旧入口特例外，三席为我方真人 0、我方电脑 1、敌方电脑 2，各 4 血。进入出牌阶段后通过 [ApplyDamageForTest 直调 Apply](../Source/HeroKillCore/Private/Battle/HeroKillBattleTestAccessor.cpp#L362)，按实际请求序号提交响应，未手改存活标志。以下 01～04 共六个场景，探针 1 项失败、Editor 退出 255。临时源码已移除。
+**S28A-R1-03　B289 自减救回误派普通受伤技能。** 扩展探针场景 15 用 0 电脑、2 真人队友、1 敌，仅 0 配普通 AfterTakeDamage 可选摸牌。0 从 1 血自减到 0，0 过、2 给药，出现席 0 的 SkillConfirm（枚举 5），栈深 2。拒绝后才完成对 1 的独立伤害并清栈。[自减入口](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L574) 将来源设为 INDEX_NONE，但[救回分支](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L664) 仍传 true，[受伤匹配](../Source/HeroKillCore/Private/Skills/HeroKillSkillDamageAndPhaseHooks.cpp#L65) 仅检查目标。须保留体力流失与实际伤害的区别，救回不得给自减者普通受伤机会，目标独立伤害仍可正常触发。补带监听者的正反断言。
 
-### S28-R1-01 · P1 · OPEN — B132 非终局死亡没有自动交接
+### RESOLVED 与通过的分支
 
-- 座位 1 先手，2 对 1 造成 4 点伤害，我方依次放弃救援。1 已死亡、双方仍有人、事件栈已空，行动席仍是 1，预期为 2。[伤害父事件收尾](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L59) 未接入 [HandleTurnOwnerDeathCleanup](../Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp#L229)。全仓调用仅见[测试直接置死并手动收尾](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L406)。
-- 按 [B132](../.claude/contexts/requirements-2026-12-18.md#L152)，保留原归属直至合法待处理效果结清，随后自动跳过未进入阶段，仅处理到期状态和限次并移交一次。正式回归走伤害与求药链，验证无正常回合末奖励、无提前换席、无重复推进，终局优先。
+- **S28A-R3-01 RESOLVED**。场景 7、8 用同源两刀首刀实伤后反击 4 伤杀 0。非终局先保留归属 0，首刀确认结束才按 [B132 收尾](../Source/HeroKillCore/Private/Events/HeroKillEventResumeRouter.cpp#L413)，1 仍 3 血，底牌已弃、到期状态清空，ActiveSeat 变 1、Start、RoundCount 仅增 1，1 手牌未增，无末奖请求和残栈。换真人 0 死亡判 EnemyWin，归属和计数不变。
+- **R1-01 部分通过**。K16 当前被问的 1 死后跳过，外层 0 无回复死亡判负。K18 外层 2 求药中内层 0 死判负。两者真人手牌实体序列保留，无请求、栈空、IsDying 为假。场景 2、3 反击普通命中和交闪均回同一事件确认，新序号拒旧输入，原伤不重扣，再补刀并拒绝第二次受伤确认后清栈。场景 4 分别在 TransferDamageRespond 和 DyingRescue 插入攻击，恢复时目标各为 4、0 血，最后救回至 1。
+- **R1-03 部分通过**。K19 单杀 0→{1,1} 首刀被闪，追击中及第二刀前均按父事件查到结算底牌，1 最终 2 血，弃牌仅增闪和杀。K21 外层 0→2，反击 2→0 交闪后先追击再恢复父防御，双方 3 血，未冲突或故障。B274+B76 停第二刀通过。B289 无监听时救活、非终局豁免、终局、未豁免四路目标分别为 3、3、4、4 血。
+- **S28A-R1-02、04、05、06、07 和 S28A-R2-01 维持 RESOLVED**。复核[永久回归](../Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp#L227)与全量结果，转伤救回、多轮决斗、反制环、独立改判来源、双取消顺序、雷击死亡移交及终局保牌未见回归。本轮未重建历轮全部临时探针。
 
-### S28-R1-02 · P1 · OPEN — B83 末敌死亡在判胜前已清区
+### 五项门禁与归档
 
-- 0 击倒唯一敌方 2，放弃求药后正确判 AllyWin，但 2 的手牌从 2 张变为 0 张。[死亡分支](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L433) 只对真人先判负，电脑先执行 ClearSeatZones 再判阵营全灭。[B83](../.claude/contexts/requirements-2026-12-18.md#L75) 要求死亡确认导致终局时立即停止剩余效果。
-- 在死亡移牌前判定终局并记录中断原因。补最后一名敌方阵亡时手牌、装备、判定区不迁移且不推进剩余目标的回归，同时保留非终局死亡正常清区和现有真人死亡保牌正例。
+1. **S28A-R4-01 · P2 OPEN**。中文注释未完全通过。扫描 30 个差异源码的独立注释行，[回归夹具 159](../Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp#L159)和[阶段夹具 169](../Source/HeroKillTests/Private/HeroKillS28AResumeAndJudgmentTest.cpp#L169) 仅写英文阶段序列，须补中文说明。送审所述 12 文件扫描未覆盖这两处。
+2. Source、Tools 排除外部 bundle.py、缓存与文档，h/cpp/cs/py/bat 共 184 个，另有 HTML 1 个，与送审 186 的口径有差异。最长 HeroKillS19ARegressionTest.cpp 992 行，未触及 1000/1500。
+3. 临时探针初编命名与 UE check 宏冲突，调整探针后编译通过。复测移除临时源码，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145、SDK 10.0.19041.0，-NoUBTMakefiles 重链 5/5、Tools/Scripts/BuildEditor.bat 均退出 0，无编译警告。
+4. 独立探针复用三席建局，独立编排输入和断言，最终 1 项含 16 场景，13 通过、3 失败，退出 255。移除重链后 RunHeadlessTests.bat [全量](../AutomationReports/Run_20261221_113857_d9b877/index.json)退出 0，154/154，含 9 项 S28A 和 S19B Fuzz，失败、警告成功、漏跑、进行中均 0。按 fullTestPath 对[基准](../AutomationReports/Run_20261221_111005_82ca1e/index.json)无删减、无重复，仅增 HeroKill.S28A.ReviewR3 下 NestedDyingTerminalAndAfterDamageCounter、FollowupChildB274B76B289AndB132。[送审首跑](../AutomationReports/Run_20261221_112732_df2864/index.json)唯一失败为 S19B.Tools.BuildPanelLocalHostGuard，POST /api/run 读取响应时 WinError 10053。[送审复跑](../AutomationReports/Run_20261221_112814_35efa6/index.json)与本轮全量名单一致且未复现，根因未定。
+5. Git 工作区和暂存区 diff --check 均通过，未见构建产物混入。运行前后 %LOCALAPPDATA% 下均无 HeroKill。核对[总索引](archive/INDEX.md)与[第 1 轮索引](archive/2026-12-21_Step28A_第1轮事件恢复判定与六阶段挂起审核/INDEX.md)，实施及审核原文可达，活动区第 2～4 轮。仅限本机 Windows Editor 无头内存夹具，未验 UI、正式牌将或发布包。
 
-### S28-R1-03 · P1 · OPEN — B81 有药仍濒死时被强制换席
+**下一步**　执行者按上述 2 项 P1 和 1 项 P2 整改，补永久回归，送第 5 轮前归档第 2 轮。停在 Step 28A。
 
-- 0 先手且持两张药，受 5 点伤害降至 −1，第一张救至 0，下一请求直接给 1。[救援分支](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L407) 立即递增 AskIndex，失去[逐张连续救援](../.claude/contexts/requirements-2026-12-18.md#L73)机会。[现有二轮测试](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L465) 只验证末位救援后回到起点。
-- 允许当前救援者继续给药或主动结束，再按顺序推进。分别验证同人连续两张、主动让过后整轮有回复仍濒死则重开并允许先前放弃者再救、整轮无回复结束。保持跳过敌方及独立轮次。
-
-### S28-R1-04 · P1 · OPEN — 旧双席正式入口和座位校验遗漏
-
-- [开局](../Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp#L98) 仅在 Seats 非空时做正式禁重。探针清空 Seats、指定 Official、Seat0Hero 与 Seat1Hero 同为 Same，旧入口仍成功。另将三人局唯一真人 0 配为 Enemy，仍能开局，[终局逻辑](../Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp#L885) 却固定真人死亡判 EnemyWin，与[我方真人契约](../.claude/contexts/requirements-2026-12-18.md#L115)冲突。
-- [伤害入口](../Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp#L249) 只查目标。三人局 SourceSeat=7、TargetSeat=0、基础伤害 1，实际返回成功且 0 体力 4 → 3。此为 Core 直接调用证据，未推断 UI 可达。
-- 正式两条入口一致禁重，保留双席演示兼容。真人须归我方，纯电脑模拟单独保留。在任何副作用前按本局人数校验显式来源，区分允许的无来源哨兵与非法座位。补上述三例及边界拒绝后对局、血量、事件和资源不变断言。
-
-### S28-R1-05 · P1 · OPEN — S28 正式回归缺转化默认目标及技能光环联验
-
-- [七人测试](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L281) 覆盖实体默认响应 6→0，未走[转化提交](../Source/HeroKillCore/Private/Skills/HeroKillVirtualCardConvert.cpp#L598)。[距离场景](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L223) 摆放武器和两匹马，未注册能改变距离或范围的[被动技能光环](../Source/HeroKillCore/Private/Effects/HeroKillEquipmentPlay.cpp#L245)。两条实现路径均存在，缺少本步要求的多人运行证据。
-- 增补七人转化摸牌锦囊无显式目标时默认对手、实际受益者、挂起恢复和费用一次性断言，覆盖越界显式目标零副作用。6→2 基础距离 3 上叠加非零技能光环与装备，验证实际距离、范围及最低 1。保留原 145 项。
-
-### S28-R1-06 · P2 · OPEN — 中文注释门禁
-
-新增测试[第 129 行](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L129)和[第 375 行](../Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp#L375)仅用英文阶段名描述流程。按[中文注释契约](../.claude/Plan.md#L11)补中文说明，可保留枚举名。随本轮整改，不单独作为 P1。
-
-### 已通过部分与审核边界
-
-- 动态开局、配印数组、挂起席校验、诊断、存活环距、末席排序、非零先手、跳整回合到期时钟、双阵营胜负及实体与转化默认对手查找均已改造。正式七人 6→2 锦囊抵消恢复、死者缩距、6 起跳敌求药、四人整轮、真人死亡保牌与 S27 三项通过。未逐一实测所有人数排列。
-- [注册](../Source/HeroKillCore/Private/Skills/HeroKillSkillRegistry.cpp)、[限次与封锁](../Source/HeroKillCore/Private/Skills/HeroKillSkillUsageAndDisable.cpp)、[重验与排序](../Source/HeroKillCore/Private/Skills/HeroKillSkillRecheckAndQueue.cpp)、[内部声明](../Source/HeroKillCore/Private/Skills/HeroKillSkillRegistryInternal.h) 分别 407、97、493、54 行，职责拆分成立。执行器与技能链传实际座位数，印与技能效果动态遍历。保留的双席诊断字段与演示分支不单独打回。
-- 修订版 B76 的[锦囊后续目标](../Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp#L203)与[追加攻击](../Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp#L262)有来源死亡检查。正式锦囊用例手动置死后中止后续询问并清栈通过，未据此认定真实致死反击已贯通。当前抵消仍为单目标单次，完整多层无懈与嵌套反击按 [28A](../.claude/Plan.md#L267) 联验，不在本轮提前验收或单独打回。
-
-### 独立五项硬门禁
-
-| 项目 | 结果 |
-| --- | --- |
-| 中文注释 | 19 个已跟踪与 4 个新增 Source 文件，发现两处英文流程注释，见 06。 |
-| 行数 | Source/Tools 手写文件 176 个，排除外部 bundle.py，最长 S19A 992 行，达到 1000/1500 行均为 0。 |
-| UE 编译 | `D:/Ga/UEEngine/UnrealEngine-5.4.3-release`，VS2022 MSVC 14.38.33145，SDK 10.0.19041.0。Build.bat HeroKillEditor Win64 Development -NoUBTMakefiles，探针 4/4、移除后重链 3/3，退出 0，零编译警告。 |
-| 无头回归 | RunHeadlessTests.bat [首次 144/145](../AutomationReports/Run_20261221_095014_58a39d/index.json)，仅 S19B.Tools.BuildPanelLocalHostGuard 连接中止 WinError 10053，退出 255。未改代码[复跑 145/145](../AutomationReports/Run_20261221_095051_78816b/index.json)，进程及完成日志退出 0，零失败、警告、漏跑、进行中。与[送审](../AutomationReports/Run_20261221_094624_c08637/index.json)逐名一致，[原 143 项](../AutomationReports/Run_20261221_093426_087695/index.json)含 S19B Fuzz 全保留，仅新增两项 S28。未将首次连接异常归因于本步。 |
-| Git | 两项 diff --check 均退出 0，含 cached。新增源码无尾随空白，未见构建污染。外部 Tools/bundle.py、Tools/HeroKill_Bundle.md 未动。 |
-
-限本机 Windows Editor 无头及隔离夹具，真实 %LOCALAPPDATA%/HeroKill 前后不存在。无活动延期项，未改业务代码、未提交验收、未进入 Step 28A。
-
-### 给执行者的下一份提示词
-
-> 读取 CRDocs，按 Step 28 第 1 轮 L2 REVIEW.md 闭合 S28-R1-01～06。将七条失败断言转为正式回归，贯通 B132 自动交接、B83 全灭先判停、B81 连续救援，补旧入口正式禁重、真人阵营与伤害来源校验、七人转化默认响应和技能光环联验，修正中文注释。复跑五项门禁，更新 IMPLEMENTATION.md 与 STATUS.md，交第 2 轮独立复审后停下，不提交验收、不进入 Step 28A。
-
----
-
-> Step 27 第 4～6 轮独立复审（终审 `APPROVED`，提交 `5395e9c`）已完整归档至 [`archive/2026-12-21_Step27_第4至6轮整改与终审通过审核/REVIEW.md`](archive/2026-12-21_Step27_第4至6轮整改与终审通过审核/REVIEW.md)。
+> Step 28A 第 3 轮（`REJECTED`，核销 3 项，2 项仍开放，新增 `S28A-R3-01`）已于写入第 6 轮前完整归档至 [`archive/2026-12-21_Step28A_第3轮嵌套求药追击与B132移交审核/REVIEW.md`](archive/2026-12-21_Step28A_第3轮嵌套求药追击与B132移交审核/REVIEW.md)。
+> Step 28A 第 2 轮（`REJECTED`，核销 3 项，4 项 OPEN + 新增 `S28A-R2-01`）已于写入第 5 轮前完整归档至 [`archive/2026-12-21_Step28A_第2轮整改与独立复审审核/REVIEW.md`](archive/2026-12-21_Step28A_第2轮整改与独立复审审核/REVIEW.md)。
+> Step 28A 第 1 轮（`REJECTED`，`S28A-R1-01`～`07` 共 7 项 P1）已于写入第 4 轮前完整归档至 [`archive/2026-12-21_Step28A_第1轮事件恢复判定与六阶段挂起审核/REVIEW.md`](archive/2026-12-21_Step28A_第1轮事件恢复判定与六阶段挂起审核/REVIEW.md)。
+> Step 28 第 1～2 轮（终审 `APPROVED`，提交 `a5cf980`）已完整归档至 [`archive/2026-12-21_Step28_第1至2轮多人全链路与终审通过审核/REVIEW.md`](archive/2026-12-21_Step28_第1至2轮多人全链路与终审通过审核/REVIEW.md)。

@@ -41,6 +41,8 @@ bool FHeroKillStrikePlay::MoveOne(
 bool FHeroKillStrikePlay::FinishAttackCards(FHeroKillBattle& Battle, FString& OutError)
 {
 	const uint64 EventId = Battle.Strike.EventId;
+	const bool bWasNested = Battle.Strike.bIsNested;
+	const uint8 OutcomeCode = Battle.Strike.bWasDefended ? 1 : 0;
 	const TArray<int32> StillThere = Battle.Zones.GetSettlementCardsByEvent(EventId);
 	for (const int32 CardId : StillThere)
 	{
@@ -57,12 +59,170 @@ bool FHeroKillStrikePlay::FinishAttackCards(FHeroKillBattle& Battle, FString& Ou
 			return false;
 		}
 	}
+	Battle.Strike.Reset();
+	if (Battle.SuspendedStrikes.Num() > 0)
+	{
+		Battle.Strike = Battle.SuspendedStrikes.Pop();
+	}
+	if (bWasNested && Battle.EventStack.Num() >= 2 && Battle.EventStack.Last().EventId == EventId)
+	{
+		if (!Battle.TryPopChildEventWithOutcome(OutcomeCode, OutError))
+		{
+			return false;
+		}
+		return Battle.ResumeTopFrame(OutError);
+	}
 	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
 	{
 		Battle.EventStack.Pop();
 	}
-	Battle.Strike.Reset();
 	return true;
+}
+
+void FHeroKillStrikePlay::RecalculateTargetMarks(const FHeroKillBattle& Battle, FHeroKillStrikeContinuation& InOutStrike)
+{
+	// S28A-R1-03 (B222 / B273)：先完全清空旧目标标记，再仅基于当前攻守双方实时状态重新计算，严禁继承旧值。
+	InOutStrike.TargetMarks.Reset();
+	InOutStrike.TargetMarks.EvaluatedTargetSeat = InOutStrike.DefenderSeat;
+	InOutStrike.TargetMarks.bEvaluated = true;
+
+	auto HasStatus = [](const FHeroKillPlayerState* Player, const TCHAR* StatusId) -> bool
+	{
+		if (Player == nullptr) return false;
+		return Player->OngoingStatuses.ContainsByPredicate([StatusId](const FHeroKillOngoingStatus& S)
+		{
+			return S.StatusId == StatusId && S.StackCount > 0;
+		});
+	};
+
+	const FHeroKillPlayerState* Attacker = Battle.FindPlayer(InOutStrike.AttackerSeat);
+	const FHeroKillPlayerState* Defender = Battle.FindPlayer(InOutStrike.DefenderSeat);
+	const FHeroKillSkillAuraSummary AttackerAura = FHeroKillSkillAuras::DeriveSeatAura(Battle, InOutStrike.AttackerSeat);
+	InOutStrike.TargetMarks.bIgnoreArmor = AttackerAura.bIgnoreArmor || HasStatus(Attacker, TEXT("ST_IGNORE_ARMOR"));
+
+	// 按当前目标独立重算锁结果（豹头类规则）、精准与强命标记（零正式英雄 ID 硬编码）。
+	const bool bTargetHasLockCondition = HasStatus(Defender, TEXT("ST_LOCK_RESULT_TARGET"));
+	InOutStrike.TargetMarks.bStrongHitLocked = HasStatus(Attacker, TEXT("ST_STRONG_HIT_SOURCE")) && bTargetHasLockCondition;
+	InOutStrike.TargetMarks.bPreciseActive = HasStatus(Attacker, TEXT("ST_PRECISE_SOURCE"))
+		&& !HasStatus(Defender, TEXT("ST_PRECISE_IMMUNE_TARGET"))
+		&& !InOutStrike.TargetMarks.bStrongHitLocked;
+	InOutStrike.TargetMarks.bForceHit = HasStatus(Attacker, TEXT("ST_FORCE_HIT_SOURCE")) || InOutStrike.TargetMarks.bStrongHitLocked;
+
+	const int32 ArmorEntityId = Battle.GetZones().GetEquipmentCardInSlot(InOutStrike.DefenderSeat, EHeroKillEquipmentSlot::Armor);
+	InOutStrike.TargetMarks.bArmorJudgeAvailable = (ArmorEntityId > 0 && !InOutStrike.TargetMarks.bIgnoreArmor && !InOutStrike.TargetMarks.bStrongHitLocked);
+	InOutStrike.TargetMarks.bArmorJudgeConsumedThisOpportunity = false;
+}
+
+bool FHeroKillStrikePlay::TryTransferTarget(FHeroKillBattle& Battle, int32 NewTargetSeat, FString& OutError)
+{
+	if (!Battle.Strike.bActive)
+	{
+		OutError = TEXT("没有正在进行的进攻可转移目标");
+		return false;
+	}
+	// S28A-R1-03：拒绝回传或重复经过已历目标链（如 2→1→2），保持原目标、标记与请求序号零变更。
+	if (Battle.Strike.VisitedTargetSeats.Contains(NewTargetSeat))
+	{
+		OutError = FString::Printf(TEXT("目标 %d 已在本击已历目标链中，禁止回传转移"), NewTargetSeat);
+		return false;
+	}
+	const FHeroKillPlayerState* NewTarget = Battle.FindPlayer(NewTargetSeat);
+	if (NewTarget == nullptr || !NewTarget->bAlive)
+	{
+		OutError = TEXT("转移目标不存在或已死亡");
+		return false;
+	}
+	Battle.Strike.VisitedTargetSeats.Add(NewTargetSeat);
+	Battle.Strike.DefenderSeat = NewTargetSeat;
+	if (Battle.Strike.TargetItems.IsValidIndex(Battle.Strike.CurrentTargetIndex))
+	{
+		Battle.Strike.TargetItems[Battle.Strike.CurrentTargetIndex].TargetSeat = NewTargetSeat;
+	}
+	RecalculateTargetMarks(Battle, Battle.Strike);
+	if (Battle.OpenRequest.bOpen && Battle.OpenRequest.Kind == EHeroKillRequestKind::StrikeDefend
+		&& Battle.OpenRequest.SourceEventId == Battle.Strike.EventId)
+	{
+		// 重新签发新序号指向新目标，旧序号自动失效。
+		Battle.OpenRequest.ResponderSeat = NewTargetSeat;
+		Battle.OpenRequest.RequestSeq = Battle.NextRequestSeq++;
+	}
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillStrikePlay::TryBeginNestedStrike(
+	FHeroKillBattle& Battle,
+	int32 AttackerSeat,
+	int32 DefenderSeat,
+	int32 BaseDamage,
+	const TArray<FString>& ResponseCardIds,
+	uint64 ParentContextEventId,
+	bool bContinueAfterActorDeath,
+	FString& OutError)
+{
+	if (Battle.bInternalFaulted || Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+	{
+		OutError = TEXT("对局已故障或终局，拒绝发起嵌套进攻");
+		return false;
+	}
+	if (!Battle.IsValidSeat(AttackerSeat) || !Battle.IsValidSeat(DefenderSeat) || BaseDamage <= 0)
+	{
+		OutError = TEXT("嵌套进攻参数非法");
+		return false;
+	}
+	const FHeroKillPlayerState* Defender = Battle.FindPlayer(DefenderSeat);
+	if (Defender == nullptr || !Defender->bAlive)
+	{
+		OutError = TEXT("嵌套进攻目标已死亡");
+		return false;
+	}
+	if (Battle.EventStack.Num() == 0)
+	{
+		OutError = TEXT("嵌套进攻必须拥有父事件帧");
+		return false;
+	}
+
+	// S28A-R1-01：先检验当前父请求是否允许让位，不支持时拒绝且零变更；压子帧失败时回滚父请求。
+	if (!Battle.YieldOpenRequestForChild(OutError))
+	{
+		return false;
+	}
+	if (Battle.Strike.bActive)
+	{
+		Battle.SuspendedStrikes.Add(Battle.Strike);
+	}
+	if (!Battle.TryPushChildEventWithKind(EHeroKillEventFrameKind::Strike, OutError))
+	{
+		if (Battle.SuspendedStrikes.Num() > 0)
+		{
+			Battle.Strike = Battle.SuspendedStrikes.Pop();
+		}
+		Battle.RestoreLastYieldedRequestOnFailure();
+		return false;
+	}
+	const uint64 EventId = Battle.EventStack.Last().EventId;
+
+	Battle.Strike.Reset();
+	Battle.Strike.bActive = true;
+	Battle.Strike.bIsNested = true;
+	Battle.Strike.ParentContextEventId = ParentContextEventId;
+	Battle.Strike.EventId = EventId;
+	Battle.Strike.AttackerSeat = AttackerSeat;
+	Battle.Strike.DefenderSeat = DefenderSeat;
+	Battle.Strike.BaseDamage = BaseDamage;
+	Battle.Strike.bContinueAfterActorDeath = bContinueAfterActorDeath;
+	Battle.Strike.ResponseCardIds = ResponseCardIds;
+	Battle.Strike.VisitedTargetSeats = { DefenderSeat };
+	Battle.Strike.TargetItems = { { DefenderSeat, BaseDamage, false } };
+	Battle.Strike.CurrentTargetIndex = 0;
+	RecalculateTargetMarks(Battle, Battle.Strike);
+
+	return Battle.TrySuspendForDecision(
+		DefenderSeat,
+		EHeroKillRequestKind::StrikeDefend,
+		EventId,
+		{ TEXT("Defend"), TEXT("Pass") },
+		OutError);
 }
 
 bool FHeroKillStrikePlay::CanApplyHitEffect(
@@ -197,6 +357,7 @@ bool FHeroKillStrikePlay::TryBegin(
 
 	FHeroKillEventFrame Frame;
 	Frame.EventId = EventId;
+	Frame.FrameKind = EHeroKillEventFrameKind::Strike;
 	Frame.ParentEventId = Battle.EventStack.Num() > 0 ? Battle.EventStack.Last().EventId : 0ULL;
 	Battle.EventStack.Add(Frame);
 	Battle.bRoundProgress = true;
@@ -210,10 +371,147 @@ bool FHeroKillStrikePlay::TryBegin(
 	Battle.Strike.SourceModifier = 0;
 	Battle.Strike.TargetModifier = 0;
 	Battle.Strike.ResponseCardIds = ResponseCardIds;
+	Battle.Strike.VisitedTargetSeats = { DefenderSeat };
+	Battle.Strike.TargetItems = { { DefenderSeat, BaseDamage, false } };
+	Battle.Strike.CurrentTargetIndex = 0;
+	RecalculateTargetMarks(Battle, Battle.Strike);
 	Battle.RecordCommittedInput(CommandTag, true);
 
 	if (!Battle.TrySuspendForDecision(
 		DefenderSeat,
+		EHeroKillRequestKind::StrikeDefend,
+		EventId,
+		{ TEXT("Defend"), TEXT("Pass") },
+		OutError))
+	{
+		Battle.MarkInternalFault(OutError);
+		return false;
+	}
+	return true;
+}
+
+bool FHeroKillStrikePlay::TryBeginMultiTarget(
+	FHeroKillBattle& Battle,
+	int32 AttackCardId,
+	const TArray<int32>& TargetSeats,
+	int32 BaseDamage,
+	const TArray<FString>& ResponseCardIds,
+	int32 LimitPerTurn,
+	bool bContinueAfterActorDeath,
+	FString& OutError)
+{
+	if (!Battle.EnsureCanAct(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("进攻"), OutError))
+	{
+		return false;
+	}
+	if (Battle.Strike.bActive)
+	{
+		OutError = TEXT("已有未完成的进攻");
+		return false;
+	}
+	if (BaseDamage <= 0)
+	{
+		OutError = TEXT("基础伤害必须大于 0");
+		return false;
+	}
+	if (TargetSeats.Num() == 0)
+	{
+		OutError = TEXT("至少需要指定 1 个进攻目标");
+		return false;
+	}
+	const int32 EffectiveLimit = FHeroKillSkillAuras::ResolveEffectiveStrikeLimit(Battle, Battle.ActiveSeat, LimitPerTurn);
+	if (EffectiveLimit > 0 && Battle.StrikeUsesThisTurn >= EffectiveLimit)
+	{
+		OutError = TEXT("本回合出杀次数已达上限");
+		return false;
+	}
+	// 逐项校验目标合法性与距离，但保留重复座位（支持门神接管重叠两刀绝不去重，B274）。
+	for (const int32 TargetSeat : TargetSeats)
+	{
+		const FHeroKillPlayerState* TargetPlayer = Battle.FindPlayer(TargetSeat);
+		if (TargetPlayer == nullptr || !TargetPlayer->bAlive || TargetSeat == Battle.ActiveSeat)
+		{
+			OutError = FString::Printf(TEXT("进攻目标座位 %d 不存在、已死亡或为自身"), TargetSeat);
+			return false;
+		}
+		const FHeroKillDistanceInput Distance = FHeroKillEquipmentPlay::GetDistance(Battle, Battle.ActiveSeat, TargetSeat);
+		if (!FHeroKillCombatRules::IsWithinAttackRange(Distance))
+		{
+			OutError = FString::Printf(TEXT("目标座位 %d 超出攻击距离"), TargetSeat);
+			return false;
+		}
+	}
+	const FHeroKillEntityCard* AttackCard = Battle.Zones.FindEntityCard(AttackCardId);
+	if (AttackCard == nullptr || AttackCard->Location != FHeroKillCardLocation::MakeHand(Battle.ActiveSeat))
+	{
+		OutError = TEXT("进攻牌不在当前行动方手牌中");
+		return false;
+	}
+
+	TArray<FString> TargetStrs;
+	TargetStrs.Reserve(TargetSeats.Num());
+	for (const int32 Seat : TargetSeats)
+	{
+		TargetStrs.Add(FString::FromInt(Seat));
+	}
+	const FString CommandTag = FString::Printf(
+		TEXT("StrikeMulti(Seat=%d,Card=%d,Targets=[%s],BaseDamage=%d,Limit=%d,Responses=%s)"),
+		Battle.ActiveSeat,
+		AttackCardId,
+		*FString::Join(TargetStrs, TEXT(",")),
+		BaseDamage,
+		LimitPerTurn,
+		*FHeroKillBattle::FormatQuotedStringList(ResponseCardIds));
+	Battle.BeginRootOperation(CommandTag);
+	uint64 EventId = 0ULL;
+	if (!Battle.TryAllocateEventId(EventId, OutError))
+	{
+		return false;
+	}
+
+	// 单张攻击底牌只移入结算区一次，所有有序目标项结束后才统一收尾弃置。
+	if (!MoveOne(
+		Battle,
+		AttackCardId,
+		FHeroKillCardLocation::MakeHand(Battle.ActiveSeat),
+		FHeroKillCardLocation::MakeSettlement(EventId),
+		EventId,
+		TEXT("Strike"),
+		OutError))
+	{
+		Battle.MarkInternalFault(OutError);
+		return false;
+	}
+
+	FHeroKillEventFrame Frame;
+	Frame.EventId = EventId;
+	Frame.FrameKind = EHeroKillEventFrameKind::Strike;
+	Frame.ParentEventId = Battle.EventStack.Num() > 0 ? Battle.EventStack.Last().EventId : 0ULL;
+	Battle.EventStack.Add(Frame);
+	Battle.bRoundProgress = true;
+	Battle.StrikeUsesThisTurn += 1;
+
+	Battle.Strike.Reset();
+	Battle.Strike.bActive = true;
+	Battle.Strike.EventId = EventId;
+	Battle.Strike.AttackerSeat = Battle.ActiveSeat;
+	Battle.Strike.DefenderSeat = TargetSeats[0];
+	Battle.Strike.CardId = AttackCardId;
+	Battle.Strike.BaseDamage = BaseDamage;
+	Battle.Strike.bContinueAfterActorDeath = bContinueAfterActorDeath;
+	Battle.Strike.ResponseCardIds = ResponseCardIds;
+	Battle.Strike.TargetItems.Reserve(TargetSeats.Num());
+	for (const int32 Seat : TargetSeats)
+	{
+		Battle.Strike.TargetItems.Add({ Seat, BaseDamage, false });
+	}
+	Battle.Strike.CurrentTargetIndex = 0;
+	Battle.Strike.VisitedTargetSeats = { TargetSeats[0] };
+	RecalculateTargetMarks(Battle, Battle.Strike);
+	Battle.RecordCommittedInput(CommandTag, true);
+
+	if (!Battle.TrySuspendForDecision(
+		TargetSeats[0],
 		EHeroKillRequestKind::StrikeDefend,
 		EventId,
 		{ TEXT("Defend"), TEXT("Pass") },
@@ -241,52 +539,135 @@ bool FHeroKillStrikePlay::TryCompleteAfterDamage(FHeroKillBattle& Battle, FStrin
 		Damage.BaseDamage = Battle.Strike.BaseDamage;
 		Damage.SourceModifier = Battle.Strike.SourceModifier;
 		Damage.TargetModifier = Battle.Strike.TargetModifier;
+		const uint64 PrevDyingEventId = Battle.Dying.bActive ? Battle.Dying.EventId : 0ULL;
+		const uint64 PrevSkillTriggerEventId = Battle.SkillTrigger.bActive ? Battle.SkillTrigger.EventId : 0ULL;
 		if (!FHeroKillDamagePlay::Apply(Battle, Damage, OutError))
 		{
 			return false;
 		}
-		return Battle.IsDying() || Battle.SkillTrigger.bActive || TryCompleteAfterDamage(Battle, OutError);
+		// S28A-R1-01：仅在本次伤害新引发濒死/技能队列/请求时挂起，避免被外层已让位的 Dying 或 SkillTrigger 误卡住。
+		const bool bNewDyingStarted = (Battle.Dying.bActive && Battle.Dying.EventId != PrevDyingEventId);
+		const bool bNewSkillTriggerStarted = (Battle.SkillTrigger.bActive && Battle.SkillTrigger.EventId != PrevSkillTriggerEventId);
+		return bNewDyingStarted || bNewSkillTriggerStarted || Battle.GetOpenRequest() != nullptr || TryCompleteAfterDamage(Battle, OutError);
 	}
 	const int32 Attacker = Battle.Strike.AttackerSeat;
 	const int32 Defender = Battle.Strike.DefenderSeat;
 	const bool bContinueAfterActorDeath = Battle.Strike.bContinueAfterActorDeath;
 	const FHeroKillCardDefinition* Followup = Battle.FindCardDefinition(Battle.Strike.PendingFollowupCardId);
-	if (!FinishAttackCards(Battle, OutError))
+
+	// S28A-R1-03 (K19 / K21)：追击杀作为当前目标项的子帧压栈结算，先结清追击再恢复父攻击及后续目标，严禁提前弃置父底牌或重开父请求。
+	if (Followup != nullptr && !Battle.Strike.bFollowup)
 	{
-		return false;
-	}
-	if (Followup == nullptr || Battle.MatchOutcome != EHeroKillMatchOutcome::None)
-	{
-		return true;
-	}
-	// 修订版 B76：攻击发起者中途阵亡时默认停止追加攻击（单技能豁免标志除外）。
-	const FHeroKillPlayerState* AttackerPlayer = Battle.FindPlayer(Attacker);
-	if (!bContinueAfterActorDeath && (AttackerPlayer == nullptr || !AttackerPlayer->bAlive))
-	{
-		return true;
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			return FinishAttackCards(Battle, OutError);
+		}
+		const FHeroKillPlayerState* AttackerPlayer = Battle.FindPlayer(Attacker);
+		if (!bContinueAfterActorDeath && (AttackerPlayer == nullptr || !AttackerPlayer->bAlive))
+		{
+			Battle.Strike.PendingFollowupCardId.Reset();
+			// B76：发起者已阵亡且无豁免，不再发起追击，继续走下方终止/收尾。
+		}
+		else
+		{
+			int32 FollowupDamage = Battle.Strike.BaseDamage;
+			if (Followup->Effects.Num() > 0)
+			{
+				if (const FHeroKillEffectParamValue* Damage = Followup->Effects[0].Params.Find(TEXT("Damage")))
+				{
+					Damage->TryGetInt(FollowupDamage);
+				}
+			}
+			const uint64 ParentEventId = Battle.Strike.EventId;
+			const TArray<FString> FollowupResponses = Followup->ResponseCardIds;
+			// 清除父项追击标记，防止追击子帧返回后重复发动。
+			Battle.Strike.PendingFollowupCardId.Reset();
+			Battle.SuspendedStrikes.Add(Battle.Strike);
+			if (!Battle.TryPushChildEventWithKind(EHeroKillEventFrameKind::Strike, OutError))
+			{
+				if (Battle.SuspendedStrikes.Num() > 0)
+				{
+					Battle.Strike = Battle.SuspendedStrikes.Pop();
+				}
+				return false;
+			}
+			const uint64 ChildEventId = Battle.EventStack.Last().EventId;
+			Battle.Strike.Reset();
+			Battle.Strike.bActive = true;
+			Battle.Strike.bFollowup = true;
+			Battle.Strike.bIsNested = true;
+			Battle.Strike.ParentContextEventId = ParentEventId;
+			Battle.Strike.EventId = ChildEventId;
+			Battle.Strike.AttackerSeat = Attacker;
+			Battle.Strike.DefenderSeat = Defender;
+			Battle.Strike.BaseDamage = FollowupDamage;
+			Battle.Strike.bContinueAfterActorDeath = bContinueAfterActorDeath;
+			Battle.Strike.ResponseCardIds = FollowupResponses;
+			Battle.Strike.VisitedTargetSeats = { Defender };
+			Battle.Strike.TargetItems = { { Defender, FollowupDamage, false } };
+			Battle.Strike.CurrentTargetIndex = 0;
+			RecalculateTargetMarks(Battle, Battle.Strike);
+			return Battle.TrySuspendForDecision(
+				Defender, EHeroKillRequestKind::StrikeDefend, ChildEventId, { TEXT("Defend"), TEXT("Pass") }, OutError);
+		}
 	}
 
-	// 追加杀为零底牌虚拟杀，单独分配事件并允许正常打闪，但不占普通出杀次数。
-	uint64 EventId = 0;
-	if (!Battle.TryAllocateEventId(EventId, OutError))
+	if (Battle.Strike.TargetItems.IsValidIndex(Battle.Strike.CurrentTargetIndex))
 	{
-		return false;
+		Battle.Strike.TargetItems[Battle.Strike.CurrentTargetIndex].bResolved = true;
 	}
-	FHeroKillEventFrame Frame;
-	Frame.EventId = EventId;
-	Battle.EventStack.Add(Frame);
-	Battle.Strike.bActive = true;
-	Battle.Strike.bFollowup = true;
-	Battle.Strike.EventId = EventId;
-	Battle.Strike.AttackerSeat = Attacker;
-	Battle.Strike.DefenderSeat = Defender;
-	Battle.Strike.ResponseCardIds = Followup->ResponseCardIds;
-	if (const FHeroKillEffectParamValue* Damage = Followup->Effects[0].Params.Find(TEXT("Damage")))
+
+	// S28A-R1-03 (B274/B76/B289)：同一张攻击牌尚有后续有序目标项时，保留底牌在结算区并依序推进（每项独立转移链与标记重算）。
+	if (Battle.Strike.CurrentTargetIndex + 1 < Battle.Strike.TargetItems.Num())
 	{
-		Damage->TryGetInt(Battle.Strike.BaseDamage);
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::None)
+		{
+			return FinishAttackCards(Battle, OutError);
+		}
+		const FHeroKillPlayerState* AttackerPlayer = Battle.FindPlayer(Attacker);
+		if (!bContinueAfterActorDeath && (AttackerPlayer == nullptr || !AttackerPlayer->bAlive))
+		{
+			Battle.TrickSkipNotes.Add(FString::Printf(
+				TEXT("攻击发起者 %d 已阵亡，中止后续目标项索引 %d（修订版 B76）"),
+				Attacker,
+				Battle.Strike.CurrentTargetIndex + 1));
+			return FinishAttackCards(Battle, OutError);
+		}
+		for (int32 NextIdx = Battle.Strike.CurrentTargetIndex + 1; NextIdx < Battle.Strike.TargetItems.Num(); ++NextIdx)
+		{
+			const int32 NextSeat = Battle.Strike.TargetItems[NextIdx].TargetSeat;
+			const FHeroKillPlayerState* NextPlayer = Battle.FindPlayer(NextSeat);
+			if (NextPlayer == nullptr || !NextPlayer->bAlive)
+			{
+				Battle.TrickSkipNotes.Add(FString::Printf(TEXT("攻击目标项 %d（座位 %d）已死亡，跳过"), NextIdx, NextSeat));
+				Battle.Strike.TargetItems[NextIdx].bResolved = true;
+				continue;
+			}
+			Battle.Strike.CurrentTargetIndex = NextIdx;
+			Battle.Strike.DefenderSeat = NextSeat;
+			Battle.Strike.BaseDamage = Battle.Strike.TargetItems[NextIdx].BaseDamage;
+			Battle.Strike.SourceModifier = 0;
+			Battle.Strike.TargetModifier = 0;
+			Battle.Strike.bFollowup = false;
+			Battle.Strike.bWasDefended = false;
+			Battle.Strike.bAwaitingDamage = false;
+			Battle.Strike.bResolvingDamage = false;
+			Battle.Strike.bReopenDefendOnChildReturn = false;
+			Battle.Strike.PendingFollowupCardId.Reset();
+			// 每项独立转移链：重置 VisitedTargetSeats 并重新计算目标标记。
+			Battle.Strike.VisitedTargetSeats = { NextSeat };
+			RecalculateTargetMarks(Battle, Battle.Strike);
+			return Battle.TrySuspendForDecision(
+				NextSeat,
+				EHeroKillRequestKind::StrikeDefend,
+				Battle.Strike.EventId,
+				{ TEXT("Defend"), TEXT("Pass") },
+				OutError);
+		}
+		return FinishAttackCards(Battle, OutError);
 	}
-	return Battle.TrySuspendForDecision(Defender, EHeroKillRequestKind::StrikeDefend, EventId,
-		{ TEXT("Defend"), TEXT("Pass") }, OutError);
+
+	return FinishAttackCards(Battle, OutError);
 }
 
 bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
@@ -296,9 +677,14 @@ bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 	{
 		// 先结算伤害前的增伤技能。队列挂起时由技能续体返回本入口继续伤害。
 		Battle.Strike.bAwaitingDamage = true;
-		return FHeroKillSkillExecutor::TryTriggerTiming(
-			Battle, TEXT("BeforeStrikeDamage"), true, DefenderSeat, {}, OutError)
-			&& (Battle.SkillTrigger.bActive || TryCompleteAfterDamage(Battle, OutError));
+		const uint64 PrevSkillTriggerEventId = Battle.SkillTrigger.bActive ? Battle.SkillTrigger.EventId : 0ULL;
+		if (!FHeroKillSkillExecutor::TryTriggerTiming(
+			Battle, TEXT("BeforeStrikeDamage"), true, DefenderSeat, {}, OutError))
+		{
+			return false;
+		}
+		const bool bNewSkillTriggerStarted = (Battle.SkillTrigger.bActive && Battle.SkillTrigger.EventId != PrevSkillTriggerEventId);
+		return bNewSkillTriggerStarted || TryCompleteAfterDamage(Battle, OutError);
 	}
 
 	// Defend：先为防御子事件检预算并压栈，再移防御牌入结算区与弃牌堆，最后收尾进攻底牌。
@@ -334,7 +720,12 @@ bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		return false;
 	}
 	Battle.Strike.bWasDefended = true;
-	return FHeroKillSkillExecutor::TryTriggerTiming(
-		Battle, TEXT("AfterStrikeDefended"), true, DefenderSeat, {}, OutError)
-		&& (Battle.SkillTrigger.bActive || TryCompleteAfterDamage(Battle, OutError));
+	const uint64 PrevSkillTriggerEventId = Battle.SkillTrigger.bActive ? Battle.SkillTrigger.EventId : 0ULL;
+	if (!FHeroKillSkillExecutor::TryTriggerTiming(
+		Battle, TEXT("AfterStrikeDefended"), true, DefenderSeat, {}, OutError))
+	{
+		return false;
+	}
+	const bool bNewSkillTriggerStarted = (Battle.SkillTrigger.bActive && Battle.SkillTrigger.EventId != PrevSkillTriggerEventId);
+	return bNewSkillTriggerStarted || TryCompleteAfterDamage(Battle, OutError);
 }

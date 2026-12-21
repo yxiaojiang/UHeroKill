@@ -7,6 +7,7 @@
 
 #include "CoreMinimal.h"
 #include "Effects/HeroKillJudgment.h"
+#include "Turns/HeroKillTurnPhase.h"
 
 class FHeroKillBattle;
 
@@ -29,6 +30,24 @@ struct HEROKILLCORE_API FHeroKillDelayedBinding
 
 	/** 判定失效时是否跳过该座位接下来的出牌阶段。 */
 	bool bSkipPlayOnFail = false;
+
+	/** Step 28A：延时牌生效牌名（非空时对实体/转化/仿用统一禁重）。 */
+	FString CardName;
+
+	/** Step 28A：为 true 时判定失败或无牌可判尝试逆时针传递（如手捧雷）。 */
+	bool bTransferOnFailOrNoCard = false;
+
+	/** Step 28A：传递型延时牌的初始放置者或防死循环原始持有者。 */
+	int32 OriginSeat = -1;
+
+	/** Step 28A：判定生效时是否造成延时伤害（例如手捧雷 3 点无来源伤）。 */
+	bool bDamageDelayed = false;
+
+	/** Step 28A：延时伤害点数（仅 bDamageDelayed 为 true 时生效）。 */
+	int32 DamageAmount = 0;
+
+	/** Step 28A：救回后是否开放取得致伤延时牌窗口。 */
+	bool bAllowTakeAfterRescue = false;
 };
 
 /**
@@ -46,24 +65,28 @@ private:
 
 	/**
 	 * 内部延时牌放置入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
-	 * 在分配事件与移牌前，按判定规则严格预检目标、手牌、生效摸牌数与判定谓词合法性，预检失败保证零变更。
-	 * 参数：Binding - 这张牌的谓词和效果；TargetSeat - 判定区所属座位；OutError - 失败原因。
-	 * 返回值：牌已进入判定区返回 true。失败时牌区、预算和随机流零变更。
 	 */
 	static bool TryPlace(FHeroKillBattle& Battle, const FHeroKillDelayedBinding& Binding, int32 TargetSeat, FString& OutError);
 
 	/**
 	 * 内部阶段结算入口（仅限 FHeroKillBattle::TryAdvancePhase 与测试夹具调用）。
-	 * 由外层持有完整根操作周期：先清掉上一阶段的“已结算”标记，再后入先判，全部结束后再统一归零根操作预算。
-	 * 参数：OutError - 失败原因。
-	 * 返回值：本阶段该结算的延时牌都已处理返回 true。没有延时牌也返回 true。
 	 */
 	static bool BeginJudgmentPhase(FHeroKillBattle& Battle, FString& OutError);
 
 	/**
-	 * 内部同阶段幂等重试入口（仅限 BeginJudgmentPhase 与测试夹具调用）。已经结算过的牌不会再翻一次。
-	 * 参数：OutError - 失败原因。
-	 * 返回值：没有新的未结算延时牌时返回 true，并且不再翻牌。
+	 * 内部同阶段幂等重试入口（仅限 BeginJudgmentPhase 与测试夹具调用）。
 	 */
 	static bool TryResolveJudgmentPhase(FHeroKillBattle& Battle, FString& OutError);
+
+	/** Step 28A：交互式逐张延时牌推进与无懈/取牌/阶段挂起续体。 */
+	static bool StartNextInteractiveDelayed(FHeroKillBattle& Battle, FString& OutError);
+	static bool ResumeDelayedCardFrame(FHeroKillBattle& Battle, uint8 ChildOutcome, FString& OutError);
+	static bool ContinueAfterNullifyResponse(FHeroKillBattle& Battle, const struct FHeroKillResponse& Response, FString& OutError);
+	static bool ContinueAfterTakeCardResponse(FHeroKillBattle& Battle, const struct FHeroKillResponse& Response, FString& OutError);
+	static bool FinalizeDelayedCardDestination(FHeroKillBattle& Battle, FString& OutError);
+
+	/** Step 28A：六阶段挂起窗口（摸牌替代/修正、弃牌后换牌、结束摸牌/选人）。 */
+	static bool TryOpenPhaseWindow(FHeroKillBattle& Battle, EHeroKillTurnPhase PendingPhase, const TArray<FString>& AllowedActions, const TArray<int32>& AllowedSeats, FString& OutError);
+	static bool ContinueAfterPhaseChoice(FHeroKillBattle& Battle, const struct FHeroKillResponse& Response, FString& OutError);
+	static bool ResumeTurnPhaseWindow(FHeroKillBattle& Battle, FString& OutError);
 };

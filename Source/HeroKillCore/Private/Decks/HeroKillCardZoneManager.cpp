@@ -153,7 +153,8 @@ void FHeroKillCardZoneManager::RemoveFromLocationInternal(int32 EntityCardId, co
 void FHeroKillCardZoneManager::InsertIntoLocationInternal(
 	int32 EntityCardId,
 	const FHeroKillCardLocation& Location,
-	EHeroKillZoneInsertPosition InsertPos)
+	EHeroKillZoneInsertPosition InsertPos,
+	int32 TargetInsertIndex)
 {
 	if (Location.Zone == EHeroKillCardZone::Equipment)
 	{
@@ -168,7 +169,12 @@ void FHeroKillCardZoneManager::InsertIntoLocationInternal(
 
 	TArray<int32>* List = GetMutableListForLocation(Location);
 	check(List != nullptr);
-	if (InsertPos == EHeroKillZoneInsertPosition::Front)
+	if (TargetInsertIndex != INDEX_NONE)
+	{
+		const int32 ClampedIndex = FMath::Clamp(TargetInsertIndex, 0, List->Num());
+		List->Insert(EntityCardId, ClampedIndex);
+	}
+	else if (InsertPos == EHeroKillZoneInsertPosition::Front)
 	{
 		List->Insert(EntityCardId, 0);
 	}
@@ -277,6 +283,14 @@ FHeroKillCardMoveResult FHeroKillCardZoneManager::MoveCards(const FHeroKillCardM
 				static_cast<uint32>(Item.InsertPosition));
 			return Result;
 		}
+		if (Item.TargetInsertIndex != INDEX_NONE && Item.TargetInsertIndex < 0)
+		{
+			Result.ErrorReason = FString::Printf(
+				TEXT("移牌批次第 %d 项包含非法目标插入下标 %d，整批已原子拒绝"),
+				Idx,
+				Item.TargetInsertIndex);
+			return Result;
+		}
 
 		if (Item.FromLocation.Zone == EHeroKillCardZone::Equipment)
 		{
@@ -315,7 +329,7 @@ FHeroKillCardMoveResult FHeroKillCardZoneManager::MoveCards(const FHeroKillCardM
 	for (int32 Idx = 0; Idx < Request.Items.Num(); ++Idx)
 	{
 		const FHeroKillCardMoveItem& Item = Request.Items[Idx];
-		InsertIntoLocationInternal(Item.EntityCardId, Item.ToLocation, Item.InsertPosition);
+		InsertIntoLocationInternal(Item.EntityCardId, Item.ToLocation, Item.InsertPosition, Item.TargetInsertIndex);
 
 		const FHeroKillEntityCard& UpdatedCard = EntityCardsById[Item.EntityCardId];
 		FHeroKillCardMoveRecord Rec;

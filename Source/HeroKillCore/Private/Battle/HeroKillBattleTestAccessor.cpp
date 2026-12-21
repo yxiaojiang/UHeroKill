@@ -481,3 +481,174 @@ bool FHeroKillBattleTestAccessor::TryUseRecoverCardForTest(
 {
 	return FHeroKillVitality::TryUseRecoverCard(Battle, Seat, EntityCardId, Amount, OutError);
 }
+
+FHeroKillPhaseHookConfig& FHeroKillBattleTestAccessor::GetPhaseHookConfigMutableForTest(FHeroKillBattle& Battle)
+{
+	return Battle.PhaseHookConfig;
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginNestedStrikeForTest(
+	FHeroKillBattle& Battle,
+	int32 AttackerSeat,
+	int32 DefenderSeat,
+	int32 BaseDamage,
+	const TArray<FString>& ResponseCardIds,
+	uint64 ParentContextEventId,
+	bool bContinueAfterActorDeath,
+	FString& OutError)
+{
+	return FHeroKillStrikePlay::TryBeginNestedStrike(
+		Battle, AttackerSeat, DefenderSeat, BaseDamage, ResponseCardIds, ParentContextEventId, bContinueAfterActorDeath, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryTransferStrikeTargetForTest(FHeroKillBattle& Battle, int32 NewTargetSeat, FString& OutError)
+{
+	return FHeroKillStrikePlay::TryTransferTarget(Battle, NewTargetSeat, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryApplyDamageWithTransferForTest(
+	FHeroKillBattle& Battle,
+	const FHeroKillDamageRequest& Request,
+	bool bAllowWholeTransfer,
+	bool bContinueAfterActorDeath,
+	FString& OutError)
+{
+	return FHeroKillDamagePlay::TryApplyWithTransfer(Battle, Request, bAllowWholeTransfer, bContinueAfterActorDeath, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginMultiLayerNullifyForTest(
+	FHeroKillBattle& Battle,
+	int32 TrickCardId,
+	const TArray<FHeroKillTrickTarget>& Targets,
+	const TArray<FString>& NullifyCardIds,
+	FString& OutError)
+{
+	return FHeroKillTrickPlay::TryBeginMultiLayerNullify(Battle, TrickCardId, Targets, NullifyCardIds, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginDuelForTest(
+	FHeroKillBattle& Battle,
+	int32 TrickCardId,
+	int32 TargetSeat,
+	const TArray<FString>& StrikeCardIds,
+	int32 InitiatorNeedStrikes,
+	int32 TargetNeedStrikes,
+	FString& OutError)
+{
+	return FHeroKillTrickPlay::TryBeginDuel(Battle, TrickCardId, TargetSeat, StrikeCardIds, InitiatorNeedStrikes, TargetNeedStrikes, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginBorrowKnifeForTest(
+	FHeroKillBattle& Battle,
+	int32 TrickCardId,
+	int32 HolderSeat,
+	int32 VictimSeat,
+	const TArray<FString>& StrikeCardIds,
+	FString& OutError)
+{
+	return FHeroKillTrickPlay::TryBeginBorrowKnife(Battle, TrickCardId, HolderSeat, VictimSeat, StrikeCardIds, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginHarvestPoolForTest(
+	FHeroKillBattle& Battle,
+	int32 TrickCardId,
+	const TArray<int32>& TargetSeats,
+	int32 PoolCount,
+	FString& OutError)
+{
+	return FHeroKillTrickPlay::TryBeginHarvestPool(Battle, TrickCardId, TargetSeats, PoolCount, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginInteractiveJudgmentForTest(
+	FHeroKillBattle& Battle,
+	int32 JudgeSeat,
+	EHeroKillJudgmentSourceKind SourceKind,
+	const FString& SourceId,
+	const FHeroKillJudgmentPredicate& Predicate,
+	const TArray<int32>& CancelEligibleSeats,
+	const TArray<int32>& ModifyEligibleSeats,
+	EHeroKillCardSuit EffectiveSuitOverride,
+	bool bAllowTakeFinalCard,
+	FString& OutError)
+{
+	// S28A-R1-06：不再预写全局 PhaseHookConfig，完全随本判定帧传递改判候选。
+	return FHeroKillJudgment::TryBeginInteractive(
+		Battle,
+		JudgeSeat,
+		SourceKind,
+		SourceId,
+		0ULL,
+		Predicate,
+		CancelEligibleSeats,
+		ModifyEligibleSeats,
+		EffectiveSuitOverride,
+		bAllowTakeFinalCard,
+		0ULL,
+		0ULL,
+		OutError);
+}
+
+void FHeroKillBattleTestAccessor::SetStrikeActorDeathExemptionForTest(FHeroKillBattle& Battle, bool bContinueAfterActorDeath)
+{
+	Battle.Strike.bContinueAfterActorDeath = bContinueAfterActorDeath;
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginMultiTargetStrikeForTest(
+	FHeroKillBattle& Battle,
+	int32 AttackCardId,
+	const TArray<int32>& TargetSeats,
+	int32 BaseDamage,
+	const TArray<FString>& ResponseCardIds,
+	int32 LimitPerTurn,
+	bool bContinueAfterActorDeath,
+	FString& OutError)
+{
+	return FHeroKillStrikePlay::TryBeginMultiTarget(
+		Battle, AttackCardId, TargetSeats, BaseDamage, ResponseCardIds, LimitPerTurn, bContinueAfterActorDeath, OutError);
+}
+
+bool FHeroKillBattleTestAccessor::TryBeginInteractiveJudgmentWithSourcesForTest(
+	FHeroKillBattle& Battle,
+	int32 JudgeSeat,
+	EHeroKillJudgmentSourceKind SourceKind,
+	const FString& SourceId,
+	const FHeroKillJudgmentPredicate& Predicate,
+	const TArray<int32>& CancelEligibleSeats,
+	const TArray<FHeroKillJudgmentModifySource>& ModifyEligibleSources,
+	EHeroKillCardSuit EffectiveSuitOverride,
+	bool bAllowTakeFinalCard,
+	FString& OutError)
+{
+	return FHeroKillJudgment::TryBeginInteractiveWithSources(
+		Battle,
+		JudgeSeat,
+		SourceKind,
+		SourceId,
+		0ULL,
+		Predicate,
+		CancelEligibleSeats,
+		ModifyEligibleSources,
+		EffectiveSuitOverride,
+		bAllowTakeFinalCard,
+		0ULL,
+		0ULL,
+		OutError);
+}
+
+void FHeroKillBattleTestAccessor::ScheduleStrikeFollowupForTest(FHeroKillBattle& Battle, const FString& FollowupCardId)
+{
+	FHeroKillStrikePlay::ScheduleFollowup(Battle, FollowupCardId);
+}
+
+bool FHeroKillBattleTestAccessor::TrySelfLossThenSkillDamageForTest(
+	FHeroKillBattle& Battle,
+	int32 ActorSeat,
+	int32 LossAmount,
+	int32 TargetSeat,
+	int32 SkillDamageAmount,
+	bool bContinueAfterActorDeath,
+	FString& OutError)
+{
+	return FHeroKillDamagePlay::TrySelfLossThenSkillDamage(
+		Battle, ActorSeat, LossAmount, TargetSeat, SkillDamageAmount, bContinueAfterActorDeath, OutError);
+}

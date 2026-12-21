@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md) · [HK-CORE-003 重排定稿](../PlanDocs/HK-CORE-003/PROPOSAL.md) · [HK-CORE-004 局部重构定稿](../PlanDocs/HK-CORE-004/PROPOSAL.md)。保留 19A、19B，增设 28A、28B。003 玩法与验收条件不变，重构顺序以 004 为准。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　2026-12-21 已验收收口 **Step 28**（第 2 轮 L2 `APPROVED`，独立复跑 145/145，`S28-R1-01`～`06` 全部核销，无 P0/P1/P2 阻断项），余 13 个独立 L2 提交点。下一步进入 **Step 28A**。
+> - **当前活跃焦点**　2026-12-21 已验收收口 **Step 28**（第 2 轮 L2 `APPROVED`，独立复跑 145/145，`S28-R1-01`～`06` 全部核销，无 P0/P1/P2 阻断项）。**Step 28A 已实现并送第 6 轮 L2 复审**（`READY_FOR_REVIEW`，全量 154/154），尚未独立批准，不得勾选完成或进入 Step 28B。余 13 个独立 L2 提交点。
 
 ---
 

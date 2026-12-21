@@ -149,6 +149,9 @@ struct FHeroKillSkillTriggerContinuation
 	/** true 表示子技能队列曾挂起等待外部响应，子队列异步收尾后须自动恢复本父续体（Step 21）。 */
 	bool bResumeParentOnChildFinish = false;
 
+	/** S28A-R1-01：true 表示本队列启动在“已让位外层 SkillConfirm”的嵌套业务帧之上，异步收尾弹回外层后须继续恢复栈顶嵌套帧。 */
+	bool bResumeOuterFrameOnFinish = false;
+
 	/** 当前正在执行中的技能实例号（供嵌套子链校验 ReentryPolicy::Deny 使用，Step 21）。 */
 	uint64 ExecutingInstanceId = 0ULL;
 
@@ -197,6 +200,7 @@ struct FHeroKillSkillTriggerContinuation
 		ResumeDamageRootEventId = 0ULL;
 		bReusedParentEventFrame = false;
 		bResumeParentOnChildFinish = false;
+		bResumeOuterFrameOnFinish = false;
 		ExecutingInstanceId = 0ULL;
 		PendingEffectRecord = FHeroKillSkillExecutionRecord();
 		PendingEffectDefinition.Reset();

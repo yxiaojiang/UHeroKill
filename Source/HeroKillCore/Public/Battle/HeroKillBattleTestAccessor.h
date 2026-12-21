@@ -174,6 +174,119 @@ public:
 	/** 仅测试夹具：获取可写技能注册表（用于 Step 20 登记额外来源实例或制造禁用/离区边界）。 */
 	static FHeroKillSkillRegistry& GetSkillRegistryMutableForTest(FHeroKillBattle& Battle);
 
+	/** Step 28A 测试夹具：配置六阶段挂起窗口与交互式四步判定开关。 */
+	static FHeroKillPhaseHookConfig& GetPhaseHookConfigMutableForTest(FHeroKillBattle& Battle);
+
+	/** Step 28A 测试夹具：启动嵌套攻击（反击/重叠两刀第二刀）。 */
+	static bool TryBeginNestedStrikeForTest(
+		FHeroKillBattle& Battle,
+		int32 AttackerSeat,
+		int32 DefenderSeat,
+		int32 BaseDamage,
+		const TArray<FString>& ResponseCardIds,
+		uint64 ParentContextEventId,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：转移或接管当前攻击目标并验证 B222/B273 重算。 */
+	static bool TryTransferStrikeTargetForTest(FHeroKillBattle& Battle, int32 NewTargetSeat, FString& OutError);
+
+	/** Step 28A 测试夹具：启动带实伤前整笔转伤窗口的伤害。 */
+	static bool TryApplyDamageWithTransferForTest(
+		FHeroKillBattle& Battle,
+		const FHeroKillDamageRequest& Request,
+		bool bAllowWholeTransfer,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：启动多层无懈锦囊。 */
+	static bool TryBeginMultiLayerNullifyForTest(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		const TArray<FHeroKillTrickTarget>& Targets,
+		const TArray<FString>& NullifyCardIds,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：启动决斗轮询。 */
+	static bool TryBeginDuelForTest(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		int32 TargetSeat,
+		const TArray<FString>& StrikeCardIds,
+		int32 InitiatorNeedStrikes,
+		int32 TargetNeedStrikes,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：启动借刀杀人内嵌攻击。 */
+	static bool TryBeginBorrowKnifeForTest(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		int32 HolderSeat,
+		int32 VictimSeat,
+		const TArray<FString>& StrikeCardIds,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：启动五谷丰登亮牌池。 */
+	static bool TryBeginHarvestPoolForTest(
+		FHeroKillBattle& Battle,
+		int32 TrickCardId,
+		const TArray<int32>& TargetSeats,
+		int32 PoolCount,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：直接启动四步交互式翻牌判定（技能/防具/延时）。 */
+	static bool TryBeginInteractiveJudgmentForTest(
+		FHeroKillBattle& Battle,
+		int32 JudgeSeat,
+		EHeroKillJudgmentSourceKind SourceKind,
+		const FString& SourceId,
+		const FHeroKillJudgmentPredicate& Predicate,
+		const TArray<int32>& CancelEligibleSeats,
+		const TArray<int32>& ModifyEligibleSeats,
+		EHeroKillCardSuit EffectiveSuitOverride,
+		bool bAllowTakeFinalCard,
+		FString& OutError);
+
+	/** Step 28A 测试夹具：直接从外部设置当前进攻发起者生死（模拟 B76/B289 边界）。 */
+	static void SetStrikeActorDeathExemptionForTest(FHeroKillBattle& Battle, bool bContinueAfterActorDeath);
+
+	/** S28A-R1-03 测试夹具：启动有序多目标进攻（支持同席重叠两刀绝不去重，验证 B274/B76/B289）。 */
+	static bool TryBeginMultiTargetStrikeForTest(
+		FHeroKillBattle& Battle,
+		int32 AttackCardId,
+		const TArray<int32>& TargetSeats,
+		int32 BaseDamage,
+		const TArray<FString>& ResponseCardIds,
+		int32 LimitPerTurn,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
+	/** S28A-R1-06 测试夹具：以显式独立改判来源列表启动四步交互式判定。 */
+	static bool TryBeginInteractiveJudgmentWithSourcesForTest(
+		FHeroKillBattle& Battle,
+		int32 JudgeSeat,
+		EHeroKillJudgmentSourceKind SourceKind,
+		const FString& SourceId,
+		const FHeroKillJudgmentPredicate& Predicate,
+		const TArray<int32>& CancelEligibleSeats,
+		const TArray<FHeroKillJudgmentModifySource>& ModifyEligibleSources,
+		EHeroKillCardSuit EffectiveSuitOverride,
+		bool bAllowTakeFinalCard,
+		FString& OutError);
+
+	/** S28A-R1-01 测试夹具：在当前活动进攻上登记追击补刀卡牌 ID。 */
+	static void ScheduleStrikeFollowupForTest(FHeroKillBattle& Battle, const FString& FollowupCardId);
+
+	/** S28A-R1-03 (B289) 测试夹具：自减体力（非伤害流失）后结算独立技能伤害。 */
+	static bool TrySelfLossThenSkillDamageForTest(
+		FHeroKillBattle& Battle,
+		int32 ActorSeat,
+		int32 LossAmount,
+		int32 TargetSeat,
+		int32 SkillDamageAmount,
+		bool bContinueAfterActorDeath,
+		FString& OutError);
+
 #if WITH_DEV_AUTOMATION_TESTS
 	/** 仅测试夹具：为下一次技能万分比判定设置一次性强制结果（仅自动化测试构建启用，正式发布构建剔除）。 */
 	static void SetNextSkillRollOverrideForTest(
