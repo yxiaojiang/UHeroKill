@@ -120,6 +120,9 @@ struct HEROKILLCORE_API FHeroKillCardMoveResult
 
 	/** 成功提交时按顺序产出的结构化移牌记录列表。 */
 	TArray<FHeroKillCardMoveRecord> Records;
+
+	/** Step 28B：本批次成功后手牌由正变零的持有者座位；失败批次保持为空。 */
+	TArray<int32> EmptiedHandSeats;
 };
 
 /**
@@ -360,6 +363,19 @@ public:
 	 * 返回值：摸牌结果。参数非法时 bSuccess 为 false，且在任何移牌之前返回。
 	 */
 	FHeroKillDrawResult DrawCards(int32 Seat, int32 RequestedCount, FHeroKillBattleRng& Rng, uint64 BatchEventId);
+
+	/**
+	 * 按与 DrawCards 相同的回收洗牌规则摸牌，但直接进入指定事件结算区，不经过任何座位手牌。
+	 * 参数：Seat - 发起摸牌的座位，仅用于合法性检查；RequestedCount、Rng、BatchEventId 同 DrawCards；
+	 *   SettlementEventId - 目标结算区所属事件号。
+	 * 返回值：摸牌结果。失败时牌区零变更或按回收契约保留已发生的回收写入。
+	 */
+	FHeroKillDrawResult DrawCardsToSettlement(
+		int32 Seat,
+		int32 RequestedCount,
+		FHeroKillBattleRng& Rng,
+		uint64 BatchEventId,
+		uint64 SettlementEventId);
 
 	/**
 	 * 把指定座位手牌、装备区或判定区中的实体牌经唯一移牌入口弃入弃牌堆末尾。

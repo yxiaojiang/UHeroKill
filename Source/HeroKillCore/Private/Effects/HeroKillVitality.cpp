@@ -6,6 +6,7 @@
 #include "Effects/HeroKillVitality.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Skills/HeroKillSkillInteraction.h"
 
 bool FHeroKillVitality::TryUseRecoverCard(
 	FHeroKillBattle& Battle,
@@ -89,7 +90,7 @@ bool FHeroKillVitality::TryUseRecoverCard(
 	ToSettlementItem.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 	ToSettlementItem.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	ToSettlementReq.Items.Add(ToSettlementItem);
-	const FHeroKillCardMoveResult MovedToSettlement = Battle.Zones.MoveCards(ToSettlementReq);
+	const FHeroKillCardMoveResult MovedToSettlement = Battle.MoveCardsWithEquipment(ToSettlementReq);
 	if (!MovedToSettlement.bSuccess)
 	{
 		OutError = MovedToSettlement.ErrorReason;
@@ -123,7 +124,7 @@ bool FHeroKillVitality::TryUseRecoverCard(
 		ToDiscardItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		ToDiscardItem.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		ToDiscardReq.Items.Add(ToDiscardItem);
-		const FHeroKillCardMoveResult MovedToDiscard = Battle.Zones.MoveCards(ToDiscardReq);
+		const FHeroKillCardMoveResult MovedToDiscard = Battle.MoveCardsWithEquipment(ToDiscardReq);
 		if (!MovedToDiscard.bSuccess)
 		{
 			OutError = MovedToDiscard.ErrorReason;
@@ -138,6 +139,7 @@ bool FHeroKillVitality::TryUseRecoverCard(
 	}
 	Battle.bRoundProgress = true;
 	Battle.RecordCommittedInput(CommandTag, true);
+	FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, Seat, Def->CardId, false);
 	Battle.EndRootOperation();
 	OutError.Reset();
 	return true;

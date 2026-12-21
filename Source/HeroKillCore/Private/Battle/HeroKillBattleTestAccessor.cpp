@@ -343,6 +343,43 @@ bool FHeroKillBattleTestAccessor::TryArrangeCards(
 	return true;
 }
 
+bool FHeroKillBattleTestAccessor::TryMoveCardsWithReasonForTest(
+	FHeroKillBattle& Battle,
+	const TArray<int32>& EntityCardIds,
+	const FHeroKillCardLocation& From,
+	const FHeroKillCardLocation& To,
+	const FString& ReasonTag,
+	FString& OutError)
+{
+	if (EntityCardIds.Num() == 0)
+	{
+		OutError = TEXT("移牌列表不得为空");
+		return false;
+	}
+	FHeroKillCardMoveBatchRequest Request;
+	Request.ReasonTag = ReasonTag;
+	for (const int32 EntityCardId : EntityCardIds)
+	{
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = EntityCardId;
+		Item.FromLocation = From;
+		Item.ToLocation = To;
+		if (To.Zone == EHeroKillCardZone::DrawPile)
+		{
+			Item.InsertPosition = EHeroKillZoneInsertPosition::Front;
+		}
+		Request.Items.Add(Item);
+	}
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
+	if (!Moved.bSuccess)
+	{
+		OutError = Moved.ErrorReason;
+		return false;
+	}
+	OutError.Reset();
+	return true;
+}
+
 EHeroKillMatchOutcome FHeroKillBattleTestAccessor::EvaluateRoundEnd(const FHeroKillBattle& Battle)
 {
 	return Battle.EvaluateRoundEnd();
@@ -591,6 +628,12 @@ bool FHeroKillBattleTestAccessor::TryBeginInteractiveJudgmentForTest(
 void FHeroKillBattleTestAccessor::SetStrikeActorDeathExemptionForTest(FHeroKillBattle& Battle, bool bContinueAfterActorDeath)
 {
 	Battle.Strike.bContinueAfterActorDeath = bContinueAfterActorDeath;
+}
+
+void FHeroKillBattleTestAccessor::SetRequiredDefendCountForTest(FHeroKillBattle& Battle, int32 Count)
+{
+	Battle.Strike.RequiredDefendCount = FMath::Max(1, Count);
+	Battle.Strike.DefendPaidCount = 0;
 }
 
 bool FHeroKillBattleTestAccessor::TryBeginMultiTargetStrikeForTest(

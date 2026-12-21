@@ -11,7 +11,10 @@
 #include "Effects/HeroKillJudgment.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
+#include "Effects/HeroKillDyingExclusive.h"
+#include "Events/HeroKillUnifiedResponse.h"
 #include "Skills/HeroKillSkillExecutor.h"
+#include "Skills/HeroKillSkillInteraction.h"
 
 bool FHeroKillBattle::ResumeTopFrame(FString& OutError)
 {
@@ -186,6 +189,29 @@ bool FHeroKillBattle::ResumeTopFrame(FString& OutError)
 	case EHeroKillEventFrameKind::Strike:
 		if (Strike.bActive && Strike.EventId == EventId)
 		{
+			if (Strike.bAwaitingArmorJudge)
+			{
+				Strike.bAwaitingArmorJudge = false;
+				Strike.TargetMarks.bArmorJudgeConsumedThisOpportunity = true;
+				const uint8 Outcome = ChildOutcome;
+				if (Outcome == static_cast<uint8>(EHeroKillJudgmentStatus::Success))
+				{
+					Strike.DefendPaidCount += 1;
+					if (Strike.DefendPaidCount < Strike.RequiredDefendCount)
+					{
+						Strike.TargetMarks.bArmorJudgeConsumedThisOpportunity = false;
+						return TrySuspendForDecision(
+							Strike.DefenderSeat,
+							EHeroKillRequestKind::StrikeDefend,
+							Strike.EventId,
+							{ TEXT("Defend"), TEXT("Pass") },
+							OutError);
+					}
+					Strike.bWasDefended = true;
+					return FHeroKillStrikePlay::TryCompleteAfterDamage(*this, OutError);
+				}
+				Strike.bReopenDefendOnChildReturn = true;
+			}
 			if (Strike.bReopenDefendOnChildReturn && !OpenRequest.bOpen)
 			{
 				Strike.bReopenDefendOnChildReturn = false;
@@ -301,6 +327,17 @@ bool FHeroKillBattle::ResumeTopFrame(FString& OutError)
 			return FHeroKillDamagePlay::ResumeDyingRescue(*this, OutError);
 		}
 		break;
+	case EHeroKillEventFrameKind::Interaction:
+		if (S28B.Interaction.bActive && S28B.Interaction.EventId == EventId)
+		{
+			if (S28B.Interaction.bWaitingGongxinReturn)
+			{
+				return FHeroKillSkillInteraction::ResumeGongxinAfterDamage(*this, OutError);
+			}
+			OutError.Reset();
+			return true;
+		}
+		break;
 	case EHeroKillEventFrameKind::Generic:
 		// 兼容旧 S11/S19A/S21 骨架夹具使用的通用帧；真实业务帧（Strike/Trick/Delayed/Judgment/TurnPhase/Damage）严禁静默吞帧。
 		OutError.Reset();
@@ -316,24 +353,34 @@ bool FHeroKillBattle::ResumeTopFrame(FString& OutError)
 
 bool FHeroKillBattle::TrySubmitResponse(const FHeroKillResponse& Response, FString& OutError)
 {
-	if (!ValidateDecision(Response, OutError))
+	FHeroKillResponse Normalized = Response;
+	if (!FHeroKillUnifiedResponse::Normalize(Normalized, OutError))
 	{
 		return false;
 	}
+	EHeroKillUsageMode ConfirmedUsageMode = Normalized.UsageMode;
+	if (!ValidateDecision(Normalized, ConfirmedUsageMode, OutError))
+	{
+		return false;
+	}
+	// 结算统一消费预检确认的分类，避免按来源实例效果二次重推。
+	Normalized.UsageMode = ConfirmedUsageMode;
 
 	const EHeroKillRequestKind Kind = OpenRequest.Kind;
 	// 预检通过后正式提交：立即关闭请求并解除栈顶挂起标志，禁止同一响应被二次消费。
 	OpenRequest.bOpen = false;
 	EventStack.Last().bSuspended = false;
+	const bool bHideCard = (Kind == EHeroKillRequestKind::PindianSeal)
+		|| (Kind == EHeroKillRequestKind::SelectTargetCard && Normalized.TargetZone == EHeroKillCardZone::Hand);
 	RecordCommittedInput(FString::Printf(
 		TEXT("SubmitResponse(Seq=%llu,Seat=%d,Kind=%u,Action=%s,Card=%d,Zone=%u,Slot=%d)"),
-		Response.RequestSeq,
-		Response.ResponderSeat,
+		Normalized.RequestSeq,
+		Normalized.ResponderSeat,
 		static_cast<uint32>(Kind),
-		*Response.ChosenAction,
-		Response.EntityCardId,
-		static_cast<uint32>(Response.TargetZone),
-		Response.TargetSlotOrEntityId));
+		*Normalized.ChosenAction,
+		bHideCard ? 0 : Normalized.EntityCardId,
+		static_cast<uint32>(Normalized.TargetZone),
+		bHideCard ? 0 : Normalized.TargetSlotOrEntityId));
 
 	if (FaultInjection == EHeroKillFaultInjectionPoint::AfterResponseCommit)
 	{
@@ -348,53 +395,68 @@ bool FHeroKillBattle::TrySubmitResponse(const FHeroKillResponse& Response, FStri
 	switch (Kind)
 	{
 	case EHeroKillRequestKind::StrikeDefend:
-		bOk = FHeroKillStrikePlay::ContinueAfterResponse(*this, Response, OutError);
+		bOk = FHeroKillStrikePlay::ContinueAfterResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::DyingRescue:
-		bOk = FHeroKillDamagePlay::ContinueAfterResponse(*this, Response, OutError);
+		bOk = FHeroKillDamagePlay::ContinueAfterResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::TrickNullify:
 		if (DelayedActive.bActive && DelayedActive.Stage == 0 && DelayedActive.EventId == EventStack.Last().EventId)
 		{
-			bOk = FHeroKillDelayedPlay::ContinueAfterNullifyResponse(*this, Response, OutError);
+			bOk = FHeroKillDelayedPlay::ContinueAfterNullifyResponse(*this, Normalized, OutError);
 		}
 		else
 		{
-			bOk = FHeroKillTrickPlay::ContinueAfterResponse(*this, Response, OutError);
+			bOk = FHeroKillTrickPlay::ContinueAfterResponse(*this, Normalized, OutError);
 		}
 		break;
 	case EHeroKillRequestKind::SelectTargetCard:
-		bOk = FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(*this, Response, OutError);
+		bOk = FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::SkillConfirm:
-		bOk = FHeroKillSkillExecutor::ContinueAfterConfirmResponse(*this, Response, OutError);
+		bOk = FHeroKillSkillExecutor::ContinueAfterConfirmResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::SkillEffectTarget:
-		bOk = FHeroKillSkillExecutor::ContinueAfterTargetResponse(*this, Response, OutError);
+		bOk = FHeroKillSkillExecutor::ContinueAfterTargetResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::JudgmentBeforeCancel:
-		bOk = FHeroKillJudgment::ContinueAfterBeforeCancelResponse(*this, Response, OutError);
+		bOk = FHeroKillJudgment::ContinueAfterBeforeCancelResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::JudgmentModify:
-		bOk = FHeroKillJudgment::ContinueAfterModifyResponse(*this, Response, OutError);
+		bOk = FHeroKillJudgment::ContinueAfterModifyResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::PhaseChoice:
-		bOk = FHeroKillDelayedPlay::ContinueAfterPhaseChoice(*this, Response, OutError);
+		bOk = FHeroKillDelayedPlay::ContinueAfterPhaseChoice(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::DuelRespond:
-		bOk = FHeroKillTrickPlay::ContinueAfterDuelResponse(*this, Response, OutError);
+		bOk = FHeroKillTrickPlay::ContinueAfterDuelResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::BorrowAttackRespond:
-		bOk = FHeroKillTrickPlay::ContinueAfterBorrowResponse(*this, Response, OutError);
+		bOk = FHeroKillTrickPlay::ContinueAfterBorrowResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::PoolSelectCard:
-		bOk = FHeroKillTrickPlay::ContinueAfterPoolSelectResponse(*this, Response, OutError);
+		bOk = FHeroKillTrickPlay::ContinueAfterPoolSelectResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::TransferDamageRespond:
-		bOk = FHeroKillDamagePlay::ContinueAfterTransferResponse(*this, Response, OutError);
+		bOk = FHeroKillDamagePlay::ContinueAfterTransferResponse(*this, Normalized, OutError);
 		break;
 	case EHeroKillRequestKind::TakeSettlementCard:
-		bOk = FHeroKillDelayedPlay::ContinueAfterTakeCardResponse(*this, Response, OutError);
+		bOk = FHeroKillDelayedPlay::ContinueAfterTakeCardResponse(*this, Normalized, OutError);
+		break;
+	case EHeroKillRequestKind::SkillOrderChoice:
+		bOk = FHeroKillSkillInteraction::ContinueAfterSkillOrder(*this, Normalized, OutError);
+		break;
+	case EHeroKillRequestKind::PindianSeal:
+		bOk = FHeroKillSkillInteraction::ContinueAfterPindian(*this, Normalized, OutError);
+		break;
+	case EHeroKillRequestKind::GongxinGuess:
+		bOk = FHeroKillSkillInteraction::ContinueAfterGongxin(*this, Normalized, OutError);
+		break;
+	case EHeroKillRequestKind::SheshenAssign:
+		bOk = FHeroKillSkillInteraction::ContinueAfterSheshen(*this, Normalized, OutError);
+		break;
+	case EHeroKillRequestKind::DyingFarewell:
+		bOk = FHeroKillDyingExclusive::ContinueFarewell(*this, Normalized, OutError);
 		break;
 	default:
 		OutError = TEXT("未知的响应续体类型");

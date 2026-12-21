@@ -9,6 +9,7 @@
 #include "Events/HeroKillEventTypes.h"
 
 class FHeroKillBattle;
+struct FHeroKillCardDefinition;
 
 /**
  * 单个目标上的效果。
@@ -75,6 +76,26 @@ private:
 		const TArray<int32>& BaseCardIds,
 		const TArray<FHeroKillTrickTarget>& Targets,
 		const TArray<FString>& NullifyCardIds,
+		FString& OutError,
+		const FString& EffectiveCardId = FString(),
+		EHeroKillUsageMode UsageMode = EHeroKillUsageMode::Native,
+		bool bRecordActivePlay = true);
+
+	/**
+	 * 统一执行已锁入结算区的摸牌锦囊（原生、转化、仿用共用）：
+	 * 按来源统一判定妙计、按生效牌抵消白名单决定挂起或直结，并在结清后按生效牌名维护主动出牌记录。
+	 */
+	static bool TryExecuteLockedDrawTrick(
+		FHeroKillBattle& Battle,
+		uint64 EventId,
+		int32 ActorSeat,
+		const FHeroKillCardDefinition& EffectiveDef,
+		EHeroKillUsageMode UsageMode,
+		const TArray<int32>& BaseCardIds,
+		int32 EffectSeat,
+		int32 DefaultResponderSeat,
+		int32 DrawCount,
+		bool bRecordActivePlay,
 		FString& OutError);
 
 	/**

@@ -7,8 +7,12 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Effects/HeroKillDamagePlay.h"
+#include "Effects/HeroKillTrickPlay.h"
+#include "Effects/HeroKillZoneEffects.h"
 #include "Skills/HeroKillSkillChain.h"
 #include "Skills/HeroKillSkillEffects.h"
+#include "Skills/HeroKillSkillInteraction.h"
+#include "Cards/HeroKillCardDefinition.h"
 #include "Skills/HeroKillVirtualCardConvert.h"
 
 bool FHeroKillSkillExecutor::TryCommitActiveSkill(
@@ -67,6 +71,174 @@ bool FHeroKillSkillExecutor::TryCommitActiveSkill(
 	{
 		return FHeroKillVirtualCardConvert::TryCommitConversion(
 			Battle, *Instance, EffectiveDef, CostCards, TargetSeat, Modifiers, OutError);
+	}
+	if (FHeroKillSkillInteraction::IsInteractionSkill(EffectiveDef))
+	{
+		return FHeroKillSkillInteraction::TryCommit(Battle, *Instance, EffectiveDef, TargetSeat, OutError);
+	}
+	bool bPayHp = false;
+	bool bImitate = false;
+	for (const FHeroKillEffectSpec& Effect : EffectiveDef.Effects)
+	{
+		bPayHp = bPayHp || Effect.HandlerId == TEXT("EFF_PAY_HP");
+		bImitate = bImitate || Effect.HandlerId == TEXT("EFF_JIANXIONG_IMITATE");
+	}
+	if (bPayHp)
+	{
+		FHeroKillPlayerState* Actor = Battle.FindPlayerMutable(Seat);
+		if (Actor == nullptr || Actor->CurrentHp < 2)
+		{
+			OutError = TEXT("支付体力后必须至少保留 1 点");
+			return false;
+		}
+		Actor->ApplyResolutionHp(Actor->CurrentHp - 1, true);
+		Battle.S28B.LastVitalityKind = TEXT("PayHp");
+		Battle.S28B.bLastDamageFromAttackStrike = false;
+		Battle.ActiveSkillIntent = FHeroKillActiveSkillIntent();
+		if (!Battle.SkillRegistry.TryIncrementUsage(InstanceId, OutError))
+		{
+			return false;
+		}
+		OutError.Reset();
+		return true;
+	}
+	if (bImitate)
+	{
+		if (Battle.S28B.LastActivePlaySeat != Seat || Battle.S28B.LastActivePlayCardId.IsEmpty()
+			|| Battle.S28B.bLastActivePlayWasEquipment
+			|| Battle.S28B.LastActivePlayRoundCount != Battle.RoundCount)
+		{
+			OutError = TEXT("没有可仿用的本回合主动出牌记录");
+			return false;
+		}
+		if (CostCards.Num() != 1)
+		{
+			OutError = TEXT("仿用必须提交一张新底牌");
+			return false;
+		}
+		const FHeroKillEntityCard* CostCard = Battle.Zones.FindEntityCard(CostCards[0]);
+		if (CostCard == nullptr
+			|| (CostCard->Location != FHeroKillCardLocation::MakeHand(Seat)
+				&& !(CostCard->Location.Zone == EHeroKillCardZone::Equipment && CostCard->Location.OwnerSeat == Seat)))
+		{
+			OutError = TEXT("仿用底牌必须来自手牌或装备区");
+			return false;
+		}
+		const FHeroKillCardDefinition* ImitatedDef = Battle.FindCardDefinition(Battle.S28B.LastActivePlayCardId);
+		if (ImitatedDef == nullptr)
+		{
+			OutError = TEXT("被仿用的牌定义缺失");
+			return false;
+		}
+		int32 DrawCount = 0;
+		int32 EffectSeat = Seat;
+		int32 DefaultResponder = INDEX_NONE;
+		const bool bDrawTrick = ImitatedDef->Effects.Num() > 0
+			&& ImitatedDef->Effects[0].HandlerId == TEXT("EFF_DRAW_CARDS");
+		if (!bDrawTrick)
+		{
+			OutError = TEXT("最近主动结清的牌暂不支持仿用");
+			return false;
+		}
+		if (bDrawTrick)
+		{
+			const FHeroKillEffectParamValue* DrawParam = ImitatedDef->Effects[0].Params.Find(TEXT("DrawCount"));
+			if (DrawParam == nullptr || !DrawParam->TryGetInt(DrawCount) || DrawCount <= 0)
+			{
+				OutError = TEXT("被仿用摸牌锦囊缺少合法 DrawCount");
+				return false;
+			}
+			if (ImitatedDef->MaxTargets == 0 && TargetSeat >= 0 && TargetSeat != Seat)
+			{
+				OutError = TEXT("自用摸牌锦囊不能指定其他座位为目标");
+				return false;
+			}
+			if (ImitatedDef->MinTargets > 0 && TargetSeat < 0)
+			{
+				OutError = TEXT("被仿用锦囊必须指定合法目标座位");
+				return false;
+			}
+			if (TargetSeat >= 0 && TargetSeat != Seat && !Battle.IsValidSeat(TargetSeat))
+			{
+				OutError = TEXT("仿用目标座位越界");
+				return false;
+			}
+			EffectSeat = (TargetSeat >= 0) ? TargetSeat : Seat;
+			const FHeroKillPlayerState* EffectPlayer = Battle.FindPlayer(EffectSeat);
+			if (EffectPlayer == nullptr || !EffectPlayer->bAlive)
+			{
+				OutError = TEXT("摸牌目标不存在或已死亡");
+				return false;
+			}
+			if (!ImitatedDef->ResponseCardIds.IsEmpty())
+			{
+				if (Battle.Trick.bActive || Battle.Dying.bActive)
+				{
+					OutError = TEXT("已有未结束的锦囊或濒死");
+					return false;
+				}
+				DefaultResponder = (TargetSeat >= 0 && TargetSeat != Seat && ImitatedDef->MaxTargets > 0)
+					? TargetSeat
+					: Battle.FindDefaultOpponentSeat(Seat);
+				if (!Battle.IsValidSeat(DefaultResponder))
+				{
+					OutError = TEXT("找不到可用的默认抵消响应座位");
+					return false;
+				}
+			}
+		}
+
+		const FString CommandTag = FString::Printf(
+			TEXT("Imitate(Seat=%d,Inst=%llu,Card=%s)"), Seat, InstanceId, *ImitatedDef->CardId);
+		Battle.BeginRootOperation(CommandTag);
+		uint64 EventId = 0ULL;
+		if (!Battle.TryAllocateEventId(EventId, OutError))
+		{
+			return false;
+		}
+
+		FHeroKillCardMoveBatchRequest Consume;
+		Consume.BatchEventId = EventId;
+		Consume.ReasonTag = TEXT("ImitateCost");
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = CostCards[0];
+		Item.FromLocation = CostCard->Location;
+		Item.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
+		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
+		Consume.Items.Add(Item);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Consume);
+		if (!Moved.bSuccess)
+		{
+			OutError = Moved.ErrorReason;
+			Battle.MarkInternalFault(OutError);
+			return false;
+		}
+
+		FHeroKillEventFrame Frame;
+		Frame.EventId = EventId;
+		Frame.FrameKind = EHeroKillEventFrameKind::Trick;
+		Frame.ParentEventId = 0ULL;
+		Battle.EventStack.Add(Frame);
+		Battle.bRoundProgress = true;
+		Battle.RecordCommittedInput(CommandTag, true);
+		Battle.ActiveSkillIntent = FHeroKillActiveSkillIntent();
+		if (!Battle.SkillRegistry.TryIncrementUsage(InstanceId, OutError))
+		{
+			Battle.MarkInternalFault(OutError);
+			return false;
+		}
+		return FHeroKillTrickPlay::TryExecuteLockedDrawTrick(
+			Battle,
+			EventId,
+			Seat,
+			*ImitatedDef,
+			EHeroKillUsageMode::Imitate,
+			{ CostCards[0] },
+			EffectSeat,
+			DefaultResponder,
+			DrawCount,
+			true,
+			OutError);
 	}
 	if (!FHeroKillSkillEffects::ValidateSkillCostCards(Battle, Seat, EffectiveDef, CostCards, OutError)) return false;
 
@@ -167,6 +339,7 @@ bool FHeroKillSkillExecutor::LaunchTriggerQueue(
 	}
 
 	Battle.SkillTrigger.Reset();
+	Battle.S28B.ResetOpportunityCancel();
 	Battle.SkillTrigger.bActive = true;
 	Battle.SkillTrigger.bOwnsRootEvent = bOwnsRoot;
 	Battle.SkillTrigger.EventId = TriggerEventId;
@@ -249,19 +422,73 @@ bool FHeroKillSkillExecutor::AdvanceTriggerQueue(FHeroKillBattle& Battle, FStrin
 		// 2. 被动可选技能（含概率可选技）：第一步必须先发出「是否发动技能」请求，不提前抽随机数。
 		if (Def->TriggerMode == EHeroKillSkillTriggerMode::OptionalTrigger)
 		{
+			if (Battle.SkillTrigger.CancelledOptionalOwners.Contains(Instance->OwnerSeat)
+				|| Battle.S28B.CancelledOptionalSeatsThisOpportunity.Contains(Instance->OwnerSeat))
+			{
+				Battle.SkillTrigger.Cursor += 1;
+				continue;
+			}
+
+			int32 SameBegin = Index;
+			int32 SameEnd = Index + 1;
+			while (SameEnd < Battle.SkillTrigger.Queue.GetOrdered().Num())
+			{
+				const FHeroKillSkillTrigger& Next = Battle.SkillTrigger.Queue.GetOrdered()[SameEnd];
+				const FHeroKillSkillInstance* NextInst = Battle.SkillRegistry.Find(Next.StableInstanceId);
+				const FHeroKillSkillDefinition* NextDef = NextInst ? Battle.FindSkillDefinition(NextInst->DefId) : nullptr;
+				if (Next.OwnerSeat != Trigger.OwnerSeat || Next.Priority != Trigger.Priority
+					|| NextDef == nullptr || NextDef->TriggerMode != EHeroKillSkillTriggerMode::OptionalTrigger)
+				{
+					break;
+				}
+				SameEnd += 1;
+			}
+			const uint64 GroupKey = FHeroKillS28BBattleState::MakeSkillOrderGroupKey(
+				Battle.SkillTrigger.EventId, Trigger.OwnerSeat, Trigger.Priority);
+			if (!Battle.S28B.bWaitingSkillOrder
+				&& !Battle.S28B.ResolvedSkillOrderGroups.Contains(GroupKey)
+				&& SameEnd - SameBegin > 1)
+			{
+				Battle.S28B.bWaitingSkillOrder = true;
+				Battle.S28B.SkillOrderOwnerSeat = Trigger.OwnerSeat;
+				Battle.S28B.SkillOrderPriority = Trigger.Priority;
+				Battle.S28B.SkillOrderEventId = Battle.SkillTrigger.EventId;
+				Battle.S28B.SkillOrderBeginIndex = SameBegin;
+				Battle.S28B.SkillOrderEndIndex = SameEnd;
+				if (!Battle.TrySuspendForDecision(
+					Trigger.OwnerSeat,
+					EHeroKillRequestKind::SkillOrderChoice,
+					Battle.SkillTrigger.EventId,
+					{ TEXT("SubmitOrder") },
+					OutError))
+				{
+					return false;
+				}
+				Battle.OpenRequest.PendingSkillInstanceIds.Reset();
+				for (int32 OrderIndex = SameBegin; OrderIndex < SameEnd; ++OrderIndex)
+				{
+					Battle.OpenRequest.PendingSkillInstanceIds.Add(
+						Battle.SkillTrigger.Queue.GetOrdered()[OrderIndex].StableInstanceId);
+				}
+				OutError.Reset();
+				return true;
+			}
+
 			Battle.SkillTrigger.bWaitingConfirm = true;
 			Battle.SkillTrigger.bWaitingEffectTarget = false;
 			if (!Battle.TrySuspendForDecision(
 				Instance->OwnerSeat,
 				EHeroKillRequestKind::SkillConfirm,
 				Battle.SkillTrigger.EventId,
-				{ TEXT("Activate"), TEXT("Decline") },
+				{ TEXT("Activate"), TEXT("Decline"), TEXT("Cancel") },
 				OutError))
 			{
 				return false;
 			}
 			Battle.OpenRequest.SkillInstanceId = Instance->StableInstanceId;
 			Battle.OpenRequest.SkillDefId = Def->SkillId;
+			Battle.OpenRequest.DeclineConsequence = TEXT("仅放弃本项，继续询问其余可选技能");
+			Battle.OpenRequest.CancelConsequence = TEXT("关闭本人本次机会全部剩余可选项，不影响他人、强制项或新机会");
 			Battle.OpenRequest.TargetSeat = Trigger.bHasEffectTargetSeat ? Trigger.EffectTargetSeat : -1;
 			Battle.OpenRequest.AllowedTargetSeats.Reset();
 			Battle.OpenRequest.AllowedBranches.Reset();
@@ -334,6 +561,14 @@ bool FHeroKillSkillExecutor::ContinueAfterConfirmResponse(
 	const FString EffectiveTiming = !Trigger.ListenTiming.IsEmpty() ? Trigger.ListenTiming : Battle.SkillTrigger.ListenTiming;
 
 	// 1. 玩家选择放弃发动：零扣费、零计次、零抽随机数、不进有效自然判定分母。
+	if (Response.ChosenAction == TEXT("Cancel"))
+	{
+		Battle.SkillTrigger.CancelledOptionalOwners.Add(Response.ResponderSeat);
+		Battle.S28B.CancelledOptionalSeatsThisOpportunity.Add(Response.ResponderSeat);
+		Battle.SkillTrigger.Cursor += 1;
+		return AdvanceTriggerQueue(Battle, OutError);
+	}
+
 	if (Response.ChosenAction == TEXT("Decline"))
 	{
 		FHeroKillSkillExecutionRecord Record;
@@ -453,7 +688,24 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	if (CostEntityCardIds.Num() > 0)
 	{
 		const uint64 MoveSeq = Battle.NextMoveBatchSeq;
-		const FHeroKillDiscardResult Discarded = Battle.Zones.DiscardCards(Instance.OwnerSeat, CostEntityCardIds, MoveSeq);
+		FHeroKillCardMoveBatchRequest CostMove;
+		CostMove.BatchEventId = MoveSeq;
+		CostMove.ReasonTag = TEXT("SkillCost");
+		for (const int32 CardId : CostEntityCardIds)
+		{
+			const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(CardId);
+			if (Card == nullptr)
+			{
+				OutError = TEXT("费用牌不存在");
+				return false;
+			}
+			FHeroKillCardMoveItem Item;
+			Item.EntityCardId = CardId;
+			Item.FromLocation = Card->Location;
+			Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			CostMove.Items.Add(Item);
+		}
+		const FHeroKillCardMoveResult Discarded = Battle.MoveCardsWithEquipment(CostMove);
 		if (!Discarded.bSuccess)
 		{
 			OutError = Discarded.ErrorReason;

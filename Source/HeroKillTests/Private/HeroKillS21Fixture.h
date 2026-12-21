@@ -157,6 +157,26 @@ namespace HeroKillS21TestInternal
 		Resp.RequestSeq = Open->RequestSeq;
 		Resp.ResponderSeat = Open->ResponderSeat;
 		Resp.Kind = Open->Kind;
+		if (Open->Kind == EHeroKillRequestKind::SkillOrderChoice && FString(Action) == TEXT("Activate"))
+		{
+			Resp.ChosenAction = TEXT("SubmitOrder");
+			Resp.OrderedSkillInstanceIds = Open->PendingSkillInstanceIds;
+			if (!Battle.TrySubmitResponse(Resp, OutError))
+			{
+				return false;
+			}
+			Open = Battle.GetOpenRequest();
+			if (Open == nullptr)
+			{
+				OutError = TEXT("自选顺序后没有后续确认请求");
+				return false;
+			}
+			Resp = FHeroKillResponse();
+			Resp.BattleId = Battle.GetBattleId();
+			Resp.RequestSeq = Open->RequestSeq;
+			Resp.ResponderSeat = Open->ResponderSeat;
+			Resp.Kind = Open->Kind;
+		}
 		Resp.ChosenAction = Action;
 		Resp.EntityCardId = EntityCardId;
 		return Battle.TrySubmitResponse(Resp, OutError);

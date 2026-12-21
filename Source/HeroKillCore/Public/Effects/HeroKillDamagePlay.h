@@ -58,6 +58,9 @@ private:
 	friend class FHeroKillDelayedPlay;
 	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
+	friend class FHeroKillDyingExclusive;
+	friend class FHeroKillEventResumeRouter;
+	friend class FHeroKillSkillInteraction;
 
 	/**
 	 * 内部伤害结算入口（仅限活动进攻/锦囊续体与测试夹具调用，严禁作为外部顶层命令绕过挂起闸门）。

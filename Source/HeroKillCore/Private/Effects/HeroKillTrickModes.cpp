@@ -6,6 +6,8 @@
 #include "Effects/HeroKillTrickPlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Cards/HeroKillCardDefinition.h"
+#include "Skills/HeroKillSkillInteraction.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillStrikePlay.h"
 
@@ -61,6 +63,7 @@ bool FHeroKillTrickPlay::TryBeginDuel(
 		OutError = TEXT("决斗牌不在当前行动方手牌中");
 		return false;
 	}
+	const FString TrickCardDefId = Card->CardId;
 
 	Battle.BeginRootOperation(FString::Printf(TEXT("Duel(Seat=%d,Target=%d)"), Battle.ActiveSeat, TargetSeat));
 	uint64 EventId = 0ULL;
@@ -93,7 +96,15 @@ bool FHeroKillTrickPlay::TryBeginDuel(
 	Battle.Trick.DuelRemainingStrikes[1] = Battle.Trick.DuelRequiredStrikes[1];
 	Battle.Trick.DuelTurnIndex = 1; // 默认先由目标出杀。
 	Battle.Trick.StrikeCardIds = StrikeCardIds;
+	Battle.Trick.EffectiveCardId = TrickCardDefId;
+	Battle.Trick.UsageMode = EHeroKillUsageMode::Native;
+	Battle.Trick.bRecordActivePlayOnFinish = true;
 	Battle.bRoundProgress = true;
+	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+	if (const FHeroKillCardDefinition* TrickDef = Battle.FindCardDefinition(TrickCardDefId))
+	{
+		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
+	}
 
 	return Battle.TrySuspendForDecision(
 		Battle.Trick.DuelSeats[1],
@@ -112,15 +123,38 @@ bool FHeroKillTrickPlay::ContinueAfterDuelResponse(FHeroKillBattle& Battle, cons
 
 	if (Response.ChosenAction == TEXT("PlayStrike"))
 	{
-		if (!MoveTrickCard(
-			Battle,
-			Response.EntityCardId,
-			FHeroKillCardLocation::MakeHand(ResponderSeat),
-			FHeroKillCardLocation::MakeDiscardPile(),
-			Battle.Trick.EventId,
-			TEXT("DuelStrike"),
-			OutError))
+		// 直接消费预检确认的使用分类，不再按 SourceInstanceId 效果二次重推。
+		Battle.S28B.LastUsageMode = Response.UsageMode;
+		Battle.S28B.LastStrikeRole = TEXT("Response");
+		const TArray<int32> Bases = Response.BaseEntityCardIds.Num() > 0
+			? Response.BaseEntityCardIds
+			: (Response.EntityCardId != 0 ? TArray<int32>{ Response.EntityCardId } : TArray<int32>());
+		if (Bases.Num() == 0)
 		{
+			OutError = TEXT("决斗出杀缺少底牌");
+			return false;
+		}
+		FHeroKillCardMoveBatchRequest Batch;
+		Batch.BatchEventId = Battle.Trick.EventId;
+		Batch.ReasonTag = TEXT("DuelStrike");
+		for (const int32 CardId : Bases)
+		{
+			const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(CardId);
+			if (Card == nullptr)
+			{
+				OutError = TEXT("决斗底牌不存在");
+				return false;
+			}
+			FHeroKillCardMoveItem Item;
+			Item.EntityCardId = CardId;
+			Item.FromLocation = Card->Location;
+			Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			Batch.Items.Add(Item);
+		}
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Batch);
+		if (!Moved.bSuccess)
+		{
+			OutError = Moved.ErrorReason;
 			return false;
 		}
 		Battle.Trick.DuelRemainingStrikes[TurnIdx] -= 1;
@@ -188,6 +222,7 @@ bool FHeroKillTrickPlay::TryBeginBorrowKnife(
 		OutError = TEXT("借刀牌不在当前行动方手牌中");
 		return false;
 	}
+	const FString TrickCardDefId = Card->CardId;
 
 	Battle.BeginRootOperation(FString::Printf(TEXT("BorrowKnife(Seat=%d,Holder=%d,Victim=%d)"), Battle.ActiveSeat, HolderSeat, VictimSeat));
 	uint64 EventId = 0ULL;
@@ -215,7 +250,15 @@ bool FHeroKillTrickPlay::TryBeginBorrowKnife(
 	Battle.Trick.TargetSeats = { HolderSeat };
 	Battle.Trick.BorrowVictimSeat = VictimSeat;
 	Battle.Trick.StrikeCardIds = StrikeCardIds;
+	Battle.Trick.EffectiveCardId = TrickCardDefId;
+	Battle.Trick.UsageMode = EHeroKillUsageMode::Native;
+	Battle.Trick.bRecordActivePlayOnFinish = true;
 	Battle.bRoundProgress = true;
+	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+	if (const FHeroKillCardDefinition* TrickDef = Battle.FindCardDefinition(TrickCardDefId))
+	{
+		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
+	}
 
 	return Battle.TrySuspendForDecision(
 		HolderSeat,
@@ -305,6 +348,7 @@ bool FHeroKillTrickPlay::TryBeginHarvestPool(
 		OutError = TEXT("五谷牌不在当前行动方手牌中");
 		return false;
 	}
+	const FString TrickCardDefId = Card->CardId;
 
 	Battle.BeginRootOperation(FString::Printf(TEXT("HarvestPool(Seat=%d,Count=%d)"), Battle.ActiveSeat, PoolCount));
 	uint64 EventId = 0ULL;
@@ -346,7 +390,15 @@ bool FHeroKillTrickPlay::TryBeginHarvestPool(
 	Battle.Trick.TargetSeats = TargetSeats;
 	Battle.Trick.PoolCardIds = PoolIds;
 	Battle.Trick.Cursor = 0;
+	Battle.Trick.EffectiveCardId = TrickCardDefId;
+	Battle.Trick.UsageMode = EHeroKillUsageMode::Native;
+	Battle.Trick.bRecordActivePlayOnFinish = true;
 	Battle.bRoundProgress = true;
+	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+	if (const FHeroKillCardDefinition* TrickDef = Battle.FindCardDefinition(TrickCardDefId))
+	{
+		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
+	}
 
 	while (Battle.Trick.Cursor < Battle.Trick.TargetSeats.Num() && Battle.Trick.PoolCardIds.Num() > 0)
 	{

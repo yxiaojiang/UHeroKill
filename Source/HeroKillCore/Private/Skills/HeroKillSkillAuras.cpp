@@ -23,6 +23,19 @@ namespace HeroKillSkillAurasInternal
 
 FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBattle& Battle, int32 Seat, int32 IgnoredEquipmentId)
 {
+	TArray<int32> Ignored;
+	if (IgnoredEquipmentId != 0)
+	{
+		Ignored.Add(IgnoredEquipmentId);
+	}
+	return DeriveSeatAuraIgnoring(Battle, Seat, Ignored);
+}
+
+FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAuraIgnoring(
+	const FHeroKillBattle& Battle,
+	int32 Seat,
+	const TArray<int32>& IgnoredEquipmentIds)
+{
 	using namespace HeroKillSkillAurasInternal;
 
 	FHeroKillSkillAuraSummary Summary;
@@ -39,7 +52,11 @@ FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBat
 		{
 			continue;
 		}
-		if (!Battle.GetSkillRegistry().IsInstanceAnchoredAndEnabled(Battle, Instance, IgnoredEquipmentId))
+		if (Instance.BoundEntityCardId != 0 && IgnoredEquipmentIds.Contains(Instance.BoundEntityCardId))
+		{
+			continue;
+		}
+		if (!Battle.GetSkillRegistry().IsInstanceAnchoredAndEnabled(Battle, Instance, 0))
 		{
 			continue;
 		}
@@ -77,6 +94,10 @@ FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBat
 				Summary.DealDamageDelta += ReadOptionalIntParam(Effect, TEXT("DealDamageDelta"));
 				Summary.TakeDamageDelta += ReadOptionalIntParam(Effect, TEXT("TakeDamageDelta"));
 			}
+			else if (Effect.HandlerId == TEXT("EFF_AURA_UNLIMITED_STRIKE"))
+			{
+				Summary.bUnlimitedStrike = true;
+			}
 		}
 	}
 
@@ -85,10 +106,39 @@ FHeroKillSkillAuraSummary FHeroKillSkillAuras::DeriveSeatAura(const FHeroKillBat
 
 int32 FHeroKillSkillAuras::ResolveEffectiveStrikeLimit(const FHeroKillBattle& Battle, int32 Seat, int32 BaseLimitPerTurn)
 {
+	return ResolveEffectiveStrikeLimitIgnoring(Battle, Seat, BaseLimitPerTurn, TArray<int32>());
+}
+
+int32 FHeroKillSkillAuras::ResolveEffectiveStrikeLimitIgnoring(
+	const FHeroKillBattle& Battle,
+	int32 Seat,
+	int32 BaseLimitPerTurn,
+	const TArray<int32>& IgnoredEquipmentIds)
+{
 	if (BaseLimitPerTurn <= 0)
 	{
 		return 0;
 	}
-	const FHeroKillSkillAuraSummary Aura = DeriveSeatAura(Battle, Seat);
+	const FHeroKillSkillAuraSummary Aura = DeriveSeatAuraIgnoring(Battle, Seat, IgnoredEquipmentIds);
+	if (Aura.bUnlimitedStrike)
+	{
+		return 0;
+	}
+	const int32 WeaponId = Battle.GetZones().GetEquipmentCardInSlot(Seat, EHeroKillEquipmentSlot::Weapon);
+	if (WeaponId != FHeroKillEntityCard::InvalidEntityCardId && !IgnoredEquipmentIds.Contains(WeaponId))
+	{
+		const FHeroKillEntityCard* Weapon = Battle.GetZones().FindEntityCard(WeaponId);
+		const FHeroKillCardDefinition* WeaponDef = Weapon ? Battle.FindCardDefinition(Weapon->CardId) : nullptr;
+		if (WeaponDef != nullptr)
+		{
+			for (const FHeroKillEffectSpec& Effect : WeaponDef->Effects)
+			{
+				if (Effect.HandlerId == TEXT("EFF_STAT_UNLIMITED_STRIKE"))
+				{
+					return 0;
+				}
+			}
+		}
+	}
 	return FMath::Max(1, BaseLimitPerTurn + Aura.StrikeLimitDelta);
 }

@@ -5,11 +5,16 @@
 
 #include "Battle/HeroKillBattle.h"
 
+#include "Effects/HeroKillDyingExclusive.h"
+#include "Events/HeroKillPaymentPrecheck.h"
+#include "Events/HeroKillUnifiedResponse.h"
 #include "Skills/HeroKillSkillExecutor.h"
+#include "Skills/HeroKillVirtualCardConvert.h"
 
-bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FString& OutError) const
+bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, EHeroKillUsageMode& OutConfirmedUsageMode, FString& OutError) const
 {
 	// 只读预检：任一校验失败立即返回，保证请求、牌区、体力、游标与随机流 100% 零变更。
+	OutConfirmedUsageMode = Response.UsageMode;
 	if (bInternalFaulted)
 	{
 		OutError = FString::Printf(TEXT("对局已进入内部故障封口状态，拒绝响应：%s"), *InternalFaultReason);
@@ -67,18 +72,98 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 		}
 		if (Response.ChosenAction == TEXT("Defend"))
 		{
-			const FHeroKillEntityCard* DefenseCard = Zones.FindEntityCard(Response.EntityCardId);
+			if (Response.UsageMode != EHeroKillUsageMode::Native
+				&& Response.UsageMode != EHeroKillUsageMode::Respond
+				&& Response.UsageMode != EHeroKillUsageMode::Convert)
+			{
+				OutError = TEXT("防御响应不接受仿用或费用使用模式");
+				return false;
+			}
+			const TArray<int32> Bases = FHeroKillUnifiedResponse::GetBaseCards(Response);
+			if (Bases.Num() == 0)
+			{
+				if (Response.UsageMode == EHeroKillUsageMode::Convert)
+				{
+					OutError = TEXT("零底牌防具防御不接受转化使用模式");
+					return false;
+				}
+				const int32 ArmorId = Zones.GetEquipmentCardInSlot(Response.ResponderSeat, EHeroKillEquipmentSlot::Armor);
+				const FHeroKillSkillInstance* ArmorInst = SkillRegistry.Find(Response.SourceInstanceId);
+				const FHeroKillSkillDefinition* ArmorDef = ArmorInst ? FindSkillDefinition(ArmorInst->DefId) : nullptr;
+				bool bArmorJudgeSkill = false;
+				if (ArmorDef != nullptr)
+				{
+					for (const FHeroKillEffectSpec& Effect : ArmorDef->Effects)
+					{
+						if (Effect.HandlerId == TEXT("EFF_ARMOR_JUDGE"))
+						{
+							bArmorJudgeSkill = true;
+							break;
+						}
+					}
+				}
+				if (Response.SourceInstanceId == 0ULL || ArmorId == FHeroKillEntityCard::InvalidEntityCardId
+					|| ArmorInst == nullptr || ArmorInst->OwnerSeat != Response.ResponderSeat
+					|| ArmorInst->BoundEntityCardId != ArmorId
+					|| !SkillRegistry.IsInstanceAnchoredAndEnabled(*this, *ArmorInst)
+					|| !bArmorJudgeSkill
+					|| !Strike.TargetMarks.bArmorJudgeAvailable
+					|| Strike.TargetMarks.bArmorJudgeConsumedThisOpportunity)
+				{
+					OutError = TEXT("零底牌防御必须提供绑定当前防具且具备判定能力的合法来源，且不等同于放弃");
+					return false;
+				}
+				OutConfirmedUsageMode = EHeroKillUsageMode::Respond;
+				return true;
+			}
+			if (Response.UsageMode == EHeroKillUsageMode::Convert)
+			{
+				const FHeroKillSkillInstance* Instance = SkillRegistry.Find(Response.SourceInstanceId);
+				const FHeroKillSkillDefinition* Def = Instance ? FindSkillDefinition(Instance->DefId) : nullptr;
+				if (Instance == nullptr || Def == nullptr || Instance->OwnerSeat != Response.ResponderSeat
+					|| !SkillRegistry.IsInstanceAnchoredAndEnabled(*this, *Instance)
+					|| !FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+				{
+					OutError = TEXT("转化防御缺少当前有效的转化技能来源");
+					return false;
+				}
+				FHeroKillSkillDefinition EffectiveDef;
+				ResolveEffectiveSkillDefinition(*Instance, *Def, Strike.AttackerSeat, EffectiveDef);
+				FString TreatedAs;
+				if (!FHeroKillVirtualCardConvert::ValidateResponsePrecheck(*this, Response.ResponderSeat, EffectiveDef, Bases, TreatedAs, OutError))
+				{
+					return false;
+				}
+				if (Strike.ResponseCardIds.Num() == 0 || !Strike.ResponseCardIds.Contains(TreatedAs))
+				{
+					OutError = TEXT("转化结果不是当前进攻允许的防御牌");
+					return false;
+				}
+				OutConfirmedUsageMode = EHeroKillUsageMode::Convert;
+				return true;
+			}
+			if (Response.SourceInstanceId != 0ULL)
+			{
+				OutError = TEXT("原生有牌防御不接受冲突的技能来源实例");
+				return false;
+			}
+			if (Bases.Num() != 1)
+			{
+				OutError = TEXT("原生防御每次独立机会只接受一张底牌");
+				return false;
+			}
+			const FHeroKillEntityCard* DefenseCard = Zones.FindEntityCard(Bases[0]);
 			if (DefenseCard == nullptr || DefenseCard->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
 			{
 				OutError = TEXT("防御牌不在目标手牌中");
 				return false;
 			}
-			// 空白名单明确拒绝交牌类动作；Pass 仍可合法提交。
 			if (Strike.ResponseCardIds.Num() == 0 || !Strike.ResponseCardIds.Contains(DefenseCard->CardId))
 			{
 				OutError = TEXT("这张牌不在当前进攻允许的防御白名单中");
 				return false;
 			}
+			OutConfirmedUsageMode = EHeroKillUsageMode::Respond;
 		}
 		return true;
 	}
@@ -89,26 +174,58 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 			OutError = TEXT("没有正在进行的濒死求救");
 			return false;
 		}
-		if (Response.ChosenAction == TEXT("Rescue"))
+		if (Response.ChosenAction == TEXT("Rescue") || Response.ChosenAction == TEXT("Poison"))
 		{
+			if (Response.ChosenAction == TEXT("Rescue"))
+			{
+				const FHeroKillPlayerState* DyingPlayer = FindPlayer(Dying.DyingSeat);
+				const FHeroKillPlayerState* Rescuer = FindPlayer(Response.ResponderSeat);
+				if (DyingPlayer != nullptr && Rescuer != nullptr && Response.ResponderSeat != Dying.DyingSeat
+					&& IsTeamBattle() && !IsAlliesWith(Response.ResponderSeat, Dying.DyingSeat))
+				{
+					OutError = TEXT("禁止救援敌方，敌方求药席只能发动鸩杀或放弃");
+					return false;
+				}
+			}
+			if (Response.ChosenAction == TEXT("Poison"))
+			{
+				if (!FHeroKillDyingExclusive::SeatHasDyingEffect(*this, Response.ResponderSeat, TEXT("EFF_DYING_POISON")))
+				{
+					OutError = TEXT("当前响应者没有鸩杀类濒死动作");
+					return false;
+				}
+				if (Response.UsageMode == EHeroKillUsageMode::Convert || Response.UsageMode == EHeroKillUsageMode::Imitate)
+				{
+					OutError = TEXT("鸩杀只接受原生实体药，拒绝转化或仿用药");
+					return false;
+				}
+			}
 			const FHeroKillEntityCard* RescueCard = Zones.FindEntityCard(Response.EntityCardId);
 			if (RescueCard == nullptr || RescueCard->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
 			{
 				OutError = TEXT("救援牌不在当前响应者手牌中");
 				return false;
 			}
-			// 空白名单明确拒绝交救援牌；Pass 仍可合法提交。
 			if (Dying.RescueCardIds.Num() == 0 || !Dying.RescueCardIds.Contains(RescueCard->CardId))
 			{
 				OutError = TEXT("这张牌不在本局共用救援牌名单中");
 				return false;
 			}
-			// 提交前解析并校验局内定义的 Heal 参数，非法参数在预检阶段零变更拒绝。
-			int32 HealAmount = 0;
-			if (!TryResolveRescueHealAmount(RescueCard->CardId, HealAmount, OutError))
+			if (Response.ChosenAction == TEXT("Rescue"))
 			{
-				return false;
+				int32 HealAmount = 0;
+				if (!TryResolveRescueHealAmount(RescueCard->CardId, HealAmount, OutError))
+				{
+					return false;
+				}
 			}
+		}
+		if (Response.ChosenAction == TEXT("Revive")
+			&& (Response.ResponderSeat != Dying.DyingSeat
+				|| !FHeroKillDyingExclusive::SeatHasDyingEffect(*this, Response.ResponderSeat, TEXT("EFF_DYING_REVIVE"))))
+		{
+			OutError = TEXT("谪仙只能由濒死者本人在轮到自己时发动");
+			return false;
 		}
 		return true;
 	}
@@ -126,6 +243,18 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 		}
 		if (Response.ChosenAction == TEXT("Nullify"))
 		{
+			if (Response.UsageMode == EHeroKillUsageMode::Convert
+				|| Response.UsageMode == EHeroKillUsageMode::Imitate
+				|| Response.UsageMode == EHeroKillUsageMode::Cost)
+			{
+				OutError = TEXT("无懈抵消缺少合法来源，禁止伪造非原生使用模式");
+				return false;
+			}
+			if (Response.SourceInstanceId != 0ULL)
+			{
+				OutError = TEXT("原生无懈抵消不接受技能来源实例");
+				return false;
+			}
 			const FHeroKillEntityCard* NullifyCard = Zones.FindEntityCard(Response.EntityCardId);
 			if (NullifyCard == nullptr || NullifyCard->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
 			{
@@ -208,11 +337,11 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 			OutError = TEXT("没有正在等待确认的可选技能请求");
 			return false;
 		}
-		if (Response.ChosenAction == TEXT("Decline"))
+		if (Response.ChosenAction == TEXT("Decline") || Response.ChosenAction == TEXT("Cancel"))
 		{
 			if (Response.CostEntityCardIds.Num() > 0)
 			{
-				OutError = TEXT("放弃发动技能时不能提交费用牌");
+				OutError = TEXT("放弃或取消发动技能时不能提交费用牌");
 				return false;
 			}
 			return true;
@@ -354,7 +483,56 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 		}
 		if (Response.ChosenAction == TEXT("PlayStrike"))
 		{
-			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Response.EntityCardId);
+			if (Response.UsageMode != EHeroKillUsageMode::Native
+				&& Response.UsageMode != EHeroKillUsageMode::Respond
+				&& Response.UsageMode != EHeroKillUsageMode::Convert)
+			{
+				OutError = TEXT("决斗响应不接受仿用或费用使用模式");
+				return false;
+			}
+			const TArray<int32> Bases = FHeroKillUnifiedResponse::GetBaseCards(Response);
+			if (Response.UsageMode == EHeroKillUsageMode::Convert)
+			{
+				if (Bases.Num() == 0)
+				{
+					OutError = TEXT("决斗转化出杀必须提供至少一张底牌");
+					return false;
+				}
+				const FHeroKillSkillInstance* Instance = SkillRegistry.Find(Response.SourceInstanceId);
+				const FHeroKillSkillDefinition* Def = Instance ? FindSkillDefinition(Instance->DefId) : nullptr;
+				if (Instance == nullptr || Def == nullptr || Instance->OwnerSeat != Response.ResponderSeat
+					|| !SkillRegistry.IsInstanceAnchoredAndEnabled(*this, *Instance)
+					|| !FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+				{
+					OutError = TEXT("决斗转化出杀缺少当前有效的转化技能来源");
+					return false;
+				}
+				FHeroKillSkillDefinition EffectiveDef;
+				ResolveEffectiveSkillDefinition(*Instance, *Def, INDEX_NONE, EffectiveDef);
+				FString TreatedAs;
+				if (!FHeroKillVirtualCardConvert::ValidateResponsePrecheck(*this, Response.ResponderSeat, EffectiveDef, Bases, TreatedAs, OutError))
+				{
+					return false;
+				}
+				if (Trick.StrikeCardIds.Num() > 0 && !Trick.StrikeCardIds.Contains(TreatedAs))
+				{
+					OutError = TEXT("转化结果不是当前决斗允许的杀类牌");
+					return false;
+				}
+				OutConfirmedUsageMode = EHeroKillUsageMode::Convert;
+				return true;
+			}
+			if (Response.SourceInstanceId != 0ULL)
+			{
+				OutError = TEXT("决斗原生出杀不接受冲突的技能来源实例");
+				return false;
+			}
+			if (Bases.Num() != 1)
+			{
+				OutError = TEXT("决斗原生出杀必须提交恰好一张底牌");
+				return false;
+			}
+			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Bases[0]);
 			if (Card == nullptr || Card->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
 			{
 				OutError = TEXT("决斗响应牌不在手牌中");
@@ -365,6 +543,7 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 				OutError = TEXT("该牌不在决斗允许响应的杀类白名单中");
 				return false;
 			}
+			OutConfirmedUsageMode = EHeroKillUsageMode::Respond;
 		}
 		return true;
 	}
@@ -436,6 +615,120 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, FStrin
 			if (!StillThere.Contains(Response.EntityCardId))
 			{
 				OutError = TEXT("要取得的牌已不在该延时事件的结算区");
+				return false;
+			}
+		}
+		return true;
+	}
+	case EHeroKillRequestKind::SkillOrderChoice:
+	{
+		if (!S28B.bWaitingSkillOrder || Response.ChosenAction != TEXT("SubmitOrder"))
+		{
+			OutError = TEXT("没有等待自选顺序的技能窗口");
+			return false;
+		}
+		if (Response.OrderedSkillInstanceIds.Num() != OpenRequest.PendingSkillInstanceIds.Num())
+		{
+			OutError = TEXT("自选顺序必须覆盖本次全部同级可选技能");
+			return false;
+		}
+		TSet<uint64> Expected(OpenRequest.PendingSkillInstanceIds);
+		for (const uint64 Id : Response.OrderedSkillInstanceIds)
+		{
+			if (!Expected.Contains(Id))
+			{
+				OutError = TEXT("自选顺序包含重复或不属于本次窗口的技能实例");
+				return false;
+			}
+			Expected.Remove(Id);
+		}
+		if (Expected.Num() != 0)
+		{
+			OutError = TEXT("自选顺序遗漏了本次窗口中的技能");
+			return false;
+		}
+		return true;
+	}
+	case EHeroKillRequestKind::PindianSeal:
+	{
+		if (!S28B.Interaction.bActive || S28B.Interaction.EventId != OpenRequest.SourceEventId)
+		{
+			OutError = TEXT("没有进行中的拼点");
+			return false;
+		}
+		if (Response.ChosenAction == TEXT("Seal"))
+		{
+			const TArray<int32> Bases = FHeroKillUnifiedResponse::GetBaseCards(Response);
+			if (Bases.Num() != 1)
+			{
+				OutError = TEXT("拼点必须封存一张手牌");
+				return false;
+			}
+			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Bases[0]);
+			if (Card == nullptr || Card->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
+			{
+				OutError = TEXT("拼点封存牌不在响应者手牌中");
+				return false;
+			}
+		}
+		return true;
+	}
+	case EHeroKillRequestKind::GongxinGuess:
+	{
+		if (!S28B.Interaction.bActive || Response.ChosenAction != TEXT("Guess"))
+		{
+			OutError = TEXT("没有进行中的攻心猜测");
+			return false;
+		}
+		if (Response.GuessedSuit == EHeroKillCardSuit::None)
+		{
+			OutError = TEXT("攻心必须提交具体花色");
+			return false;
+		}
+		return true;
+	}
+	case EHeroKillRequestKind::SheshenAssign:
+	{
+		if (!S28B.Interaction.bActive || Response.ChosenAction != TEXT("Assign"))
+		{
+			OutError = TEXT("没有进行中的舍身分配");
+			return false;
+		}
+		TArray<int32> Targets = Response.ChosenTargetSeats;
+		if (Targets.Num() == 0 && Response.ChosenTargetSeat >= 0)
+		{
+			Targets.Init(Response.ChosenTargetSeat, S28B.Interaction.DrawnCardIds.Num());
+		}
+		if (Targets.Num() != S28B.Interaction.DrawnCardIds.Num())
+		{
+			OutError = TEXT("舍身分配目标数与摸牌数不一致");
+			return false;
+		}
+		for (const int32 TargetSeat : Targets)
+		{
+			const FHeroKillPlayerState* Target = FindPlayer(TargetSeat);
+			if (Target == nullptr || !Target->bAlive)
+			{
+				OutError = TEXT("舍身分配目标非法或已死亡");
+				return false;
+			}
+		}
+		return true;
+	}
+	case EHeroKillRequestKind::DyingFarewell:
+	{
+		if (!Dying.bActive || OpenRequest.SourceEventId != Dying.EventId)
+		{
+			OutError = TEXT("没有等待诀别的濒死窗口");
+			return false;
+		}
+		if (Response.ChosenAction == TEXT("Farewell"))
+		{
+			const FHeroKillPlayerState* Target = FindPlayer(Response.ChosenTargetSeat);
+			if (Target == nullptr || !Target->bAlive || Target->Hero.Gender != EHeroKillGender::Male
+				|| Response.ChosenTargetSeat == Dying.DyingSeat)
+			{
+				OutError = TEXT("诀别目标必须是其他存活男性");
 				return false;
 			}
 		}

@@ -102,6 +102,7 @@ void FHeroKillBattle::FinishTurn()
 	SkillRegistry.ResetTurnUsage(SkillsById);
 	DisabledJudgmentSourcesThisTurn.Reset();
 	StrikeUsesThisTurn = 0;
+	S28B.ClearActivePlayRecord();
 	RoundCount += 1;
 	bDrawConsumedThisTurn = false;
 	if (IsValidSeat(EndingSeat))
@@ -443,7 +444,24 @@ bool FHeroKillBattle::TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityC
 	}
 
 	const uint64 MoveSeq = NextMoveBatchSeq;
-	const FHeroKillDiscardResult Discarded = Zones.DiscardCards(Seat, EntityCardIds, MoveSeq);
+	FHeroKillCardMoveBatchRequest DiscardReq;
+	DiscardReq.BatchEventId = MoveSeq;
+	DiscardReq.ReasonTag = TEXT("TurnDiscard");
+	for (const int32 CardId : EntityCardIds)
+	{
+		const FHeroKillEntityCard* Card = Zones.FindEntityCard(CardId);
+		if (Card == nullptr || Card->Location != FHeroKillCardLocation::MakeHand(Seat))
+		{
+			OutError = TEXT("弃牌阶段只能弃置当前手牌");
+			return false;
+		}
+		FHeroKillCardMoveItem Item;
+		Item.EntityCardId = CardId;
+		Item.FromLocation = Card->Location;
+		Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+		DiscardReq.Items.Add(Item);
+	}
+	const FHeroKillCardMoveResult Discarded = MoveCardsWithEquipment(DiscardReq);
 	if (!Discarded.bSuccess)
 	{
 		OutError = Discarded.ErrorReason;

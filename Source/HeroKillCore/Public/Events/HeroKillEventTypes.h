@@ -59,7 +59,46 @@ enum class EHeroKillRequestKind : uint8
 	TransferDamageRespond,
 
 	/** Step 28A：伤害/救回后的取牌窗口（TakeCard / Pass）。 */
-	TakeSettlementCard
+	TakeSettlementCard,
+
+	/** Step 28B：同人同级可选技由持有者自选顺序（SubmitOrder）。 */
+	SkillOrderChoice,
+
+	/** Step 28B：暗拼点封存手牌（Seal / Pass）。 */
+	PindianSeal,
+
+	/** Step 28B：攻心先猜花色（Guess）。 */
+	GongxinGuess,
+
+	/** Step 28B：舍身摸牌直接分配（Assign）。 */
+	SheshenAssign,
+
+	/** Step 28B：濒死求药前的诀别窗口（Farewell / Pass）。 */
+	DyingFarewell
+};
+
+/**
+ * 牌的使用方式（Step 28B）。
+ * 职责：区分原生实体、技能转化、奸雄仿用、响应打出与费用弃置，供 B414 等来源判定读取。
+ * 依赖：无。
+ * 生命周期边界：编译期枚举常量。
+ */
+enum class EHeroKillUsageMode : uint8
+{
+	/** 原生实体牌使用或打出。 */
+	Native = 0,
+
+	/** 技能转化视为牌。 */
+	Convert,
+
+	/** 仿用本回合主动牌（奸雄类）。 */
+	Imitate,
+
+	/** 响应窗口打出。 */
+	Respond,
+
+	/** 作为费用或弃置，不算使用。 */
+	Cost
 };
 
 /**
@@ -98,7 +137,10 @@ enum class EHeroKillEventFrameKind : uint8
 	SkillTrigger,
 
 	/** 目标选牌帧。 */
-	CardSelect
+	CardSelect,
+
+	/** Step 28B：拼点、攻心、舍身等主动交互帧。 */
+	Interaction
 };
 
 /**
@@ -303,6 +345,18 @@ struct HEROKILLCORE_API FHeroKillDecisionRequest
 
 	/** S28A-R1-06：翻后改判窗口当前询问的独立来源标识（配合 ResponderSeat 构成唯一来源键）。 */
 	FString JudgmentModifySourceId;
+
+	/** Step 28B：单项放弃的后果说明，供界面区分 Decline 与 Cancel。 */
+	FString DeclineConsequence;
+
+	/** Step 28B：进入支付选牌后取消的后果说明。 */
+	FString CancelConsequence;
+
+	/** Step 28B：同级自选顺序窗口中待排序的技能实例号。 */
+	TArray<uint64> PendingSkillInstanceIds;
+
+	/** Step 28B：本次窗口推导出的视为牌名；客户端不得自报合法结果。 */
+	FString DerivedTreatedAsCardId;
 };
 
 /**
@@ -345,6 +399,24 @@ struct HEROKILLCORE_API FHeroKillResponse
 
 	/** SkillEffectTarget 阶段选中的分支名（Step 20 启用；无分支时为空）。 */
 	FString ChosenBranch;
+
+	/** Step 28B：有序 0..N 底牌。与 EntityCardId 同时声明视为双重声明并拒绝。 */
+	TArray<int32> BaseEntityCardIds;
+
+	/** Step 28B：来源技能或装备实例号；零底牌响应必须提供合法来源。 */
+	uint64 SourceInstanceId = 0ULL;
+
+	/** Step 28B：使用方式。缺省 Native，旧单牌适配保持该值。 */
+	EHeroKillUsageMode UsageMode = EHeroKillUsageMode::Native;
+
+	/** Step 28B：多目标座位列表（狼牙棒等）；空则回退 ChosenTargetSeat。 */
+	TArray<int32> ChosenTargetSeats;
+
+	/** Step 28B：同级自选顺序提交的技能实例号。 */
+	TArray<uint64> OrderedSkillInstanceIds;
+
+	/** Step 28B：攻心猜测的花色。 */
+	EHeroKillCardSuit GuessedSuit = EHeroKillCardSuit::None;
 };
 
 /**

@@ -57,6 +57,19 @@ public:
 		int32 TargetSeat,
 		FString& OutError);
 
+	/**
+	 * 响应窗口只读预检：核验转化来源、底牌区域与张数，不套用主动出牌阶段的时机、距离与限次。
+	 * 参数：Battle、OwnerSeat、Def、BaseEntityCardIds、OutTreatedAsCardId - 推导出的视为牌；OutError。
+	 * 返回值：响应转化合法返回 true；失败时对局零变更。
+	 */
+	static bool ValidateResponsePrecheck(
+		const FHeroKillBattle& Battle,
+		int32 OwnerSeat,
+		const FHeroKillSkillDefinition& Def,
+		const TArray<int32>& BaseEntityCardIds,
+		FString& OutTreatedAsCardId,
+		FString& OutError);
+
 private:
 	friend class FHeroKillSkillExecutor;
 

@@ -6,7 +6,9 @@
 #include "Effects/HeroKillEquipmentPlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Decks/HeroKillHandEmptyFacts.h"
 #include "Skills/HeroKillSkillAuras.h"
+#include "Skills/HeroKillSkillInteraction.h"
 
 namespace HeroKillEquipInternal
 {
@@ -33,10 +35,10 @@ namespace HeroKillEquipInternal
 	}
 
 	/** 实时派生指定座位的武器攻击范围（无武器或未配置时默认 1）。 */
-	int32 DeriveAttackRange(const FHeroKillBattle& Battle, int32 Seat)
+	int32 DeriveAttackRange(const FHeroKillBattle& Battle, int32 Seat, const TArray<int32>& IgnoredEquipmentIds = TArray<int32>())
 	{
 		const int32 WeaponId = Battle.GetZones().GetEquipmentCardInSlot(Seat, EHeroKillEquipmentSlot::Weapon);
-		if (WeaponId == FHeroKillEntityCard::InvalidEntityCardId)
+		if (WeaponId == FHeroKillEntityCard::InvalidEntityCardId || IgnoredEquipmentIds.Contains(WeaponId))
 		{
 			return 1;
 		}
@@ -59,10 +61,10 @@ namespace HeroKillEquipInternal
 	}
 
 	/** 实时派生指定座位指定坐骑槽位的距离修正（无坐骑或未配置时默认 0）。 */
-	int32 DeriveDistanceDelta(const FHeroKillBattle& Battle, int32 Seat, EHeroKillEquipmentSlot Slot)
+	int32 DeriveDistanceDelta(const FHeroKillBattle& Battle, int32 Seat, EHeroKillEquipmentSlot Slot, const TArray<int32>& IgnoredEquipmentIds = TArray<int32>())
 	{
 		const int32 HorseId = Battle.GetZones().GetEquipmentCardInSlot(Seat, Slot);
-		if (HorseId == FHeroKillEntityCard::InvalidEntityCardId)
+		if (HorseId == FHeroKillEntityCard::InvalidEntityCardId || IgnoredEquipmentIds.Contains(HorseId))
 		{
 			return 0;
 		}
@@ -134,26 +136,64 @@ namespace HeroKillEquipInternal
 
 FHeroKillCardMoveResult FHeroKillBattle::MoveCardsWithEquipment(const FHeroKillCardMoveBatchRequest& Request)
 {
+	TArray<int32> HandCountsBefore;
+	HandCountsBefore.Reserve(Players.Num());
+	for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
+	{
+		HandCountsBefore.Add(Zones.GetHandCards(Seat).Num());
+	}
+
+	FHeroKillCardMoveResult Result;
 	if (!Request.Items.ContainsByPredicate([](const FHeroKillCardMoveItem& Item)
 	{
 		return Item.FromLocation.Zone == EHeroKillCardZone::Equipment || Item.ToLocation.Zone == EHeroKillCardZone::Equipment;
 	}))
 	{
-		return Zones.MoveCards(Request);
+		Result = Zones.MoveCards(Request);
+	}
+	else
+	{
+		FHeroKillSkillRegistry Staged = SkillRegistry;
+		if (!HeroKillEquipInternal::StageEquipmentSkills(*this, Request, Staged, Result.ErrorReason))
+		{
+			return Result;
+		}
+		Result = Zones.MoveCards(Request);
+		if (Result.bSuccess)
+		{
+			SkillRegistry = MoveTemp(Staged);
+		}
 	}
 
-	FHeroKillSkillRegistry Staged = SkillRegistry;
-	FHeroKillCardMoveResult Result;
-	if (!HeroKillEquipInternal::StageEquipmentSkills(*this, Request, Staged, Result.ErrorReason))
-	{
-		return Result;
-	}
-	Result = Zones.MoveCards(Request);
 	if (Result.bSuccess)
 	{
-		SkillRegistry = MoveTemp(Staged);
+		TArray<FHeroKillHandEmptyFact> Facts;
+		FHeroKillHandEmptyFacts::Collect(*this, Request, HandCountsBefore, Facts);
+		Result.EmptiedHandSeats.Reset();
+		for (const FHeroKillHandEmptyFact& Fact : Facts)
+		{
+			Result.EmptiedHandSeats.Add(Fact.HolderSeat);
+		}
+		FString DispatchError;
+		if (!FHeroKillHandEmptyFacts::Dispatch(*this, Facts, DispatchError))
+		{
+			Result.bSuccess = false;
+			Result.ErrorReason = DispatchError;
+		}
 	}
 	return Result;
+}
+
+bool FHeroKillBattle::DrawCardsForS28B(int32 Seat, int32 Count, uint64 BatchEventId, FString& OutError)
+{
+	const FHeroKillDrawResult Drawn = Zones.DrawCards(Seat, Count, Rng, BatchEventId);
+	if (!Drawn.bSuccess)
+	{
+		OutError = Drawn.ErrorReason;
+		return false;
+	}
+	OutError.Reset();
+	return true;
 }
 
 bool FHeroKillEquipmentPlay::TryReplace(
@@ -213,6 +253,11 @@ bool FHeroKillEquipmentPlay::TryReplace(
 	}
 
 	Request.BatchEventId = EventId;
+	TArray<int32> HandCountsBefore;
+	for (int32 HandSeat = 0; HandSeat < Battle.GetSeatCount(); ++HandSeat)
+	{
+		HandCountsBefore.Add(Battle.Zones.GetHandCards(HandSeat).Num());
+	}
 	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
 	if (!Moved.bSuccess)
 	{
@@ -222,14 +267,35 @@ bool FHeroKillEquipmentPlay::TryReplace(
 	}
 
 	Battle.SkillRegistry = MoveTemp(Staged);
+	TArray<FHeroKillHandEmptyFact> Facts;
+	FHeroKillHandEmptyFacts::Collect(Battle, Request, HandCountsBefore, Facts);
+	if (!FHeroKillHandEmptyFacts::Dispatch(Battle, Facts, OutError))
+	{
+		Battle.MarkInternalFault(OutError);
+		return false;
+	}
 	Battle.bRoundProgress = true;
 	Battle.RecordCommittedInput(CommandTag, true);
+	const FHeroKillEntityCard* Equipped = Battle.Zones.FindEntityCard(EntityCardId);
+	if (Equipped != nullptr)
+	{
+		FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, Seat, Equipped->CardId, true);
+	}
 	Battle.EndRootOperation();
 	OutError.Reset();
 	return true;
 }
 
 FHeroKillDistanceInput FHeroKillEquipmentPlay::GetDistance(const FHeroKillBattle& Battle, int32 ActorSeat, int32 TargetSeat)
+{
+	return GetDistanceIgnoring(Battle, ActorSeat, TargetSeat, TArray<int32>());
+}
+
+FHeroKillDistanceInput FHeroKillEquipmentPlay::GetDistanceIgnoring(
+	const FHeroKillBattle& Battle,
+	int32 ActorSeat,
+	int32 TargetSeat,
+	const TArray<int32>& IgnoredEquipmentIds)
 {
 	using namespace HeroKillEquipInternal;
 
@@ -238,14 +304,13 @@ FHeroKillDistanceInput FHeroKillEquipmentPlay::GetDistance(const FHeroKillBattle
 	const bool bTargetOk = Battle.IsValidSeat(TargetSeat);
 	const int32 RingDist = (bActorOk && bTargetOk) ? Battle.ComputeBaseRingDistance(ActorSeat, TargetSeat) : INDEX_NONE;
 	Distance.BaseDistance = (RingDist >= 0) ? RingDist : 1;
-	Distance.AttackRange = bActorOk ? DeriveAttackRange(Battle, ActorSeat) : 1;
-	Distance.OffensiveModifier = bActorOk ? DeriveDistanceDelta(Battle, ActorSeat, EHeroKillEquipmentSlot::OffensiveHorse) : 0;
-	Distance.DefensiveModifier = bTargetOk ? DeriveDistanceDelta(Battle, TargetSeat, EHeroKillEquipmentSlot::DefensiveHorse) : 0;
+	Distance.AttackRange = bActorOk ? DeriveAttackRange(Battle, ActorSeat, IgnoredEquipmentIds) : 1;
+	Distance.OffensiveModifier = bActorOk ? DeriveDistanceDelta(Battle, ActorSeat, EHeroKillEquipmentSlot::OffensiveHorse, IgnoredEquipmentIds) : 0;
+	Distance.DefensiveModifier = bTargetOk ? DeriveDistanceDelta(Battle, TargetSeat, EHeroKillEquipmentSlot::DefensiveHorse, IgnoredEquipmentIds) : 0;
 
-	// Step 21/28：实时叠加双方当前有效被动光环的距离与攻击范围修正（禁用即刻消失、恢复绝不重影）。
 	if (bActorOk)
 	{
-		const FHeroKillSkillAuraSummary ActorAura = FHeroKillSkillAuras::DeriveSeatAura(Battle, ActorSeat);
+		const FHeroKillSkillAuraSummary ActorAura = FHeroKillSkillAuras::DeriveSeatAuraIgnoring(Battle, ActorSeat, IgnoredEquipmentIds);
 		Distance.AttackRange = FMath::Max(1, Distance.AttackRange + ActorAura.AttackRangeDelta);
 		Distance.OffensiveModifier += ActorAura.OffensiveDistanceDelta;
 	}

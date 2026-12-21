@@ -385,6 +385,9 @@ public:
 	/** 排序后的只读序列。 */
 	const TArray<FHeroKillSkillTrigger>& GetOrdered() const { return Ordered; }
 
+	/** Step 28B：按持有者自选结果替换已排序队列。 */
+	void ReplaceOrdered(const TArray<FHeroKillSkillTrigger>& InOrdered) { Ordered = InOrdered; }
+
 	/** 出队即将执行前重验（离线兼容重载）。 */
 	bool TryPrepareExecute(int32 Index, const FHeroKillSkillRegistry& Registry, FHeroKillSkillSkip& OutSkip) const;
 

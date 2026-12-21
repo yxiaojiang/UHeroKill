@@ -6,6 +6,8 @@
 #include "Effects/HeroKillDelayedPlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Cards/HeroKillCardDefinition.h"
+#include "Skills/HeroKillSkillInteraction.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillZoneEffects.h"
 
@@ -49,6 +51,7 @@ bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDela
 		OutError = TEXT("延时牌不在当前行动方手牌中");
 		return false;
 	}
+	const FString PlacedCardId = !Binding.CardName.IsEmpty() ? Binding.CardName : Card->CardId;
 	// S28A-R1-07：按显式生效牌名对目标判定区统一禁重（正式派发入口已必填 Def->CardId）；
 	// 低层历史 S19A 夹具未填 CardName 时保持兼容，不误拦截旧预算测试。
 	if (!Binding.CardName.IsEmpty() && SeatHasDelayedCardName(Battle, TargetSeat, Binding.CardName))
@@ -96,7 +99,7 @@ bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDela
 	Item.ToLocation = FHeroKillCardLocation::MakeJudgment(TargetSeat);
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
@@ -108,6 +111,7 @@ bool FHeroKillDelayedPlay::TryPlace(FHeroKillBattle& Battle, const FHeroKillDela
 	Battle.DelayedBindings.Add(Binding);
 	Battle.bRoundProgress = true;
 	Battle.RecordCommittedInput(CommandTag, true);
+	FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, Battle.ActiveSeat, PlacedCardId, false);
 	Battle.EndRootOperation();
 	OutError.Reset();
 	return true;
@@ -242,7 +246,7 @@ bool FHeroKillDelayedPlay::StartNextInteractiveDelayed(FHeroKillBattle& Battle, 
 		Item.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		MoveReq.Items.Add(Item);
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(MoveReq);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(MoveReq);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
@@ -454,16 +458,32 @@ bool FHeroKillDelayedPlay::ContinueAfterNullifyResponse(FHeroKillBattle& Battle,
 		const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(Response.EntityCardId);
 		if (Card != nullptr)
 		{
+			const FString NullifyCardDefId = Card->CardId;
 			FHeroKillCardMoveBatchRequest Req;
 			Req.BatchEventId = Battle.DelayedActive.EventId;
 			Req.ReasonTag = TEXT("DelayedNullify");
 			FHeroKillCardMoveItem Item;
 			Item.EntityCardId = Response.EntityCardId;
 			Item.FromLocation = Card->Location;
-			Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			Item.ToLocation = FHeroKillCardLocation::MakeSettlement(Battle.DelayedActive.EventId);
 			Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 			Req.Items.Add(Item);
-			const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Req);
+			FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Req);
+			if (!Moved.bSuccess)
+			{
+				OutError = Moved.ErrorReason;
+				return false;
+			}
+			const FHeroKillCardDefinition* NullifyDef = Battle.FindCardDefinition(NullifyCardDefId);
+			if (NullifyDef != nullptr)
+			{
+				FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(
+					Battle, Response.ResponderSeat, *NullifyDef, EHeroKillUsageMode::Native, Battle.DelayedActive.EventId);
+			}
+			Req.Items[0].FromLocation = FHeroKillCardLocation::MakeSettlement(Battle.DelayedActive.EventId);
+			Req.Items[0].ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			Req.ReasonTag = TEXT("DelayedNullifyFinish");
+			Moved = Battle.MoveCardsWithEquipment(Req);
 			if (!Moved.bSuccess)
 			{
 				OutError = Moved.ErrorReason;
@@ -506,7 +526,7 @@ bool FHeroKillDelayedPlay::ContinueAfterTakeCardResponse(FHeroKillBattle& Battle
 		Item.ToLocation = FHeroKillCardLocation::MakeHand(Response.ResponderSeat);
 		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		Req.Items.Add(Item);
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Req);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Req);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
@@ -607,7 +627,7 @@ bool FHeroKillDelayedPlay::FinalizeDelayedCardDestination(FHeroKillBattle& Battl
 			}
 		}
 		Req.Items.Add(Item);
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Req);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Req);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
@@ -719,7 +739,7 @@ bool FHeroKillDelayedPlay::TryResolveJudgmentPhase(FHeroKillBattle& Battle, FStr
 		Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		Request.Items.Add(Item);
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;

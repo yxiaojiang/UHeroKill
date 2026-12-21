@@ -15,6 +15,7 @@
 #include "Effects/HeroKillVitality.h"
 #include "Effects/HeroKillZoneEffects.h"
 #include "Rules/HeroKillCombatRules.h"
+#include "Skills/HeroKillSkillInteraction.h"
 
 namespace HeroKillDispatcherInternal
 {
@@ -129,7 +130,28 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 	// 3.1 基础进攻牌（杀）：EFF_DEAL_DAMAGE
 	if (HandlerId == TEXT("EFF_DEAL_DAMAGE"))
 	{
-		if (TargetSeats.Num() < Def->MinTargets || TargetSeats.Num() > Def->MaxTargets || TargetSeats.Num() != 1)
+		int32 MaxTargets = Def->MaxTargets > 0 ? Def->MaxTargets : 1;
+		bool bAllowMulti = false;
+		const int32 WeaponId = Battle.GetZones().GetEquipmentCardInSlot(Seat, EHeroKillEquipmentSlot::Weapon);
+		const FHeroKillEntityCard* WeaponCard = Battle.GetZones().FindEntityCard(WeaponId);
+		const FHeroKillCardDefinition* WeaponDef = WeaponCard ? Battle.FindCardDefinition(WeaponCard->CardId) : nullptr;
+		const bool bEmptyHandAfterPlay = Battle.GetZones().GetHandCards(Seat).Num() == 1;
+		if (WeaponDef != nullptr && bEmptyHandAfterPlay)
+		{
+			for (const FHeroKillEffectSpec& WeaponEffect : WeaponDef->Effects)
+			{
+				if (WeaponEffect.HandlerId == TEXT("EFF_STAT_EMPTY_HAND_MULTI"))
+				{
+					int32 EmptyMax = 3;
+					TryGetIntParam(WeaponEffect, TEXT("MaxTargets"), EmptyMax);
+					MaxTargets = FMath::Max(MaxTargets, EmptyMax);
+					bAllowMulti = true;
+				}
+			}
+		}
+		if ((!bAllowMulti && TargetSeats.Num() != 1)
+			|| TargetSeats.Num() < FMath::Max(1, Def->MinTargets)
+			|| TargetSeats.Num() > MaxTargets)
 		{
 			OutError = TEXT("进攻牌目标数量不符合卡牌定义");
 			return false;
@@ -143,13 +165,25 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 				return false;
 			}
 		}
-		return FHeroKillStrikePlay::TryBegin(
+		if (TargetSeats.Num() == 1)
+		{
+			return FHeroKillStrikePlay::TryBegin(
+				Battle,
+				EntityCardId,
+				TargetSeats[0],
+				Damage,
+				Def->ResponseCardIds,
+				Def->LimitPerTurn,
+				OutError);
+		}
+		return FHeroKillStrikePlay::TryBeginMultiTarget(
 			Battle,
 			EntityCardId,
-			TargetSeats[0],
+			TargetSeats,
 			Damage,
 			Def->ResponseCardIds,
 			Def->LimitPerTurn,
+			false,
 			OutError);
 	}
 
@@ -188,30 +222,30 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 			return false;
 		}
 		const int32 EffectSeat = TargetSeats.Num() == 1 ? TargetSeats[0] : Seat;
-		// 若卡牌配置了可抵消白名单（如测试态无懈可击场景），走正式锦囊抵消挂起路径（由默认敌方响应抵消，效果归行动方）。
-		if (Def->ResponseCardIds.Num() > 0)
-		{
-			const int32 DefaultResponder = (TargetSeats.Num() == 1) ? TargetSeats[0] : Battle.FindDefaultOpponentSeat(Seat);
-			if (!Battle.IsValidSeat(DefaultResponder))
-			{
-				OutError = TEXT("找不到可用的默认抵消响应座位");
-				return false;
-			}
-			FHeroKillTrickTarget TrickTarget;
-			TrickTarget.Seat = DefaultResponder;
-			TrickTarget.EffectKind = 0;
-			TrickTarget.Amount = DrawCount;
-			TrickTarget.EffectSeat = EffectSeat;
-			return FHeroKillTrickPlay::TryBegin(Battle, EntityCardId, { TrickTarget }, Def->ResponseCardIds, OutError);
-		}
 		const FHeroKillPlayerState* TargetPlayer = Battle.FindPlayer(EffectSeat);
 		if (TargetPlayer == nullptr || !TargetPlayer->bAlive)
 		{
 			OutError = TEXT("摸牌目标不存在或已死亡");
 			return false;
 		}
+		int32 DefaultResponder = INDEX_NONE;
+		if (!Def->ResponseCardIds.IsEmpty())
+		{
+			if (Battle.Trick.bActive || Battle.Dying.bActive)
+			{
+				OutError = TEXT("已有未结束的锦囊或濒死");
+				return false;
+			}
+			DefaultResponder = (TargetSeats.Num() == 1 && TargetSeats[0] != Seat)
+				? TargetSeats[0]
+				: Battle.FindDefaultOpponentSeat(Seat);
+			if (!Battle.IsValidSeat(DefaultResponder))
+			{
+				OutError = TEXT("找不到可用的默认抵消响应座位");
+				return false;
+			}
+		}
 
-		// 无抵消名单的直接摸牌锦囊：共用同一根 EventId 入结算区 -> 摸牌 -> 收尾入弃牌堆。
 		const FString CommandTag = FString::Printf(TEXT("PlayCard(Seat=%d,Card=%d,Def=%s,Draw=%d)"), Seat, EntityCardId, *Def->CardId, DrawCount);
 		Battle.BeginRootOperation(CommandTag);
 		uint64 EventId = 0ULL;
@@ -228,7 +262,7 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		MoveIn.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 		MoveIn.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		ToSettle.Items.Add(MoveIn);
-		const FHeroKillCardMoveResult MovedIn = Battle.Zones.MoveCards(ToSettle);
+		const FHeroKillCardMoveResult MovedIn = Battle.MoveCardsWithEquipment(ToSettle);
 		if (!MovedIn.bSuccess)
 		{
 			OutError = MovedIn.ErrorReason;
@@ -237,49 +271,23 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		}
 		FHeroKillEventFrame Frame;
 		Frame.EventId = EventId;
+		Frame.FrameKind = EHeroKillEventFrameKind::Trick;
 		Frame.ParentEventId = 0ULL;
 		Battle.EventStack.Add(Frame);
 		Battle.bRoundProgress = true;
 		Battle.RecordCommittedInput(CommandTag, true);
-
-		const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, DrawCount, EventId);
-		if (!Drawn.bSuccess)
-		{
-			OutError = Drawn.ErrorReason;
-			if (Battle.MatchOutcome != EHeroKillMatchOutcome::BudgetExceeded && !Battle.bInternalFaulted)
-			{
-				Battle.MarkInternalFault(OutError);
-			}
-			return false;
-		}
-
-		const FHeroKillEntityCard* Current = Battle.Zones.FindEntityCard(EntityCardId);
-		if (Current != nullptr && Current->Location == FHeroKillCardLocation::MakeSettlement(EventId))
-		{
-			FHeroKillCardMoveBatchRequest ToDiscard;
-			ToDiscard.BatchEventId = EventId;
-			ToDiscard.ReasonTag = TEXT("PlayDrawTrickFinish");
-			FHeroKillCardMoveItem MoveOut;
-			MoveOut.EntityCardId = EntityCardId;
-			MoveOut.FromLocation = Current->Location;
-			MoveOut.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			MoveOut.InsertPosition = EHeroKillZoneInsertPosition::Back;
-			ToDiscard.Items.Add(MoveOut);
-			const FHeroKillCardMoveResult MovedOut = Battle.Zones.MoveCards(ToDiscard);
-			if (!MovedOut.bSuccess)
-			{
-				OutError = MovedOut.ErrorReason;
-				Battle.MarkInternalFault(OutError);
-				return false;
-			}
-		}
-		if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
-		{
-			Battle.EventStack.Pop();
-		}
-		Battle.EndRootOperation();
-		OutError.Reset();
-		return true;
+		return FHeroKillTrickPlay::TryExecuteLockedDrawTrick(
+			Battle,
+			EventId,
+			Seat,
+			*Def,
+			EHeroKillUsageMode::Native,
+			{ EntityCardId },
+			EffectSeat,
+			DefaultResponder,
+			DrawCount,
+			true,
+			OutError);
 	}
 
 	// 3.4 弃置/转移目标牌（过拆 / 顺牵）：EFF_DISCARD_TARGET_CARD / EFF_TRANSFER_TARGET_CARD
@@ -348,7 +356,7 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		MoveIn.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 		MoveIn.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		ToSettle.Items.Add(MoveIn);
-		const FHeroKillCardMoveResult MovedIn = Battle.Zones.MoveCards(ToSettle);
+		const FHeroKillCardMoveResult MovedIn = Battle.MoveCardsWithEquipment(ToSettle);
 		if (!MovedIn.bSuccess)
 		{
 			OutError = MovedIn.ErrorReason;
@@ -362,6 +370,8 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		Battle.EventStack.Add(Frame);
 		Battle.bRoundProgress = true;
 		Battle.RecordCommittedInput(CommandTag, true);
+		Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Seat, *Def, EHeroKillUsageMode::Native, EventId);
 
 		// 构造脱敏候选列表：手牌仅暴露不透明盲选令牌并内部锁定映射，装备/判定公开实体 ID。
 		Battle.SelectTarget.Reset();
@@ -485,7 +495,7 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		MoveIn.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 		MoveIn.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		ToSettle.Items.Add(MoveIn);
-		const FHeroKillCardMoveResult MovedIn = Battle.Zones.MoveCards(ToSettle);
+		const FHeroKillCardMoveResult MovedIn = Battle.MoveCardsWithEquipment(ToSettle);
 		if (!MovedIn.bSuccess)
 		{
 			OutError = MovedIn.ErrorReason;
@@ -499,6 +509,8 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		Battle.EventStack.Add(Frame);
 		Battle.bRoundProgress = true;
 		Battle.RecordCommittedInput(CommandTag, true);
+		Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Seat, *Def, EHeroKillUsageMode::Native, EventId);
 
 		FHeroKillJudgmentPredicate Predicate;
 		Predicate.bMatchColor = true;
@@ -538,7 +550,7 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 			MoveOut.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 			MoveOut.InsertPosition = EHeroKillZoneInsertPosition::Back;
 			ToDiscard.Items.Add(MoveOut);
-			const FHeroKillCardMoveResult MovedOut = Battle.Zones.MoveCards(ToDiscard);
+			const FHeroKillCardMoveResult MovedOut = Battle.MoveCardsWithEquipment(ToDiscard);
 			if (!MovedOut.bSuccess)
 			{
 				OutError = MovedOut.ErrorReason;
@@ -550,6 +562,7 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		{
 			Battle.EventStack.Pop();
 		}
+		FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, Seat, Def->CardId, false);
 		Battle.EndRootOperation();
 		OutError.Reset();
 		return true;
@@ -650,7 +663,7 @@ bool FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(
 		MoveOut.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		MoveOut.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		ToDiscard.Items.Add(MoveOut);
-		const FHeroKillCardMoveResult MovedOut = Battle.Zones.MoveCards(ToDiscard);
+		const FHeroKillCardMoveResult MovedOut = Battle.MoveCardsWithEquipment(ToDiscard);
 		if (!MovedOut.bSuccess)
 		{
 			OutError = MovedOut.ErrorReason;
@@ -662,6 +675,10 @@ bool FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(
 	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
 	{
 		Battle.EventStack.Pop();
+	}
+	if (SourceCard != nullptr)
+	{
+		FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, ActorSeat, SourceCard->CardId, false);
 	}
 	Battle.SelectTarget.Reset();
 	Battle.EndRootOperation();

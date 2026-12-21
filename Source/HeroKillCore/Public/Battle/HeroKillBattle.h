@@ -11,6 +11,7 @@
 #include "Effects/HeroKillDelayedPlay.h"
 #include "Events/HeroKillEventTypes.h"
 #include "Events/HeroKillResumeTypes.h"
+#include "Events/HeroKillS28BTypes.h"
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
@@ -161,6 +162,15 @@ struct FHeroKillStrikeContinuation
 	/** Step 28A：本击允许的防御牌白名单。 */
 	FString PendingFollowupCardId;
 	TArray<FString> ResponseCardIds;
+	/** Step 28B：零底牌防具判定进行中，判定返回后按结果决定是否视为防御成功。 */
+	bool bAwaitingArmorJudge = false;
+	/** Step 28B：本次防御需要的独立闪避次数；连续两闪分属独立请求。 */
+	int32 RequiredDefendCount = 1;
+	int32 DefendPaidCount = 0;
+	/** Step 28B：杀入结算区瞬间锁定的目标，空手派发不得改写。 */
+	TArray<int32> LockedTargetSeats;
+	/** 生效牌定义 ID（原生与转化杀结清后统一写入主动出牌记录）。 */
+	FString EffectiveCardId;
 
 	void Reset()
 	{
@@ -186,6 +196,11 @@ struct FHeroKillStrikeContinuation
 		VisitedTargetSeats.Reset();
 		PendingFollowupCardId.Reset();
 		ResponseCardIds.Reset();
+		bAwaitingArmorJudge = false;
+		RequiredDefendCount = 1;
+		DefendPaidCount = 0;
+		LockedTargetSeats.Reset();
+		EffectiveCardId.Reset();
 	}
 };
 
@@ -211,6 +226,8 @@ struct FHeroKillDyingContinuation
 	int32 AskIndex = 0;
 	bool bHealedThisRound = false;
 	bool bAskEnemiesInRange = false;
+	/** Step 28B：求药前诀别窗口是否已经询问过。 */
+	bool bFarewellAsked = false;
 	/** S28A-R1-03 (B289)：true 表示本次濒死由非伤害体力流失（如自减体力）引发，救回后不得派发普通受伤技。 */
 	bool bIsHpLoss = false;
 	TArray<FString> RescueCardIds;
@@ -230,6 +247,7 @@ struct FHeroKillDyingContinuation
 		AskIndex = 0;
 		bHealedThisRound = false;
 		bAskEnemiesInRange = false;
+		bFarewellAsked = false;
 		bIsHpLoss = false;
 		RescueCardIds.Reset();
 	}
@@ -258,6 +276,12 @@ struct FHeroKillTrickContinuation
 	TArray<int32> EffectAmounts;
 	TArray<uint8> EffectKinds;
 	TArray<FString> NullifyCardIds;
+	/** 生效牌定义 ID（原生、转化、仿用统一写入，结清记录不依赖物理底牌或易变全局来源）。 */
+	FString EffectiveCardId;
+	/** 本次锦囊的来源分类。 */
+	EHeroKillUsageMode UsageMode = EHeroKillUsageMode::Native;
+	/** 结清后是否更新本回合主动出牌记录。 */
+	bool bRecordActivePlayOnFinish = true;
 
 	/** Step 28A：扩展锦囊模式（普通/决斗/借刀/五谷）。 */
 	EHeroKillTrickMode Mode = EHeroKillTrickMode::Standard;
@@ -297,6 +321,9 @@ struct FHeroKillTrickContinuation
 		EffectAmounts.Reset();
 		EffectKinds.Reset();
 		NullifyCardIds.Reset();
+		EffectiveCardId.Reset();
+		UsageMode = EHeroKillUsageMode::Native;
+		bRecordActivePlayOnFinish = true;
 		Mode = EHeroKillTrickMode::Standard;
 		bEnableMultiLayerNullify = false;
 		CurrentNullifyLayer = 0;
@@ -671,6 +698,12 @@ public:
 	/** Step 28A：只读获取当前事件栈深度。 */
 	int32 GetEventStackDepth() const { return EventStack.Num(); }
 
+	/** Step 28B：本回合已成功提交的主动出杀次数。 */
+	int32 GetStrikeUsesThisTurn() const { return StrikeUsesThisTurn; }
+
+	/** Step 28B：只读获取空手事实、交互续体与使用方式等附加状态。 */
+	const FHeroKillS28BBattleState& GetS28BState() const { return S28B; }
+
 	/** 只读获取局内技能注册表（Step 20）。 */
 	const FHeroKillSkillRegistry& GetSkillRegistry() const { return SkillRegistry; }
 
@@ -714,8 +747,8 @@ private:
 	/** 统一顶层行动闸门（不校验特定阶段，仅校验已开局与当前行动方存活等通用条件，用于 TryAdvancePhase）。 */
 	bool EnsureCanActCurrentPhase(const TCHAR* ActionName, FString& OutError) const;
 
-	/** 只读响应预检。失败时保证对局零变更。 */
-	bool ValidateDecision(const FHeroKillResponse& Response, FString& OutError) const;
+	/** 只读响应预检并输出预检确认的使用分类。失败时保证对局零变更。 */
+	bool ValidateDecision(const FHeroKillResponse& Response, EHeroKillUsageMode& OutConfirmedUsageMode, FString& OutError) const;
 
 	/** 标记外层根操作开始并记录根命令描述，保证子事件不会提前清零操作预算。 */
 	void BeginRootOperation(const FString& RootCommand);
@@ -801,6 +834,12 @@ private:
 	friend class FHeroKillSkillChain;
 	friend class FHeroKillVirtualCardConvert;
 	friend class FHeroKillBattleTestAccessor;
+	friend class FHeroKillPaymentPrecheck;
+	friend class FHeroKillHandEmptyFacts;
+	friend class FHeroKillObserverViews;
+	friend class FHeroKillSkillInteraction;
+	friend class FHeroKillDyingExclusive;
+	friend class FHeroKillEffectiveSuit;
 
 	uint64 BattleId = 0ULL;
 	uint64 BattleSeed = 0ULL;
@@ -915,8 +954,13 @@ private:
 	TArray<TArray<FEquippedSeal>> EquippedSeals;
 	uint64 NextSealAnchorId = 1;
 	FHeroKillDeckDefinition DeckCopy;
-	/** 提交可能涉及装备的移牌批次。失败返回诊断，牌区和技能注册表均保持原状。 */
+	/** 提交可能涉及装备的移牌批次。失败返回诊断，牌区和技能注册表均保持原状。成功后记录空手事实。 */
 	FHeroKillCardMoveResult MoveCardsWithEquipment(const FHeroKillCardMoveBatchRequest& Request);
+
+	/** Step 28B：摸牌并在空手事实之后供强运、谪仙等入口复用。 */
+	bool DrawCardsForS28B(int32 Seat, int32 Count, uint64 BatchEventId, FString& OutError);
+
+	FHeroKillS28BBattleState S28B;
 
 	FHeroKillCardZoneManager Zones;
 	FHeroKillBattleRng Rng;

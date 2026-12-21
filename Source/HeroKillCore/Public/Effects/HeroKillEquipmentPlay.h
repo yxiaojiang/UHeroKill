@@ -28,6 +28,17 @@ public:
 	 */
 	static FHeroKillDistanceInput GetDistance(const FHeroKillBattle& Battle, int32 ActorSeat, int32 TargetSeat);
 
+	/**
+	 * 在模拟支付视图下计算距离：IgnoredEquipmentIds 中的装备视为已离区。
+	 * 参数：Battle、ActorSeat、TargetSeat 同 GetDistance；IgnoredEquipmentIds - 拟移走的装备实体。
+	 * 返回值：排除指定装备后的距离输入。
+	 */
+	static FHeroKillDistanceInput GetDistanceIgnoring(
+		const FHeroKillBattle& Battle,
+		int32 ActorSeat,
+		int32 TargetSeat,
+		const TArray<int32>& IgnoredEquipmentIds);
+
 private:
 	friend class FHeroKillCardPlayDispatcher;
 	friend class FHeroKillBattleTestAccessor;

@@ -178,6 +178,9 @@ struct FHeroKillSkillTriggerContinuation
 	FHeroKillFunnelKey PendingAppendedFunnelKey;
 	bool bPendingAppendedForcedTest = false;
 
+	/** Step 28B：当前机会中已被 Cancel 关闭的可选技能持有者座位。 */
+	TSet<int32> CancelledOptionalOwners;
+
 	/** 重置续体全部字段。 */
 	void Reset()
 	{
@@ -211,6 +214,7 @@ struct FHeroKillSkillTriggerContinuation
 		PendingAppendedChosenBranch.Reset();
 		PendingAppendedFunnelKey = FHeroKillFunnelKey();
 		bPendingAppendedForcedTest = false;
+		CancelledOptionalOwners.Reset();
 	}
 };
 
@@ -283,6 +287,8 @@ public:
 		FString& OutError);
 
 private:
+	friend class FHeroKillSkillInteraction;
+
 	/** 由 FHeroKillBattle::TryCommitActiveSkillIntent 调用，执行主动技能提交。 */
 	static bool TryCommitActiveSkill(
 		FHeroKillBattle& Battle,

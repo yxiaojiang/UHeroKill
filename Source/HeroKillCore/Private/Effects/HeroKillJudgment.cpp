@@ -227,7 +227,7 @@ bool FHeroKillJudgment::TryFlip(
 			Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 			RecycleRequest.Items.Add(Item);
 		}
-		const FHeroKillCardMoveResult Recycled = Battle.Zones.MoveCards(RecycleRequest);
+		const FHeroKillCardMoveResult Recycled = Battle.MoveCardsWithEquipment(RecycleRequest);
 		if (!Recycled.bSuccess)
 		{
 			OutError = Recycled.ErrorReason;
@@ -561,7 +561,7 @@ bool FHeroKillJudgment::ResumeInteractiveJudgment(FHeroKillBattle& Battle, FStri
 					Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 					RecycleRequest.Items.Add(Item);
 				}
-				const FHeroKillCardMoveResult Recycled = Battle.Zones.MoveCards(RecycleRequest);
+				const FHeroKillCardMoveResult Recycled = Battle.MoveCardsWithEquipment(RecycleRequest);
 				if (!Recycled.bSuccess || !Battle.Zones.ShuffleDrawPile(Battle.Rng, OutError))
 				{
 					OutError = Recycled.bSuccess ? OutError : Recycled.ErrorReason;

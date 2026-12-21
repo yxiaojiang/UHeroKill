@@ -85,6 +85,15 @@ public:
 		const FHeroKillCardLocation& To,
 		FString& OutError);
 
+	/** 测试夹具：按指定原因整批移牌，用于空手排除与关联技能回归。 */
+	static bool TryMoveCardsWithReasonForTest(
+		FHeroKillBattle& Battle,
+		const TArray<int32>& EntityCardIds,
+		const FHeroKillCardLocation& From,
+		const FHeroKillCardLocation& To,
+		const FString& ReasonTag,
+		FString& OutError);
+
 	/** 按轮末规则立即计算结局（不推进阶段，供双死夹具核对优先级）。 */
 	static EHeroKillMatchOutcome EvaluateRoundEnd(const FHeroKillBattle& Battle);
 
@@ -249,6 +258,9 @@ public:
 
 	/** Step 28A 测试夹具：直接从外部设置当前进攻发起者生死（模拟 B76/B289 边界）。 */
 	static void SetStrikeActorDeathExemptionForTest(FHeroKillBattle& Battle, bool bContinueAfterActorDeath);
+
+	/** Step 28B 测试夹具：设置当前防御需要的独立闪避次数。 */
+	static void SetRequiredDefendCountForTest(FHeroKillBattle& Battle, int32 Count);
 
 	/** S28A-R1-03 测试夹具：启动有序多目标进攻（支持同席重叠两刀绝不去重，验证 B274/B76/B289）。 */
 	static bool TryBeginMultiTargetStrikeForTest(

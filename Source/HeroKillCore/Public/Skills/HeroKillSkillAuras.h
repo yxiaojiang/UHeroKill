@@ -40,6 +40,9 @@ struct HEROKILLCORE_API FHeroKillSkillAuraSummary
 
 	/** 本座位的杀是否忽略目标防具来源。 */
 	bool bIgnoreArmor = false;
+
+	/** Step 28B：是否解除主动出杀次数限制。 */
+	bool bUnlimitedStrike = false;
 };
 
 /**
@@ -60,9 +63,26 @@ public:
 	static FHeroKillSkillAuraSummary DeriveSeatAura(const FHeroKillBattle& Battle, int32 Seat, int32 IgnoredEquipmentId = 0);
 
 	/**
+	 * 在模拟支付视图下汇总光环：IgnoredEquipmentIds 中的装备视为已离区。
+	 */
+	static FHeroKillSkillAuraSummary DeriveSeatAuraIgnoring(
+		const FHeroKillBattle& Battle,
+		int32 Seat,
+		const TArray<int32>& IgnoredEquipmentIds);
+
+	/**
 	 * 结合实时被动光环计算指定座位本回合有效的基础进攻牌（杀）次数上限。
 	 * 参数：Battle - 当前对局；Seat - 出牌座位；BaseLimitPerTurn - 卡牌定义基础每回合上限（0 表示不限次）。
 	 * 返回值：BaseLimitPerTurn <= 0 时返回 0（不限次）；否则叠加 StrikeLimitDelta 并下限截断至 1。
 	 */
 	static int32 ResolveEffectiveStrikeLimit(const FHeroKillBattle& Battle, int32 Seat, int32 BaseLimitPerTurn);
+
+	/**
+	 * 按模拟支付后的剩余装备与光环计算出杀上限，不再读回已排除的虎符。
+	 */
+	static int32 ResolveEffectiveStrikeLimitIgnoring(
+		const FHeroKillBattle& Battle,
+		int32 Seat,
+		int32 BaseLimitPerTurn,
+		const TArray<int32>& IgnoredEquipmentIds);
 };

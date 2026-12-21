@@ -6,8 +6,11 @@
 #include "Effects/HeroKillStrikePlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Skills/HeroKillSkillInteraction.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillEquipmentPlay.h"
+#include "Effects/HeroKillJudgment.h"
+#include "Events/HeroKillUnifiedResponse.h"
 #include "Skills/HeroKillSkillAuras.h"
 #include "Skills/HeroKillSkillExecutor.h"
 
@@ -29,7 +32,7 @@ bool FHeroKillStrikePlay::MoveOne(
 	Item.ToLocation = To;
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
@@ -42,6 +45,17 @@ bool FHeroKillStrikePlay::FinishAttackCards(FHeroKillBattle& Battle, FString& Ou
 {
 	const uint64 EventId = Battle.Strike.EventId;
 	const bool bWasNested = Battle.Strike.bIsNested;
+	const int32 AttackerSeat = Battle.Strike.AttackerSeat;
+	const bool bRecordActivePlay = !bWasNested && Battle.Strike.ParentContextEventId == 0ULL
+		&& Battle.ActiveSeat == AttackerSeat && Battle.GetPhase() == EHeroKillTurnPhase::Play;
+	FString RecordedCardId = Battle.Strike.EffectiveCardId;
+	if (RecordedCardId.IsEmpty() && Battle.Strike.CardId > 0)
+	{
+		if (const FHeroKillEntityCard* StrikeCard = Battle.Zones.FindEntityCard(Battle.Strike.CardId))
+		{
+			RecordedCardId = StrikeCard->CardId;
+		}
+	}
 	const uint8 OutcomeCode = Battle.Strike.bWasDefended ? 1 : 0;
 	const TArray<int32> StillThere = Battle.Zones.GetSettlementCardsByEvent(EventId);
 	for (const int32 CardId : StillThere)
@@ -75,6 +89,10 @@ bool FHeroKillStrikePlay::FinishAttackCards(FHeroKillBattle& Battle, FString& Ou
 	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
 	{
 		Battle.EventStack.Pop();
+	}
+	if (bRecordActivePlay && !RecordedCardId.IsEmpty())
+	{
+		FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, AttackerSeat, RecordedCardId, false);
 	}
 	return true;
 }
@@ -342,6 +360,11 @@ bool FHeroKillStrikePlay::TryBegin(
 		return false;
 	}
 
+	Battle.Strike.LockedTargetSeats = { DefenderSeat };
+	Battle.S28B.LastLockedStrikeTargets = Battle.Strike.LockedTargetSeats;
+	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+	Battle.S28B.LastStrikeRole = TEXT("Attack");
+
 	if (!MoveOne(
 		Battle,
 		AttackCardId,
@@ -468,6 +491,11 @@ bool FHeroKillStrikePlay::TryBeginMultiTarget(
 	{
 		return false;
 	}
+
+	Battle.Strike.LockedTargetSeats = TargetSeats;
+	Battle.S28B.LastLockedStrikeTargets = TargetSeats;
+	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
+	Battle.S28B.LastStrikeRole = TEXT("Attack");
 
 	// 单张攻击底牌只移入结算区一次，所有有序目标项结束后才统一收尾弃置。
 	if (!MoveOne(
@@ -687,37 +715,86 @@ bool FHeroKillStrikePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 		return bNewSkillTriggerStarted || TryCompleteAfterDamage(Battle, OutError);
 	}
 
+	// 直接消费预检确认的使用分类，不再按 SourceInstanceId 效果二次重推。
+	Battle.S28B.LastUsageMode = Response.UsageMode;
+	Battle.S28B.LastStrikeRole = TEXT("Response");
+	const TArray<int32> DefendCards = FHeroKillUnifiedResponse::GetBaseCards(Response);
+	if (DefendCards.Num() == 0)
+	{
+		Battle.Strike.bAwaitingArmorJudge = true;
+		FHeroKillJudgmentPredicate Pred;
+		Pred.bMatchColor = true;
+		Pred.Color = EHeroKillCardColor::Red;
+		const int32 ArmorId = Battle.Zones.GetEquipmentCardInSlot(DefenderSeat, EHeroKillEquipmentSlot::Armor);
+		const FHeroKillEntityCard* ArmorCard = Battle.Zones.FindEntityCard(ArmorId);
+		const FString SourceId = ArmorCard ? ArmorCard->CardId : TEXT("ARMOR");
+		return FHeroKillJudgment::TryBeginInteractive(
+			Battle,
+			DefenderSeat,
+			EHeroKillJudgmentSourceKind::Armor,
+			SourceId,
+			Response.SourceInstanceId,
+			Pred,
+			{ DefenderSeat },
+			{},
+			EHeroKillCardSuit::None,
+			false,
+			0ULL,
+			Battle.Strike.EventId,
+			OutError);
+	}
+
 	// Defend：先为防御子事件检预算并压栈，再移防御牌入结算区与弃牌堆，最后收尾进攻底牌。
 	if (!Battle.TryPushChildEvent(OutError))
 	{
 		return false;
 	}
 	const uint64 ChildEventId = Battle.EventStack.Last().EventId;
-	if (!MoveOne(
-		Battle,
-		Response.EntityCardId,
-		FHeroKillCardLocation::MakeHand(DefenderSeat),
-		FHeroKillCardLocation::MakeSettlement(ChildEventId),
-		ChildEventId,
-		TEXT("Defend"),
-		OutError))
+	for (const int32 DefendCardId : DefendCards)
 	{
-		return false;
-	}
-	if (!MoveOne(
-		Battle,
-		Response.EntityCardId,
-		FHeroKillCardLocation::MakeSettlement(ChildEventId),
-		FHeroKillCardLocation::MakeDiscardPile(),
-		ChildEventId,
-		TEXT("DefendFinish"),
-		OutError))
-	{
-		return false;
+		const FHeroKillEntityCard* DefendCard = Battle.Zones.FindEntityCard(DefendCardId);
+		if (DefendCard == nullptr)
+		{
+			OutError = TEXT("防御底牌不存在");
+			return false;
+		}
+		if (!MoveOne(
+			Battle,
+			DefendCardId,
+			DefendCard->Location,
+			FHeroKillCardLocation::MakeSettlement(ChildEventId),
+			ChildEventId,
+			TEXT("Defend"),
+			OutError))
+		{
+			return false;
+		}
+		if (!MoveOne(
+			Battle,
+			DefendCardId,
+			FHeroKillCardLocation::MakeSettlement(ChildEventId),
+			FHeroKillCardLocation::MakeDiscardPile(),
+			ChildEventId,
+			TEXT("DefendFinish"),
+			OutError))
+		{
+			return false;
+		}
 	}
 	if (!Battle.TryPopChildEvent(OutError))
 	{
 		return false;
+	}
+	Battle.Strike.DefendPaidCount += 1;
+	if (Battle.Strike.DefendPaidCount < Battle.Strike.RequiredDefendCount)
+	{
+		Battle.Strike.TargetMarks.bArmorJudgeConsumedThisOpportunity = false;
+		return Battle.TrySuspendForDecision(
+			DefenderSeat,
+			EHeroKillRequestKind::StrikeDefend,
+			Battle.Strike.EventId,
+			{ TEXT("Defend"), TEXT("Pass") },
+			OutError);
 	}
 	Battle.Strike.bWasDefended = true;
 	const uint64 PrevSkillTriggerEventId = Battle.SkillTrigger.bActive ? Battle.SkillTrigger.EventId : 0ULL;

@@ -6,6 +6,7 @@
 #include "Effects/HeroKillDamagePlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Effects/HeroKillDyingExclusive.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
 #include "Skills/HeroKillSkillAuras.h"
@@ -154,11 +155,13 @@ bool FHeroKillDamagePlay::EnsureDamageParent(FHeroKillBattle& Battle, FString& O
 
 bool FHeroKillDamagePlay::AskRescue(FHeroKillBattle& Battle, FString& OutError)
 {
+	TArray<FString> Actions = { TEXT("Rescue"), TEXT("Pass") };
+	FHeroKillDyingExclusive::AppendAskActions(Battle, Actions);
 	return Battle.TrySuspendForDecision(
 		Battle.Dying.AskSeat,
 		EHeroKillRequestKind::DyingRescue,
 		Battle.Dying.EventId,
-		{ TEXT("Rescue"), TEXT("Pass") },
+		Actions,
 		OutError);
 }
 
@@ -370,6 +373,8 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 	}
 
 	Target->ApplyResolutionHp(NextHp, true);
+	Battle.S28B.LastVitalityKind = TEXT("Damage");
+	Battle.S28B.bLastDamageFromAttackStrike = Battle.Strike.bActive && Battle.Strike.bResolvingDamage;
 	Battle.bRoundProgress = true;
 	if (NextHp > 0)
 	{
@@ -402,41 +407,31 @@ bool FHeroKillDamagePlay::Apply(FHeroKillBattle& Battle, const FHeroKillDamageRe
 	Battle.Dying.bHealedThisRound = false;
 	// 统一从本局 CardsById 生成共用可救援牌名单，覆盖杀、锦囊等所有伤害入口。
 	Battle.Dying.RescueCardIds = Battle.GetSharedRescueCardIds();
-	const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
 	const int32 StartSeat = Battle.IsValidSeat(Battle.ActiveSeat) ? Battle.ActiveSeat : 0;
 	Battle.Dying.RoundStartSeat = StartSeat;
-	Battle.Dying.AskOrder.Reset();
-	for (int32 Step = 0; Step < SeatCount; ++Step)
-	{
-		const int32 Seat = (StartSeat + Step) % SeatCount;
-		const FHeroKillPlayerState* Candidate = Battle.FindPlayer(Seat);
-		if (Candidate == nullptr || !Candidate->bAlive)
-		{
-			continue;
-		}
-		if (Battle.IsTeamBattle())
-		{
-			const bool bIsAllySide = (Candidate->Faction == Target->Faction);
-			// 默认跳过敌方；预留吕雉【鸩杀】破例钩子 bAskEnemiesInRange（仅询问伤害来源攻击范围内的敌方）。
-			if (!bIsAllySide && !Battle.Dying.bAskEnemiesInRange)
-			{
-				continue;
-			}
-		}
-		Battle.Dying.AskOrder.Add(Seat);
-	}
-	if (Battle.Dying.AskOrder.IsEmpty())
-	{
-		Battle.Dying.AskOrder.Add(Request.TargetSeat);
-	}
+	FHeroKillDyingExclusive::BuildDyingAskOrder(Battle);
 	Battle.Dying.AskIndex = 0;
 	Battle.Dying.AskSeat = Battle.Dying.AskOrder[0];
+	FString FarewellError;
+	if (FHeroKillDyingExclusive::TryAskFarewell(Battle, FarewellError))
+	{
+		return true;
+	}
+	if (!FarewellError.IsEmpty())
+	{
+		OutError = FarewellError;
+		return false;
+	}
 	return AskRescue(Battle, OutError);
 }
 
 bool FHeroKillDamagePlay::AdvanceOrFinalizeDyingRound(FHeroKillBattle& Battle, FHeroKillPlayerState* DyingPlayer, FString& OutError)
 {
-	if (Battle.Dying.bHealedThisRound)
+	if (DyingPlayer != nullptr && !DyingPlayer->bAlive)
+	{
+		Battle.Dying.bHealedThisRound = false;
+	}
+	else if (Battle.Dying.bHealedThisRound)
 	{
 		// B81：本轮曾有实际回复且体力仍 <= 0，重开新一轮求药（跳过已死救援席位）。
 		Battle.Dying.bHealedThisRound = false;
@@ -585,36 +580,29 @@ bool FHeroKillDamagePlay::TrySelfLossThenSkillDamage(
 	}
 	Battle.Dying.bActive = true;
 	Battle.Dying.bIsHpLoss = true;
+	Battle.S28B.LastVitalityKind = TEXT("HpLoss");
+	Battle.S28B.bLastDamageFromAttackStrike = false;
 	Battle.Dying.DamageSourceSeat = INDEX_NONE;
 	Battle.Dying.DyingSeat = ActorSeat;
 	Battle.Dying.EventId = Battle.EventStack.Last().EventId;
 	Battle.Dying.ConsecutivePasses = 0;
 	Battle.Dying.bHealedThisRound = false;
 	Battle.Dying.RescueCardIds = Battle.GetSharedRescueCardIds();
-	const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
 	const int32 StartSeat = Battle.IsValidSeat(Battle.ActiveSeat) ? Battle.ActiveSeat : 0;
 	Battle.Dying.RoundStartSeat = StartSeat;
-	Battle.Dying.AskOrder.Reset();
-	for (int32 Step = 0; Step < SeatCount; ++Step)
-	{
-		const int32 Seat = (StartSeat + Step) % SeatCount;
-		const FHeroKillPlayerState* Candidate = Battle.FindPlayer(Seat);
-		if (Candidate == nullptr || !Candidate->bAlive)
-		{
-			continue;
-		}
-		if (Battle.IsTeamBattle() && Candidate->Faction != Actor->Faction && !Battle.Dying.bAskEnemiesInRange)
-		{
-			continue;
-		}
-		Battle.Dying.AskOrder.Add(Seat);
-	}
-	if (Battle.Dying.AskOrder.IsEmpty())
-	{
-		Battle.Dying.AskOrder.Add(ActorSeat);
-	}
+	FHeroKillDyingExclusive::BuildDyingAskOrder(Battle);
 	Battle.Dying.AskIndex = 0;
 	Battle.Dying.AskSeat = Battle.Dying.AskOrder[0];
+	FString FarewellError;
+	if (FHeroKillDyingExclusive::TryAskFarewell(Battle, FarewellError))
+	{
+		return true;
+	}
+	if (!FarewellError.IsEmpty())
+	{
+		OutError = FarewellError;
+		return false;
+	}
 	return AskRescue(Battle, OutError);
 }
 
@@ -626,6 +614,16 @@ bool FHeroKillDamagePlay::ContinueAfterResponse(FHeroKillBattle& Battle, const F
 	{
 		OutError = TEXT("濒死座位不存在");
 		return false;
+	}
+
+	bool bHandledExclusive = false;
+	if (!FHeroKillDyingExclusive::TryHandleRescueAction(Battle, Response, bHandledExclusive, OutError))
+	{
+		return false;
+	}
+	if (bHandledExclusive)
+	{
+		return true;
 	}
 
 	if (Response.ChosenAction == TEXT("Rescue"))

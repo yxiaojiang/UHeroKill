@@ -6,8 +6,10 @@
 #include "Effects/HeroKillTrickPlay.h"
 
 #include "Battle/HeroKillBattle.h"
+#include "Cards/HeroKillCardDefinition.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillZoneEffects.h"
+#include "Skills/HeroKillSkillInteraction.h"
 
 namespace
 {
@@ -44,7 +46,7 @@ bool FHeroKillTrickPlay::TryFinishSettlement(
 		Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		Request.Items.Add(Item);
-		const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+		const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
@@ -95,6 +97,7 @@ bool FHeroKillTrickPlay::TryBegin(
 		OutError = TEXT("锦囊不在当前行动方手牌中");
 		return false;
 	}
+	const FString TrickCardDefId = Card->CardId;
 
 	// 先记根操作（保留完整目标效果明细与抵消白名单）并检预算、分配事件号，再移动锦囊费用牌。
 	TArray<FString> TargetParts;
@@ -130,7 +133,7 @@ bool FHeroKillTrickPlay::TryBegin(
 	Item.ToLocation = FHeroKillCardLocation::MakeSettlement(EventId);
 	Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 	Request.Items.Add(Item);
-	const FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(Request);
+	const FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(Request);
 	if (!Moved.bSuccess)
 	{
 		OutError = Moved.ErrorReason;
@@ -145,7 +148,80 @@ bool FHeroKillTrickPlay::TryBegin(
 	Battle.EventStack.Add(Frame);
 	Battle.bRoundProgress = true;
 	Battle.RecordCommittedInput(CommandTag, true);
-	return TryBeginLocked(Battle, EventId, { TrickCardId }, Targets, NullifyCardIds, OutError);
+	const FHeroKillCardDefinition* TrickDef = Battle.FindCardDefinition(TrickCardDefId);
+	if (TrickDef != nullptr)
+	{
+		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(
+			Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
+	}
+	return TryBeginLocked(
+		Battle, EventId, { TrickCardId }, Targets, NullifyCardIds, OutError, TrickCardDefId, EHeroKillUsageMode::Native, true);
+}
+
+bool FHeroKillTrickPlay::TryExecuteLockedDrawTrick(
+	FHeroKillBattle& Battle,
+	uint64 EventId,
+	int32 ActorSeat,
+	const FHeroKillCardDefinition& EffectiveDef,
+	EHeroKillUsageMode UsageMode,
+	const TArray<int32>& BaseCardIds,
+	int32 EffectSeat,
+	int32 DefaultResponderSeat,
+	int32 DrawCount,
+	bool bRecordActivePlay,
+	FString& OutError)
+{
+	Battle.S28B.LastUsageMode = UsageMode;
+	FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, ActorSeat, EffectiveDef, UsageMode, EventId);
+	if (!EffectiveDef.ResponseCardIds.IsEmpty())
+	{
+		if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
+		{
+			Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::Trick;
+		}
+		FHeroKillTrickTarget Target;
+		Target.Seat = DefaultResponderSeat;
+		Target.EffectKind = 0;
+		Target.Amount = DrawCount;
+		Target.EffectSeat = EffectSeat;
+		return TryBeginLocked(
+			Battle,
+			EventId,
+			BaseCardIds,
+			{ Target },
+			EffectiveDef.ResponseCardIds,
+			OutError,
+			EffectiveDef.CardId,
+			UsageMode,
+			bRecordActivePlay);
+	}
+
+	const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, DrawCount, EventId);
+	if (!Drawn.bSuccess)
+	{
+		OutError = Drawn.ErrorReason;
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::BudgetExceeded && !Battle.bInternalFaulted)
+		{
+			Battle.MarkInternalFault(OutError);
+		}
+		return false;
+	}
+	if (!TryFinishSettlement(Battle, EventId, BaseCardIds, OutError))
+	{
+		Battle.MarkInternalFault(OutError);
+		return false;
+	}
+	if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
+	{
+		Battle.EventStack.Pop();
+	}
+	if (bRecordActivePlay)
+	{
+		FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, ActorSeat, EffectiveDef.CardId, false);
+	}
+	Battle.EndRootOperation();
+	OutError.Reset();
+	return true;
 }
 
 bool FHeroKillTrickPlay::TryBeginLocked(
@@ -154,7 +230,10 @@ bool FHeroKillTrickPlay::TryBeginLocked(
 	const TArray<int32>& BaseCardIds,
 	const TArray<FHeroKillTrickTarget>& Targets,
 	const TArray<FString>& NullifyCardIds,
-	FString& OutError)
+	FString& OutError,
+	const FString& EffectiveCardId,
+	EHeroKillUsageMode UsageMode,
+	bool bRecordActivePlay)
 {
 	Battle.Trick.Reset();
 	Battle.Trick.bActive = true;
@@ -165,6 +244,9 @@ bool FHeroKillTrickPlay::TryBeginLocked(
 	Battle.Trick.BaseCardIds = BaseCardIds;
 	Battle.Trick.Cursor = 0;
 	Battle.Trick.NullifyCardIds = NullifyCardIds;
+	Battle.Trick.EffectiveCardId = EffectiveCardId;
+	Battle.Trick.UsageMode = UsageMode;
+	Battle.Trick.bRecordActivePlayOnFinish = bRecordActivePlay;
 	Battle.TrickSkipNotes.Reset();
 	Battle.SettlementSkipNotes.Reset();
 	const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
@@ -248,6 +330,23 @@ bool FHeroKillTrickPlay::FinishTrick(FHeroKillBattle& Battle, FString& OutError)
 	{
 		Battle.EventStack.Pop();
 	}
+	if (Battle.Trick.bRecordActivePlayOnFinish)
+	{
+		FString RecordedCardId = Battle.Trick.EffectiveCardId;
+		if (RecordedCardId.IsEmpty() && Battle.Trick.BaseCardIds.Num() > 0)
+		{
+			const FHeroKillEntityCard* Settled = Battle.Zones.FindEntityCard(Battle.Trick.BaseCardIds[0]);
+			if (Settled != nullptr)
+			{
+				RecordedCardId = Settled->CardId;
+			}
+		}
+		if (!RecordedCardId.IsEmpty())
+		{
+			FHeroKillSkillInteraction::RecordSettledActivePlay(
+				Battle, Battle.Trick.SourceSeat, RecordedCardId, false);
+		}
+	}
 	Battle.Trick.Reset();
 	return true;
 }
@@ -276,6 +375,8 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 			return false;
 		}
 		const uint64 ChildEventId = Battle.EventStack.Last().EventId;
+		const FHeroKillEntityCard* NullifyEntity = Battle.Zones.FindEntityCard(Response.EntityCardId);
+		const FString NullifyCardDefId = NullifyEntity != nullptr ? NullifyEntity->CardId : FString();
 		FHeroKillCardMoveBatchRequest MoveRequest;
 		MoveRequest.BatchEventId = ChildEventId;
 		MoveRequest.ReasonTag = TEXT("Nullify");
@@ -286,16 +387,23 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 		ToSettlement.ToLocation = FHeroKillCardLocation::MakeSettlement(ChildEventId);
 		ToSettlement.InsertPosition = EHeroKillZoneInsertPosition::Back;
 		MoveRequest.Items.Add(ToSettlement);
-		FHeroKillCardMoveResult Moved = Battle.Zones.MoveCards(MoveRequest);
+		FHeroKillCardMoveResult Moved = Battle.MoveCardsWithEquipment(MoveRequest);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;
 			return false;
 		}
+		// 无懈入结算区后按响应者统一触发妙计，且不覆盖主动出牌记录。
+		const FHeroKillCardDefinition* NullifyDef = Battle.FindCardDefinition(NullifyCardDefId);
+		if (NullifyDef != nullptr)
+		{
+			FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(
+				Battle, Response.ResponderSeat, *NullifyDef, EHeroKillUsageMode::Native, ChildEventId);
+		}
 		MoveRequest.Items[0].FromLocation = FHeroKillCardLocation::MakeSettlement(ChildEventId);
 		MoveRequest.Items[0].ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		MoveRequest.ReasonTag = TEXT("NullifyFinish");
-		Moved = Battle.Zones.MoveCards(MoveRequest);
+		Moved = Battle.MoveCardsWithEquipment(MoveRequest);
 		if (!Moved.bSuccess)
 		{
 			OutError = Moved.ErrorReason;

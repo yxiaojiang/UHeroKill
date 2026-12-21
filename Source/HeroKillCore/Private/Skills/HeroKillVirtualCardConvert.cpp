@@ -9,8 +9,11 @@
 #include "Cards/HeroKillCardAttributes.h"
 #include "Effects/HeroKillEquipmentPlay.h"
 #include "Effects/HeroKillTrickPlay.h"
+#include "Skills/HeroKillSkillInteraction.h"
 #include "Effects/HeroKillZoneEffects.h"
 #include "Rules/HeroKillCombatRules.h"
+#include "Events/HeroKillPaymentPrecheck.h"
+#include "Skills/HeroKillEffectiveSuit.h"
 #include "Skills/HeroKillSkillAuras.h"
 #include "Skills/HeroKillSkillEffects.h"
 
@@ -75,6 +78,90 @@ namespace HeroKillConvertInternal
 				bAllowEquipment = true;
 			}
 		}
+	}
+
+	bool ValidateConvertBaseCards(
+		const FHeroKillBattle& Battle,
+		int32 OwnerSeat,
+		const FHeroKillSkillDefinition& Def,
+		const FHeroKillEffectSpec& ConvertSpec,
+		const TArray<int32>& BaseEntityCardIds,
+		FString& OutError)
+	{
+		bool bAllowHand = true;
+		bool bAllowEquipment = false;
+		ParseAllowedZones(ConvertSpec, bAllowHand, bAllowEquipment);
+
+		bool bRequireSuit = false;
+		EHeroKillCardSuit RequiredSuit = EHeroKillCardSuit::None;
+		if (const FHeroKillEffectParamValue* SuitParam = ConvertSpec.Params.Find(TEXT("RequiredSuit")))
+		{
+			FString SuitText;
+			if (!SuitParam->TryGetString(SuitText) || !TryParseSuit(SuitText, RequiredSuit))
+			{
+				OutError = TEXT("转化技 RequiredSuit 参数非法");
+				return false;
+			}
+			bRequireSuit = true;
+		}
+
+		bool bRequireCategory = false;
+		EHeroKillCardCategory RequiredCategory = EHeroKillCardCategory::Basic;
+		if (const FHeroKillEffectParamValue* CatParam = ConvertSpec.Params.Find(TEXT("RequiredCategory")))
+		{
+			FString CatText;
+			if (!CatParam->TryGetString(CatText) || !TryParseCategory(CatText, RequiredCategory))
+			{
+				OutError = TEXT("转化技 RequiredCategory 参数非法");
+				return false;
+			}
+			bRequireCategory = true;
+		}
+
+		TSet<int32> Seen;
+		for (const int32 CardEntityId : BaseEntityCardIds)
+		{
+			if (Seen.Contains(CardEntityId))
+			{
+				OutError = TEXT("转化底牌列表中包含重复实体牌");
+				return false;
+			}
+			Seen.Add(CardEntityId);
+			const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(CardEntityId);
+			if (Card == nullptr)
+			{
+				OutError = TEXT("转化底牌实体不存在");
+				return false;
+			}
+			const bool bInHand = (Card->Location == FHeroKillCardLocation::MakeHand(OwnerSeat));
+			const bool bInEquip = (Card->Location.Zone == EHeroKillCardZone::Equipment && Card->Location.OwnerSeat == OwnerSeat);
+			if (!((bAllowHand && bInHand) || (bAllowEquipment && bInEquip)))
+			{
+				OutError = TEXT("转化底牌不在技能允许的来源区域中");
+				return false;
+			}
+			if (Def.Cost.bHasRequiredColor
+				&& FHeroKillEffectiveSuit::ResolveColor(Battle, OwnerSeat, *Card) != Def.Cost.RequiredColor)
+			{
+				OutError = TEXT("转化底牌颜色不满足技能要求");
+				return false;
+			}
+			if (bRequireSuit && FHeroKillEffectiveSuit::ResolveSuit(Battle, OwnerSeat, *Card) != RequiredSuit)
+			{
+				OutError = TEXT("转化底牌花色不满足技能要求");
+				return false;
+			}
+			if (bRequireCategory)
+			{
+				const FHeroKillCardDefinition* BaseDef = Battle.FindCardDefinition(Card->CardId);
+				if (BaseDef == nullptr || BaseDef->Category != RequiredCategory)
+				{
+					OutError = TEXT("转化底牌类型不满足技能要求");
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 }
 
@@ -152,80 +239,22 @@ bool FHeroKillVirtualCardConvert::ValidatePrecheck(
 		return false;
 	}
 
-	// 2. 校验 0..N 张来源底牌的区域、去重、颜色、可选花色与可选卡牌类型约束。
-	bool bAllowHand = true;
-	bool bAllowEquipment = false;
-	ParseAllowedZones(*ConvertSpec, bAllowHand, bAllowEquipment);
-
-	bool bRequireSuit = false;
-	EHeroKillCardSuit RequiredSuit = EHeroKillCardSuit::None;
-	if (const FHeroKillEffectParamValue* SuitParam = ConvertSpec->Params.Find(TEXT("RequiredSuit")))
+	if (!ValidateConvertBaseCards(Battle, OwnerSeat, Def, *ConvertSpec, BaseEntityCardIds, OutError))
 	{
-		FString SuitText;
-		if (!SuitParam->TryGetString(SuitText) || !TryParseSuit(SuitText, RequiredSuit))
-		{
-			OutError = TEXT("转化技 RequiredSuit 参数非法");
-			return false;
-		}
-		bRequireSuit = true;
+		return false;
 	}
 
-	bool bRequireCategory = false;
-	EHeroKillCardCategory RequiredCategory = EHeroKillCardCategory::Basic;
-	if (const FHeroKillEffectParamValue* CatParam = ConvertSpec->Params.Find(TEXT("RequiredCategory")))
+	FHeroKillSimulatedPayment Payment;
+	Payment.ActorSeat = OwnerSeat;
+	Payment.CardIds = BaseEntityCardIds;
+	Payment.TargetSeats = TargetSeat >= 0 ? TArray<int32>{ TargetSeat } : TArray<int32>();
+	Payment.TreatedAsCardId = VirtualCardId;
+	Payment.UsageMode = EHeroKillUsageMode::Convert;
+	Payment.bCountsAsActiveStrike = Battle.GetPhase() == EHeroKillTurnPhase::Play && Battle.GetActiveSeat() == OwnerSeat;
+	Payment.AttackRangeDelta = Def.SealAttackRangeDelta;
+	if (!VirtualCardId.IsEmpty() && !FHeroKillPaymentPrecheck::Validate(Battle, Payment, OutError))
 	{
-		FString CatText;
-		if (!CatParam->TryGetString(CatText) || !TryParseCategory(CatText, RequiredCategory))
-		{
-			OutError = TEXT("转化技 RequiredCategory 参数非法");
-			return false;
-		}
-		bRequireCategory = true;
-	}
-
-	TSet<int32> Seen;
-	for (const int32 CardEntityId : BaseEntityCardIds)
-	{
-		if (Seen.Contains(CardEntityId))
-		{
-			OutError = TEXT("转化底牌列表中包含重复实体牌");
-			return false;
-		}
-		Seen.Add(CardEntityId);
-
-		const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(CardEntityId);
-		if (Card == nullptr)
-		{
-			OutError = TEXT("转化底牌实体不存在");
-			return false;
-		}
-		const bool bInHand = (Card->Location == FHeroKillCardLocation::MakeHand(OwnerSeat));
-		const bool bInEquip = (Card->Location.Zone == EHeroKillCardZone::Equipment && Card->Location.OwnerSeat == OwnerSeat);
-		if (!((bAllowHand && bInHand) || (bAllowEquipment && bInEquip)))
-		{
-			OutError = TEXT("转化底牌不在技能允许的来源区域中");
-			return false;
-		}
-		if (Def.Cost.bHasRequiredColor
-			&& FHeroKillCardAttributeRules::DeriveColorFromSuit(Card->Suit) != Def.Cost.RequiredColor)
-		{
-			OutError = TEXT("转化底牌颜色不满足技能要求");
-			return false;
-		}
-		if (bRequireSuit && Card->Suit != RequiredSuit)
-		{
-			OutError = TEXT("转化底牌花色不满足技能要求");
-			return false;
-		}
-		if (bRequireCategory)
-		{
-			const FHeroKillCardDefinition* BaseDef = Battle.FindCardDefinition(Card->CardId);
-			if (BaseDef == nullptr || BaseDef->Category != RequiredCategory)
-			{
-				OutError = TEXT("转化底牌类型不满足技能要求");
-				return false;
-			}
-		}
+		return false;
 	}
 
 	// 3. 校验目标牌自身在当前局面的使用前提（距离、目标合法性、限次、满血等）。
@@ -302,6 +331,59 @@ bool FHeroKillVirtualCardConvert::ValidatePrecheck(
 		return false;
 	}
 
+	OutError.Reset();
+	return true;
+}
+
+bool FHeroKillVirtualCardConvert::ValidateResponsePrecheck(
+	const FHeroKillBattle& Battle,
+	int32 OwnerSeat,
+	const FHeroKillSkillDefinition& Def,
+	const TArray<int32>& BaseEntityCardIds,
+	FString& OutTreatedAsCardId,
+	FString& OutError)
+{
+	using namespace HeroKillConvertInternal;
+	OutTreatedAsCardId.Reset();
+	const FHeroKillEffectSpec* ConvertSpec = FindConvertSpec(Def);
+	if (ConvertSpec == nullptr)
+	{
+		OutError = TEXT("技能定义中缺少 EFF_VIRTUAL_CARD_CONVERT 效果");
+		return false;
+	}
+	if (Def.Cost.CardCount < 0 || BaseEntityCardIds.Num() != Def.Cost.CardCount)
+	{
+		OutError = TEXT("响应转化底牌张数与技能费用不一致");
+		return false;
+	}
+	const FHeroKillEffectParamValue* CardIdParam = ConvertSpec->Params.Find(TEXT("VirtualCardId"));
+	if (CardIdParam == nullptr || !CardIdParam->TryGetString(OutTreatedAsCardId) || OutTreatedAsCardId.IsEmpty())
+	{
+		OutError = TEXT("转化技缺少 VirtualCardId 参数");
+		return false;
+	}
+	const FHeroKillCardDefinition* TargetCardDef = Battle.FindCardDefinition(OutTreatedAsCardId);
+	if (TargetCardDef == nullptr || !TargetCardDef->bEnabled)
+	{
+		OutError = TEXT("转化目标牌不存在或未启用");
+		return false;
+	}
+
+	if (!ValidateConvertBaseCards(Battle, OwnerSeat, Def, *ConvertSpec, BaseEntityCardIds, OutError))
+	{
+		return false;
+	}
+
+	FHeroKillSimulatedPayment Payment;
+	Payment.ActorSeat = OwnerSeat;
+	Payment.CardIds = BaseEntityCardIds;
+	Payment.TreatedAsCardId = OutTreatedAsCardId;
+	Payment.UsageMode = EHeroKillUsageMode::Convert;
+	Payment.bCountsAsActiveStrike = false;
+	if (!FHeroKillPaymentPrecheck::Validate(Battle, Payment, OutError))
+	{
+		return false;
+	}
 	OutError.Reset();
 	return true;
 }
@@ -414,6 +496,9 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 		}
 	}
 
+	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Convert;
+	Battle.S28B.bLastMiaojiTriggered = false;
+	Battle.S28B.LastMiaojiDrawCount = 0;
 	FHeroKillEventFrame RootFrame;
 	RootFrame.EventId = RootEventId;
 	RootFrame.ParentEventId = 0ULL;
@@ -492,7 +577,7 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 			Item.InsertPosition = EHeroKillZoneInsertPosition::Back;
 			Batch.Items.Add(Item);
 		}
-		const FHeroKillCardMoveResult Res = Battle.Zones.MoveCards(Batch);
+		const FHeroKillCardMoveResult Res = Battle.MoveCardsWithEquipment(Batch);
 		if (!Res.bSuccess)
 		{
 			ErrorOut = Res.ErrorReason;
@@ -556,6 +641,7 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 		Battle.Strike.AttackerSeat = Seat;
 		Battle.Strike.DefenderSeat = TargetSeat;
 		Battle.Strike.CardId = BaseEntityCardIds.Num() > 0 ? BaseEntityCardIds[0] : 0;
+		Battle.Strike.EffectiveCardId = TargetCardDef->CardId;
 		Battle.Strike.BaseDamage = Damage;
 		Battle.Strike.ResponseCardIds = TargetCardDef->ResponseCardIds;
 		Battle.Strike.VisitedTargetSeats = { TargetSeat };
@@ -604,10 +690,11 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 			DrawParam->TryGetInt(DrawCount);
 		}
 		const int32 EffectSeat = (TargetSeat >= 0) ? TargetSeat : Seat;
+		int32 DefaultResponder = INDEX_NONE;
 		if (!TargetCardDef->ResponseCardIds.IsEmpty())
 		{
-			// 无目标锦囊由默认敌方响应、行动者摸牌。技能预绑自身也不能给无目标牌增设目标。
-			const int32 DefaultResponder = (TargetSeat >= 0 && TargetCardDef->MaxTargets > 0)
+			// 对自身生效的摸牌锦囊默认由敌方响应抵消。
+			DefaultResponder = (TargetSeat >= 0 && TargetSeat != Seat && TargetCardDef->MaxTargets > 0)
 				? TargetSeat
 				: Battle.FindDefaultOpponentSeat(Seat);
 			if (!Battle.IsValidSeat(DefaultResponder))
@@ -616,25 +703,19 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 				Battle.MarkInternalFault(OutError);
 				return false;
 			}
-			FHeroKillTrickTarget Target;
-			Target.Seat = DefaultResponder;
-			Target.EffectSeat = EffectSeat;
-			Target.Amount = DrawCount;
-			// S28A-R1-01：转化锦囊同样标记 FrameKind = Trick，保证栈顶恢复路由精确命中。
-			if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == RootEventId)
-			{
-				Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::Trick;
-			}
-			return FHeroKillTrickPlay::TryBeginLocked(
-				Battle, RootEventId, BaseEntityCardIds, { Target }, TargetCardDef->ResponseCardIds, OutError);
 		}
-		const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, EffectSeat, DrawCount, RootEventId);
-		if (!Drawn.bSuccess)
-		{
-			OutError = Drawn.ErrorReason;
-			Battle.MarkInternalFault(OutError);
-			return false;
-		}
+		return FHeroKillTrickPlay::TryExecuteLockedDrawTrick(
+			Battle,
+			RootEventId,
+			Seat,
+			*TargetCardDef,
+			EHeroKillUsageMode::Convert,
+			BaseEntityCardIds,
+			EffectSeat,
+			DefaultResponder,
+			DrawCount,
+			true,
+			OutError);
 	}
 
 	if (!FlushSettlementToDiscard(TEXT("VirtualCardFinish"), OutError))
@@ -646,6 +727,7 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 	{
 		Battle.EventStack.Pop();
 	}
+	FHeroKillSkillInteraction::RecordSettledActivePlay(Battle, Seat, TargetCardDef->CardId, false);
 	Battle.EndRootOperation();
 	OutError.Reset();
 	return true;

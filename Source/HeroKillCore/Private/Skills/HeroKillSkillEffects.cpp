@@ -138,6 +138,21 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 				}
 			}
 		}
+		else if (Effect.HandlerId == TEXT("EFF_PINDIAN")
+			|| Effect.HandlerId == TEXT("EFF_GONGXIN")
+			|| Effect.HandlerId == TEXT("EFF_SHESHEN")
+			|| Effect.HandlerId == TEXT("EFF_DYING_FAREWELL")
+			|| Effect.HandlerId == TEXT("EFF_DYING_REVIVE")
+			|| Effect.HandlerId == TEXT("EFF_DYING_POISON")
+			|| Effect.HandlerId == TEXT("EFF_HAND_EMPTY_DRAW")
+			|| Effect.HandlerId == TEXT("EFF_AURA_UNLIMITED_STRIKE")
+			|| Effect.HandlerId == TEXT("EFF_AURA_EFFECTIVE_SUIT")
+			|| Effect.HandlerId == TEXT("EFF_MIAOJI_NATIVE")
+			|| Effect.HandlerId == TEXT("EFF_PAY_HP")
+			|| Effect.HandlerId == TEXT("EFF_JIANXIONG_IMITATE"))
+		{
+			return true;
+		}
 		else
 		{
 			OutError = FString::Printf(
@@ -205,10 +220,27 @@ bool FHeroKillSkillEffects::ValidateSkillCostCards(
 		Seen.Add(CardEntityId);
 
 		const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(CardEntityId);
-		if (Card == nullptr || Card->Location != FHeroKillCardLocation::MakeHand(OwnerSeat))
+		const bool bInHand = Card != nullptr && Card->Location == FHeroKillCardLocation::MakeHand(OwnerSeat);
+		const bool bInEquip = Card != nullptr && Card->Location.Zone == EHeroKillCardZone::Equipment && Card->Location.OwnerSeat == OwnerSeat;
+		if (!bInHand && !bInEquip)
 		{
-			OutError = TEXT("费用牌不在技能持有者手牌区中");
+			OutError = TEXT("费用牌不在技能持有者手牌区或装备区中");
 			return false;
+		}
+		if (bInEquip)
+		{
+			const FHeroKillCardDefinition* EquipDef = Battle.FindCardDefinition(Card->CardId);
+			if (EquipDef != nullptr)
+			{
+				for (const FHeroKillEffectSpec& Effect : EquipDef->Effects)
+				{
+					if (Effect.HandlerId == TEXT("EFF_STAT_FORBID_DISCARD_SELF"))
+					{
+						OutError = TEXT("该装备禁止将自身充抵费用");
+						return false;
+					}
+				}
+			}
 		}
 		if (Def.Cost.bHasRequiredColor)
 		{
