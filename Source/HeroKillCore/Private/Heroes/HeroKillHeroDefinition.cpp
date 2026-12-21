@@ -80,3 +80,19 @@ bool FHeroKillHeroDefinition::Validate(FString& OutError) const
 	OutError.Reset();
 	return true;
 }
+
+bool FHeroKillHeroDefinition::GetOfficialSealSlotsForStar(int32 Star, int32& OutMainSlots, int32& OutSupportSlots)
+{
+	switch (Star)
+	{
+	case 1: OutMainSlots = 0; OutSupportSlots = 0; return true;
+	case 2: OutMainSlots = 0; OutSupportSlots = 1; return true;
+	case 3: OutMainSlots = 1; OutSupportSlots = 1; return true;
+	case 4: OutMainSlots = 1; OutSupportSlots = 2; return true;
+	case 5: OutMainSlots = 2; OutSupportSlots = 2; return true;
+	default:
+		OutMainSlots = 0;
+		OutSupportSlots = 0;
+		return false;
+	}
+}

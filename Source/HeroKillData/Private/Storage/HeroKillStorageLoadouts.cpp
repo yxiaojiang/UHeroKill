@@ -48,6 +48,19 @@ FHeroKillStorageResult FHeroKillStorageService::SaveLoadout(const FHeroKillSaved
 		IsOpen(), GetActiveSchemaVersion(), Paths, Options, true,
 		[&](FSQLiteDatabase& TxDb, int32& InOutAttempts, bool& bTxBusy, FString& Err) -> bool
 		{
+			// 保护从 V1 迁移而来的历史遗留配装只读可追溯，查询异常按失败闭合处理。
+			bool bLegacyReadOnly = false;
+			if (!IsLegacyV1ReadOnlyInTx(TxDb, bLegacyReadOnly, Err))
+			{
+				Err = Err.IsEmpty() ? TEXT("核验 V1 遗留只读状态失败") : Err;
+				return false;
+			}
+			if (bLegacyReadOnly)
+			{
+				Err = TEXT("当前数据库含 V1 迁移遗留历史配装或牌组，已设为只读追溯，拒绝覆写");
+				return false;
+			}
+
 			const FString NowIso = MakeUtcIsoTimestamp();
 			{
 				FSQLitePreparedStatement Upsert = TxDb.PrepareStatement(
@@ -251,6 +264,18 @@ FHeroKillStorageResult FHeroKillStorageService::DeleteLoadout(int64 LoadoutId)
 		IsOpen(), GetActiveSchemaVersion(), GetPaths(), Options, true,
 		[&](FSQLiteDatabase& TxDb, int32& InOutAttempts, bool& bTxBusy, FString& Err) -> bool
 		{
+			bool bLegacyReadOnly = false;
+			if (!HeroKillStorageInternal::IsLegacyV1ReadOnlyInTx(TxDb, bLegacyReadOnly, Err))
+			{
+				Err = Err.IsEmpty() ? TEXT("核验 V1 遗留只读状态失败") : Err;
+				return false;
+			}
+			if (bLegacyReadOnly)
+			{
+				Err = TEXT("当前数据库含 V1 迁移遗留历史配装或牌组，已设为只读追溯，拒绝删除");
+				return false;
+			}
+
 			FSQLitePreparedStatement DelStmt = TxDb.PrepareStatement(
 				TEXT("DELETE FROM HeroLoadouts WHERE LoadoutId = $id;"));
 			if (!DelStmt.IsValid() || !DelStmt.SetBindingValueByName(TEXT("$id"), LoadoutId))

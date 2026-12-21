@@ -49,6 +49,31 @@ bool FHeroKillSupportSealDefinition::TryGetLevelDefinition(
 	return TryFindSealLevel(RequestedLevel, MaxLevel, Levels, OutDefinition, OutReason);
 }
 
+bool FHeroKillSupportSealDefinition::ComputeOfficialProbabilityBp(int32 Star, int32 Level, int32& OutBp, FString& OutReason)
+{
+	OutBp = 0;
+	int32 BaseBp = 0;
+	switch (Star)
+	{
+	case 1: BaseBp = 500; break;
+	case 2: BaseBp = 1000; break;
+	case 3: BaseBp = 1500; break;
+	case 4: BaseBp = 2000; break;
+	case 5: BaseBp = 3000; break;
+	default:
+		OutReason = FString::Printf(TEXT("正式辅印星级 %d 越界，合法范围为 1..5"), Star);
+		return false;
+	}
+	if (Level < 1 || Level > 50)
+	{
+		OutReason = FString::Printf(TEXT("正式辅印等级 %d 越界，合法范围为 1..50"), Level);
+		return false;
+	}
+	OutBp = BaseBp + (Level - 1) * 100;
+	OutReason.Reset();
+	return true;
+}
+
 bool FHeroKillSealQualityTable::TryParse(const FString& Text, EHeroKillSealQuality& OutQuality)
 {
 	if (Text == TEXT("Common")) { OutQuality = EHeroKillSealQuality::Common; return true; }

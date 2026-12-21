@@ -154,6 +154,10 @@ struct HEROKILLCORE_API FHeroKillMainSealDefinition
 	EHeroKillSealQuality Quality = EHeroKillSealQuality::Common;
 	int32 Level = 1;
 	int32 MaxLevel = 1;
+	/** 正式星级（1..5）；0 表示沿用旧品质演示兼容模式。 */
+	int32 Star = 0;
+	/** 是否为英雄原生专属技能主印（为 true 时正式模式禁止作为主印装备）。 */
+	bool bInnateExclusive = false;
 	EHeroKillSealBindingScope BindingScope = EHeroKillSealBindingScope::Owner;
 	TArray<FString> ApplicableHeroIds;
 	TArray<FString> ExcludedHeroIds;
@@ -165,6 +169,13 @@ struct HEROKILLCORE_API FHeroKillMainSealDefinition
 
 	/** 按 RequestedLevel 查询等级参数。成功时返回 true，OutDefinition 指向本定义内的表项，OutReason 清空；失败时返回 false，指针清空并写入越界或缺项原因。指针在等级表修改或销毁后失效。 */
 	bool TryGetLevelDefinition(int32 RequestedLevel, const FHeroKillSealLevelDefinition*& OutDefinition, FString& OutReason) const;
+
+	/**
+	 * 计算正式模式辅印万分比阈值：BaseBp(500/1000/1500/2000/3000) + (Level - 1) * 100。
+	 * 参数：Star - 1..5 星级；Level - 1..50 等级；OutBp - 输出万分比；OutReason - 越界原因。
+	 * 返回值：星级与等级均合法返回 true。
+	 */
+	static bool ComputeOfficialProbabilityBp(int32 Star, int32 Level, int32& OutBp, FString& OutReason);
 };
 
 /** 辅印静态定义。 */
@@ -176,6 +187,10 @@ struct HEROKILLCORE_API FHeroKillSupportSealDefinition
 	EHeroKillSealQuality Quality = EHeroKillSealQuality::Common;
 	int32 Level = 1;
 	int32 MaxLevel = 1;
+	/** 正式星级（1..5）；0 表示沿用旧品质演示兼容模式。 */
+	int32 Star = 0;
+	/** 辅印种属分组 ID（用于正式模式跨星级禁同种叠装）；为空时按 SealId 视为同种。 */
+	FString SupportGroupId;
 	EHeroKillSealBindingScope BindingScope = EHeroKillSealBindingScope::Owner;
 	TArray<FString> ApplicableHeroIds;
 	TArray<FString> ExcludedHeroIds;
@@ -187,4 +202,11 @@ struct HEROKILLCORE_API FHeroKillSupportSealDefinition
 
 	/** 按 RequestedLevel 查询等级参数。成功时返回 true，OutDefinition 指向本定义内的表项，OutReason 清空；失败时返回 false，指针清空并写入越界或缺项原因。指针在等级表修改或销毁后失效。 */
 	bool TryGetLevelDefinition(int32 RequestedLevel, const FHeroKillSealLevelDefinition*& OutDefinition, FString& OutReason) const;
+
+	/**
+	 * 计算正式模式辅印万分比阈值：BaseBp(500/1000/1500/2000/3000) + (Level - 1) * 100。
+	 * 参数：Star - 1..5 星级；Level - 1..50 等级；OutBp - 输出万分比；OutReason - 越界原因。
+	 * 返回值：星级与等级均合法返回 true。
+	 */
+	static bool ComputeOfficialProbabilityBp(int32 Star, int32 Level, int32& OutBp, FString& OutReason);
 };

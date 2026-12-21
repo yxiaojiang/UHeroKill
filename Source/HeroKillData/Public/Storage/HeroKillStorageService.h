@@ -16,8 +16,8 @@
 class HEROKILLDATA_API FHeroKillStorageService
 {
 public:
-	/** 当前程序支持的数据库结构版本号。 */
-	static constexpr int32 SupportedSchemaVersion = 1;
+	/** 当前程序支持的数据库结构版本号（单一真值源）。 */
+	static constexpr int32 SupportedSchemaVersion = 2;
 
 	FHeroKillStorageService();
 	~FHeroKillStorageService();
@@ -88,10 +88,15 @@ public:
 	 */
 	FHeroKillStorageResult ResetAndCreateFreshDatabase(const FHeroKillStorageOptions& InOptions = FHeroKillStorageOptions());
 
+	/** 查询下一局可用 BattleId（取 MAX(BattleRecords.BattleId) + 1，空表返回 1）。 */
+	FHeroKillStorageResult QueryNextBattleId(int64& OutNextBattleId);
+
 	/** 按分类与零基槽位号编码为 LoadoutSeals 表内全局唯一的 SlotIndex。 */
 	static int32 EncodeUnifiedSlotIndex(EHeroKillSealCategory Category, int32 CategorySlotIndex);
 
 private:
+	friend class FHeroKillProgressionService;
+
 	const FHeroKillStorageOptions& GetOptions() const;
 	int32 GetActiveSchemaVersion() const;
 

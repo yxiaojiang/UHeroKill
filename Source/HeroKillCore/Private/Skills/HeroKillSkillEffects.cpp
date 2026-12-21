@@ -653,6 +653,37 @@ bool FHeroKillSkillEffects::DoesSkillConsumeNumericParam(const FHeroKillBattle& 
 	return false;
 }
 
+bool FHeroKillSkillEffects::DoesSkillConsumeNumericParamForCards(
+	const TMap<FString, FHeroKillCardDefinition>* CardsById,
+	const FHeroKillSkillDefinition& Def,
+	const FString& ParamName)
+{
+	if (ParamName == TEXT("TargetCount"))
+	{
+		return Def.TargetRule != TEXT("None");
+	}
+	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	{
+		if (Effect.HandlerId == TEXT("EFF_DRAW_CARDS") && ParamName == TEXT("DrawCount")) return true;
+		if (Effect.HandlerId == TEXT("EFF_HEAL_HP") && ParamName == TEXT("Heal")) return true;
+		if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && ParamName == TEXT("DamageDelta")) return true;
+		if (Effect.HandlerId == TEXT("EFF_VIRTUAL_CARD_CONVERT")
+			&& (ParamName == TEXT("Distance") || ParamName == TEXT("AttackRange"))
+			&& CardsById != nullptr)
+		{
+			FString VirtualId;
+			const auto* IdParam = Effect.Params.Find(TEXT("VirtualCardId"));
+			const FHeroKillCardDefinition* CardDef = (IdParam != nullptr && IdParam->TryGetString(VirtualId))
+				? CardsById->Find(VirtualId) : nullptr;
+			if (CardDef != nullptr && !CardDef->Effects.IsEmpty() && CardDef->Effects[0].HandlerId == TEXT("EFF_DEAL_DAMAGE"))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool FHeroKillSkillEffects::ResumePendingAppendedEffects(FHeroKillBattle& Battle, FString& OutError)
 {
 	if (!Battle.SkillTrigger.bHasPendingAppendedEffects)

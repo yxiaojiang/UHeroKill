@@ -115,6 +115,12 @@ public:
 	 */
 	static bool DoesSkillConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillSkillDefinition& Def, const FString& ParamName);
 
+	/** 无对局上下文的静态判定入口：供单将预览与对局绑定共用同一数值参数消费规则。 */
+	static bool DoesSkillConsumeNumericParamForCards(
+		const TMap<FString, FHeroKillCardDefinition>* CardsById,
+		const FHeroKillSkillDefinition& Def,
+		const FString& ParamName);
+
 	/**
 	 * 嵌套子时点挂起并弹栈恢复后，按原父事件压栈并继续执行延后的辅印追加子效果。
 	 * 参数：Battle - 当前对局；OutError - 预算超限或通道异常时的中文原因。

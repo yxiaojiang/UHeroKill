@@ -238,7 +238,7 @@
     4. 将[第 5 轮两条反例](../CRDocs/REVIEW.md)纳入 `HeroKill.S26.*`。保留建表重启、约束、ACL 只读、锁重试与事务回滚、启动和在途高版本拒写、混合版本拒绝回退、仅剩迁移前快照恢复升级、重置失败原位恢复主库／备份／标记、配装回读与 S19B Fuzz。
   - **单步验收标准**　两条反例转正，原 138 项及新增回归全绿，通过五项门禁后更新 IMPLEMENTATION 与 STATUS 为待审，停下交第 6 轮 L2 独立复审。获 APPROVED 后单步提交并停下。
 
-- [ ] **Step 27｜单将双模式配装与 V1→V2 分版本数据库迁移、隔离夹具经济/商店/调试服务与 `BattleId` 幂等结算发奖事务（`HK-CORE-004` 调整｜Review Tier: `L2`）**
+- [x] ~~**Step 27｜单将双模式配装与 V1→V2 分版本数据库迁移、隔离夹具经济/商店/调试服务与 `BattleId` 幂等结算发奖事务（`HK-CORE-004` 调整｜Review Tier: `L2`）**~~（2026-12-21 第 6 轮 L2 独立复审 `APPROVED`，143/143 通过，`S27-R1-01`～`06` 全部核销，无 P0/P1/P2 阻断项；详见 [CRDocs STATUS](../CRDocs/STATUS.md) 与 [REVIEW](../CRDocs/REVIEW.md)）
   - **涉及路径**：`Source/HeroKillCore/Public/Heroes/`、`Source/HeroKillCore/Public/Seals/`、`Source/HeroKillCore/Private/Seals/`、`Source/HeroKillData/Public/`、`Source/HeroKillData/Private/StaticData/`、`Source/HeroKillData/Private/Storage/`、`Source/HeroKillTests/`。
   - **详细实施内容**：
     1. **先统一单将配装判定**　单将输入含英雄定义、`InnateSkillIds`、星级、等级、槽位、印实例与定义、正式或演示模式。正式英雄 1～5 星依次开放主／辅槽 `0/0、0/1、1/1、1/2、2/2`，英雄及辅印等级 1～50，辅印不超英雄等级；主印固定星级，拒绝重名、自带技能及 `bInnateExclusive`，同种辅印跨星禁叠装。预览、开局、Data 写入与电脑虚拟配装共用同一规则结论，电脑不占真人库存。演示保留旧品质、`DuplicatePolicy`、允许的同印双槽和 S24/S26 孤儿诊断。Core 不创建虚构双人局，Data 的 HeroKillLoadoutValidator 复用 Core 诊断，另验唯一库存和费用。预览失败须显式报错，另验正式无主印时独立辅印激活。

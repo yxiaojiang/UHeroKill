@@ -7,12 +7,13 @@
 
 #include "CoreMinimal.h"
 #include "SQLiteDatabase.h"
+#include "Storage/HeroKillStorageService.h"
 #include "Storage/HeroKillStorageTypes.h"
 
 namespace HeroKillStorageInternal
 {
-	/** 当前 V1 数据库结构版本号。 */
-	constexpr int32 CurrentSchemaVersion = 1;
+	/** 当前数据库结构版本号，与 FHeroKillStorageService::SupportedSchemaVersion 保持单一真值源。 */
+	constexpr int32 CurrentSchemaVersion = FHeroKillStorageService::SupportedSchemaVersion;
 
 	/** 主槽与辅槽在统一 SlotIndex 空间中的步长偏移，保证 (LoadoutId, SlotIndex) 唯一且互不碰撞。 */
 	constexpr int32 SupportSlotIndexOffset = 100000;
@@ -40,6 +41,25 @@ namespace HeroKillStorageInternal
 
 	/** 返回 V1 必须全部存在的 10 张数据表名称列表。 */
 	const TArray<FString>& GetExpectedV1Tables();
+
+	/** 返回 V2 必须全部存在的数据表名称列表（含 V1 十表及 V2 养成战绩扩展表）。 */
+	const TArray<FString>& GetExpectedV2Tables();
+
+	/** 按数据库版本返回对应必须存在的表名清单（分版本体检恢复）。 */
+	const TArray<FString>& GetExpectedTablesForVersion(int32 Version);
+
+	/** 在活跃写事务内将新库或 V1 库幂等升级至 V2，并保留全部 V1 旧表与旧数据。 */
+	bool UpgradeToV2InTransaction(
+		FSQLiteDatabase& TxDb,
+		int32& InOutAttempts,
+		bool& OutBusy,
+		FString& OutError);
+
+	/** 在同一连接上查询上一条 UPDATE/DELETE/INSERT 语句实际影响行数。 */
+	bool QueryLastChangeCountInTx(FSQLiteDatabase& Db, int64& OutChanges, FString& OutError);
+
+	/** 在事务内检查当前数据库是否携带 V1 遗留历史数据只读追溯标记（失败闭合）。 */
+	bool IsLegacyV1ReadOnlyInTx(FSQLiteDatabase& Db, bool& OutReadOnly, FString& OutError);
 
 	/** RAII 守卫：确保局部只读/检测用 FSQLiteDatabase 离开作用域前一定调用 Close()，防止引擎析构 checkf。 */
 	struct FScopedSqliteDb
@@ -192,4 +212,19 @@ namespace HeroKillStorageInternal
 		FSQLiteDatabase& Db,
 		FHeroKillStorageSnapshotInfo& OutInfo,
 		FString& OutError);
+
+	/** 在活跃写事务内向 SealInventory 插入一条唯一印实例并返回自增 SealInstanceId。 */
+	bool InsertSealInstanceInTx(
+		FSQLiteDatabase& Db,
+		const FString& SealId,
+		EHeroKillSealCategory Category,
+		int32 Star,
+		int32 Level,
+		const FString& Source,
+		int64& OutInstanceId,
+		int32& InOutAttempts,
+		bool& OutBusy,
+		FString& OutError,
+		const struct FHeroKillGameDataSnapshot* Snapshot = nullptr,
+		const struct FHeroKillProgressionConfig* Config = nullptr);
 }

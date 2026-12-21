@@ -94,7 +94,7 @@ bool FHeroKillS26SchemaRestartAndConstraintsTest::RunTest(const FString& Paramet
 		FHeroKillStorageSnapshotInfo Info;
 		const FHeroKillStorageResult InfoRes = Service.GetSnapshotInfo(Info);
 		if (!TestTrue(TEXT("查询库结构信息应成功"), InfoRes.bSuccess)) return false;
-		TestEqual(TEXT("SchemaVersion 应为 1"), Info.SchemaVersion, 1);
+		TestEqual(TEXT("SchemaVersion 应等于当前支持版本"), Info.SchemaVersion, FHeroKillStorageService::SupportedSchemaVersion);
 		TestEqual(TEXT("默认档案应为 default"), Info.DefaultProfileId, FString(TEXT("default")));
 
 		const TArray<FString> ExpectedTables = {
@@ -294,21 +294,23 @@ bool FHeroKillS26FaultProtectionTest::RunTest(const FString& Parameters)
 		Service.Close();
 	}
 
-	// 4. 高于当前版本的 SchemaVersions 必须拒绝写入并严禁自动降级。
+	// 4. 高于当前版本的 SchemaVersions 必须拒绝写入并严禁自动降级（动态使用 SupportedSchemaVersion + 1）。
 	{
+		const int32 SupportedVer = FHeroKillStorageService::SupportedSchemaVersion;
+		const int32 HigherVer = SupportedVer + 1;
 		FSQLiteDatabase UpgradeDb;
 		if (!TestTrue(TEXT("打开库注入高版本"), UpgradeDb.Open(*DbPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-		TestTrue(TEXT("注入 v2 版本记录"), UpgradeDb.Execute(
-			TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (2, '2026-12-17T01:00:00Z', 'Future V2');")));
-		TestTrue(TEXT("同步提高 user_version"), UpgradeDb.SetUserVersion(2));
+		TestTrue(TEXT("注入高版本记录"), UpgradeDb.Execute(
+			*FString::Printf(TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (%d, '2026-12-17T01:00:00Z', 'Future Higher');"), HigherVer)));
+		TestTrue(TEXT("同步提高 user_version"), UpgradeDb.SetUserVersion(HigherVer));
 		UpgradeDb.Close();
 
 		FHeroKillStorageService OldClient;
 		const FHeroKillStorageResult HighVerRes = OldClient.OpenOrInitialize(MakeTestOptions(TempDir.DirPath));
 		TestFalse(TEXT("旧程序应拒绝打开高版本库"), HighVerRes.bSuccess);
 		TestEqual(TEXT("错误码应为 IncompatibleHigherVersion"), HighVerRes.ErrorCode, EHeroKillStorageErrorCode::IncompatibleHigherVersion);
-		TestEqual(TEXT("报告发现的高版本号"), HighVerRes.FoundSchemaVersion, 2);
-		TestEqual(TEXT("报告程序支持版本号"), HighVerRes.SupportedSchemaVersion, 1);
+		TestEqual(TEXT("报告发现的高版本号"), HighVerRes.FoundSchemaVersion, HigherVer);
+		TestEqual(TEXT("报告程序支持版本号"), HighVerRes.SupportedSchemaVersion, SupportedVer);
 
 		// 确认高版本未被自动降级覆盖。
 		FSQLiteDatabase VerifyV2;
@@ -320,7 +322,7 @@ bool FHeroKillS26FaultProtectionTest::RunTest(const FString& Parameters)
 			return ESQLitePreparedStatementExecuteRowResult::Stop;
 		});
 		VerifyV2.Close();
-		TestEqual(TEXT("SchemaVersions 未被自动降级"), MaxVer, 2);
+		TestEqual(TEXT("SchemaVersions 未被自动降级"), MaxVer, HigherVer);
 	}
 
 	return true;

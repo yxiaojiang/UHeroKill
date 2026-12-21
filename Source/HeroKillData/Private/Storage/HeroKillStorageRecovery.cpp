@@ -460,8 +460,11 @@ namespace HeroKillStorageInternal
 			}
 		}
 
+		const int32 TableCheckVersion = (OutFoundSchemaVersion > CurrentSchemaVersion)
+			? CurrentSchemaVersion
+			: OutFoundSchemaVersion;
 		OutHasAllV1Tables = true;
-		for (const FString& Expected : GetExpectedV1Tables())
+		for (const FString& Expected : GetExpectedTablesForVersion(TableCheckVersion))
 		{
 			if (!ExistingTables.Contains(Expected))
 			{
@@ -476,7 +479,9 @@ namespace HeroKillStorageInternal
 		}
 		if (!ExistingTables.Contains(TEXT("SchemaVersions")) || !OutHasAllV1Tables)
 		{
-			OutReason = TEXT("数据库缺少必要的 V1 表结构或版本元数据，视为损坏或不完整库");
+			OutReason = FString::Printf(
+				TEXT("数据库缺少版本 v%d 必要的表结构或版本元数据，视为损坏或不完整库"),
+				FMath::Max(1, OutFoundSchemaVersion));
 			return EHeroKillInspectStatus::ConfirmedCorrupt;
 		}
 		return OutFoundSchemaVersion < CurrentSchemaVersion

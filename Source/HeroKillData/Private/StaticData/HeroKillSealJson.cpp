@@ -334,6 +334,18 @@ namespace HeroKillDataLoaderInternal
 				Seal.ApplicableHeroIds, Seal.ExcludedHeroIds, Seal.DuplicatePolicy, Diagnostics);
 			ReadStringField(*Obj, TEXT("exclusiveGroup"), LogicalPath, SealId, Diagnostics, Seal.ExclusiveGroup, true);
 			ReadBoolField(*Obj, TEXT("enabled"), LogicalPath, SealId, Diagnostics, Seal.bEnabled);
+			if ((*Obj)->HasField(TEXT("star")))
+			{
+				ReadIntField(*Obj, TEXT("star"), LogicalPath, SealId, Diagnostics, Seal.Star);
+				if (Seal.Star < 1 || Seal.Star > 5)
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("star"), FString::Printf(TEXT("主印星级 %d 越界（合法范围 1..5）"), Seal.Star));
+				}
+			}
+			if ((*Obj)->HasField(TEXT("bInnateExclusive")))
+			{
+				ReadBoolField(*Obj, TEXT("bInnateExclusive"), LogicalPath, SealId, Diagnostics, Seal.bInnateExclusive);
+			}
 			ParseStringArray(*Obj, TEXT("grantedSkillIds"), LogicalPath, SealId, Seal.GrantedSkillIds, Diagnostics);
 			if (Seal.GrantedSkillIds.Num() == 0) AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("grantedSkillIds"), TEXT("主印至少需要授予一个技能"));
 			for (const FString& SkillId : Seal.GrantedSkillIds)
@@ -481,6 +493,18 @@ namespace HeroKillDataLoaderInternal
 				Seal.ApplicableHeroIds, Seal.ExcludedHeroIds, Seal.DuplicatePolicy, Diagnostics);
 			ReadStringField(*Obj, TEXT("exclusiveGroup"), LogicalPath, SealId, Diagnostics, Seal.ExclusiveGroup, true);
 			ReadBoolField(*Obj, TEXT("enabled"), LogicalPath, SealId, Diagnostics, Seal.bEnabled);
+			if ((*Obj)->HasField(TEXT("star")))
+			{
+				ReadIntField(*Obj, TEXT("star"), LogicalPath, SealId, Diagnostics, Seal.Star);
+				if (Seal.Star < 1 || Seal.Star > 5)
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, SealId, TEXT("star"), FString::Printf(TEXT("辅印星级 %d 越界（合法范围 1..5）"), Seal.Star));
+				}
+			}
+			if ((*Obj)->HasField(TEXT("supportGroupId")))
+			{
+				ReadStringField(*Obj, TEXT("supportGroupId"), LogicalPath, SealId, Diagnostics, Seal.SupportGroupId, true);
+			}
 			ParseLevelTable(*Obj, LogicalPath, SealId, Seal.Quality, Seal.MaxLevel, nullptr, Seal.Levels, Diagnostics);
 			const TArray<TSharedPtr<FJsonValue>>* Modifiers = nullptr;
 			if (ReadArrayField(*Obj, TEXT("modifiers"), LogicalPath, SealId, Diagnostics, Modifiers, true))

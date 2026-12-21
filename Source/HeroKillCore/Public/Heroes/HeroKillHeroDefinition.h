@@ -8,6 +8,17 @@
 #include "CoreMinimal.h"
 
 /**
+ * 英雄性别枚举。
+ * 职责：供正式养成与部分依赖性别判定的技能使用；旧演示文件缺省为 Unspecified。
+ */
+enum class EHeroKillGender : uint8
+{
+	Unspecified = 0,
+	Male,
+	Female
+};
+
+/**
  * 英雄静态定义。
  * 职责：记录英雄 ID、名称、阵营、体力、自带技能、印槽数量与资源路径。
  * 依赖：UE Core 字符串与数组。
@@ -21,11 +32,11 @@ struct HEROKILLCORE_API FHeroKillHeroDefinition
 	/** 显示名称。 */
 	FString Name;
 
-	/**
-	 * 阵营标识。冻结 Schema 没有该字段。
-	 * 缺省为空字符串，表示未指定阵营，不把旧文件判为失败。
-	 */
+	/** 阵营标识（正式模式使用君/臣/民；旧演示文件缺省为空）。 */
 	FString Faction;
+
+	/** 性别标识。旧演示文件缺省为 Unspecified。 */
+	EHeroKillGender Gender = EHeroKillGender::Unspecified;
 
 	/** 初始体力。合法范围为 1..MaxHp。 */
 	int32 InitialHp = 0;
@@ -54,4 +65,11 @@ struct HEROKILLCORE_API FHeroKillHeroDefinition
 	 * 返回值：合法返回 true。体力上限小于等于 0、初始体力越界、负数印槽或非法技能格式时返回 false。
 	 */
 	bool Validate(FString& OutError) const;
+
+	/**
+	 * 按正式模式英雄星级（1..5）返回解锁的主/辅印槽数量。
+	 * 映射规则：1★=0/0，2★=0/1，3★=1/1，4★=1/2，5★=2/2。
+	 * 返回值：星级位于 1..5 返回 true，越界返回 false。
+	 */
+	static bool GetOfficialSealSlotsForStar(int32 Star, int32& OutMainSlots, int32& OutSupportSlots);
 };

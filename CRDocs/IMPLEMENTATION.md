@@ -1,84 +1,120 @@
-# Step 26 实施与自测记录（IMPLEMENTATION）
+# Step 27 实施与自测记录（IMPLEMENTATION）
 
-> 当前任务为 Step 26，基线提交为 `9483ed2`（Step 25 收口）；Step 26 第 1～3 轮实施与自测记录已按三轮规则分别归档至 [第 1 轮归档](archive/2026-12-20_Step26_第1轮SQLite存储与故障恢复审核/INDEX.md)、[第 2 轮归档](archive/2026-12-20_Step26_第2轮整改与送审审核/INDEX.md) 与 [第 3 轮归档](archive/2026-12-20_Step26_第3轮整改与独立复审审核/INDEX.md)，Step 25 三轮完整归档见 [Step 25 归档](archive/2026-12-17_Step25_跨来源四象限联动与等价辅槽交换审核/INDEX.md)。
+> 基线提交为 `40f2876`（Step 26 收口）。Step 27 第 3 轮已完整归档至 [第 3 轮归档](archive/2026-12-20_Step27_第3轮跨作用域绑定完整配表与只读保护审核/INDEX.md)；第 2 轮已完整归档至 [第 2 轮归档](archive/2026-12-20_Step27_第2轮单将诊断严格配表与模拟隔离审核/INDEX.md)；第 1 轮已完整归档至 [第 1 轮归档](archive/2026-12-20_Step27_第1轮单将双模式迁移与养成经济审核/INDEX.md)；Step 26 第 4～6 轮审核记录已归档至 [第 4～6 轮归档](archive/2026-12-20_Step26_第4至6轮整改与终审通过审核/INDEX.md)。
 
-## 第 5 轮整改与第 6 轮送审（2026-12-20｜Review Tier `L2`）
+## 第 5 轮整改与第 6 轮送审（2026-12-21｜Review Tier `L2`）
 
-### 逐项整改说明与证据（仅 `S26-R1-03`）
+### 逐项整改说明与证据（仅闭合 `S27-R1-05`；保留已核销 `01`、`02`、`03`、`04`、`06`）
 
-- [HeroKillStorageRecovery.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageRecovery.cpp) 中 `TryRecoverFromExistingBackups` 对候选体检的 `Locked`、`AccessDenied`、`IoFailure` 分别返回 `LockConflict`、`PathNotWritable`、`IoFailure`，诊断包含具体路径与原因并保留待恢复标记。高版本继续阻断，确认损坏的候选继续允许跳过。选定已通过检查的副本后，复制、复核或写回失败也立即停止，保留待恢复状态；仅当不存在有效当前版本候选时才选择已经验证的旧迁移前快照。
-- 同一文件中 `CreateVerifiedConsistencyBackup` 在目标体检出现上述三类暂不可读状态时删除待发布临时副本、报告目标路径及体检原因，并在 `ReplaceFileW` 之前退出。已确认损坏目标沿用现有替换逻辑；新建目标时禁止覆盖检查后新出现的文件。保留可读高版本拒绝、`.prev` 恢复及主库提交和备份失败分别报告的现有契约。
-- [HeroKillS26StorageEdgeAndFaultTest.cpp](../Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp) 新增两条独立正式回归。
-  - `HeroKill.S26.Storage.LatestBackupUnavailable`：真实迁移留下 v0 `Theme=Old`，V1 最新备份保存 `Theme=New` 后由另一 SQLite 连接执行 `BEGIN IMMEDIATE`。截断主库后连续两次普通启动均返回锁冲突，主库未被回退、待恢复标记及备份原始字节保留；解锁后另注入只读 VFS I/O 故障，亦返回 `IoFailure` 并保留待恢复状态；故障解除后普通启动从最新备份恢复 `Theme=New`，清理标记。
-  - `HeroKill.S26.Storage.BackupTargetReadFailure`：用版本表与 `user_version=2` 模拟高版本备份并写入 `Theme=New`，保存原字节。显式备份与主库提交后的自动备份分别从 0 逐次增加只读 VFS 放行次数，以含目标路径、体检阶段、I/O 原因的诊断验证故障确实进入目标检查。每次尝试均核对目标字节，确认显式备份失败、自动备份失败时主库已提交；最后回读主库设置及备份版本、设置。仅登记故障注入时 SQLiteCore 预期的夹具打开失败和 `PRAGMA quick_check` 准备失败日志，全部业务断言及其他警告仍纳入自动化判定。
+- **`S27-R1-05`（双人非模拟结算强制完整双席声明、一一对应参与者与对立阵营核验）**：
+  - [HeroKillBattleSettlement.cpp](../Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp)：
+    - `SettleAndRecordBattleOutcome` 对当前双人非模拟结算（`!Request.bIsSimulation`）在进入写事务前强制核验：
+      1. `Seat0HeroId` 与 `Seat1HeroId` 均非空；
+      2. `Participants` 恰好包含 2 名参与者，座位号严格覆盖 `0` 与 `1`（拒绝缺敌席、多出或越界座位号）；
+      3. 参与者 `0`/`1` 的 `HeroId` 分别与声明的 `Seat0HeroId`/`Seat1HeroId` 严格一致；
+      4. 双方去首尾空白后的 `Faction` 均非空且相互对立（忽略大小写判重，拒绝双方同属我方）；
+      5. 唯一真人（`HumanCount == 1`），`Victory` 须真人席位获胜，`Defeat` 须明确指定非真人（敌方）获胜席位，`Draw*` 须 `WinnerSeat < 0`；
+      6. `RewardHeroShards > 0` 时增加 `HumanPart != nullptr` 防护并按去空白阵营核对奖励英雄归属。
+    - 上述任一校验失败均直接返回 `EHeroKillStorageErrorCode::InvalidInput`，不打开写事务、不写主库或备份、不占用 `BattleId`。
+    - 保留 `bIsSimulation` 提前隔离逻辑与主库提交但备份失败后的同 `BattleId` 幂等重试刷新备份语义；未提前实现 Step 28 多人模式。
+  - [HeroKillS27EconomyAndSettlementTest.cpp](../Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp)（`HeroKill.S27.Economy.UpgradeDetachShopDebugAndSettlement`）：
+    - 新增第三部分独立隔离库 `SettlementR5`（初始金币严格为 500），将第 5 轮两项独立反例及声明不匹配负例纳入正式回归：
+      - `BattleId=501`：使用 `ComputeDeterministicBattleReward(501, 777, 0, "HERO_S27_A", ...)` 后仅删除敌方座位 `1` 参与者，断言返回 `InvalidInput` 且不发奖、不占局号；
+      - `BattleId=502`：两席均登记为 `我方` 且存活、赢家设为电脑座位 `1`，断言返回 `InvalidInput` 且不发奖、不占局号；
+      - `BattleId=503`：声明 `Seat1HeroId` 与参与者 `1` 的 `HeroId` 不一致，断言返回 `InvalidInput`；
+      - 全部拒收后逐项断言战绩四表（`BattleRecords`/`BattleParticipants`/`BattleActions`/`SkillStatistics`）均为 0 行，钱包、双将元神、材料、印库存及主库/备份原始字节零变化；
+      - 分别以修正后的完整合法请求重提交 `BattleId=501` 与 `BattleId=502`，断言首次提交 `bSuccess && bPrimaryCommitted && bRewardsApplied && !bAlreadySettled` 且精确发放一次奖励（501 校验金/银/元神/材料/掉印全量增量，502 校验金币精确增量）；紧接着各重复回调一次，断言 `bSuccess && bAlreadySettled && !bRewardsApplied` 且零重复发奖。
+- **已核销项保持不变**：未修改 `S27-R1-01`、`02`、`03`、`04`、`06` 相关业务代码与回归用例。
 
 ### 五项硬门禁自测（第 6 轮送审）
 
 | 门禁 | 自测结果与证据 |
 | --- | --- |
-| 中文注释 | 复核本轮两个 C++ 文件的新增与修改注释，均为中文，说明故障分流、禁止回退和备份测试生命周期；保留现有模块与公开接口文档。 |
-| 单文件行数 | 扫描 Git 跟踪及未忽略的 `Source/`、`Tools/` 手写 `.cpp`/`.h`/`.cs`/`.py`/`.bat` 共 159 个文件。最长 992 行（`HeroKillS19ARegressionTest.cpp`），本轮 `HeroKillStorageRecovery.cpp` 938 行、`HeroKillS26StorageEdgeAndFaultTest.cpp` 941 行。达到 1000/1500 行均为 0。 |
-| UE 编译 | `Tools/Scripts/BuildEditor.bat` 两次退出 0。实际引擎 UE 5.4.3（`D:/Ga/UEEngine/UnrealEngine-5.4.3-release`），VS 2022 14.38.33145，Windows SDK 10.0.19041.0。首次 7 项构建动作，夹具修订后 4 项，零错误、零编译警告。 |
-| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 最终进程退出 0，日志 `TEST COMPLETE. EXIT CODE: 0`，**140/140** 通过，0 失败、0 含警告成功、0 漏跑、0 进行中。与第 5 轮独立复跑的 138 项名称集合比对无缺失，仅增加上述两项 S26，共 10 项 S26，含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。[最终全量报告](../AutomationReports/Run_20261220_183008_18f1d4/index.json) |
-| Git 检查 | 工作区和暂存区 `git diff --check`、`git diff --cached --check` 退出码均为 0；新增未跟踪源码及 Markdown 无尾随空白，未跟踪清单无 Binaries、Intermediate、DerivedDataCache、Saved 或 AutomationReports 生成物。归档索引与第 3 轮归档相对链接复核通过。已有 LF/CRLF 转换提示。 |
-
-首次无头复跑中两条新增业务回归均通过，但注入的预期 SQLiteCore 日志被计为警告，且既有 `HeroKill.S19B.Tools.BuildPanelLocalHostGuard` 遇 Windows 10053 连接中止（138 通过、1 含警告通过、1 失败）。限定夹具预期日志后重新编译并完整复跑，面板测试也通过，未修改面板代码。[首次复跑报告](../AutomationReports/Run_20261220_182817_6cad0b/index.json)
+| 中文注释 | 本轮仅修改 `HeroKillBattleSettlement.cpp` 与 `HeroKillS27EconomyAndSettlementTest.cpp`，新增与修改正文注释均为中文（原有 `// 1. BattleRecords` 等四行表名标记保持不变）。 |
+| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 手写文件（`.h/.cpp/.cs/.py/.bat/.html/.ps1`，排除 `__pycache__` 与外部未跟踪 `Tools/bundle.py`）共 **172** 个，**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行；本轮改动文件 `HeroKillBattleSettlement.cpp` 786 行、`HeroKillS27EconomyAndSettlementTest.cpp` 550 行。 |
+| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（7/7 动作，6.14 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
+| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**143/143** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含 10 项 S26、3 项 S27 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 运行前后均不存在。[第 6 轮送审报告](../AutomationReports/Run_20261221_093042_c40037/index.json) |
+| Git 检查 | `git diff --check` 与 `git diff --cached --check` 均退出 0（仅原有 LF/CRLF 提示）；两份修改源码尾随空白为 0；未触碰外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md`。 |
 
 ### 验证边界与停审
 
-- Windows Editor 无头环境、实际 SQLite 连接占用、既有只读 VFS 故障注入及模拟高版本元数据，均使用 `Saved/TempS26EdgeTests` 隔离目录。真实 `%LOCALAPPDATA%/HeroKill` 运行前后均不存在。备份读取 ACL 拒绝的分流已实现，未另行构造读拒绝 ACL 注入；既有主库写拒绝 ACL 回读回归仍通过。
-- `S26-R1-03` 已完成执行者整改及自测，等待第 6 轮 L2 独立复审核定。保留 Step 26 未验收工作区，暂停于送审点。
+- 仅在本机 Windows Editor 无头环境与 `Saved/TempS27Tests` / `Saved/TempS26EdgeTests` 隔离目录验证；仅整改 `S27-R1-05`，未接入 UI、未提交验收、未进入 Step 28。待第 6 轮 L2 独立复审。
 
 ---
 
-## 第 4 轮整改与第 5 轮送审（2026-12-20）
+## 第 4 轮整改与第 5 轮送审（2026-12-21｜Review Tier `L2`）
 
-### 逐项整改说明与证据（对应第 4 轮 `REVIEW.md` `S26-R1-03`）
+### 逐项整改说明与证据（仅闭合 `S27-R1-02`、`05` 与 `06` 回归转正；保留已核销 `01`、`03`、`04`）
 
-- **`S26-R1-03`（混合版本备份保护：阻止跳过高版本最新备份回退旧快照及覆盖高版本备份目标）**：
-  - [HeroKillStorageRecovery.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageRecovery.cpp) 的 `TryRecoverFromExistingBackups` 改为先完整扫描全部候选备份再执行恢复：一旦检测到最新备份或任一候选备份为高版本（`EHeroKillInspectStatus::HigherVersion` 或 `BackupVersion > CurrentSchemaVersion`），立即中止恢复、保留待恢复标记并返回 `IncompatibleHigherVersion`（携带具体高版本号、备份路径与中文诊断），严禁跳过高版本备份去应用 `v0` 等旧快照。
-  - [HeroKillStorageRecovery.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageRecovery.cpp) 的 `CreateVerifiedConsistencyBackup` 在替换已存在目标备份前补充高版本目标纵深检查：若目标备份本身已为高版本，直接清理临时备份并拒绝覆盖。
-  - 回归证据：`HeroKill.S26.Storage.BackupConsistencyAndMidTxRollback`（[HeroKillS26StorageEdgeAndFaultTest.cpp](../Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp)）转正纳入第 4 轮混合版本备份独立探针反例：同一隔离目录中先由 `v0`（`Theme=Old`）升级留下迁移前快照，再写入 `Theme=New` 并刷新最新备份、将其两处版本元数据升至 `2`；截断主库后首次与再次普通启动均断言返回 `IncompatibleHigherVersion`（版本号 `2`）、主库不被旧快照回退写回，且高版本最新备份原始字节、`user_version=2` 及 `Theme=New` 完好无损。同时保留“仅剩 `v0` 迁移前快照成功恢复升级”与“仅剩高版本备份拒绝恢复（同步明确断言 `IncompatibleHigherVersion`）”回归。
+- **`S27-R1-02`（严格配表发布强制依赖真实主/辅印静态定义表）**：
+  - [HeroKillProgressionConfig.h](../Source/HeroKillData/Public/StaticData/HeroKillProgressionConfig.h) / [HeroKillProgressionJson.cpp](../Source/HeroKillData/Private/StaticData/HeroKillProgressionJson.cpp)：`LoadFromJsonString` 入口强制要求 `OptionalMainSeals != nullptr && OptionalSupportSeals != nullptr`；缺少任一定义表时立即输出诊断并返回 `false`，严禁以未验证商品或掉印候选替换已验证的旧配置。同步更新头文件契约注释。
+  - [HeroKillS27ProgressionAndMigrationTest.cpp](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp)（`HeroKill.S27.Migration.PureV1ToV2AndV3Guard`）：将第 4 轮 `ReviewS27R4.ConfigReference` 反例转为正式回归——以缺定义表重载含 `UNKNOWN_SEAL` 商品与候选的 JSON（以及合法 JSON 缺定义表），均拒载且完整保留 `bSealDefinitionsVerified == true`、旧合法商品 `MSEAL_B` 及旧掉印目录 `MSEAL_B`。
+- **`S27-R1-05`（非模拟结算强制完整参与者与唯一真人获胜授权）**：
+  - [HeroKillBattleSettlement.cpp](../Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp)：`SettleAndRecordBattleOutcome` 对所有非模拟结算（无论奖励是金币、元宝、元神、材料还是掉印）均强制要求非空有效 `Participants`、严格唯一真人席位（`HumanCount == 1`）以及赢家与真人阵营对应；缺参与者、全电脑伪真人胜利与双真人模糊身份一律返回 `InvalidInput` 且零写盘。
+  - [HeroKillS27EconomyAndSettlementTest.cpp](../Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp)（`HeroKill.S27.Economy.UpgradeDetachShopDebugAndSettlement`）：将第 4 轮 `ReviewS27R4.SettlementIdentity` 两条反例及双真人负例转为正式回归，断言三类非法请求均返回 `InvalidInput`，且主库字节、备份字节、战绩数（`0`）与钱包零变更；紧接着同局号 `BattleId=100` 以有效真人胜利请求正常结算成功。
+- **`S27-R1-06`（V2 必需表缺失拒收回归转正；未修改迁移保护业务代码）**：
+  - [HeroKillS27ProgressionAndMigrationTest.cpp](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp)：将已独立验证通过的 `V2MissingTable` 探针转为正式回归——在新建 V2 隔离库删除唯一最新备份并移除必需表 `BattleParticipants`，重开 `OpenOrInitialize` 明确拒收并返回 `DatabaseCorruptNoBackup`。
+- **已核销项保持不变**：`S27-R1-01`（四入口一致、独立辅印实触发与跨作用域诊断）、`S27-R1-03`（权威阵营与经济事务）、`S27-R1-04`（模拟局字节隔离）及 `06` 其余已通过迁移/只读/V3 字节保护全部保留。
 
 ### 五项硬门禁自测（第 5 轮送审）
 
 | 门禁 | 自测结果与证据 |
 | --- | --- |
-| 中文注释 | 本轮修改的 `HeroKillStorageRecovery.cpp` 与 `HeroKillS26StorageEdgeAndFaultTest.cpp` 全部使用全中文注释。 |
-| 单文件行数 | 按 Git 跟踪及未忽略的 `Source/`、`Tools/` 手写 `.cpp`/`.h`/`.cs`/`.py`/`.bat` 扫描 159 个文件，最长 992 行（`HeroKillS19ARegressionTest.cpp`）；Step 26 相关文件最长为 `HeroKillStorageService.cpp`（916 行）、`HeroKillStorageRecovery.cpp`（901 行）、`HeroKillS26StorageEdgeAndFaultTest.cpp`（791 行）；达到 1000/1500 行均为 0。 |
-| UE 编译 | `Tools\Scripts\BuildEditor.bat` 退出码 `0`（UE 5.4.3，`D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，Windows SDK 10.0.19041.0），共 7 项构建动作，零错误、零警告。 |
-| 全量无头测试 | `Tools\Scripts\RunHeadlessTests.bat` 退出码 `0`，**138/138** 全部通过（`0` 失败、`0` 警告、`0` 漏跑、`0` 进行中），完整覆盖既有 130 项、全部 8 项 `HeroKill.S26.*`（含 `S26-R1-01`～`05` 及第 4 轮混合版本备份反例转正）及 `HeroKill.S19B.Fuzz.RandomActionsInvariant`，运行前后实测 `%LOCALAPPDATA%\HeroKill` 不存在。[第 5 轮送审测试报告](../AutomationReports/Run_20261220_170856_b9b364/index.json) |
-| Git 检查 | 工作区 `git diff --check`、暂存区 `git diff --cached --check` 退出码均为 `0`。 |
+| 中文注释 | 本轮修改源码与测试注释均为中文，入口约束与失败边界说明清晰。 |
+| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 共 **171** 个手写文件（不含外部未跟踪 `Tools/bundle.py`），**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行。 |
+| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（10/10 动作，33.08 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
+| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**143/143** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含 10 项 S26、3 项 S27 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 运行前后均不存在。[第 5 轮送审报告](../AutomationReports/Run_20261221_091221_dd5fdf/index.json) |
+| Git 检查 | `git diff --check` 与 `git diff --cached --check` 均退出 0（仅原有 LF/CRLF 提示）；未触碰外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md`。 |
 
-### 验证边界
+### 验证边界与停审
 
-- 验证环境为本机 Windows Editor 无头与 `Saved\` 隔离临时目录，高版本由 `SchemaVersions` 与 `PRAGMA user_version` 两处元数据模拟，真实 `%LOCALAPPDATA%\HeroKill` 零污染；未提前进入 Step 27。
+- 仅在本机 Windows Editor 无头环境与 `Saved/TempS27Tests` / `Saved/TempS26EdgeTests` 隔离目录验证；未修改范围外业务代码、未接入 UI、未提交验收、未进入 Step 28。待第 5 轮 L2 独立复审。
 
 ---
 
-## 第 3 轮整改与第 4 轮送审（2026-12-20）
+## 第 3 轮整改与第 4 轮送审（2026-12-20｜Review Tier `L2`）
 
-### 逐项整改说明与证据（对应第 3 轮 `REVIEW.md` `S26-R1-02`、`S26-R1-03`）
+### 逐项整改说明与证据（`S27-R1-01`、`02`、`03`、`05`、`06`；保留已核销 `S27-R1-04`）
 
-- **`S26-R1-02`（重置归档后新库初始化事务失败时原位恢复旧主库、备份与待恢复标记）**：
-  - [HeroKillStorageService.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp) 的 `ResetAndCreateFreshDatabase` 在阶段 1 前先读取并暂存原 `Logs\recovery_pending.marker` 内容；抽出统一回滚助手 `RollbackArchivedState`，覆盖旧备份归档失败、标记清理失败以及阶段 3 `OpenOrInitialize` 新库创建/事务失败的全路径。
-  - 当新库初始化失败时，立即关闭句柄、清理未提交的新库残留文件，并将已归档的原主库、原备份与原待恢复标记完整恢复回活动路径；若恢复原位本身发生异常，明确在返回 `Message` 与 `Logs\storage.log` 中报错并在 `PreservedCorruptPath` 保留可追踪的归档路径。
-  - 回归证据：`HeroKill.S26.Storage.ActiveClientHigherVersionAndResetGuards`（[HeroKillS26StorageEdgeAndFaultTest.cpp](../Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp)）转正纳入两条回归：① 健康主库旁创建空 `player.db-journal` 并持有拒绝共享写入的只读句柄，触发归档后新库建表事务失败，断言原主库与原备份完整回到活动路径，解除占用后普通重启成功（无坏库恢复）并完整回读原设置；② 待恢复标记状态（无主库）下同样触发新库事务失败，断言原待恢复标记恢复回活动路径、不遗留空新库，且普通重启继续保持 `DatabaseCorruptNoBackup`。
-- **`S26-R1-03`（十表齐全的 `NeedsUpgrade` 迁移前快照纳入恢复候选、临时副本校验与自动迁移）**：
-  - [HeroKillStorageRecovery.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageRecovery.cpp) 的 `TryRecoverFromExistingBackups` 新增 `IsRecoverableStatus` 与 `TryApplyCandidate`：优先尝试当前版本 `Valid` 备份，若均不可用则回退至已验证十表齐全、版本满足 `0 <= Version < CurrentSchemaVersion` 的 `NeedsUpgrade` 迁移前快照，并在临时恢复副本（`.restoring`）复核状态与版本一致后替换活动主库、写回 `InOutResult.FoundSchemaVersion`；严格拒绝 `HigherVersion`（`Version > CurrentSchemaVersion`）与缺表副本，保持高版本拒写与禁降级保护。
-  - [HeroKillStorageService.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp) 的 `OpenOrInitialize` 在 `PreserveCorruptAndRecover` 返回成功后检查 `Result.FoundSchemaVersion < CurrentSchemaVersion`，自动衔接 `bNeedCreateSchema = true`（不重复生成多余迁移前快照）完成 V1 升级迁移并刷新 `Backups\player_consistent.db`，同时保留 `bRecoveredFromBackup = true` 与实际恢复来源 `BackupUsedPath`。
-  - 回归证据：`HeroKill.S26.Storage.BackupConsistencyAndMidTxRollback` 转正纳入第 3 轮独立探针反例：十表 `v0` 库正常升级产生 `player_premigrate_v0_*.db` 后，删除 V1 最新备份并截断损坏活动主库，重启断言从 `v0` 迁移前快照成功恢复（`DatabaseCorruptRecovered`）、自动升级至 V1、刷新 V1 一致性备份并完整回读旧设置；同时补充“仅剩高版本 `v2` 备份时坏库严禁降级恢复（返回 `DatabaseCorruptNoBackup`）”的保护断言。
+- **`S27-R1-01`（跨作用域绑定上下文依赖诊断、四入口一致性与正式独立辅印实触发）**：
+  - [HeroKillSingleHeroLoadout.cpp](../Source/HeroKillCore/Private/Seals/HeroKillSingleHeroLoadout.cpp)：`Global` 作用域改为先核验单将自身在位来源，不再遍历全局静态表直接计作 Active；当 `Global`/`Target` 缺少实际来源或目标上下文时，分别输出 `Inactive: GlobalSourceContextRequired` / `Inactive: TargetContextRequired`（静态定义缺失或禁用仍输出 `Inactive: TargetSkillMissing`）。保留共用数值参数消费规则。
+  - [HeroKillS27ProgressionAndMigrationTest.cpp](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp)（`HeroKill.S27.Loadout.DualModeSingleHeroConsistency`）：补齐同夹具四入口正反例（Core 预览、AI、Data 校验、Data 持久化写入 `EquipSealToHero` 与 `Battle::TryStart`）；新增无主印正式五星十级独立辅印（`SSEAL_OFFICIAL_ACT`）实触发断言 `FinalThreshold == 4900`（`1000 + 3900`）、锁定修正日志含 `MOD_OFF_ACT_PROB` 且额外摸 1 牌；纳入第 3 轮 `Global` 无来源、`Global` 有本将主印来源、`Target` 无目标上下文与静态缺失四组断言，保留演示同印双槽、孤儿与 `UnsupportedNumericParam` 回归。
+- **`S27-R1-02`（完整 12 配方、B440 精确元神成本、兼容单材料阵营一致性与掉印候选校验）**：
+  - [HeroKillProgressionConfig.h](../Source/HeroKillData/Public/StaticData/HeroKillProgressionConfig.h) / [HeroKillProgressionJson.cpp](../Source/HeroKillData/Private/StaticData/HeroKillProgressionJson.cpp)：统一复用 `FHeroKillPreFixedSealDrop`；新增 `DropSealCatalogById` 与 `bSealDefinitionsVerified`（仅在同时传入真实主/辅印静态定义表且整批通过时置 `true`）。升星规则禁止空阵营通配、强制 `requiredHeroShards` 严格等于 B440 梯度 `20 / 50 / 120 / 250`、强制 `君/臣/民 × 1→2..4→5` 共 12 条完整配方齐全、数组与兼容单材料分支共用阵营归属/重复/正数校验并禁止混用；商店校验禁用状态与星级严格一致；奖励档位校验材料数量一致性并解析校验 `candidateDropSealIds`（空数组表示显式无掉印，拒绝重复/禁用/原生专属/未知候选）。`OutDiagnostics` 改为按入口计数判断。
+  - 回归证据：`HeroKill.S27.Migration.PureV1ToV2AndV3Guard` 新增完整有效 JSON 正例与 7 项单变量拒载负例（缺 `民 4→5` 配方、错元神 `1≠20`、重复材料、错阵营材料数组、兼容单材料错阵营、未知掉印候选、原生专属掉印候选），逐项验证旧配置保持 12 条配方与 9 种材料。
+- **`S27-R1-03`（英雄真实静态阵营、禁用/未校验印拦截、查询失败闭合与影响行数核验）**：
+  - [HeroKillStorageInternal.h](../Source/HeroKillData/Private/Storage/HeroKillStorageInternal.h) / [HeroKillStorageProgression.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageProgression.cpp)：新增 `QueryLastChangeCountInTx`（`SELECT changes();`）。
+  - [HeroKillProgressionService.cpp](../Source/HeroKillData/Private/Storage/HeroKillProgressionService.cpp)：`UpgradeHeroStar` 强制读取绑定 `StaticSnapshot` 的英雄真实启用阵营为权威来源（拒绝空快照、禁用英雄、错阵营参数及跨阵营材料）；`InsertSealInstanceInTx` 快照分支拒绝禁用/原生专属/星级不符，无快照分支仅放行 `bSealDefinitionsVerified == true` 的已校验配表；`PurchaseSealFromShop` 显式拒绝未知 `ItemType`；`UpgradeSupportSealLevel`、`EquipSealToHero`、`DetachSealFromHero`、`GetMaterialQuantity`、`SpendCurrencyInTx`、`UpgradeHeroLevel` 与 `InsertSealInstanceInTx` 全部补齐查询失败闭合与 `changes() == 1` 核验。
+  - [HeroKillS27EconomyAndSettlementTest.cpp](../Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp)：新增真实 4 星辅印 `SSEAL_FOUR_STAR` 商店直购（元宝扣 50）、余额不足拒升、第 3 轮错阵营升星反例（星级/元神/材料/金币零变更）、禁用印拦截、辅印 34→35 金币 / 35→36 元宝与不超持有者等级、替换扣费后写入失败触发器回滚（元宝未扣且原主印仍在槽 0）、B30 免费降级卸 36 级超等级辅印、B30 二次确认重置及关闭重启回读。
+- **`S27-R1-04`（保持 `RESOLVED`）**：模拟局仍在真实写事务前隔离返回；补齐模拟局前后主库与备份原始字节零变化断言。
+- **`S27-R1-05`（JSON 预固定掉印解析、赢家/真人身份/元神英雄校验与全量结算证据）**：
+  - [HeroKillBattleSettlement.cpp](../Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp)：`DebugSetHeroStarAndLevel` 与 `DebugGrantCurrency` 补齐查询闭合与 `changes() == 1`，`DebugGrantMaterial` 校验材料存在；`SettleAndRecordBattleOutcome` 校验平局 `WinnerSeat < 0`、真人胜利 `WinnerSeat >= 0`、参与者座位/启用英雄、赢家与真人阵营对齐、元神奖励英雄合法性及存在性（无快照时禁凭空创建未知英雄行）、掉印枚举与定义一致、写入确定性 `RewardSummaryJson` 并核验钱包更新行数；`ComputeDeterministicBattleReward` 从 `DropSealCatalogById`（回退 `ShopPricesByItemId`）解析预固定掉印，非空候选无定义时显式报错、空候选显式 0 掉印。
+  - 回归证据：`HeroKill.S27.Migration.PureV1ToV2AndV3Guard` 验证 JSON 单候选 `MSEAL_B` 产出 1 枚一致掉印及显式空候选产出 0 枚；`HeroKill.S27.Economy.UpgradeDetachShopDebugAndSettlement` 真实填充参与者/行动/统计，验证 `UNKNOWN_HERO`、敌方赢家 Victory、带赢家平局、负奖励、`UNKNOWN_SEAL` 拒绝，验证第 2 枚掉印失败后四表及钱包/元神/材料/印库存全零变更，新增真实文件句柄占用导致主库提交但备份失败、释放后同 `BattleId` 幂等重试刷新备份且零重复发奖，保留三类零奖局全资产零变动与模拟局隔离。
+- **`S27-R1-06`（受保护迁移只读标记、旧牌组回读与统一纯 V1 十表夹具）**：
+  - [HeroKillStorageService.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp)：`SaveSetting` 大小写不敏感并去空白拦截保留键 `LegacyV1ReadOnly`（返回 `InvalidInput`）。
+  - [HeroKillStorageProgression.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageProgression.cpp) / [HeroKillStorageLoadouts.cpp](../Source/HeroKillData/Private/Storage/HeroKillStorageLoadouts.cpp)：迁移检测 `HeroLoadouts` 或 `CustomDecks` 非空时同步写入 `GameSettings.LegacyV1ReadOnly='1'` 与 `SchemaVersions.Description` 中的 `[legacy_readonly=1]` 审计标记；新增失败闭合助手 `IsLegacyV1ReadOnlyInTx` 供 `SaveLoadout` / `DeleteLoadout` 共用，拦截覆写、新增与删除。
+  - [HeroKillPureV1TestFixture.h](../Source/HeroKillTests/Private/HeroKillPureV1TestFixture.h)：统一提供纯 V1 十表建库与 `VerifyPureV1Structure`（双元数据 `user_version` + `SchemaVersions`、精确十表、无 V2 新表或扩展列）。
+  - [HeroKillS26StorageEdgeAndFaultTest.cpp](../Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp)：三处旧版本构造（`PreMigrateV0`、`MixedHighAndPreMigrate`、`LatestBackupUnavailable`）全部替换为纯 V1 十表夹具并核验源库及迁移前快照结构。
+  - `HeroKill.S27.Migration.PureV1ToV2AndV3Guard`：核验源库双元数据及纯十表无 V2 列，回读旧 `LoadoutSeals` 与 `CustomDecks`/`CustomDeckCards`，验证公开 `SaveSetting("LegacyV1ReadOnly"/"legacyv1readonly","0")` 均被拒且 `DeleteLoadout`/`SaveLoadout` 均拦截；迁移失败后复核原库双元数据、纯十表及全部历史设置/方案/牌组/战绩完好；保留启动/在途 V3 主备原始字节不变验证。
 
 ### 五项硬门禁自测（第 4 轮送审）
 
 | 门禁 | 自测结果与证据 |
 | --- | --- |
-| 中文注释 | 本轮全部新增与修改代码（`HeroKillStorageService.cpp`、`HeroKillStorageRecovery.cpp`、`HeroKillS26StorageEdgeAndFaultTest.cpp`）均使用全中文注释。 |
-| 单文件行数 | 按 Git 跟踪及未忽略的 `Source/`、`Tools/` 手写 `.cpp`/`.h`/`.cs`/`.py`/`.bat` 扫描 159 个文件，最长 992 行（`HeroKillS19ARegressionTest.cpp`）；Step 26 相关文件最长为 `HeroKillStorageService.cpp`（916 行）、`HeroKillStorageRecovery.cpp`（862 行）、`HeroKillS26StorageEdgeAndFaultTest.cpp`（708 行）；达到 1000/1500 行均为 0。 |
-| UE 编译 | `Tools\Scripts\BuildEditor.bat` 退出码 `0`（UE 5.4.3，`D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，Windows SDK 10.0.19041.0），共 8 项构建动作，零错误、零警告。 |
-| 全量无头测试 | `Tools\Scripts\RunHeadlessTests.bat` 退出码 `0`，**138/138** 全部通过（`0` 失败、`0` 警告、`0` 漏跑、`0` 进行中），完整覆盖既有 130 项、全部 8 项 `HeroKill.S26.*`（含 `S26-R1-01`～`05` 及第 3 轮两条独立探针反例转正）及 `HeroKill.S19B.Fuzz.RandomActionsInvariant`，运行前后实测 `%LOCALAPPDATA%\HeroKill` 不存在。[第 4 轮送审测试报告](../AutomationReports/Run_20261220_164634_ec35ce/index.json) |
-| Git 检查 | 工作区 `git diff --check`、暂存区 `git diff --cached --check` 退出码均为 `0`。 |
+| 中文注释 | 本轮新增与修改源码注释均为中文，职责、事务与只读保护边界说明清晰。 |
+| 单文件行数 | 按 UTF-8 扫描 `Source/`、`Tools/` 共 **171** 个手写文件（不含外部未跟踪 `Tools/bundle.py`），**>=1000 行为 0**。最长 `HeroKillS19ARegressionTest.cpp` 992 行；`HeroKillS26StorageEdgeAndFaultTest.cpp` 943 行、`HeroKillProgressionService.cpp` 933 行。 |
+| UE 编译 | `Tools/Scripts/BuildEditor.bat` 退出 0（20/20 动作，25.54 秒，UE 5.4.3 `D:\Ga\UEEngine\UnrealEngine-5.4.3-release`，VS 2022 14.38.33145，SDK 10.0.19041.0），零错误、零警告。 |
+| 全量无头测试 | `Tools/Scripts/RunHeadlessTests.bat` 退出 0，**143/143** 全部通过（0 失败、0 警告、0 漏跑、0 进行中），含 10 项 S26、3 项 S27 与 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。`%LOCALAPPDATA%\HeroKill` 运行前后均不存在。[第 4 轮送审报告](../AutomationReports/Run_20261220_231723_7bc4a1/index.json) |
+| Git 检查 | `git diff --check` 与 `git diff --cached --check` 均退出 0（存在既有 LF/CRLF 提示）；新增未跟踪源码文件尾随空白为 0；外部未跟踪 `Tools/bundle.py`、`Tools/HeroKill_Bundle.md` 未触碰。 |
 
-### 验证边界
+### 验证边界与停审
 
-- 验证环境为本机 Windows Editor 无头与 `Saved\` 隔离临时目录，真实 `%LOCALAPPDATA%\HeroKill` 零污染；未提前混入 Step 27 的 V2 改表或养成业务。桌面 UI、人机历史、正式内容终验及独立发布包按后续计划执行。
+- 仅在本机 Windows Editor 无头环境、`Saved/TempS27Tests` 与 `Saved/TempS26EdgeTests` 隔离目录验证；未修改范围外业务代码、未接入 UI、未提交验收、未进入 Step 28。待第 4 轮 L2 独立复审。
+
+---
+
+> 第 3 轮实施与送审记录已完整归档至 [第 3 轮归档](archive/2026-12-20_Step27_第3轮跨作用域绑定完整配表与只读保护审核/IMPLEMENTATION.md)。
+>
+> 第 2 轮实施与送审记录已完整归档至 [第 2 轮归档](archive/2026-12-20_Step27_第2轮单将诊断严格配表与模拟隔离审核/IMPLEMENTATION.md)。
+>
+> 第 1 轮实施与送审记录已完整归档至 [第 1 轮归档](archive/2026-12-20_Step27_第1轮单将双模式迁移与养成经济审核/IMPLEMENTATION.md)。

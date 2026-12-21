@@ -162,6 +162,26 @@ namespace HeroKillDataLoaderInternal
 
 			// 冻结文件没有这些字段。缺省保持模型初值，只有写出来才覆盖。
 			ReadOptionalStringField(*Obj, TEXT("faction"), LogicalPath, EntryId, Diagnostics, Hero.Faction);
+			FString GenderText;
+			if (ReadOptionalStringField(*Obj, TEXT("gender"), LogicalPath, EntryId, Diagnostics, GenderText) && !GenderText.IsEmpty())
+			{
+				if (GenderText.Equals(TEXT("Male"), ESearchCase::IgnoreCase) || GenderText == TEXT("男"))
+				{
+					Hero.Gender = EHeroKillGender::Male;
+				}
+				else if (GenderText.Equals(TEXT("Female"), ESearchCase::IgnoreCase) || GenderText == TEXT("女"))
+				{
+					Hero.Gender = EHeroKillGender::Female;
+				}
+				else if (GenderText.Equals(TEXT("Unspecified"), ESearchCase::IgnoreCase))
+				{
+					Hero.Gender = EHeroKillGender::Unspecified;
+				}
+				else
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, EntryId, TEXT("gender"), FString::Printf(TEXT("未知英雄性别标识 %s"), *GenderText));
+				}
+			}
 			ReadOptionalIntField(*Obj, TEXT("mainSealSlotCount"), LogicalPath, EntryId, Diagnostics, Hero.MainSealSlotCount);
 			ReadOptionalIntField(*Obj, TEXT("supportSealSlotCount"), LogicalPath, EntryId, Diagnostics, Hero.SupportSealSlotCount);
 			ReadOptionalStringField(*Obj, TEXT("resourcePath"), LogicalPath, EntryId, Diagnostics, Hero.ResourcePath);

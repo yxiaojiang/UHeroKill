@@ -17,6 +17,7 @@
 #include "Probability/HeroKillPermyriad.h"
 #include "Seals/HeroKillSealLoadout.h"
 #include "Skills/HeroKillSkillDefinition.h"
+#include "Seals/HeroKillSingleHeroLoadout.h"
 #include "Skills/HeroKillSkillExecutor.h"
 #include "Skills/HeroKillSkillRegistry.h"
 #include "Turns/HeroKillTurnPhase.h"
@@ -54,10 +55,15 @@ struct HEROKILLCORE_API FHeroKillBattleStartRequest
 	TMap<FString, FHeroKillSkillDefinition> SkillsById;
 
 	/** 印定义与双方开局配装。开局验收全部槽位后随对局深拷贝。 */
+	EHeroKillLoadoutMode LoadoutMode = EHeroKillLoadoutMode::Demo;
 	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
 	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;
 	TArray<FHeroKillSealSlot> Seat0Seals;
 	TArray<FHeroKillSealSlot> Seat1Seals;
+	int32 Seat0HeroStar = 1;
+	int32 Seat0HeroLevel = 1;
+	int32 Seat1HeroStar = 1;
+	int32 Seat1HeroLevel = 1;
 
 	/** 座位 0 的英雄定义。 */
 	FHeroKillHeroDefinition Seat0Hero;
@@ -696,6 +702,9 @@ private:
 		FHeroKillSealModifierDefinition Modifier;
 		int32 Level = 0;
 	};
+	EHeroKillLoadoutMode LoadoutMode = EHeroKillLoadoutMode::Demo;
+	int32 SeatHeroStars[2] = { 1, 1 };
+	int32 SeatHeroLevels[2] = { 1, 1 };
 	TArray<FBoundSealModifier> CollectSealModifiers(const FHeroKillSkillInstance& Instance, int32 TargetSeat) const;
 	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
 	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;

@@ -49,7 +49,13 @@ bool FHeroKillBattle::TrySetSealSlot(int32 Seat, const FHeroKillSealSlot& Slot, 
 	{
 		return Fail(TEXT("未知印槽类别"));
 	}
-	const int32 Capacity = bMain ? Player->Hero.MainSealSlotCount : Player->Hero.SupportSealSlotCount;
+	const int32 Capacity = (LoadoutMode == EHeroKillLoadoutMode::Official)
+		? [this, Seat, bMain]() -> int32 {
+			int32 M = 0, S = 0;
+			FHeroKillHeroDefinition::GetOfficialSealSlotsForStar(SeatHeroStars[Seat], M, S);
+			return bMain ? M : S;
+		}()
+		: (bMain ? Player->Hero.MainSealSlotCount : Player->Hero.SupportSealSlotCount);
 	if (Slot.SlotIndex < 0 || Slot.SlotIndex >= Capacity)
 	{
 		return Fail(FString::Printf(TEXT("槽位超出容量 %d"), Capacity));
@@ -72,7 +78,37 @@ bool FHeroKillBattle::TrySetSealSlot(int32 Seat, const FHeroKillSealSlot& Slot, 
 			return Fail(MainSealsById.Contains(Slot.SealId) || SupportSealsById.Contains(Slot.SealId)
 				? TEXT("印类别与槽位不匹配") : TEXT("找不到指定印"));
 		}
-		if (!(bMain ? ValidateSeal(*Main, Player->Hero, Slot.Level, Reason)
+		if (LoadoutMode == EHeroKillLoadoutMode::Official)
+		{
+			// 正式模式复用统一单将校验器，避免与预览/Data/AI 结论分叉。
+			TArray<FHeroKillSealSlot> CandidateSlots;
+			for (int32 Idx = 0; Idx < Loadout.Num(); ++Idx)
+			{
+				if (Idx != Existing) CandidateSlots.Add(Loadout[Idx].Slot);
+			}
+			CandidateSlots.Add(Slot);
+			FHeroKillSingleHeroLoadoutInput Input;
+			Input.Mode = EHeroKillLoadoutMode::Official;
+			Input.Hero = &Player->Hero;
+			Input.HeroStar = SeatHeroStars[Seat];
+			Input.HeroLevel = SeatHeroLevels[Seat];
+			Input.Slots = MoveTemp(CandidateSlots);
+			Input.CardsById = &CardsById;
+			Input.SkillsById = &SkillsById;
+			Input.MainSealsById = &MainSealsById;
+			Input.SupportSealsById = &SupportSealsById;
+			Input.bIncludeBindingDiagnostics = false;
+			const FHeroKillSingleHeroLoadoutResult Validation = FHeroKillSingleHeroLoadoutValidator::Validate(Input);
+			if (!Validation.bValid)
+			{
+				if (Validation.SlotIssues.Num() > 0 && Validation.SlotIssues[0].ConflictingSlot.IsSet())
+				{
+					Error.ConflictingSlot = Validation.SlotIssues[0].ConflictingSlot;
+				}
+				return Fail(Validation.SlotIssues.Num() > 0 ? Validation.SlotIssues[0].Reason : Validation.HeroIssueReason);
+			}
+		}
+		else if (!(bMain ? ValidateSeal(*Main, Player->Hero, Slot.Level, Reason)
 			: ValidateSeal(*Support, Player->Hero, Slot.Level, Reason)))
 		{
 			return Fail(Reason);

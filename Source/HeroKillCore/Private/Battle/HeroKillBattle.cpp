@@ -102,9 +102,36 @@ bool FHeroKillBattle::TryStart(const FHeroKillBattleStartRequest& Request, FStri
 		}
 	}
 
+	Candidate.LoadoutMode = Request.LoadoutMode;
+	Candidate.SeatHeroStars[0] = Request.Seat0HeroStar;
+	Candidate.SeatHeroLevels[0] = Request.Seat0HeroLevel;
+	Candidate.SeatHeroStars[1] = Request.Seat1HeroStar;
+	Candidate.SeatHeroLevels[1] = Request.Seat1HeroLevel;
+
 	for (int32 Seat = 0; Seat < Candidate.Players.Num(); ++Seat)
 	{
 		const TArray<FHeroKillSealSlot>& Slots = Seat == 0 ? Request.Seat0Seals : Request.Seat1Seals;
+		if (Candidate.LoadoutMode == EHeroKillLoadoutMode::Official)
+		{
+			FHeroKillSingleHeroLoadoutInput LoadoutInput;
+			LoadoutInput.Mode = EHeroKillLoadoutMode::Official;
+			LoadoutInput.Hero = &Candidate.Players[Seat].Hero;
+			LoadoutInput.HeroStar = Candidate.SeatHeroStars[Seat];
+			LoadoutInput.HeroLevel = Candidate.SeatHeroLevels[Seat];
+			LoadoutInput.Slots = Slots;
+			LoadoutInput.CardsById = &Candidate.CardsById;
+			LoadoutInput.SkillsById = &Candidate.SkillsById;
+			LoadoutInput.MainSealsById = &Candidate.MainSealsById;
+			LoadoutInput.SupportSealsById = &Candidate.SupportSealsById;
+			LoadoutInput.bIncludeBindingDiagnostics = true;
+			const FHeroKillSingleHeroLoadoutResult Validation = FHeroKillSingleHeroLoadoutValidator::Validate(LoadoutInput);
+			if (!Validation.bValid)
+			{
+				OutError = Validation.SlotIssues.Num() > 0 ? Validation.SlotIssues[0].Reason : Validation.HeroIssueReason;
+				return false;
+			}
+		}
+
 		TSet<int32> SeenMainSlots;
 		TSet<int32> SeenSupportSlots;
 		for (const FHeroKillSealSlot& Slot : Slots)

@@ -560,6 +560,16 @@ FHeroKillStorageResult FHeroKillStorageService::SaveSetting(const FString& Key, 
 		Result.Message = TEXT("配置键不能为空");
 		return Result;
 	}
+	// S27-R1-06：禁止公开设置接口写入或解除内部迁移只读保护键。
+	if (Key.TrimStartAndEnd().Equals(TEXT("LegacyV1ReadOnly"), ESearchCase::IgnoreCase))
+	{
+		FHeroKillStorageResult Result;
+		Result.TargetPath = Impl->Paths.DatabasePath;
+		Result.SupportedSchemaVersion = SupportedSchemaVersion;
+		Result.ErrorCode = EHeroKillStorageErrorCode::InvalidInput;
+		Result.Message = TEXT("LegacyV1ReadOnly 为内部迁移只读保护标记，禁止通过设置接口修改");
+		return Result;
+	}
 
 	FHeroKillStorageResult Result = RunWriteTransactionWithConnection(
 		Impl->bInitialized, Impl->ActiveSchemaVersion, Impl->Paths, Impl->Options, true,

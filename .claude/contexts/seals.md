@@ -16,14 +16,16 @@ Step 23（114/114）、Step 24（121/121）与 Step 25（130/130）均已通过 
 - Step 24 已闭环槽位容量/类别/英雄限制/互斥/同名策略、主印换级确认锁定、孤儿辅印 `Inactive: TargetSkillMissing` 诊断及 `S19B-D01` 双点实时来源校验。
 - Step 25 已闭环辅印 `NumericParam`（含 `Distance`/`TargetCount` 及共用处理器消费判定 `DoesEffectConsumeNumericParam`）、`QuotaCostCondition`（限次/费用/条件替换与追加，含正式杀响应强制加费隔离）与 `AppendedSubEffect`（独立父子事件、嵌套挂起延后恢复与跨响应预算）的运行时结算，以及跨来源四象限/阵亡联动与等价辅槽交换不变性（9 项 `HeroKill.S25.*` 全过）。
 
-## Step 26 联动接口
+## Step 26～27 联动接口
 
 - Step 26 持久化 `HeroLoadouts` 与 `LoadoutSeals`（`(LoadoutId, SlotIndex)` 唯一约束）后，回读已存配装方案须重走当前静态数据与 `HeroKillSealLoadout` 校验（英雄、印 ID、等级、互斥及缺失引用精确到槽位，保留原方案供用户修复）。
+- Step 27 已落地 `HeroKillSingleHeroLoadout.*`（正式/演示双模式单将校验与独立辅印诊断，供预览/AI/Data 校验/开局四入口复用）、V2 `HeroEquippedSeals.SealInstanceId UNIQUE` 唯一实例装卸、养成经济/商店/B30 调试及双人非模拟 `BattleId` 幂等单事务结算。
 - 配装与失效校验仍由 `HeroKillCore/Seals` 与 `HeroKillData` 分工承担，数据库读写与备份恢复严格收口在 `Source/HeroKillData/{Public,Private}/Storage/`。
 
 ## 相关入口
 
+- `HeroKillSingleHeroLoadout.*`：正式/演示双模式单将配装校验与跨作用域诊断。
 - `HeroKillSealLoadout.*`：候选配装、槽位原子提交、主印等级与来源锚点。
 - `HeroKillSealBinding.cpp`：技能 ID/标签/主槽绑定、作用域匹配、诊断与概率修正收集。
 - `HeroKillSealRuntime.cpp`：只读确定性生效定义求解（`(Priority 降序, SourceKey 升序, ModifierId 升序)`）与三类辅印修正汇总。
-- `HeroKillS24SealLoadoutTest.cpp` / `HeroKillS25CrossSourceAndSwapTest.cpp` / `HeroKillS25SealRuntimeGatesTest.cpp`：Step 24/25 回归夹具；Step 26 见 `HeroKillS26LoadoutValidationAndManifestTest.cpp`、`HeroKillS26StorageAndRecoveryTest.cpp` 和 `HeroKillS26StorageEdgeAndFaultTest.cpp`。
+- `HeroKillS24SealLoadoutTest.cpp` / `HeroKillS25CrossSourceAndSwapTest.cpp` / `HeroKillS25SealRuntimeGatesTest.cpp`：Step 24/25 回归夹具；Step 26 见 `HeroKillS26LoadoutValidationAndManifestTest.cpp`、`HeroKillS26StorageAndRecoveryTest.cpp` 和 `HeroKillS26StorageEdgeAndFaultTest.cpp`；Step 27 见 `HeroKillS27ProgressionAndMigrationTest.cpp` 与 `HeroKillS27EconomyAndSettlementTest.cpp`。

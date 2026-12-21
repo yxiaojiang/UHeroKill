@@ -83,7 +83,7 @@ struct HEROKILLDATA_API FHeroKillStorageResult
 	FString PreservedCorruptPath;
 	FString BackupUsedPath;
 	int32 FoundSchemaVersion = 0;
-	int32 SupportedSchemaVersion = 1;
+	int32 SupportedSchemaVersion = 2;
 	int32 RetryAttemptsUsed = 0;
 };
 

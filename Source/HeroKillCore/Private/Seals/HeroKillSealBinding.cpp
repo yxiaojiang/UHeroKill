@@ -101,8 +101,19 @@ TArray<FHeroKillBattle::FBoundSealModifier> FHeroKillBattle::CollectSealModifier
 			if (Entry.Slot.Category != EHeroKillSealCategory::Support) continue;
 			const FHeroKillSupportSealDefinition& Seal = SupportSealsById.FindChecked(Entry.Slot.SealId);
 			const FHeroKillSealLevelDefinition* Level = nullptr;
+			int32 OfficialProbBp = 0;
 			FString Reason;
-			if (!Seal.TryGetLevelDefinition(Entry.Slot.Level, Level, Reason)) continue;
+			if (LoadoutMode == EHeroKillLoadoutMode::Official)
+			{
+				if (!FHeroKillSupportSealDefinition::ComputeOfficialProbabilityBp(Seal.Star, Entry.Slot.Level, OfficialProbBp, Reason))
+				{
+					continue;
+				}
+			}
+			else if (!Seal.TryGetLevelDefinition(Entry.Slot.Level, Level, Reason))
+			{
+				continue;
+			}
 			const bool bMerge = Seal.DuplicatePolicy == EHeroKillSameNameConflictPolicy::Merge;
 			const FString SourceKey = bMerge ? FString::Printf(TEXT("Support:%d:%s"), Seat, *Seal.SealId)
 				: FString::Printf(TEXT("Support:%d:%s:%02d"), Seat, *Seal.SealId, Entry.Slot.Level);
@@ -119,7 +130,16 @@ TArray<FHeroKillBattle::FBoundSealModifier> FHeroKillBattle::CollectSealModifier
 				Bound.SourceKey = SourceKey;
 				Bound.Modifier = Modifier;
 				Bound.Level = Entry.Slot.Level;
-				if (Modifier.Value.Type == FHeroKillSealModifierValue::EType::Int)
+				if (LoadoutMode == EHeroKillLoadoutMode::Official)
+				{
+					// 正式模式辅印万分比统一由星级×等级公式给出，不再回退旧品质等级表。
+					if (Modifier.Kind == EHeroKillSealModifierKind::Probability
+						&& (Modifier.Op == EHeroKillSealModifierOp::AddBp || Modifier.Op == EHeroKillSealModifierOp::Override))
+					{
+						Bound.Modifier.Value = FHeroKillSealModifierValue::MakeInt(OfficialProbBp);
+					}
+				}
+				else if (Modifier.Value.Type == FHeroKillSealModifierValue::EType::Int && Level != nullptr)
 				{
 					// 同参数有多个操作时按修正 ID 分别覆盖，避免把一份等级值应用到多条操作。
 					const FHeroKillEffectParamValue* Override = Level->Parameters.Find(Modifier.ModifierId);

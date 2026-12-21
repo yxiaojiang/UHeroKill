@@ -285,7 +285,7 @@ namespace HeroKillStorageInternal
 					FSQLitePreparedStatement VerStmt = TxDb.PrepareStatement(
 						TEXT("INSERT OR IGNORE INTO SchemaVersions (Version, AppliedAt, Description) VALUES ($ver, $ts, $desc);"));
 					if (!VerStmt.IsValid()
-						|| !VerStmt.SetBindingValueByName(TEXT("$ver"), CurrentSchemaVersion)
+						|| !VerStmt.SetBindingValueByName(TEXT("$ver"), 1)
 						|| !VerStmt.SetBindingValueByName(TEXT("$ts"), NowIso)
 						|| !VerStmt.SetBindingValueByName(TEXT("$desc"), FString(TEXT("HeroKill V1 initial full schema"))))
 					{
@@ -316,7 +316,13 @@ namespace HeroKillStorageInternal
 					}
 				}
 
-				if (!ExecuteSqlWithRetry(TxDb, TEXT("PRAGMA user_version = 1;"), 2, 10, InOutAttempts, bBusy, TxError))
+				if (!UpgradeToV2InTransaction(TxDb, InOutAttempts, bBusy, TxError))
+				{
+					return false;
+				}
+
+				const FString UserVersionSql = FString::Printf(TEXT("PRAGMA user_version = %d;"), CurrentSchemaVersion);
+				if (!ExecuteSqlWithRetry(TxDb, *UserVersionSql, 2, 10, InOutAttempts, bBusy, TxError))
 				{
 					return false;
 				}

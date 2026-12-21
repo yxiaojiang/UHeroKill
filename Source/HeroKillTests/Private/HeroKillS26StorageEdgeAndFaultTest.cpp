@@ -11,6 +11,7 @@
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "SQLiteDatabase.h"
+#include "HeroKillPureV1TestFixture.h"
 #include "Storage/HeroKillStorageService.h"
 
 #if PLATFORM_WINDOWS
@@ -150,12 +151,13 @@ bool FHeroKillS26ActiveClientHigherVersionGuardTest::RunTest(const FString& Para
 		TArray<uint8> BackupBefore;
 		TestTrue(TEXT("读取升级前备份快照"), FFileHelper::LoadFileToArray(BackupBefore, *BackupPath));
 
+		const int32 HigherVer = FHeroKillStorageService::SupportedSchemaVersion + 1;
 		{
 			FSQLiteDatabase Upgrader;
 			if (!TestTrue(TEXT("第二连接打开升级库"), Upgrader.Open(*DbPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-			TestTrue(TEXT("插入高版本记录 v2"), Upgrader.Execute(
-				TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (2, '2026-12-17T02:00:00Z', 'V2');")));
-			TestTrue(TEXT("更新 user_version=2"), Upgrader.SetUserVersion(2));
+			TestTrue(TEXT("插入高版本记录"), Upgrader.Execute(
+				*FString::Printf(TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (%d, '2026-12-17T02:00:00Z', 'Higher');"), HigherVer)));
+			TestTrue(TEXT("更新 user_version 为高版本"), Upgrader.SetUserVersion(HigherVer));
 			Upgrader.Close();
 		}
 
@@ -163,7 +165,7 @@ bool FHeroKillS26ActiveClientHigherVersionGuardTest::RunTest(const FString& Para
 		TestFalse(TEXT("旧服务 SaveSetting 应被事务内版本核查拒绝"), SaveSettingRes.bSuccess);
 		TestFalse(TEXT("主库不得提交"), SaveSettingRes.bPrimaryCommitted);
 		TestEqual(TEXT("SaveSetting 应返回高版本错误码"), SaveSettingRes.ErrorCode, EHeroKillStorageErrorCode::IncompatibleHigherVersion);
-		TestEqual(TEXT("报告发现的高版本"), SaveSettingRes.FoundSchemaVersion, 2);
+		TestEqual(TEXT("报告发现的高版本"), SaveSettingRes.FoundSchemaVersion, HigherVer);
 
 		const FHeroKillStorageResult SaveLoadoutRes = OldService.SaveLoadout(MakeEdgeLoadout(10101, TEXT("恶意覆盖"), TEXT("HERO_DEMO_STRATEGIST")));
 		TestFalse(TEXT("旧服务 SaveLoadout 应被拒绝"), SaveLoadoutRes.bSuccess);
@@ -459,30 +461,27 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 		TestEqual(TEXT("旧辅槽 0 未被改写"), AfterMidFail.Slots[1].SealId, FString(TEXT("SSEAL_DEMO_PROB_BOOST")));
 	}
 
-	// 4. S26-R1-03 独立反例 A：十表完整但版本元数据为 0 的旧库升级前备份必须通过并保留旧本，升级后数据完好。
+	// 4. S26-R1-03 独立反例 A：纯 V1 十表且版本元数据为 0 的旧库升级前备份必须通过并保留旧本，升级后数据完好。
 	{
 		FScopedEdgeTempDir PreMigrateTemp(TEXT("PreMigrateV0"));
-		FHeroKillStorageService OldVerInit;
-		if (!TestTrue(TEXT("建立基准十表库"), OldVerInit.OpenOrInitialize(MakeEdgeOptions(PreMigrateTemp.DirPath)).bSuccess)) return false;
-		if (!TestTrue(TEXT("写入旧版本设置"), OldVerInit.SaveSetting(TEXT("PreMigrateKey"), TEXT("FromV0")).bSuccess)) return false;
-		const FString OldDbPath = OldVerInit.GetPaths().DatabasePath;
-		const FString OldBackupsDir = OldVerInit.GetPaths().BackupsDir;
-		const FString OldLatestBackup = OldVerInit.GetPaths().LatestBackupPath;
-		OldVerInit.Close();
-
-		// 将版本元数据降为 0 以模拟需升级的十表旧库，并清除原一致备份以精确检验迁移前快照。
+		const FString OldDbPath = FPaths::Combine(PreMigrateTemp.DirPath, TEXT("player.db"));
+		const FString OldBackupsDir = FPaths::Combine(PreMigrateTemp.DirPath, TEXT("Backups"));
+		const FString OldLatestBackup = FPaths::Combine(OldBackupsDir, TEXT("player_consistent.db"));
+		if (!TestTrue(TEXT("创建纯 V1 十表 v0 旧库"),
+			HeroKillPureV1TestFixture::CreatePureV1Database(OldDbPath, 0, TEXT("PreMigrateKey"), TEXT("FromV0"), false))) return false;
 		{
-			FSQLiteDatabase Downgrader;
-			if (!TestTrue(TEXT("打开库构造 v0 旧版本元数据"), Downgrader.Open(*OldDbPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-			TestTrue(TEXT("清空 SchemaVersions"), Downgrader.Execute(TEXT("DELETE FROM SchemaVersions;")));
-			TestTrue(TEXT("设置 user_version=0"), Downgrader.SetUserVersion(0));
-			Downgrader.Close();
+			FSQLiteDatabase VerifyV0;
+			FString StructErr;
+			if (!TestTrue(TEXT("打开纯 V1 v0 源库"), VerifyV0.Open(*OldDbPath, ESQLiteDatabaseOpenMode::ReadOnly))) return false;
+			TestTrue(TEXT("源库确为纯 V1 十表 v0（双元数据=0且无 V2 表/列）"),
+				HeroKillPureV1TestFixture::VerifyPureV1Structure(VerifyV0, 0, StructErr));
+			if (!StructErr.IsEmpty()) AddError(StructErr);
+			VerifyV0.Close();
 		}
-		IFileManager::Get().Delete(*OldLatestBackup, false, true);
 
 		FHeroKillStorageService UpgradedSvc;
 		const FHeroKillStorageResult UpgradeRes = UpgradedSvc.OpenOrInitialize(MakeEdgeOptions(PreMigrateTemp.DirPath));
-		TestTrue(TEXT("十表完整的 v0 旧库应完成迁移前备份并成功升级至 V1"), UpgradeRes.bSuccess);
+		TestTrue(TEXT("十表完整的 v0 旧库应完成迁移前备份并成功升级至当前支持版本"), UpgradeRes.bSuccess);
 
 		TArray<FString> PreMigrateFiles;
 		IFileManager::Get().FindFiles(PreMigrateFiles, *FPaths::Combine(OldBackupsDir, TEXT("player_premigrate_v0_*.db")), true, false);
@@ -490,11 +489,12 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 		if (PreMigrateFiles.Num() >= 1)
 		{
 			FSQLiteDatabase PreCheck;
+			FString PreStructErr;
 			const FString PreFile = FPaths::Combine(OldBackupsDir, PreMigrateFiles[0]);
 			TestTrue(TEXT("迁移前备份可读且完整"), PreCheck.Open(*PreFile, ESQLiteDatabaseOpenMode::ReadOnly) && PreCheck.PerformQuickIntegrityCheck());
-			int32 PreUserVer = -1;
-			PreCheck.GetUserVersion(PreUserVer);
-			TestEqual(TEXT("迁移前备份应保留原 v0 版本号"), PreUserVer, 0);
+			TestTrue(TEXT("迁移前备份保持纯 V1 十表 v0 结构"),
+				HeroKillPureV1TestFixture::VerifyPureV1Structure(PreCheck, 0, PreStructErr));
+			if (!PreStructErr.IsEmpty()) AddError(PreStructErr);
 			PreCheck.Close();
 		}
 
@@ -503,7 +503,7 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 		TestEqual(TEXT("升级后设置值一致"), UpgradedVal, FString(TEXT("FromV0")));
 		FHeroKillStorageSnapshotInfo UpgradedInfo;
 		TestTrue(TEXT("查询升级后快照"), UpgradedSvc.GetSnapshotInfo(UpgradedInfo).bSuccess);
-		TestEqual(TEXT("升级后 SchemaVersion 应为 1"), UpgradedInfo.SchemaVersion, 1);
+		TestEqual(TEXT("升级后 SchemaVersion 应为当前支持版本"), UpgradedInfo.SchemaVersion, FHeroKillStorageService::SupportedSchemaVersion);
 		UpgradedSvc.Close();
 
 		// S26-R1-03 第 3 轮独立探针反例：移除 V1 最新备份并截断活动主库，仅保留 v0 迁移前快照时，必须成功恢复、迁移至 V1 并完整回读原数据。
@@ -523,11 +523,12 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 		TestEqual(TEXT("回读旧设置内容一致"), RecoveredFromPreVal, FString(TEXT("FromV0")));
 		FHeroKillStorageSnapshotInfo RecoveredPreInfo;
 		TestTrue(TEXT("查询恢复升级后快照"), RecoverPreMigrateSvc.GetSnapshotInfo(RecoveredPreInfo).bSuccess);
-		TestEqual(TEXT("恢复并迁移后 SchemaVersion 应为 1"), RecoveredPreInfo.SchemaVersion, 1);
+		TestEqual(TEXT("恢复并迁移后 SchemaVersion 应为当前支持版本"), RecoveredPreInfo.SchemaVersion, FHeroKillStorageService::SupportedSchemaVersion);
 		RecoverPreMigrateSvc.Close();
 
-		// 同时验证高版本保护不受影响：若仅剩高版本（v2）备份且主库损坏，绝不得降级恢复。
+		// 同时验证高版本保护不受影响：若仅剩高版本备份且主库损坏，绝不得降级恢复。
 		{
+			const int32 HigherVer = FHeroKillStorageService::SupportedSchemaVersion + 1;
 			FScopedEdgeTempDir HighVerBackupTemp(TEXT("HighVerBackupReject"));
 			FHeroKillStorageService HighInit;
 			if (!TestTrue(TEXT("初始化高版本备份测试库"), HighInit.OpenOrInitialize(MakeEdgeOptions(HighVerBackupTemp.DirPath)).bSuccess)) return false;
@@ -537,10 +538,10 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 
 			{
 				FSQLiteDatabase BumpBackup;
-				if (!TestTrue(TEXT("将唯一备份升至高版本 v2"), BumpBackup.Open(*HighBackupPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-				TestTrue(TEXT("备份插入 SchemaVersions v2"), BumpBackup.Execute(
-					TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (2, '2026-12-20T00:00:00Z', 'V2');")));
-				TestTrue(TEXT("备份设置 user_version=2"), BumpBackup.SetUserVersion(2));
+				if (!TestTrue(TEXT("将唯一备份升至高版本"), BumpBackup.Open(*HighBackupPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
+				TestTrue(TEXT("备份插入高版本记录"), BumpBackup.Execute(
+					*FString::Printf(TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (%d, '2026-12-20T00:00:00Z', 'Higher');"), HigherVer)));
+				TestTrue(TEXT("备份设置高版本 user_version"), BumpBackup.SetUserVersion(HigherVer));
 				BumpBackup.Close();
 			}
 			TestTrue(TEXT("损坏活动主库"), FFileHelper::SaveStringToFile(TEXT("CORRUPT_WITH_HIGH_VER_BACKUP"), *HighDbPath));
@@ -549,30 +550,27 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 			const FHeroKillStorageResult RejectHighRes = RejectHighBackupSvc.OpenOrInitialize(MakeEdgeOptions(HighVerBackupTemp.DirPath));
 			TestFalse(TEXT("仅剩高版本备份时严禁降级恢复"), RejectHighRes.bSuccess);
 			TestEqual(TEXT("仅剩高版本备份应明确返回 IncompatibleHigherVersion"), RejectHighRes.ErrorCode, EHeroKillStorageErrorCode::IncompatibleHigherVersion);
-			TestEqual(TEXT("应报告发现的高版本备份版本号 2"), RejectHighRes.FoundSchemaVersion, 2);
+			TestEqual(TEXT("应报告发现的高版本备份版本号"), RejectHighRes.FoundSchemaVersion, HigherVer);
 		}
 
-		// S26-R1-03 第 4 轮独立探针反例：同一隔离目录中高版本最新备份（v2，Theme=New）与旧迁移前快照（v0，Theme=Old）并存时，
+		// S26-R1-03 第 4 轮独立探针反例：同一隔离目录中高版本最新备份与纯 V1 v0 旧迁移前快照（Theme=Old）并存时，
 		// 主库截断后首次与再次普通启动都必须阻止回退至旧快照，且完整保留高版本最新备份的原始字节、版本号与新设置。
 		{
 			FScopedEdgeTempDir MixedBackupTemp(TEXT("MixedHighAndPreMigrate"));
-			FHeroKillStorageService MixedInit;
-			if (!TestTrue(TEXT("初始化混合备份测试库"), MixedInit.OpenOrInitialize(MakeEdgeOptions(MixedBackupTemp.DirPath)).bSuccess)) return false;
-			if (!TestTrue(TEXT("写入旧设置 Theme=Old"), MixedInit.SaveSetting(TEXT("Theme"), TEXT("Old")).bSuccess)) return false;
-			const FString MixedDbPath = MixedInit.GetPaths().DatabasePath;
-			const FString MixedBackupsDir = MixedInit.GetPaths().BackupsDir;
-			const FString MixedLatestBackup = MixedInit.GetPaths().LatestBackupPath;
-			MixedInit.Close();
-
-			// 降级为 v0 并重启升级，产生十表齐全的 v0 迁移前快照（含 Theme=Old）。
+			const FString MixedDbPath = FPaths::Combine(MixedBackupTemp.DirPath, TEXT("player.db"));
+			const FString MixedBackupsDir = FPaths::Combine(MixedBackupTemp.DirPath, TEXT("Backups"));
+			const FString MixedLatestBackup = FPaths::Combine(MixedBackupsDir, TEXT("player_consistent.db"));
+			if (!TestTrue(TEXT("创建纯 V1 v0 混合场景源库"),
+				HeroKillPureV1TestFixture::CreatePureV1Database(MixedDbPath, 0, TEXT("Theme"), TEXT("Old"), false))) return false;
 			{
-				FSQLiteDatabase DowngradeMixed;
-				if (!TestTrue(TEXT("打开混合库构造 v0"), DowngradeMixed.Open(*MixedDbPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-				TestTrue(TEXT("清空 SchemaVersions"), DowngradeMixed.Execute(TEXT("DELETE FROM SchemaVersions;")));
-				TestTrue(TEXT("设置 user_version=0"), DowngradeMixed.SetUserVersion(0));
-				DowngradeMixed.Close();
+				FSQLiteDatabase VerifyV0;
+				FString StructErr;
+				if (!TestTrue(TEXT("打开混合纯 V1 v0 源库"), VerifyV0.Open(*MixedDbPath, ESQLiteDatabaseOpenMode::ReadOnly))) return false;
+				TestTrue(TEXT("混合源库确为纯 V1 十表 v0"),
+					HeroKillPureV1TestFixture::VerifyPureV1Structure(VerifyV0, 0, StructErr));
+				if (!StructErr.IsEmpty()) AddError(StructErr);
+				VerifyV0.Close();
 			}
-			IFileManager::Get().Delete(*MixedLatestBackup, false, true);
 
 			FHeroKillStorageService UpgradedMixed;
 			if (!TestTrue(TEXT("v0 升级生成迁移前快照"), UpgradedMixed.OpenOrInitialize(MakeEdgeOptions(MixedBackupTemp.DirPath)).bSuccess)) return false;
@@ -584,13 +582,14 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 			TestTrue(TEXT("写入新设置 Theme=New 并刷新最新备份"), SaveNewRes.bSuccess && SaveNewRes.bPrimaryCommitted && SaveNewRes.bBackupSucceeded);
 			UpgradedMixed.Close();
 
-			// 将最新备份两处版本元数据升至 2，模拟已由高版本客户端刷新过的最新备份，并记录原始字节。
+			// 将最新备份两处版本元数据升至 SupportedSchemaVersion + 1，模拟已由高版本客户端刷新过的最新备份，并记录原始字节。
+			const int32 HigherVer = FHeroKillStorageService::SupportedSchemaVersion + 1;
 			{
 				FSQLiteDatabase BumpLatest;
-				if (!TestTrue(TEXT("打开最新备份升至 v2"), BumpLatest.Open(*MixedLatestBackup, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-				TestTrue(TEXT("最新备份插入 SchemaVersions v2"), BumpLatest.Execute(
-					TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (2, '2026-12-20T09:00:00Z', 'V2');")));
-				TestTrue(TEXT("最新备份设置 user_version=2"), BumpLatest.SetUserVersion(2));
+				if (!TestTrue(TEXT("打开最新备份升至高版本"), BumpLatest.Open(*MixedLatestBackup, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
+				TestTrue(TEXT("最新备份插入高版本记录"), BumpLatest.Execute(
+					*FString::Printf(TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (%d, '2026-12-20T09:00:00Z', 'Higher');"), HigherVer)));
+				TestTrue(TEXT("最新备份设置高版本 user_version"), BumpLatest.SetUserVersion(HigherVer));
 				TestTrue(TEXT("最新备份完整性校验通过"), BumpLatest.PerformQuickIntegrityCheck());
 				BumpLatest.Close();
 			}
@@ -604,7 +603,7 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 			TestFalse(TEXT("高版本最新备份与旧快照并存时首次启动必须阻断"), FirstMixedRes.bSuccess);
 			TestFalse(TEXT("不得伪报从旧快照恢复成功"), FirstMixedRes.bRecoveredFromBackup);
 			TestEqual(TEXT("首次启动应返回 IncompatibleHigherVersion"), FirstMixedRes.ErrorCode, EHeroKillStorageErrorCode::IncompatibleHigherVersion);
-			TestEqual(TEXT("首次启动应报告高版本 2"), FirstMixedRes.FoundSchemaVersion, 2);
+			TestEqual(TEXT("首次启动应报告高版本号"), FirstMixedRes.FoundSchemaVersion, HigherVer);
 			TestFalse(TEXT("主库路径不得被旧快照写回"), IFileManager::Get().FileExists(*MixedDbPath));
 
 			// 再次普通启动：同样必须继续阻断，保留高版本备份原貌。
@@ -623,7 +622,7 @@ bool FHeroKillS26BackupConsistencyAndMidTxRollbackTest::RunTest(const FString& P
 			TestTrue(TEXT("只读打开高版本最新备份复核"), VerifyHighBackup.Open(*MixedLatestBackup, ESQLiteDatabaseOpenMode::ReadOnly));
 			int32 BackupUserVer = -1;
 			VerifyHighBackup.GetUserVersion(BackupUserVer);
-			TestEqual(TEXT("高版本最新备份 user_version 仍应为 2"), BackupUserVer, 2);
+			TestEqual(TEXT("高版本最新备份 user_version 仍应为高版本"), BackupUserVer, HigherVer);
 			FString BackupThemeVal;
 			VerifyHighBackup.Execute(TEXT("SELECT SettingValue FROM GameSettings WHERE SettingKey = 'Theme';"), [&BackupThemeVal](const FSQLitePreparedStatement& Stmt)
 			{
@@ -801,18 +800,19 @@ bool FHeroKillS26LatestBackupUnavailableTest::RunTest(const FString& Parameters)
 	FScopedEdgeTempDir TempDir(TEXT("LatestBackupUnavailable"));
 	const FHeroKillStorageOptions Options = MakeEdgeOptions(TempDir.DirPath);
 	FHeroKillStorageService Service;
-	if (!TestTrue(TEXT("创建 V1 测试库"), Service.OpenOrInitialize(Options).bSuccess)) return false;
-	if (!TestTrue(TEXT("写入旧设置"), Service.SaveSetting(TEXT("Theme"), TEXT("Old")).bBackupSucceeded)) return false;
-	const FHeroKillStoragePaths Paths = Service.GetPaths();
-	Service.Close();
-
-	// 构造十表齐全的 v0 库并真实升级，留下含旧设置的迁移前快照。
-	FSQLiteDatabase OldDb;
-	if (!TestTrue(TEXT("打开旧库"), OldDb.Open(*Paths.DatabasePath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-	TestTrue(TEXT("清空旧版本记录"), OldDb.Execute(TEXT("DELETE FROM SchemaVersions;")));
-	TestTrue(TEXT("设置 v0"), OldDb.SetUserVersion(0));
-	OldDb.Close();
+	const FString SeedDbPath = FPaths::Combine(TempDir.DirPath, TEXT("player.db"));
+	if (!TestTrue(TEXT("创建纯 V1 v0 源库"),
+		HeroKillPureV1TestFixture::CreatePureV1Database(SeedDbPath, 0, TEXT("Theme"), TEXT("Old"), false))) return false;
+	{
+		FSQLiteDatabase VerifyV0;
+		FString StructErr;
+		if (!TestTrue(TEXT("打开源库复核纯 V1 v0"), VerifyV0.Open(*SeedDbPath, ESQLiteDatabaseOpenMode::ReadOnly))) return false;
+		TestTrue(TEXT("源库确为纯 V1 十表 v0"), HeroKillPureV1TestFixture::VerifyPureV1Structure(VerifyV0, 0, StructErr));
+		if (!StructErr.IsEmpty()) AddError(StructErr);
+		VerifyV0.Close();
+	}
 	if (!TestTrue(TEXT("升级并生成迁移前快照"), Service.OpenOrInitialize(Options).bSuccess)) return false;
+	const FHeroKillStoragePaths Paths = Service.GetPaths();
 	TArray<FString> OldSnapshots;
 	IFileManager::Get().FindFiles(OldSnapshots, *FPaths::Combine(Paths.BackupsDir, TEXT("player_premigrate_v0_*.db")), true, false);
 	if (!TestTrue(TEXT("存在旧迁移前快照"), !OldSnapshots.IsEmpty())) return false;
@@ -877,10 +877,12 @@ bool FHeroKillS26BackupTargetReadFailureTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("创建 V1 测试库"), Service.OpenOrInitialize(MakeEdgeOptions(TempDir.DirPath)).bSuccess)) return false;
 	if (!TestTrue(TEXT("写入主库初始设置"), Service.SaveSetting(TEXT("Theme"), TEXT("Old")).bBackupSucceeded)) return false;
 	const FString TargetPath = Service.GetPaths().LatestBackupPath;
+	const int32 HigherVer = FHeroKillStorageService::SupportedSchemaVersion + 1;
 	FSQLiteDatabase HigherBackup;
 	if (!TestTrue(TEXT("打开目标备份"), HigherBackup.Open(*TargetPath, ESQLiteDatabaseOpenMode::ReadWrite))) return false;
-	TestTrue(TEXT("模拟高版本元数据"), HigherBackup.Execute(TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (2, '2026-12-20T00:00:00Z', 'V2');")));
-	TestTrue(TEXT("设置高版本号"), HigherBackup.SetUserVersion(2));
+	TestTrue(TEXT("模拟高版本元数据"), HigherBackup.Execute(
+		*FString::Printf(TEXT("INSERT INTO SchemaVersions (Version, AppliedAt, Description) VALUES (%d, '2026-12-20T00:00:00Z', 'Higher');"), HigherVer)));
+	TestTrue(TEXT("设置高版本号"), HigherBackup.SetUserVersion(HigherVer));
 	TestTrue(TEXT("高版本备份写入新设置"), HigherBackup.Execute(TEXT("UPDATE GameSettings SET SettingValue='New' WHERE SettingKey='Theme';")));
 	TestTrue(TEXT("高版本备份完整性检查通过"), HigherBackup.PerformQuickIntegrityCheck());
 	HigherBackup.Close();
@@ -928,7 +930,7 @@ bool FHeroKillS26BackupTargetReadFailureTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("故障解除后只读打开高版本备份"), HigherBackup.Open(*TargetPath, ESQLiteDatabaseOpenMode::ReadOnly))) return false;
 	int32 Version = 0;
 	TestTrue(TEXT("读取高版本号"), HigherBackup.GetUserVersion(Version));
-	TestEqual(TEXT("目标仍为 v2"), Version, 2);
+	TestEqual(TEXT("目标仍为高版本"), Version, HigherVer);
 	FString TargetValue;
 	HigherBackup.Execute(TEXT("SELECT SettingValue FROM GameSettings WHERE SettingKey='Theme';"), [&TargetValue](const FSQLitePreparedStatement& Stmt)
 	{
