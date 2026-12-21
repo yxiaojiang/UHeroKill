@@ -37,9 +37,9 @@
 
 5. **004 跨模块目标契约**（分步实施，进度见 Plan）
    - Core 统一正式／演示双模式单将配装与绑定诊断，预览、开局、电脑与 Data 写入复用。Data 另验库存、交易及唯一实例。暂不可读的备份禁止作为回退或覆盖依据。
-   - 事件栈按 `FrameKind + EventId + ResumeCursor` 恢复轻量值类型状态，保留父窗口进度，恢复一次且不重置预算。判定、延时牌与阶段窗口允许挂起。转移或接管后按新目标重算防御标记。Step 28A 已按此契约落地并送第 6 轮复审，批准前不得视为验收完成。
+   - 事件栈按 `FrameKind + EventId + ResumeCursor` 恢复轻量值类型状态，保留父窗口进度，恢复一次且不重置预算。判定、延时牌与阶段窗口允许挂起。转移或接管后按新目标重算防御标记。Step 28A 已按此契约落地，并由用户裁定跳过第 6 轮独立复审后置为 `APPROVED`（提交 `d18f28d`）。
    - 主动与响应共用模拟支付后只读预检，统一 0..N 底牌与费用，拒绝时局面零变更。按移牌批次记录离手变空和原因。选择、请求与战报按观察者过滤，AI 与 UI 共用。禁止动态状态字典、堆分配脚本节点及每帧整局复制。
 
 ## 4. 单步验收五项门禁
 
-每步必须同时通过：① 全中文规范注释；② 手写文件 `1000` 行预警 / `1500` 行硬上限（按编辑器末行计）；③ `Build.bat` 编译零错误；④ `UnrealEditor-Cmd -NullRHI` 运行 `StartsWith:HeroKill;Quit` 退出码 `0` 且 `index.json` 零失败零漏跑（含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`）；⑤ `git diff --check` 与 `git diff --cached --check` 通过且无脏生成物。
+每步必须同时通过：① 全中文规范注释；② 手写文件 `1000` 行预警 / `1500` 行硬上限（按编辑器末行计），与 Core 纯内存／确定性红线一并由 `Tools/Scripts/StaticGuard.bat` 自动核验；③ `Build.bat` 编译零错误；④ `UnrealEditor-Cmd -NullRHI` 运行 `StartsWith:HeroKill;Quit` 退出码 `0` 且 `index.json` 零失败零漏跑（含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`）；⑤ `git diff --check` 与 `git diff --cached --check` 通过且无脏生成物。

@@ -59,6 +59,16 @@ ACTION_LIST = [
         "rel": "Tools/Scripts/GitDiffCheck.bat",
         "confirm": False,
     },
+    {
+        "key": "static-guard",
+        "name": "静态红线检查",
+        "desc": "扫描手写文件行数红线、HeroKillCore 仅依赖 Core 及禁浮点／文件 I/O／非 PCG32 随机／系统时间，存在 ERROR 时返回非零。",
+        "tag": "CR门禁",
+        "warn": False,
+        "kind": "bat",
+        "rel": "Tools/Scripts/StaticGuard.bat",
+        "confirm": False,
+    },
 ]
 ACTIONS = {item["key"]: item for item in ACTION_LIST}
 
