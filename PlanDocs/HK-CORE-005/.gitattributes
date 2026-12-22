@@ -1,0 +1,2 @@
+# 保留归档原件字节及 SHA256 校验，避免检出时自动转换换行。
+Round-*/** -text whitespace=cr-at-eol

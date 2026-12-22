@@ -1,14 +1,14 @@
 # HK-CORE-005｜核心玩法分步实施与逐项验收
 
-第 3 轮 · L2 · [交接状态](../STATUS.md) · [完整提案与 40 步索引](../PROPOSAL.md) · [审核入口](../REVIEW.md)
+第 3 轮已采纳 · L2 · [采纳状态](STATUS.md) · [39 步完整定稿](PROPOSAL.md) · [独立终审](REVIEW.md)
 
-[第 1 轮封存](Round-01/INDEX.md) · [第 2 轮封存](Round-02/INDEX.md) · 本轮 40 份任务单，共 603 行验收矩阵。
+[第 1 轮封存](Round-01/INDEX.md) · [第 2 轮封存](Round-02/INDEX.md) · [第 3 轮封存](Round-03/INDEX.md) · 正式 39 份任务单，共 573 行验收矩阵。
 
-当前轮正文由顶层提案和本目录附件共同组成。执行前先读 [单步约定](GUIDE.md) 与 [审计和复验交接表](TRACE.md)，按顶层状态确认当前任务。尚未采纳时仅供方案审核。
+定稿由本目录 PROPOSAL 与附件共同组成。执行前先读 [单步约定](GUIDE.md)、[审计和复验交接表](TRACE.md)、[正式 Plan](../../.claude/Plan.md) 和 [006 定稿](../HK-CORE-006/STATUS.md)。
 
 ## 第一优先级
 
-- [28C　游戏原子时刻与全场连锁结算](Steps/28C.md) · 28B 后独立验收，阻断尚未满足共用契约的后续玩法。
+- [006 的 28C-01～12](../HK-CORE-006/README.md) 先独立通过并提交；29A 从 28C-12 继续。原 [28C 单页](Steps/28C.md) 仅保留历史 30 行，按 [006 TRACE](../HK-CORE-006/TRACE.md#L61) 复验。
 
 ## Step 29
 
