@@ -2,7 +2,7 @@
 
 > 按实际业务模块逐步补充上下文文档，在模块源码落盘前不预先堆砌空白文件。全局架构契约见 [`ProjectMemory.md`](../ProjectMemory.md)。
 
-已采纳 [HK-CORE-004](../../PlanDocs/HK-CORE-004/STATUS.md)，[计划](../Plan.md) 增设 28A、28B。**已验收至 Step 28B**（Step 28B 第 9 轮 L2 独立复审 `APPROVED`，174/174，`S28B-R1-01`～`08` 全部 `RESOLVED`，第 1～9 轮已归档）。当前 [CRDocs](../../CRDocs/STATUS.md) 为 `IDLE`，准备进入 Step 29。需求见[对齐纪要](requirements-2026-12-18.md)，顺序见[已采纳决定](../../PlanDocs/DECISIONS.md)。
+已采纳 [HK-CORE-004](../../PlanDocs/HK-CORE-004/STATUS.md) 及 [HK-CORE-006](../../PlanDocs/HK-CORE-006/STATUS.md)，[正式计划](../Plan.md) 含 28C-01～12，**已验收至 Step 28B**（第 9 轮 L2 APPROVED，174/174，业务基线 e9f2c18）。下一实施焦点为 [28C-01](../../PlanDocs/HK-CORE-006/Steps/28C-01.md)。现有 [CRDocs](../../CRDocs/STATUS.md) 为 Step 29 遗留 BLOCKED，保全后续差异并隔离 28C。005 终审待完成。[需求](requirements-2026-12-18.md) · [已采纳决定](../../PlanDocs/DECISIONS.md) · [原子时刻架构](../../docs/GameAtomicMoments.md)。
 
 | 模块名称 | 计划源码路径 | 引入步骤 | 职责范围与当前状态 | 上下文文档 |
 | :--- | :--- | :--- | :--- | :--- |

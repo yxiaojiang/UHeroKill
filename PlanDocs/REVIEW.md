@@ -1,7 +1,5 @@
-# 当前方案独立审核（REVIEW）
+# HK-CORE-005｜第 3 轮独立终审入口
 
-当前无进行中的方案独立审核（[状态](STATUS.md) 为 `IDLE`）。
+**Review Tier**　`L2` · [状态](STATUS.md) · [第 3 轮提案](PROPOSAL.md) · [上轮审核](HK-CORE-005/Round-02/REVIEW.md)
 
-最近采纳的 [HK-CORE-004 第 2 轮独立审核](HK-CORE-004/REVIEW.md) 已归档。[收口状态](HK-CORE-004/STATUS.md) · [已采纳决定](DECISIONS.md)
-
-新话题按 [README](README.md) 的七个固定二级标题编写。
+待独立审核方按 [README](README.md) 写入七节审核稿并更新状态。请核对新增 28C、005-R1-07 的动态候选、32C 正式强运及连续表格。此处尚无审核结论。
