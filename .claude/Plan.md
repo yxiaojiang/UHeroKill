@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md) · [HK-CORE-003 重排定稿](../PlanDocs/HK-CORE-003/PROPOSAL.md) · [HK-CORE-004 局部重构定稿](../PlanDocs/HK-CORE-004/PROPOSAL.md) · [HK-CORE-006 原子时刻定稿](../PlanDocs/HK-CORE-006/STATUS.md) · [HK-CORE-005 39 步定稿](../PlanDocs/HK-CORE-005/STATUS.md) · **[HK-CORE-007 战斗内核重构定稿](../PlanDocs/HK-CORE-007/STATUS.md)**。2026-12-23 用户采纳 `HK-CORE-007` 第 3 轮及终审调整顺序（路线 B-Clean），以 **M0 + M1～M6（7 个独立验收点）** 替代原 `28C-01～12`（12 点）；006 159 行与 005 573 行（合计 732 行）正式验收及 174 项既有批准测试名与有效断言全部继承、一条不减。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　已验收至 **Step 28B**（`e9f2c18`）、**Step M0**（`d565416`）、**Step M1**（`496fcf7`）及 **Step M2**（2026-12-23 第 3 轮 L2 独立复审 `APPROVED`，独立全量 265/265 全绿，`M2-R1-01`～`08` 全核销，`StaticGuard` 0 错 0 警，`Kernel/` 21 文件全部 `< 800` 行，跨阶段承接边界登记 `CRDocs/DEFERRED.md` `M2-D01`～`05`）。总计 **85 个验收点，35 已完成、50 待执行**（M3～M6 共 4 点 + 005 的 39 点 + 33～39 共 7 点）。当前活跃下一步为 **Step M3｜回合六阶段、唯一移牌写点与支付前只读预检（L2）**（工作目录 `D:\TEmp\HeroKill`，`codex/architecture-eval` 分支）。
+> - **当前活跃焦点**　已验收至 **Step 28B**（`e9f2c18`）、**Step M0**（`d565416`）、**Step M1**（`496fcf7`）、**Step M2**（`9e18089`）及 **Step M3**（2026-12-23 第 5 轮 L2 独立复审 `APPROVED`，独立全量 295/295 + 独立探针 3/3 全绿，`M3-R1-01`～`05` 全核销，核销 `M2-D01`，`StaticGuard` 0 错 0 警，`Kernel/` 32 文件全部 `< 800` 行，跨阶段边界保留 `CRDocs/DEFERRED.md` `M2-D02`～`05`）。总计 **85 个验收点，36 已完成、49 待执行**（M4～M6 共 3 点 + 005 的 39 点 + 33～39 共 7 点）。当前活跃下一步为 **Step M4｜攻防转移、伤害濒死、四步判定与锦囊全链（L2）**（工作目录 `D:\TEmp\HeroKill`，`codex/architecture-eval` 分支）。
 
 ---
 
@@ -103,7 +103,7 @@
   - **实施内容**　建立 164 项唯一归属与写点目录、独立 `(SourceInstanceId, SourceGeneration)` 注册表、B68 排序与 B65/B71/B72 取消；按 `N1` 抽离 `DoesSkillConsumeNumericParamForCards` 为带卡牌与技能定义上下文的中立只读能力查询供旧执行器/Data 单将校验/新内核三方共用（不触碰 `HeroKillBattle.h`）。
   - **渐进迁入回归**　立即迁入台账标明 `M2` 首次完整核销的既有测试（`S11`、`S19.Queue/Registry`、`S19A` 帧/预算/门禁、`S19B.Skill`、`S21` 末项约束、`S26/S27` 配装开局一致性），跨阶段攻防/濒死/无懈断言标明延至 M4/M5 首次完整验收。
 
-- [ ] **Step M3｜回合六阶段、唯一移牌写点与支付前只读预检（`HK-CORE-007`｜Review Tier: `L2`｜估 10～18 人日）**
+- [x] ~~**Step M3｜回合六阶段、唯一移牌写点与支付前只读预检（`HK-CORE-007`｜Review Tier: `L2`｜估 10～18 人日）**~~（2026-12-23 第 5 轮 L2 独立复审 `APPROVED`，独立全量 295/295 + 独立探针 3/3 全绿，`M3-R1-01`～`05` 全部 `RESOLVED`，核销 `M2-D01` 与 `28C-06/07` 22 行及 11 项迁入测试，`StaticGuard` 0 错 0 警，`Kernel/` 32 文件最长 792 行，`HeroKillBattle.h` 与 174 旧测试零改动；详见 [CRDocs 归档](../CRDocs/archive/2026-12-23_StepM3_第3至5轮整改与终审通过审核/INDEX.md)）
   - **承接 006 验收**　`28C-06`（11 行）、`28C-07`（11 行）全量核销。
   - **实施内容**　参考 `123` `movecard/gameflow` 骨架落实 2～7 席双阵营环、任意先手、六阶段实进/跳过、B132 过点清理、100 轮限/双空和局、唯一移牌写点整批原子投影与 `0..N` 模拟支付预检、结算区 `EventId` 归属。
   - **渐进迁入回归**　立即迁入台账标明 `M3` 首次完整核销的 `S09.Battle`、`S10`、`S14.Zone/Settlement`、`S28A.Phases`、`S28B.Payment` 等用例，保持既有全回归绿灯。

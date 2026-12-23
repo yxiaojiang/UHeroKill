@@ -35,13 +35,9 @@ namespace HKAtomicCatalogInternal
 		{
 			Desc.WritePointStatus = EHKWritePointStatus::FixtureOnly;
 		}
-		else if (Desc.FirstVerifyMilestone == TEXT("M2"))
+		else if (Desc.FirstVerifyMilestone == TEXT("M2") || Desc.FirstVerifyMilestone == TEXT("M3"))
 		{
 			Desc.WritePointStatus = EHKWritePointStatus::ImplementedInKernel;
-		}
-		else if (Desc.FirstVerifyMilestone == TEXT("M3"))
-		{
-			Desc.WritePointStatus = EHKWritePointStatus::PlannedForM3;
 		}
 		else if (Desc.FirstVerifyMilestone == TEXT("M4"))
 		{
@@ -65,11 +61,11 @@ namespace HKAtomicCatalogInternal
 
 		// G 族：开局与局轮 (8)
 		List.Add(MakeEntry(M::G01, F::G, C::Record, TEXT("G01"), TEXT("初始化完成"), TEXT("每局"), TEXT("FHKCombatKernel::TryStart"), TEXT("M2"), TEXT("Common")));
-		List.Add(MakeEntry(M::G02, F::G, C::Before, TEXT("G02"), TEXT("初始发牌前"), TEXT("每局"), TEXT("HKTurnPhaseFrames::RunOpeningDeal"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::G02, F::G, C::Before, TEXT("G02"), TEXT("初始发牌前"), TEXT("每局"), TEXT("FHKTurnPhaseKernel::TryStart"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::G03, F::G, C::After,  TEXT("G03"), TEXT("初始发牌完成"), TEXT("每局"), TEXT("HKCardMoveWritePoint::CommitOpeningDeal"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::G04, F::G, C::After,  TEXT("G04"), TEXT("游戏开始"), TEXT("每局"), TEXT("HKTurnPhaseFrames::EmitGameStart"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::G05, F::G, C::After,  TEXT("G05"), TEXT("轮开始"), TEXT("每轮"), TEXT("HKTurnPhaseFrames::BeginRound"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::G06, F::G, C::After,  TEXT("G06"), TEXT("轮末"), TEXT("每轮"), TEXT("HKTurnPhaseFrames::EndRound"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::G04, F::G, C::After,  TEXT("G04"), TEXT("游戏开始"), TEXT("每局"), TEXT("FHKTurnPhaseKernel::TryStart"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::G05, F::G, C::After,  TEXT("G05"), TEXT("轮开始"), TEXT("每轮"), TEXT("FHKTurnPhaseKernel::BeginNewRound"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::G06, F::G, C::After,  TEXT("G06"), TEXT("轮末"), TEXT("每轮"), TEXT("FHKTurnPhaseKernel::EvaluateRoundEndAndOutcome"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::G07, F::G, C::Record, TEXT("G07"), TEXT("胜负确定"), TEXT("每局"), TEXT("FHKCombatKernel::ExecuteTerminalAbortClean"), TEXT("M2"), TEXT("Common")));
 		List.Add(MakeEntry(M::G08, F::G, C::Record, TEXT("G08"), TEXT("对局结束"), TEXT("每局"), TEXT("FHKCombatKernel::ExecuteTerminalAbortClean"), TEXT("M2"), TEXT("Common")));
 
@@ -121,9 +117,9 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::M19, F::M, C::After,  TEXT("M19"), TEXT("整批交换"), TEXT("每次"), TEXT("HKCardMoveWritePoint::CommitBatchSwap"), TEXT("M3"), TEXT("32A")));
 
 		// C 族：出牌与响应 (15)
-		List.Add(MakeEntry(M::C01, F::C, C::Query,  TEXT("C01"), TEXT("使用资格"), TEXT("每意图"), TEXT("HKPrecheckService::CheckUseEligibility"), TEXT("M3"), TEXT("31B")));
-		List.Add(MakeEntry(M::C02, F::C, C::Before, TEXT("C02"), TEXT("使用即将提交"), TEXT("每次合法使用"), TEXT("HKCardPlayFrames::BeforeCommitUse"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::C03, F::C, C::After,  TEXT("C03"), TEXT("使用已提交"), TEXT("每逻辑牌"), TEXT("HKCardPlayFrames::CommitUse"), TEXT("M3"), TEXT("29C")));
+		List.Add(MakeEntry(M::C01, F::C, C::Query,  TEXT("C01"), TEXT("使用资格"), TEXT("每意图"), TEXT("FHKPrecheckService::CheckUseEligibility"), TEXT("M3"), TEXT("31B")));
+		List.Add(MakeEntry(M::C02, F::C, C::Before, TEXT("C02"), TEXT("使用即将提交"), TEXT("每次合法使用"), TEXT("FHKTurnPhaseKernel::TryCommitPlayIntent"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::C03, F::C, C::After,  TEXT("C03"), TEXT("使用已提交"), TEXT("每逻辑牌"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
 		List.Add(MakeEntry(M::C04, F::C, C::Before, TEXT("C04"), TEXT("响应机会"), TEXT("每请求"), TEXT("HKCardPlayFrames::OpenResponseWindow"), TEXT("M4"), TEXT("29F")));
 		List.Add(MakeEntry(M::C05, F::C, C::After,  TEXT("C05"), TEXT("响应打出"), TEXT("每次合法打出"), TEXT("HKCardPlayFrames::CommitResponse"), TEXT("M4"), TEXT("29F")));
 		List.Add(MakeEntry(M::C06, F::C, C::After,  TEXT("C06"), TEXT("提供完成"), TEXT("每次"), TEXT("HKCardPlayFrames::CommitProvision"), TEXT("M4"), TEXT("Common")));
