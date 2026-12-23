@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md) · [HK-CORE-003 重排定稿](../PlanDocs/HK-CORE-003/PROPOSAL.md) · [HK-CORE-004 局部重构定稿](../PlanDocs/HK-CORE-004/PROPOSAL.md) · [HK-CORE-006 原子时刻定稿](../PlanDocs/HK-CORE-006/STATUS.md) · [HK-CORE-005 39 步定稿](../PlanDocs/HK-CORE-005/STATUS.md) · **[HK-CORE-007 战斗内核重构定稿](../PlanDocs/HK-CORE-007/STATUS.md)**。2026-12-23 用户采纳 `HK-CORE-007` 第 3 轮及终审调整顺序（路线 B-Clean），以 **M0 + M1～M6（7 个独立验收点）** 替代原 `28C-01～12`（12 点）；006 159 行与 005 573 行（合计 732 行）正式验收及 174 项既有批准测试名与有效断言全部继承、一条不减。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　已验收至 **Step 28B**（`e9f2c18`）及 **Step M0**（2026-12-23 第 2 轮 L1 独立复审 `APPROVED`，174/174 全绿，`StaticGuard` 0 错 0 警）。2026-12-23 用户采纳 **HK-CORE-007（路线 B-Clean）** 并确认 M1 建议性能阈值，总计 **85 个验收点，33 已完成、52 待执行**（M1～M6 共 6 点 + 005 的 39 点 + 33～39 共 7 点）。当前正式启动 **Step M1｜1 周最小骨架试点**（5～8 有效人日硬上限，独立 L2 达标并由用户 Go 后再入 M2）。原 `D:\TEmp\HeroKill-28C01` 第 4 轮候选与 `Step 29` 未审工作树均只读保全，保留回退至最新获批 M0 快照 / `b5e5d38` 与路线 A/28C 的出口。
+> - **当前活跃焦点**　已验收至 **Step 28B**（`e9f2c18`）、**Step M0**（`d565416`）及 **Step M1**（2026-12-23 第 4 轮 L2 独立复审 `APPROVED`，独立全量 182/182 + 独立探针 10/10 全绿，`M1-R1-01`～`07` 全核销，`StaticGuard` 0 错 0 警）。总计 **85 个验收点，34 已完成、51 待执行**（M2～M6 共 5 点 + 005 的 39 点 + 33～39 共 7 点）。当前等待用户 **Go / No-Go** 裁定后决定是否正式启动 **Step M2**（已合并回单工作目录 `D:\TEmp\HeroKill` 的 `codex/architecture-eval` 分支，原 `step-28c-01` 与 `wip/step29-backup` 已分别作为分支保全）。
 
 ---
 
@@ -93,7 +93,7 @@
   - **实施内容**　归档并移出 R1 选型原型 `HeroKillArchitectureEvalTest.cpp`（3 项），重新编译测试目标；复验本机回环 `HeroKill.S19B.Tools.BuildPanelLocalHostGuard`（保留原四项 Host 断言 `200/200/403/403`，如需修 `Tools/Scripts/BuildPanelServer.py` 走独立 L1 CRDocs）。
   - **单步验收**　逐名核对报告精确发现并全部通过 **174/174**（0 失败、0 漏跑、0 警告，含 `BuildPanelLocalHostGuard` 与 `S19B.Fuzz.RandomActionsInvariant`，3 项原型不再发现），`StaticGuard` 0 错 0 警，`git diff --check` 无错；获批后方可开启 M1 计时。
 
-- [ ] **Step M1｜1 周最小骨架试点（`HK-CORE-007`｜Review Tier: `L2`｜硬上限 5～8 有效人日）**
+- [x] ~~**Step M1｜1 周最小骨架试点（`HK-CORE-007`｜Review Tier: `L2`｜硬上限 5～8 有效人日）**~~（2026-12-23 第 4 轮 L2 独立复审 `APPROVED`，独立全量 182/182 + 独立探针 10/10 全绿，`M1-R1-01`～`07` 全部 `RESOLVED`，`StaticGuard` 0 错 0 警，`Kernel/` 8 文件最长 791 行，HitB437 avg 0.0372 ms / maxDepth 5 / peakBudget 8/256 / UObject 增量 0；累计约 2.0～2.5 有效人日，详见 [CRDocs 归档](../CRDocs/archive/2026-12-23_StepM1_第2至4轮整改与终审通过审核/INDEX.md)）
   - **详细规格**　[KERNEL_DESIGN.md 第 5 节](../PlanDocs/HK-CORE-007/KERNEL_DESIGN.md#5-m0-前置基线复验与-m1-1-周58-人日最小骨架试点规格响应-007-r2-020305)。
   - **实施内容**　参考 `123` 父子事件栈、请求挂起与生命链，在独立 `Kernel/` 以原生 C++ 与真实底座原语建成唯一推进循环、强类型帧池、四段式最小原子窗、带身份唯一请求、256 根预算写入前预留与脚本化测试工具；受限最小隔离定义仅 `#if WITH_DEV_AUTOMATION_TESTS` 显式许可，普通 `TryStart` 拒绝测试保留号；不改旧战斗与 174 项旧测试。
   - **单步验收**　`HeroKill.KernelPilot.KP01.*`～`KP08.*` 全部通过（通用路径 B437 + 移除第三方与 1 牌补 0 对照、先问后掷与无偏拒绝采样、整批原子空手、席优先与取消、双向令牌交叉与暗牌零泄密、非零席 B81 二轮救援与 B83 终局及 `ExitClean/AbortClean` 分离、256 预留恰足/缺一与无进度 `Faulted`、稳定字段轨迹与等价换槽）；已确认量化性能阈值：可比场景 `<= 1.25x` 基线或 `< 5 ms`，KP-01 `< 5 ms`、帧深 `<= 16`、预算峰值 `<= 64/256`、热路径零 `UObject`、单文件 `< 800` 行；174 原用例 + 试点全具名项 0 失败 0 漏跑。独立 L2 达标并重估 M2～M6 后请用户 **Go/No-Go**（不达标即冻结试点退回最新获批 M0 基线评估路线 A/28C）。

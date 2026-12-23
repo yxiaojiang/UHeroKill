@@ -1,17 +1,17 @@
 # SessionBrief — HeroKill
 
-2026-12-23 用户采纳 [HK-CORE-007](../PlanDocs/HK-CORE-007/STATUS.md) 第 3 轮定稿与独立终审调整顺序（路线 B-Clean），并确认 M1 建议性能阈值，PlanDocs 已恢复 `IDLE`。**Step M0 前置基线恢复短门禁**已于第 2 轮 `L1` 独立复审 **`APPROVED`**（174/174 全绿、`StaticGuard` 0 错 0 警、`BuildPanelServer.py` `drain_bounded_body` 修复通过 50/50 压测，CRDocs 活动区已归档复 `IDLE`）。正式 [Plan](Plan.md) 为九阶段 **85 个验收点**，**33 已完成、52 待执行**（`M1～M6` 共 6 点 + 005 的 39 点 + 33～39 七点）。732 行正式验收与 174 项既有批准测试名及有效断言零削减。
+2026-12-23 **Step M1（`HK-CORE-007` 1 周最小骨架试点）**于第 4 轮独立 `L2` 复审 **`APPROVED`**（0 P0/0 P1/0 P2，`M1-R1-01`～`07` 全部 `RESOLVED`），`CRDocs` 活动区已完整归档并复 `IDLE`。正式 [Plan](Plan.md) 为九阶段 **85 个验收点**，**34 已完成、51 待执行**（`M2～M6` 共 5 点 + 005 的 39 点 + 33～39 七点）。当前工作目录已统一收拢至单目录 `D:\TEmp\HeroKill`（`codex/architecture-eval` 分支），原 `HeroKill-28C01` 与 `HeroKill-ArchitectureEval` 独立工作树已无损移除并分别保全于 `step-28c-01`、`wip/step29-backup` 分支。**M2 当前未启动，等待用户 Go / No-Go 裁定。**
 
 ## 当前状态
 
-- **已验收基线**：Step 28B（`e9f2c18`）+ Step M0（独立 174/174 全绿，`Run_20261223_123423_d8ab59`，R1 原型已归档移出）。79 文件 / 16,007 行稳固底座（`HeroKillData` 35/9,663、`HeroKillCore` 纯值底座与单将配装 39/6,205、工程壳 5/139）完整保留；64 个旧战斗文件（20,880 行）在 M1～M5 隔离不动，M6 切流后整块拆除。
-- **技术路线（B-Clean）**：深入参考 `D:\Soft\LanChat\ReceivedFiles\123` 六大核心战斗流程规格（附 YGOPro 步骤帧与 XMage 替代/脚本测试思想），在独立 `Source/HeroKillCore/{Public,Private}/Kernel/` 目录以 HeroKill 已采纳规则实现原生 C++ 战斗内核（单文件 `< 800` 行、零修改 968 行 `HeroKillBattle.h`、生产期零新旧双调度器互调）。不以未清权源码逐文件直译为前提。
-- **关键终审约束**：① `007-R3-01` 逐名/逐断言渐进迁入见 [174 项迁移台账](../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md)，跨阶段测试在首次具备全部前提的里程碑完整核销；② `N1` M2 抽离 `DoesSkillConsumeNumericParamForCards` 为带卡牌与技能定义上下文的中立能力查询供三方共用；③ `N2` 非终局中止先经合法收尾清理底牌再释放，B83 终局冻结最高优先；④ `N3` 已确认 M1 性能阈值：可比场景 `<= 1.25x` 基线或 `< 5 ms`，KP-01 `< 5 ms`、帧深 `<= 16`、预算峰值 `<= 64/256`、热路径零 `UObject`。
-- **保全与未决假设**：`D:\TEmp\HeroKill-28C01` 第 4 轮候选与原工作树 `Step 29` 继续只读保全；保留回退最新获批 M0 快照 / `b5e5d38` 与路线 A/28C 出口。146 项 + B202 实机、B439 牌面、B440/441 配表、006-05.26 Shipping 注入剔除及干净机离线发行假设延续。
+- **已验收基线**：Step 28B（`e9f2c18`）+ Step M0（`d565416`，174/174）+ **Step M1**（两次独立全量 [182/182](../AutomationReports/Run_20261223_143641_fdc217/index.json)，174 旧基线逐名差异 0 + 8 组 `KP01`～`KP08` 全绿；独立探针组 [10/10](../AutomationReports/Run_20261223_143605_799e22/index.json) 全绿；`StaticGuard` `ERROR 0 / WARN 0`）。79 文件 / 16,007 行底座与 64 个旧战斗文件零改动。
+- **M1 已验证核心骨架（`Source/HeroKillCore/{Public,Private}/Kernel/`，8 文件最长 791 行 `< 800`）**：唯一外层推进循环 `Advance()`（七态单步 + 无进度停滞封口）、类型分池强类型帧栈（下标访问零悬空引用 + 物理父子弹栈与期望子号双校验 + 无环不可变因果树）、单事实包多投影零额外预算（`HandEmpty + CardsMoved` 共占 1 格）、全写点写入前预留预算（含统一濒死祖先感知的 `TryCommitHealAndEmitFacts` 一次性预留 `AfterRecover + 父 AfterDamage` 及零/负体力保活）、实时重读重签/空集关闭与脱敏公开战报、普通模式 256 预算锁与测试保留门禁。
+- **M1 量化实测与投入**：200 次完整命中 `HitB437` avg **0.0372 ms** / P95 **0.0387 ms**（`< 5 ms`）、峰值帧深 **5**（`<= 16`）、单根峰值预算 **8/256**（`<= 64/256`）、`BaseMove` avg **0.0056 ms**、热路径 `UObject` 净增 **0**、三流 `0/1/0`、50/200/500 次峰值物理工作集 **1598.8 MB** 零增长。M1 累计投入约 **2.0～2.5 有效人日**（远低于 5～8 人日硬上限）；M2～M6 维持谨慎重估 **55～102 有效人日**（含多轮 L2 审阅返工余量）。
+- **保全与边界**：`main`（`b5e5d38`）、`step-28c-01`（`a135667`）、`wip/step29-backup`（`0ea266e`）均完好保留回退出口。M1 批准仅限隔离骨架与最小试点，正式 29～32 资产、13 族 164 项原子时刻目录、JSON `effectHandlers` 全拒绝、Shipping 剔除注入及实机发布仍按 M2～M6 与 Step 39 承接。
 
 ## 下一步
 
-1. **Step M1｜1 周最小骨架试点（当前启动，5～8 有效人日硬上限，L2）**：在独立 `Source/HeroKillCore/{Public,Private}/Kernel/` 与 `HeroKillKernelPilotTest.cpp` 落地唯一推进循环、强类型帧池、四段式最小原子窗、带身份唯一请求、256 根预算写入前预留与脚本化测试框架，跑通 `KP-01～KP-08` 与同机基准，独立 L2 达标并由用户 Go 裁定后再入 M2。
-2. **M2～M6 渐进重建与切流**：按 [Plan.md](Plan.md) 逐里程碑独立 L2 验收，M6 切流拆旧后无缝接续 `29A～32K`（573 行）与 `33～39`。
+1. **等待用户 Go / No-Go 裁定**：确认继续路线 B-Clean 后正式启动 **Step M2**（13 族原子时刻目录/模型、全场 `HKSourceRegistry`、`DoesSkillConsumeNumericParamForCards` 中立能力查询抽离、JSON 注入全拒绝与按 [174 项迁移台账](../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md) 迁入首批 41 项测试，估 10～16 有效人日）。
+2. **M3～M6 渐进重建与切流**：按 [Plan.md](Plan.md) 逐步独立 L2 验收，M6 切流拆旧后无缝接续 `29A～32K`（573 行）与 `33～39`。
 
-[模块入口](contexts/00-index.md) · [稳定契约](ProjectMemory.md) · [007 定稿](../PlanDocs/HK-CORE-007/STATUS.md) · [174 测试台账](../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md) · [原子时刻](../docs/GameAtomicMoments.md)。
+[模块入口](contexts/00-index.md) · [稳定契约](ProjectMemory.md) · [007 定稿](../PlanDocs/HK-CORE-007/STATUS.md) · [M1 终审归档](../CRDocs/archive/2026-12-23_StepM1_第2至4轮整改与终审通过审核/INDEX.md) · [174 测试台账](../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md)。
