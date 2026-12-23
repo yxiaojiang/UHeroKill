@@ -290,6 +290,21 @@ struct HEROKILLCORE_API FHKBudgetState
 	{
 		return FMath::Max(0, MaxBudget - UsedCount - ReservedCount);
 	}
+
+	/** 预留 RequiredSlots 个根事件额度，额度不足返回 false 并给出原因，状态不变。 */
+	bool TryReserve(int32 RequiredSlots, FString& OutReason)
+	{
+		OutReason.Reset();
+		if (RequiredSlots <= 0) return true;
+		if (GetRemaining() < RequiredSlots)
+		{
+			OutReason = FString::Printf(TEXT("根事件预算不足：需要 %d，剩余 %d（已用 %d，上限 %d）。"),
+				RequiredSlots, GetRemaining(), UsedCount, MaxBudget);
+			return false;
+		}
+		ReservedCount += RequiredSlots;
+		return true;
+	}
 };
 
 /**

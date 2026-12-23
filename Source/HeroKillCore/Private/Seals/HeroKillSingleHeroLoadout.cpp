@@ -4,7 +4,7 @@
 // 生命周期边界：纯只读无状态计算，不修改任何输入对象或全局状态。
 
 #include "Seals/HeroKillSingleHeroLoadout.h"
-#include "Skills/HeroKillSkillEffects.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 namespace HeroKillSingleHeroLoadoutInternal
 {
@@ -77,7 +77,7 @@ namespace HeroKillSingleHeroLoadoutInternal
 					if (!MatchesSkill(Modifier, Def)) return;
 					bMatched = true;
 					if (!bConsumedNumeric
-						&& FHeroKillSkillEffects::DoesSkillConsumeNumericParamForCards(Input.CardsById, Def, Modifier.Parameter))
+						&& FHeroKillSkillCapabilityQuery::DoesSkillConsumeNumericParamForCards(Input.CardsById, Def, Modifier.Parameter))
 					{
 						bConsumedNumeric = true;
 					}

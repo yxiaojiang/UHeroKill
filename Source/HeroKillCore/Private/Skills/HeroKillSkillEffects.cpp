@@ -4,6 +4,7 @@
 // 生命周期边界：校验函数零副作用；效果落地严格走受控牌区与体力回复通道，目标中途失效绝不回退已完成判定与计次。
 
 #include "Skills/HeroKillSkillEffects.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
@@ -656,18 +657,13 @@ bool FHeroKillSkillEffects::ExecuteAppendedSealEffects(
 
 bool FHeroKillSkillEffects::DoesEffectConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillEffectSpec& Effect, const FString& ParamName)
 {
-	if (Effect.HandlerId == TEXT("EFF_DRAW_CARDS")) return ParamName == TEXT("DrawCount");
-	if (Effect.HandlerId == TEXT("EFF_HEAL_HP")) return ParamName == TEXT("Heal");
-	if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE")) return ParamName == TEXT("DamageDelta");
-	if (Effect.HandlerId == TEXT("EFF_VIRTUAL_CARD_CONVERT") && (ParamName == TEXT("Distance") || ParamName == TEXT("AttackRange")))
-	{
-		FString VirtualId;
-		const auto* IdParam = Effect.Params.Find(TEXT("VirtualCardId"));
-		const FHeroKillCardDefinition* CardDef = (IdParam != nullptr && IdParam->TryGetString(VirtualId))
-			? Battle.FindCardDefinition(VirtualId) : nullptr;
-		return CardDef != nullptr && !CardDef->Effects.IsEmpty() && CardDef->Effects[0].HandlerId == TEXT("EFF_DEAL_DAMAGE");
-	}
-	return false;
+	return FHeroKillSkillCapabilityQuery::DoesEffectConsumeNumericParam(
+		[&Battle](const FString& CardId) -> const FHeroKillCardDefinition*
+		{
+			return Battle.FindCardDefinition(CardId);
+		},
+		Effect,
+		ParamName);
 }
 
 bool FHeroKillSkillEffects::DoesSkillConsumeNumericParam(const FHeroKillBattle& Battle, const FHeroKillSkillDefinition& Def, const FString& ParamName)
@@ -691,30 +687,7 @@ bool FHeroKillSkillEffects::DoesSkillConsumeNumericParamForCards(
 	const FHeroKillSkillDefinition& Def,
 	const FString& ParamName)
 {
-	if (ParamName == TEXT("TargetCount"))
-	{
-		return Def.TargetRule != TEXT("None");
-	}
-	for (const FHeroKillEffectSpec& Effect : Def.Effects)
-	{
-		if (Effect.HandlerId == TEXT("EFF_DRAW_CARDS") && ParamName == TEXT("DrawCount")) return true;
-		if (Effect.HandlerId == TEXT("EFF_HEAL_HP") && ParamName == TEXT("Heal")) return true;
-		if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && ParamName == TEXT("DamageDelta")) return true;
-		if (Effect.HandlerId == TEXT("EFF_VIRTUAL_CARD_CONVERT")
-			&& (ParamName == TEXT("Distance") || ParamName == TEXT("AttackRange"))
-			&& CardsById != nullptr)
-		{
-			FString VirtualId;
-			const auto* IdParam = Effect.Params.Find(TEXT("VirtualCardId"));
-			const FHeroKillCardDefinition* CardDef = (IdParam != nullptr && IdParam->TryGetString(VirtualId))
-				? CardsById->Find(VirtualId) : nullptr;
-			if (CardDef != nullptr && !CardDef->Effects.IsEmpty() && CardDef->Effects[0].HandlerId == TEXT("EFF_DEAL_DAMAGE"))
-			{
-				return true;
-			}
-		}
-	}
-	return false;
+	return FHeroKillSkillCapabilityQuery::DoesSkillConsumeNumericParamForCards(CardsById, Def, ParamName);
 }
 
 bool FHeroKillSkillEffects::ResumePendingAppendedEffects(FHeroKillBattle& Battle, FString& OutError)

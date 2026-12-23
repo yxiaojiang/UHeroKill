@@ -27,24 +27,8 @@ int32 FHKCombatKernel::GetActiveContextCount() const
 
 bool FHKCombatKernel::TryReserveBudget(int32 RequiredSlots, FString& OutReason)
 {
-	if (RequiredSlots <= 0)
-	{
-		return true;
-	}
-	if (Budget.GetRemaining() < RequiredSlots)
-	{
-		OutReason = FString::Printf(
-			TEXT("根事件预算不足：需要 %d，剩余 %d（已用 %d，上限 %d）。"),
-			RequiredSlots,
-			Budget.GetRemaining(),
-			Budget.UsedCount,
-			Budget.MaxBudget);
-		return false;
-	}
-	Budget.ReservedCount += RequiredSlots;
-	return true;
+	return Budget.TryReserve(RequiredSlots, OutReason);
 }
-
 void FHKCombatKernel::ReleaseBudgetReservation(int32 Slots)
 {
 	if (Slots > 0)

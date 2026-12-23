@@ -4,6 +4,7 @@
 // 生命周期边界：纯同步无状态函数，仅写入待发布快照与诊断列表。
 
 #include "HeroKillGameDataReader.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 namespace HeroKillDataLoaderInternal
 {
@@ -66,6 +67,11 @@ namespace HeroKillDataLoaderInternal
 				FString HandlerId;
 				if (ReadStringField(*Obj, TEXT("handlerId"), LogicalPath, EntryTag, Diagnostics, HandlerId))
 				{
+					if (FHeroKillSkillCapabilityQuery::IsReservedTestHandlerId(HandlerId))
+					{
+						AddDiagnostic(Diagnostics, LogicalPath, HandlerId, TEXT("handlerId"), TEXT("规则集禁止登记测试保留效果处理器 ID"));
+						continue;
+					}
 					bool bDuplicate = false;
 					OutSnapshot.RegisteredEffectHandlers.Add(HandlerId, &bDuplicate);
 					if (bDuplicate)

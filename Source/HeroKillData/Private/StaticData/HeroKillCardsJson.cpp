@@ -4,6 +4,7 @@
 // 生命周期边界：纯同步无状态函数，仅写入待发布快照、收集的卡牌 ID 集合与诊断列表。
 
 #include "HeroKillGameDataReader.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 namespace HeroKillDataLoaderInternal
 {
@@ -68,7 +69,11 @@ namespace HeroKillDataLoaderInternal
 			}
 
 			ReadStringField(*Obj, TEXT("subCategory"), LogicalPath, EntryId, Diagnostics, CardDef.SubCategory);
-			ReadStringField(*Obj, TEXT("timing"), LogicalPath, EntryId, Diagnostics, CardDef.Timing);
+			if (ReadStringField(*Obj, TEXT("timing"), LogicalPath, EntryId, Diagnostics, CardDef.Timing)
+				&& FHeroKillSkillCapabilityQuery::IsReservedTestTiming(CardDef.Timing))
+			{
+				AddDiagnostic(Diagnostics, LogicalPath, EntryId, TEXT("timing"), FString::Printf(TEXT("卡牌禁止使用测试保留时机 %s"), *CardDef.Timing));
+			}
 
 			const bool bMinTargetsRead = ReadIntField(*Obj, TEXT("minTargets"), LogicalPath, EntryId, Diagnostics, CardDef.MinTargets);
 			if (bMinTargetsRead && CardDef.MinTargets < 0)
@@ -140,7 +145,16 @@ namespace HeroKillDataLoaderInternal
 					FHeroKillEffectSpec EffectSpec;
 					if (ReadStringField(*EffObj, TEXT("handlerId"), LogicalPath, EntryId, Diagnostics, EffectSpec.HandlerId))
 					{
-						if (!OutSnapshot.RegisteredEffectHandlers.Contains(EffectSpec.HandlerId))
+						if (FHeroKillSkillCapabilityQuery::IsReservedTestHandlerId(EffectSpec.HandlerId))
+						{
+							AddDiagnostic(
+								Diagnostics,
+								LogicalPath,
+								EntryId,
+								TEXT("handlerId"),
+								FString::Printf(TEXT("卡牌效果禁止引用测试保留处理器 %s"), *EffectSpec.HandlerId));
+						}
+						else if (!OutSnapshot.RegisteredEffectHandlers.Contains(EffectSpec.HandlerId))
 						{
 							AddDiagnostic(
 								Diagnostics,

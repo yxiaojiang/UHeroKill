@@ -1,0 +1,273 @@
+// 版权与工程归属：HeroKill
+// 职责：实现独立的全场来源注册表 FHKSourceRegistry（五类来源、稳定 (SourceInstanceId, SourceGeneration)、原子替换、合并贡献者、多重封锁令牌、离场/死亡锚定历史快照、多单位展开与独立全扫对照）。
+// 依赖：仅依赖 UE Core、HKAtomicEventModel.h 与 HeroKillSkillCapabilityQuery.h。零 UObject、零浮点、零 I/O。
+// 生命周期边界：值语义容器，归属单局内核或单测夹具，不依赖旧 FHeroKillBattle。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Kernel/HKAtomicEventModel.h"
+
+/** 全场注册来源五分类（006 28C-03.02）。 */
+enum class EHKSourceCategory : uint8
+{
+	Innate = 0,
+	MainSeal,
+	Equipment,
+	Status,
+	IndependentSupportSeal
+};
+
+/** 来源能力分道枚举（006 28C-03.09：主动/光环/事件监听/概率修正/附加效果严格分道）。 */
+enum class EHKSourceChannel : uint8
+{
+	EventListener = 0,
+	Active,
+	Aura,
+	ProbModifier,
+	AppendedSubEffect
+};
+
+/** 同主同名来源冲突策略。 */
+enum class EHKSourceMergePolicy : uint8
+{
+	Reject = 0,
+	Merge,
+	Independent
+};
+
+/** 来源注册规格描述。 */
+struct HEROKILLCORE_API FHKSourceRegistrationSpec
+{
+	int32 OwnerSeat = INDEX_NONE;
+	FString SkillId;
+	FString HandlerId;
+	EHKSourceCategory Category = EHKSourceCategory::Innate;
+	EHKSourceChannel Channel = EHKSourceChannel::EventListener;
+	EHKSourceMergePolicy SameNamePolicy = EHKSourceMergePolicy::Reject;
+	FString ContributorId;
+	FString AnchorKey;
+
+	EHKAtomicMoment ListenMoment = EHKAtomicMoment::None;
+	int32 ControlledTestKind = 0;
+	EHKSubscriptionRelation SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
+	EHKEffectTargetRule EffectTargetRule = EHKEffectTargetRule::Self;
+	EHKUnitKind UnitKind = EHKUnitKind::PerOpportunity;
+
+	int32 PhaseOrder = 0;
+	int32 SpecialDepOrder = 0;
+	int32 Priority = 0;
+	int32 HandlerIndex = 0;
+	int32 LogicalSlotIndex = 0;
+	bool bMandatory = false;
+	bool bRequiresPayment = false;
+	bool bDeathExclusive = false;
+	bool bLeaveZoneExclusive = false;
+	int32 LimitPerTurn = 0;
+	int32 LimitPerMatch = 0;
+};
+
+/** 运行期来源实例状态（稳定 SourceInstanceId + SourceGeneration + 离场/死亡锚定快照）。 */
+struct HEROKILLCORE_API FHKSourceInstance
+{
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 1U;
+	uint64 RegisteredCommitSeq = 0ULL;
+	FHKSourceRegistrationSpec Spec;
+	TArray<FString> Contributors;
+	TSet<FString> DisableTokens;
+	bool bActive = true;
+	bool bOwnerAlive = true;
+	bool bLeaveSnapshotAvailable = false;
+	bool bLeaveSnapshotConsumed = false;
+	uint64 LeaveSnapshotCommitSeq = 0ULL;
+	bool bDeathSnapshotAvailable = false;
+	bool bDeathSnapshotConsumed = false;
+	uint64 DeathSnapshotCommitSeq = 0ULL;
+	int32 UsedThisTurn = 0;
+	int32 UsedThisMatch = 0;
+};
+
+/** 收集出的监听候选条目（保留三分离结果、多单位展开序号、历史例外标记与排序键）。 */
+struct HEROKILLCORE_API FHKCandidateEntry
+{
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 0U;
+	int32 OwnerSeat = INDEX_NONE;
+	FString SkillId;
+	FString HandlerId;
+	int32 HandlerIndex = 0;
+	EHKSourceCategory Category = EHKSourceCategory::Innate;
+	EHKSubscriptionRelation Relation = EHKSubscriptionRelation::None;
+	EHKEffectTargetRule EffectTargetRule = EHKEffectTargetRule::None;
+	int32 ResolvedEffectTargetSeat = INDEX_NONE;
+	bool bDeferredTargetSelect = false;
+	bool bHistoricalDeathException = false;
+	bool bHistoricalLeaveException = false;
+
+	int32 PhaseOrder = 0;
+	int32 SpecialDepOrder = 0;
+	int32 Priority = 0;
+	bool bMandatory = false;
+	bool bRequiresPayment = false;
+	EHKUnitKind UnitKind = EHKUnitKind::PerOpportunity;
+	uint64 UnitIndex = 0ULL;
+	FHKOpportunityKey OpportunityKey;
+};
+
+/** 候选排除诊断条目（用于 03.10/03.11 差分对比）。 */
+struct HEROKILLCORE_API FHKCandidateExclusion
+{
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 0U;
+	int32 OwnerSeat = INDEX_NONE;
+	FString SkillId;
+	FString Reason;
+};
+
+/** 生命周期记录条目（S01～S05/S09 内部审计日志）。 */
+struct HEROKILLCORE_API FHKSourceLifecycleRecord
+{
+	EHKAtomicMoment Moment = EHKAtomicMoment::None;
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 0U;
+	int32 OwnerSeat = INDEX_NONE;
+	FString Detail;
+};
+
+/**
+ * 独立全场来源注册表。
+ * 职责：维护五类来源实例的对称与原子生命周期、多重封锁令牌、锚定离场/死亡历史快照、多单位展开与独立全扫对照收集。
+ */
+class HEROKILLCORE_API FHKSourceRegistry
+{
+public:
+	void Reset();
+
+	/** 公开生产注册入口：严格拒绝测试保留处理器/时机/测试事实，拒绝事件监听订阅查/记类时刻。 */
+	bool TryRegisterSource(
+		const FHKSourceRegistrationSpec& Spec,
+		uint64 CurrentCommitSeq,
+		uint64& OutInstanceId,
+		uint32& OutGeneration,
+		FString& OutError);
+
+	/**
+	 * 公开生产同槽原子替换入口：先完整预检 NewSpec 与 OwnerSeat/AnchorKey 一致性，
+	 * 任一校验失败则零副作用返回 false，旧来源与日志保持原样不变。
+	 */
+	bool TryReplaceAnchorSource(
+		int32 OwnerSeat,
+		const FString& AnchorKey,
+		const FHKSourceRegistrationSpec& NewSpec,
+		uint64 CurrentCommitSeq,
+		uint64& OutOldInstanceId,
+		uint64& OutNewInstanceId,
+		uint32& OutNewGeneration,
+		FString& OutError);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** 受限测试注册入口（仅 WITH_DEV_AUTOMATION_TESTS 可见且强制要求显式令牌）。 */
+	bool TryRegisterSourceWithTestPrivilege(
+		const FHKSourceRegistrationSpec& Spec,
+		const FHKTestPrivilegeToken& Privilege,
+		uint64 CurrentCommitSeq,
+		uint64& OutInstanceId,
+		uint32& OutGeneration,
+		FString& OutError);
+
+	/** 受限测试同槽原子替换入口。 */
+	bool TryReplaceAnchorSourceWithTestPrivilege(
+		int32 OwnerSeat,
+		const FString& AnchorKey,
+		const FHKSourceRegistrationSpec& NewSpec,
+		const FHKTestPrivilegeToken& Privilege,
+		uint64 CurrentCommitSeq,
+		uint64& OutOldInstanceId,
+		uint64& OutNewInstanceId,
+		uint32& OutNewGeneration,
+		FString& OutError);
+#endif
+
+	bool TryRemoveContributor(
+		uint64 SourceInstanceId,
+		const FString& ContributorId,
+		uint64 CurrentCommitSeq,
+		bool& bOutDeactivated,
+		FString& OutError);
+
+	bool TryAddDisableToken(
+		uint64 SourceInstanceId,
+		const FString& Token,
+		bool& bOutStateChanged,
+		FString& OutError);
+
+	bool TryRemoveDisableToken(
+		uint64 SourceInstanceId,
+		const FString& Token,
+		bool& bOutRestored,
+		FString& OutError);
+
+	void MarkOwnerDead(int32 OwnerSeat, uint64 CurrentCommitSeq);
+	void MarkHistoricalSnapshotConsumed(uint64 SourceInstanceId, bool bDeathSnapshot);
+	bool HasAvailableQuota(uint64 SourceInstanceId) const;
+	bool TryConsumeQuota(uint64 SourceInstanceId, FString& OutError);
+	void ResetTurnQuotas();
+
+	/** 主收集入口（支持按点/按实体/按批/按目标项展开机会键）。 */
+	void CollectCandidates(
+		const FHKAtomicFactRecord& Fact,
+		int32 SeatCount,
+		TArray<FHKCandidateEntry>& OutCandidates,
+		TArray<FHKCandidateExclusion>& OutExclusions) const;
+
+	/** 独立按座位 0..SeatCount-1 逐席全扫参考收集器（不复用主收集辅助函数，用于 03.10/11 真正独立差分验真）。 */
+	void CollectCandidatesReferenceFullScan(
+		const FHKAtomicFactRecord& Fact,
+		int32 SeatCount,
+		TArray<FHKCandidateEntry>& OutCandidates,
+		TArray<FHKCandidateExclusion>& OutExclusions) const;
+
+	/** 针对单次提交包内的多个事实投影，在首个子效果执行前一次性冻结全部历史候选（确保同包新来源绝不追认）。 */
+	void FreezePackageCandidates(
+		const TArray<FHKAtomicFactRecord>& PackageProjections,
+		int32 SeatCount,
+		TArray<TArray<FHKCandidateEntry>>& OutPerProjectionCandidates) const;
+
+	const FHKSourceInstance* FindInstance(uint64 SourceInstanceId) const;
+	const TArray<FHKSourceInstance>& GetAllInstances() const { return Instances; }
+	const TArray<FHKSourceLifecycleRecord>& GetLifecycleLog() const { return LifecycleLog; }
+
+private:
+	bool ValidateRegistrationSpec(
+		const FHKSourceRegistrationSpec& Spec,
+		bool bAllowTestPrivilege,
+		FString& OutError) const;
+	bool TryRegisterInternal(
+		const FHKSourceRegistrationSpec& Spec,
+		bool bAllowTestPrivilege,
+		uint64 CurrentCommitSeq,
+		uint64& OutInstanceId,
+		uint32& OutGeneration,
+		FString& OutError);
+	bool TryReplaceAnchorInternal(
+		int32 OwnerSeat,
+		const FString& AnchorKey,
+		const FHKSourceRegistrationSpec& NewSpec,
+		bool bAllowTestPrivilege,
+		uint64 CurrentCommitSeq,
+		uint64& OutOldInstanceId,
+		uint64& OutNewInstanceId,
+		uint32& OutNewGeneration,
+		FString& OutError);
+	bool EvaluateInstanceForFact(
+		const FHKSourceInstance& Inst,
+		const FHKAtomicFactRecord& Fact,
+		TArray<FHKCandidateEntry>& OutExpandedCandidates,
+		FString& OutExclusionReason) const;
+
+	uint64 NextInstanceId = 1ULL;
+	TMap<FString, uint32> AnchorGenerationMap;
+	TArray<FHKSourceInstance> Instances;
+	TArray<FHKSourceLifecycleRecord> LifecycleLog;
+};

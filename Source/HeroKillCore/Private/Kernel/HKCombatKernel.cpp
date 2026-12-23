@@ -4,6 +4,8 @@
 // 生命周期边界：所有状态归属 FHKCombatKernel 实例本身，与旧 FHeroKillBattle 完全隔离。
 
 #include "Kernel/HKCombatKernel.h"
+#include "HKFrameAdvance.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 FString FHKTraceEntry::ToCanonicalString() const
 {
@@ -21,9 +23,7 @@ FString FHKTraceEntry::ToCanonicalString() const
 
 bool FHKCombatKernel::IsReservedTestHandlerId(const FString& HandlerId)
 {
-	return HandlerId.StartsWith(TEXT("EFF_TEST_"))
-		|| HandlerId.StartsWith(TEXT("TEST_"))
-		|| HandlerId.StartsWith(TEXT("PILOT_TEST_"));
+	return FHeroKillSkillCapabilityQuery::IsReservedTestHandlerId(HandlerId);
 }
 
 bool FHKCombatKernel::TryStart(const FHKStartConfig& Config, FString& OutError)
@@ -605,137 +605,73 @@ bool FHKCombatKernel::SubmitDecision(const FHKDecisionSubmission& Submission, FS
 
 EHKStepOutcome FHKCombatKernel::Advance()
 {
-	if (!bStarted)
-	{
-		return EHKStepOutcome::Faulted;
-	}
-	if (Outcome == EHKBattleOutcome::Faulted)
-	{
-		return EHKStepOutcome::Faulted;
-	}
-	if (Outcome != EHKBattleOutcome::InProgress)
-	{
-		return EHKStepOutcome::Terminal;
-	}
-	// 等待外部输入期间重复调用 Advance() 必须零副作用直接返回 WaitingInput。
-	if (OpenRequest.bOpen)
-	{
-		return EHKStepOutcome::WaitingInput;
-	}
-
-	while (!FrameStack.IsEmpty())
-	{
-		if (Outcome != EHKBattleOutcome::InProgress)
+	return HKFrameAdvance::Run(bStarted, Outcome, OpenRequest, FrameStack,
+		[this]() { return StepTopFrame(); },
+		[this](EHKStepOutcome StepResult) -> EHKStepOutcome
 		{
-			return (Outcome == EHKBattleOutcome::Faulted) ? EHKStepOutcome::Faulted : EHKStepOutcome::Terminal;
-		}
-		if (OpenRequest.bOpen)
-		{
-			return EHKStepOutcome::WaitingInput;
-		}
-
-		const uint64 BeforeEventId = FrameStack.Last().EventId;
-		const uint16 BeforeStep = FrameStack.Last().Step;
-		const int32 BeforeDepth = FrameStack.Num();
-
-		const EHKStepOutcome StepResult = StepTopFrame();
-
-		if (StepResult == EHKStepOutcome::WaitingInput)
-		{
-			if (!OpenRequest.bOpen)
+			if (StepResult == EHKStepOutcome::Completed)
 			{
-				SealFault(EHKFaultCode::NoProgressStall, TEXT("Advance"), TEXT("帧返回 WaitingInput 但未签发开放请求。"));
-				return EHKStepOutcome::Faulted;
-			}
-			return EHKStepOutcome::WaitingInput;
-		}
-		if (StepResult == EHKStepOutcome::PushedChild)
-		{
-			continue;
-		}
-		if (StepResult == EHKStepOutcome::Progressed)
-		{
-			// 强制检查实质推进：若无开放请求且帧标识/深度/游标均未变化，立即故障封口防死循环。
-			const bool bSubstantial = !FrameStack.IsEmpty()
-				&& (FrameStack.Num() != BeforeDepth
-					|| FrameStack.Last().EventId != BeforeEventId
-					|| FrameStack.Last().Step != BeforeStep
-					|| OpenRequest.bOpen);
-			if (!bSubstantial)
-			{
-				SealFault(EHKFaultCode::NoProgressStall, TEXT("Advance"), TEXT("栈顶帧返回 Progressed 但游标与状态均未实质推进。"));
-				return EHKStepOutcome::Faulted;
-			}
-			continue;
-		}
-		if (StepResult == EHKStepOutcome::Completed)
-		{
-			const int32 TopIdx = FrameStack.Num() - 1;
-			if (!FrameStack[TopIdx].bExitCleaned)
-			{
-				const EHKStepOutcome CleanRes = TryRunExitClean(TopIdx);
-				if (CleanRes == EHKStepOutcome::PushedChild || CleanRes == EHKStepOutcome::WaitingInput)
+				const int32 TopIdx = FrameStack.Num() - 1;
+				if (!FrameStack[TopIdx].bExitCleaned)
 				{
-					if (CleanRes == EHKStepOutcome::WaitingInput)
+					const EHKStepOutcome CleanRes = TryRunExitClean(TopIdx);
+					if (CleanRes == EHKStepOutcome::PushedChild || CleanRes == EHKStepOutcome::WaitingInput)
 					{
-						return EHKStepOutcome::WaitingInput;
+						if (CleanRes == EHKStepOutcome::WaitingInput)
+						{
+							return EHKStepOutcome::WaitingInput;
+						}
+						return EHKStepOutcome::PushedChild;
 					}
-					continue;
+					if (CleanRes == EHKStepOutcome::Faulted)
+					{
+						return EHKStepOutcome::Faulted;
+					}
+					FrameStack[TopIdx].bExitCleaned = true;
 				}
-				if (CleanRes == EHKStepOutcome::Faulted)
-				{
-					return EHKStepOutcome::Faulted;
-				}
-				FrameStack[TopIdx].bExitCleaned = true;
-			}
 
-			const FHKEventFrame Popped = FrameStack.Pop(EAllowShrinking::No);
-			ReleaseFrameContext(Popped);
-			if (!FrameStack.IsEmpty())
-			{
-				if (FrameStack.Last().EventId != Popped.ParentEventId)
+				const FHKEventFrame Popped = FrameStack.Pop(EAllowShrinking::No);
+				ReleaseFrameContext(Popped);
+				if (!FrameStack.IsEmpty())
 				{
-					SealFault(EHKFaultCode::InvalidFrameState, TEXT("Advance"), TEXT("子帧弹栈时父事件号与物理栈顶不一致。"));
-					return EHKStepOutcome::Faulted;
+					if (FrameStack.Last().EventId != Popped.ParentEventId)
+					{
+						SealFault(EHKFaultCode::InvalidFrameState, TEXT("Advance"), TEXT("子帧弹栈时父事件号与物理栈顶不一致。"));
+						return EHKStepOutcome::Faulted;
+					}
+					FHKChildResult& ParentPending = FrameStack.Last().PendingChildResult;
+					ParentPending.bValid = true;
+					ParentPending.ChildEventId = Popped.EventId;
+					ParentPending.ChildKind = Popped.Kind;
+					ParentPending.bSucceeded = true;
+					ParentPending.bAborted = false;
 				}
-				FHKChildResult& ParentPending = FrameStack.Last().PendingChildResult;
-				ParentPending.bValid = true;
-				ParentPending.ChildEventId = Popped.EventId;
-				ParentPending.ChildKind = Popped.Kind;
-				ParentPending.bSucceeded = true;
-				ParentPending.bAborted = false;
+				return StepResult;
 			}
-			continue;
-		}
-		if (StepResult == EHKStepOutcome::Aborted)
-		{
-			FHKEventFrame Popped = FrameStack.Pop(EAllowShrinking::No);
-			Popped.bAbortCleaned = true;
-			ReleaseFrameContext(Popped);
-			if (!FrameStack.IsEmpty())
+			if (StepResult == EHKStepOutcome::Aborted)
 			{
-				if (FrameStack.Last().EventId != Popped.ParentEventId)
+				FHKEventFrame Popped = FrameStack.Pop(EAllowShrinking::No);
+				Popped.bAbortCleaned = true;
+				ReleaseFrameContext(Popped);
+				if (!FrameStack.IsEmpty())
 				{
-					SealFault(EHKFaultCode::InvalidFrameState, TEXT("Advance"), TEXT("中止子帧弹栈时父事件号与物理栈顶不一致。"));
-					return EHKStepOutcome::Faulted;
+					if (FrameStack.Last().EventId != Popped.ParentEventId)
+					{
+						SealFault(EHKFaultCode::InvalidFrameState, TEXT("Advance"), TEXT("中止子帧弹栈时父事件号与物理栈顶不一致。"));
+						return EHKStepOutcome::Faulted;
+					}
+					FHKChildResult& ParentPending = FrameStack.Last().PendingChildResult;
+					ParentPending.bValid = true;
+					ParentPending.ChildEventId = Popped.EventId;
+					ParentPending.ChildKind = Popped.Kind;
+					ParentPending.bSucceeded = false;
+					ParentPending.bAborted = true;
 				}
-				FHKChildResult& ParentPending = FrameStack.Last().PendingChildResult;
-				ParentPending.bValid = true;
-				ParentPending.ChildEventId = Popped.EventId;
-				ParentPending.ChildKind = Popped.Kind;
-				ParentPending.bSucceeded = false;
-				ParentPending.bAborted = true;
+				return StepResult;
 			}
-			continue;
-		}
-		if (StepResult == EHKStepOutcome::Terminal)
-		{
-			return EHKStepOutcome::Terminal;
-		}
-		return EHKStepOutcome::Faulted;
-	}
-
-	return EHKStepOutcome::Completed;
+			return EHKStepOutcome::Faulted;
+		},
+		[this](const TCHAR* Reason) { SealFault(EHKFaultCode::NoProgressStall, TEXT("Advance"), Reason); });
 }
 
 FHKObserverView FHKCombatKernel::BuildObserverView(int32 ViewerSeat) const

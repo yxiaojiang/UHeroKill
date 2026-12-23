@@ -4,6 +4,7 @@
 // 生命周期边界：有诊断时不改调用方已经持有的技能表。
 
 #include "HeroKillGameDataReader.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 #include "Probability/HeroKillPermyriad.h"
 #include "Skills/HeroKillSkillDefinition.h"
@@ -272,7 +273,11 @@ namespace HeroKillDataLoaderInternal
 			}
 			if ((*Obj)->HasField(TEXT("listenTiming")))
 			{
-				ReadStringField(*Obj, TEXT("listenTiming"), LogicalPath, SkillId, Diagnostics, Skill.ListenTiming, false);
+				if (ReadStringField(*Obj, TEXT("listenTiming"), LogicalPath, SkillId, Diagnostics, Skill.ListenTiming, false)
+					&& FHeroKillSkillCapabilityQuery::IsReservedTestTiming(Skill.ListenTiming))
+				{
+					AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("listenTiming"), FString::Printf(TEXT("技能禁止订阅测试保留时机 %s"), *Skill.ListenTiming));
+				}
 			}
 			if ((*Obj)->HasField(TEXT("targetRule")))
 			{
@@ -428,10 +433,16 @@ namespace HeroKillDataLoaderInternal
 						continue;
 					}
 					FHeroKillEffectSpec EffectSpec;
-					if (ReadStringField(*EffectObj, TEXT("handlerId"), LogicalPath, SkillId, Diagnostics, EffectSpec.HandlerId, false)
-						&& !KnownHandlers.Contains(EffectSpec.HandlerId))
+					if (ReadStringField(*EffectObj, TEXT("handlerId"), LogicalPath, SkillId, Diagnostics, EffectSpec.HandlerId, false))
 					{
-						AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("未知效果 %s"), *EffectSpec.HandlerId));
+						if (FHeroKillSkillCapabilityQuery::IsReservedTestHandlerId(EffectSpec.HandlerId))
+						{
+							AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("技能禁止引用测试保留效果处理器 %s"), *EffectSpec.HandlerId));
+						}
+						else if (!KnownHandlers.Contains(EffectSpec.HandlerId))
+						{
+							AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("未知效果 %s"), *EffectSpec.HandlerId));
+						}
 					}
 					ParseSkillEffectParams(*EffectObj, LogicalPath, SkillId, EffectSpec, Diagnostics);
 					if (!EffectSpec.HandlerId.IsEmpty())

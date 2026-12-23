@@ -4,6 +4,7 @@
 // 生命周期边界：仅在一次整批加载期间构造临时值表；任一诊断存在时不发布到快照。
 
 #include "HeroKillGameDataReader.h"
+#include "Skills/HeroKillSkillCapabilityQuery.h"
 
 #include "Seals/HeroKillSealDefinition.h"
 
@@ -423,14 +424,28 @@ namespace HeroKillDataLoaderInternal
 				return;
 			}
 			FHeroKillSealAppendedSubEffect SubEffect;
-			ReadStringField(*ValueObj, TEXT("triggerTiming"), Path, EntryId, Diagnostics, SubEffect.TriggerTiming, false);
+			if (ReadStringField(*ValueObj, TEXT("triggerTiming"), Path, EntryId, Diagnostics, SubEffect.TriggerTiming, false)
+				&& FHeroKillSkillCapabilityQuery::IsReservedTestTiming(SubEffect.TriggerTiming))
+			{
+				AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value.triggerTiming"), FString::Printf(TEXT("追加子效果禁止使用测试保留时机 %s"), *SubEffect.TriggerTiming));
+			}
 			if ((*ValueObj)->HasField(TEXT("conditions")))
 			{
 				ParseStringArray(*ValueObj, TEXT("conditions"), Path, EntryId, SubEffect.ConditionIds, Diagnostics);
 				for (const FString& Condition : SubEffect.ConditionIds) if (!IsKnownCondition(Condition)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value.conditions"), FString::Printf(TEXT("未知条件 %s"), *Condition));
 			}
 			ReadStringField(*ValueObj, TEXT("handlerId"), Path, EntryId, Diagnostics, SubEffect.Effect.HandlerId, false);
-			if (!SubEffect.Effect.HandlerId.IsEmpty() && !KnownHandlers.Contains(SubEffect.Effect.HandlerId)) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value.handlerId"), FString::Printf(TEXT("未知效果处理器 %s"), *SubEffect.Effect.HandlerId));
+			if (!SubEffect.Effect.HandlerId.IsEmpty())
+			{
+				if (FHeroKillSkillCapabilityQuery::IsReservedTestHandlerId(SubEffect.Effect.HandlerId))
+				{
+					AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value.handlerId"), FString::Printf(TEXT("追加子效果禁止引用测试保留处理器 %s"), *SubEffect.Effect.HandlerId));
+				}
+				else if (!KnownHandlers.Contains(SubEffect.Effect.HandlerId))
+				{
+					AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value.handlerId"), FString::Printf(TEXT("未知效果处理器 %s"), *SubEffect.Effect.HandlerId));
+				}
+			}
 			const TSharedPtr<FJsonObject>* Params = nullptr;
 			if (!(*ValueObj)->TryGetObjectField(TEXT("params"), Params) || Params == nullptr || !Params->IsValid()) AddDiagnostic(Diagnostics, Path, EntryId, TEXT("value.params"), TEXT("追加子效果 params 必须为对象"));
 			else ParseEffectParams(*Params, Path, EntryId, Diagnostics, SubEffect.Effect.Params);
