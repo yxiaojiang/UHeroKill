@@ -1,0 +1,38 @@
+﻿ M CRDocs/IMPLEMENTATION.md
+ M CRDocs/REVIEW.md
+ M CRDocs/STATUS.md
+ M Source/HeroKillCore/Private/Effects/HeroKillCardPlayDispatcher.cpp
+ M Source/HeroKillCore/Private/Effects/HeroKillDelayedPlay.cpp
+ M Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp
+ M Source/HeroKillCore/Private/Effects/HeroKillTrickModes.cpp
+ M Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp
+ M Source/HeroKillCore/Private/Events/HeroKillDecisionPrecheck.cpp
+ M Source/HeroKillCore/Private/Events/HeroKillEventResumeRouter.cpp
+ M Source/HeroKillCore/Private/Skills/HeroKillSkillEffects.cpp
+ M Source/HeroKillCore/Private/Skills/HeroKillSkillExecutor.cpp
+ M Source/HeroKillCore/Private/Skills/HeroKillSkillRecheckAndQueue.cpp
+ M Source/HeroKillCore/Private/Skills/HeroKillVirtualCardConvert.cpp
+ M Source/HeroKillCore/Public/Battle/HeroKillBattle.h
+ M Source/HeroKillCore/Public/Effects/HeroKillCardPlayDispatcher.h
+ M Source/HeroKillCore/Public/Effects/HeroKillDamagePlay.h
+ M Source/HeroKillCore/Public/Effects/HeroKillJudgment.h
+ M Source/HeroKillCore/Public/Effects/HeroKillTrickPlay.h
+ M Source/HeroKillCore/Public/Effects/HeroKillZoneEffects.h
+ M Source/HeroKillCore/Public/Events/HeroKillEventTypes.h
+ M Source/HeroKillCore/Public/Events/HeroKillResumeTypes.h
+ M Source/HeroKillData/Private/StaticData/HeroKillGameDataLoader.cpp
+ M Source/HeroKillData/Public/StaticData/HeroKillGameDataTypes.h
+ M docs/Manifests/CardsManifest.md
+?? Content/GameData/Cards/official_cards.json
+?? Content/GameData/Decks/official_deck.json
+?? Content/GameData/Rules/official_rules.json
+?? Content/GameData/Skills/official_skills.json
+?? HeroKill_Bundle.md
+?? Source/HeroKillCore/Private/Effects/HeroKillOfficialEquipment.cpp
+?? Source/HeroKillCore/Private/Effects/HeroKillOfficialTrickPlay.cpp
+?? Source/HeroKillCore/Public/Effects/HeroKillOfficialEquipment.h
+?? Source/HeroKillCore/Public/Effects/HeroKillOfficialTrickPlay.h
+?? Source/HeroKillTests/Private/HeroKillS29BowChoiceTest.cpp
+?? Source/HeroKillTests/Private/HeroKillS29DelayedFormalTest.cpp
+?? Source/HeroKillTests/Private/HeroKillS29OfficialCardsTest.cpp
+?? Tools/pack_project.py
