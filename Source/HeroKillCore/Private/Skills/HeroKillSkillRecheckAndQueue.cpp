@@ -8,6 +8,7 @@
 
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
+#include "Effects/HeroKillOfficialEquipment.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Skills/HeroKillSkillEffects.h"
 #include "Skills/HeroKillVirtualCardConvert.h"
@@ -258,6 +259,23 @@ bool FHeroKillSkillRegistry::TryRecheck(uint64 StableInstanceId, const FHeroKill
 		if (Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE") && Def->ListenTiming == TEXT("BeforeStrikeDamage"))
 		{
 			return Context.bHasTargetSeat && FHeroKillStrikePlay::CanModifyPendingDamage(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat);
+		}
+		if (Effect.HandlerId == TEXT("EFF_PREVENT_DAMAGE_DISCARD_TWO"))
+		{
+			return Context.bHasTargetSeat
+				&& FHeroKillStrikePlay::CanModifyPendingDamage(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat)
+				&& FHeroKillOfficialEquipment::HasAnyCardInThreeZones(*Context.Battle, Context.TargetSeat);
+		}
+		if (Effect.HandlerId == TEXT("EFF_FORCE_HIT_ON_DEFEND"))
+		{
+			return Context.bHasTargetSeat
+				&& FHeroKillOfficialEquipment::CanTriggerBolangHammer(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat);
+		}
+		if (Effect.HandlerId == TEXT("EFF_DISCARD_TARGET_MOUNT"))
+		{
+			return Context.bHasTargetSeat
+				&& FHeroKillStrikePlay::CanApplyHitEffect(*Context.Battle, Instance->OwnerSeat, Context.TargetSeat, nullptr)
+				&& FHeroKillOfficialEquipment::HasAnyEntityMount(*Context.Battle, Context.TargetSeat);
 		}
 		return true;
 	};

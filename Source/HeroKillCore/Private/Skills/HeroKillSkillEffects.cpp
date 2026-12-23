@@ -10,6 +10,7 @@
 #include "Effects/HeroKillZoneEffects.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillJudgment.h"
+#include "Effects/HeroKillOfficialEquipment.h"
 #include "Skills/HeroKillSkillChain.h"
 #include "Skills/HeroKillSkillExecutor.h"
 
@@ -149,7 +150,11 @@ bool FHeroKillSkillEffects::ValidateExecutableEffects(const FHeroKillSkillDefini
 			|| Effect.HandlerId == TEXT("EFF_AURA_EFFECTIVE_SUIT")
 			|| Effect.HandlerId == TEXT("EFF_MIAOJI_NATIVE")
 			|| Effect.HandlerId == TEXT("EFF_PAY_HP")
-			|| Effect.HandlerId == TEXT("EFF_JIANXIONG_IMITATE"))
+			|| Effect.HandlerId == TEXT("EFF_JIANXIONG_IMITATE")
+			|| Effect.HandlerId == TEXT("EFF_PREVENT_DAMAGE_DISCARD_TWO")
+			|| Effect.HandlerId == TEXT("EFF_FORCE_HIT_ON_DEFEND")
+			|| Effect.HandlerId == TEXT("EFF_DISCARD_TARGET_MOUNT")
+			|| Effect.HandlerId == TEXT("EFF_ARMOR_JUDGE"))
 		{
 			return true;
 		}
@@ -249,6 +254,18 @@ bool FHeroKillSkillEffects::ValidateSkillCostCards(
 			{
 				OutError = TEXT("费用牌颜色不满足技能要求");
 				return false;
+			}
+		}
+		for (const FHeroKillEffectSpec& Effect : Def.Effects)
+		{
+			FString RequiredCostCardId;
+			if (const FHeroKillEffectParamValue* ReqCardParam = Effect.Params.Find(TEXT("RequiredCostCardId")))
+			{
+				if (ReqCardParam->TryGetString(RequiredCostCardId) && !RequiredCostCardId.IsEmpty() && Card->CardId != RequiredCostCardId)
+				{
+					OutError = FString::Printf(TEXT("技能费用牌必须为指定牌种 %s"), *RequiredCostCardId);
+					return false;
+				}
 			}
 		}
 	}
@@ -598,6 +615,27 @@ bool FHeroKillSkillEffects::ExecuteSingleEffect(
 			if (bChildSuspended)
 			{
 				bOutSuspendedByChild = true;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_PREVENT_DAMAGE_DISCARD_TWO"))
+		{
+			if (!FHeroKillOfficialEquipment::ExecuteDragonBlade(Battle, EffectSeat, CurrentEventId, Effect, OutError))
+			{
+				return false;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_FORCE_HIT_ON_DEFEND"))
+		{
+			if (!FHeroKillOfficialEquipment::ExecuteBolangHammer(Battle, OutError))
+			{
+				return false;
+			}
+		}
+		else if (Effect.HandlerId == TEXT("EFF_DISCARD_TARGET_MOUNT"))
+		{
+			if (!FHeroKillOfficialEquipment::ExecuteOverlordBow(Battle, EffectSeat, CurrentEventId, ChosenBranch, OutError))
+			{
+				return false;
 			}
 		}
 		return true;

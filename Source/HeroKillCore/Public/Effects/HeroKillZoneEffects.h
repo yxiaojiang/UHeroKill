@@ -27,6 +27,7 @@ private:
 	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillVirtualCardConvert;
 	friend class FHeroKillBattleTestAccessor;
+	friend class FHeroKillOfficialTrickPlay;
 
 	/**
 	 * 内部摸牌入口（仅限活动事件续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。

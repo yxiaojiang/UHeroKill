@@ -123,8 +123,14 @@ bool FHeroKillDelayedPlay::BeginJudgmentPhase(FHeroKillBattle& Battle, FString& 
 	const FString CommandTag = FString::Printf(TEXT("AdvancePhase(Seat=%d,Start->Judgment)"), Battle.ActiveSeat);
 	Battle.BeginRootOperation(CommandTag);
 
-	// Step 28A：显式开启交互式四步判定时走异步逐牌栈帧流程；否则保持旧用例同步兼容。
-	if (Battle.PhaseHookConfig.bEnableInteractiveJudgment)
+	bool bNeedsInteractive = Battle.PhaseHookConfig.bEnableInteractiveJudgment;
+	for (const int32 CardId : Battle.Zones.GetJudgmentCards(Battle.ActiveSeat))
+	{
+		const FHeroKillEntityCard* Card = Battle.Zones.FindEntityCard(CardId);
+		const FHeroKillCardDefinition* Def = Card ? Battle.FindCardDefinition(Card->CardId) : nullptr;
+		if (Def != nullptr && !Def->ResponseCardIds.IsEmpty()) { bNeedsInteractive = true; break; }
+	}
+	if (bNeedsInteractive)
 	{
 		const TArray<int32>& Zone = Battle.Zones.GetJudgmentCards(Battle.ActiveSeat);
 		TArray<int32> Queue;
@@ -232,9 +238,11 @@ bool FHeroKillDelayedPlay::StartNextInteractiveDelayed(FHeroKillBattle& Battle, 
 		Battle.DelayedActive.bAllowTakeAfterRescue = Copy.bAllowTakeAfterRescue;
 		Battle.DelayedActive.TakeCardSeat = Battle.ActiveSeat;
 		Battle.DelayedActive.Stage = 0;
-		Battle.DelayedActive.NullifyCardIds = Battle.PhaseHookConfig.DelayedNullifyCardIds.Num() > 0
-			? Battle.PhaseHookConfig.DelayedNullifyCardIds
-			: TArray<FString>{ TEXT("CARD_NULLIFY") };
+		const FHeroKillCardDefinition* DelayedDef = Battle.FindCardDefinition(DelayedCard->CardId);
+		const bool bFormalNullify = DelayedDef != nullptr && !DelayedDef->ResponseCardIds.IsEmpty();
+		Battle.DelayedActive.NullifyCardIds = bFormalNullify ? DelayedDef->ResponseCardIds
+			: (Battle.PhaseHookConfig.DelayedNullifyCardIds.Num() > 0
+				? Battle.PhaseHookConfig.DelayedNullifyCardIds : TArray<FString>{ TEXT("CARD_NULLIFY") });
 
 		// 生效期间延时牌暂驻本延时事件的结算区，救回后取牌窗口结束再决定归宿。
 		FHeroKillCardMoveBatchRequest MoveReq;
@@ -256,14 +264,14 @@ bool FHeroKillDelayedPlay::StartNextInteractiveDelayed(FHeroKillBattle& Battle, 
 
 		// 构建无懈链逆时针询问序。
 		Battle.DelayedActive.NullifyAskOrder.Reset();
-		if (Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Num() > 0)
+		if (bFormalNullify || Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Num() > 0)
 		{
 			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
 			for (int32 Step = 0; Step < SeatCount; ++Step)
 			{
 				const int32 Seat = (Battle.ActiveSeat + Step) % SeatCount;
 				const FHeroKillPlayerState* P = Battle.FindPlayer(Seat);
-				if (P != nullptr && P->bAlive && Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Contains(Seat))
+				if (P != nullptr && P->bAlive && (bFormalNullify || Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Contains(Seat)))
 				{
 					Battle.DelayedActive.NullifyAskOrder.Add(Seat);
 				}
@@ -493,14 +501,18 @@ bool FHeroKillDelayedPlay::ContinueAfterNullifyResponse(FHeroKillBattle& Battle,
 		Battle.DelayedActive.NullifyCount += 1;
 		// S28A-R1-05：每次打出无懈后，从出牌者下家起重新开启完整合法反制环，保证前席也有反制机会。
 		Battle.DelayedActive.NullifyAskOrder.Reset();
-		if (Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Num() > 0)
+		const FHeroKillEntityCard* DelayedCard = Battle.Zones.FindEntityCard(Battle.DelayedActive.EntityCardId);
+		const FHeroKillCardDefinition* DelayedDef = DelayedCard ? Battle.FindCardDefinition(DelayedCard->CardId) : nullptr;
+		const bool bFormalNullify = DelayedDef != nullptr && !DelayedDef->ResponseCardIds.IsEmpty();
+		if (bFormalNullify || Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Num() > 0)
 		{
 			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
-			for (int32 Step = 1; Step <= SeatCount; ++Step)
+			for (int32 Step = 0; Step < SeatCount; ++Step)
 			{
-				const int32 Cand = (Response.ResponderSeat + Step) % SeatCount;
+				const int32 Start = bFormalNullify ? Battle.ActiveSeat : (Response.ResponderSeat + 1) % SeatCount;
+				const int32 Cand = (Start + Step) % SeatCount;
 				const FHeroKillPlayerState* P = Battle.FindPlayer(Cand);
-				if (P != nullptr && P->bAlive && Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Contains(Cand))
+				if (P != nullptr && P->bAlive && (bFormalNullify || Battle.PhaseHookConfig.DelayedNullifyEligibleSeats.Contains(Cand)))
 				{
 					Battle.DelayedActive.NullifyAskOrder.Add(Cand);
 				}

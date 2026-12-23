@@ -1,0 +1,99 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "1.0.0",
+  "dataScope": "OFFICIAL",
+  "skills": [
+    {
+      "skillId": "SKILL_EQUIP_YUCHANG_SWORD",
+      "name": "鱼肠破甲",
+      "sourceCategory": "Equipment",
+      "triggerMode": "Passive",
+      "askBeforeRoll": false,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": {},
+      "effects": [{ "handlerId": "EFF_AURA_IGNORE_ARMOR", "params": {} }],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_EQUIP_DRAGON_BLADE",
+      "name": "龙鳞破甲",
+      "sourceCategory": "Equipment",
+      "triggerMode": "OptionalTrigger",
+      "listenTiming": "BeforeStrikeDamage",
+      "targetRule": "Other",
+      "askBeforeRoll": true,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": {},
+      "effects": [{ "handlerId": "EFF_PREVENT_DAMAGE_DISCARD_TWO", "params": { "MaxDiscardCount": 2 } }],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_EQUIP_PANLONG_STAFF",
+      "name": "盘龙追击",
+      "sourceCategory": "Equipment",
+      "triggerMode": "OptionalTrigger",
+      "listenTiming": "AfterStrikeDefended",
+      "targetRule": "Other",
+      "askBeforeRoll": true,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": { "DiscardCount": 1 },
+      "effects": [{ "handlerId": "EFF_FOLLOWUP_STRIKE", "params": { "FollowupCardId": "CARD_STRIKE", "RequiredCostCardId": "CARD_STRIKE" } }],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_EQUIP_BOLANG_HAMMER",
+      "name": "博浪强命",
+      "sourceCategory": "Equipment",
+      "triggerMode": "OptionalTrigger",
+      "listenTiming": "AfterStrikeDefended",
+      "targetRule": "Other",
+      "askBeforeRoll": true,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": { "DiscardCount": 2 },
+      "effects": [{ "handlerId": "EFF_FORCE_HIT_ON_DEFEND", "params": {} }],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_EQUIP_OVERLORD_BOW",
+      "name": "霸王射马",
+      "sourceCategory": "Equipment",
+      "triggerMode": "OptionalTrigger",
+      "listenTiming": "AfterDealDamage",
+      "targetRule": "Other",
+      "askBeforeRoll": true,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": {},
+      "effects": [{ "handlerId": "EFF_DISCARD_TARGET_MOUNT", "params": {} }],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_EQUIP_REED_SPEAR",
+      "name": "芦叶化杀",
+      "sourceCategory": "Equipment",
+      "triggerMode": "Active",
+      "askBeforeRoll": false,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": { "CardCount": 2 },
+      "effects": [{ "handlerId": "EFF_VIRTUAL_CARD_CONVERT", "params": { "VirtualCardId": "CARD_STRIKE", "AllowedSourceZones": "Hand" } }],
+      "enabled": true
+    },
+    {
+      "skillId": "SKILL_EQUIP_JADE_RUYI",
+      "name": "玉如意护体",
+      "sourceCategory": "Equipment",
+      "triggerMode": "OptionalTrigger",
+      "askBeforeRoll": true,
+      "baseProbBp": 10000,
+      "limitPerTurn": 0,
+      "cost": {},
+      "effects": [{ "handlerId": "EFF_ARMOR_JUDGE", "params": { "JudgmentColor": "Red" } }],
+      "enabled": true
+    }
+  ]
+}

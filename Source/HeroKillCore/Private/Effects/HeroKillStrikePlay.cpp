@@ -560,6 +560,12 @@ bool FHeroKillStrikePlay::TryCompleteAfterDamage(FHeroKillBattle& Battle, FStrin
 	if (Battle.Strike.bAwaitingDamage)
 	{
 		Battle.Strike.bAwaitingDamage = false;
+		if (Battle.Strike.bDamagePrevented)
+		{
+			// 龙鳞刀等命中免伤：跳过实际伤害流水线，不触发掉血收益与受伤技。
+			Battle.Strike.bDamagePrevented = false;
+			return TryCompleteAfterDamage(Battle, OutError);
+		}
 		Battle.Strike.bResolvingDamage = true;
 		FHeroKillDamageRequest Damage;
 		Damage.SourceSeat = Battle.Strike.AttackerSeat;

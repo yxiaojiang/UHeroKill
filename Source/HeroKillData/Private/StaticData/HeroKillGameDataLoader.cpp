@@ -34,16 +34,16 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 	const bool bDecksPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.DecksRelativePath, DecksFullPath, PathDiag);
 	if (!bDecksPathOk) { Diagnostics.Add(PathDiag); }
 
-	const bool bHeroesPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.HeroesRelativePath, HeroesFullPath, PathDiag);
+	const bool bHeroesPathOk = !Request.bLoadHeroes || FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.HeroesRelativePath, HeroesFullPath, PathDiag);
 	if (!bHeroesPathOk) { Diagnostics.Add(PathDiag); }
 
 	const bool bSkillsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.SkillsRelativePath, SkillsFullPath, PathDiag);
 	if (!bSkillsPathOk) { Diagnostics.Add(PathDiag); }
 
-	const bool bMainSealsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.MainSealsRelativePath, MainSealsFullPath, PathDiag);
+	const bool bMainSealsPathOk = !Request.bLoadMainSeals || FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.MainSealsRelativePath, MainSealsFullPath, PathDiag);
 	if (!bMainSealsPathOk) { Diagnostics.Add(PathDiag); }
 
-	const bool bSupportSealsPathOk = FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.SupportSealsRelativePath, SupportSealsFullPath, PathDiag);
+	const bool bSupportSealsPathOk = !Request.bLoadSupportSeals || FHeroKillGameDataPathResolver::TryResolveSafePath(GameDataRootDir, Request.SupportSealsRelativePath, SupportSealsFullPath, PathDiag);
 	if (!bSupportSealsPathOk) { Diagnostics.Add(PathDiag); }
 
 	if (!bRulesPathOk || !bCardsPathOk || !bDecksPathOk || !bHeroesPathOk || !bSkillsPathOk || !bMainSealsPathOk || !bSupportSealsPathOk)
@@ -103,13 +103,16 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 	ParseCardsSection(CardsRoot, Request.CardsRelativePath, *Snapshot, CollectedCardIds, Diagnostics);
 	ParseDecksSection(DecksRoot, Request.DecksRelativePath, CollectedCardIds, *Snapshot, Diagnostics);
 
-	LoadHeroDefinitions(
-		HeroesFullPath,
-		Request.HeroesRelativePath,
-		RulesContentVer,
-		RulesScope,
-		Snapshot->HeroesById,
-		Diagnostics);
+	if (Request.bLoadHeroes)
+	{
+		LoadHeroDefinitions(
+			HeroesFullPath,
+			Request.HeroesRelativePath,
+			RulesContentVer,
+			RulesScope,
+			Snapshot->HeroesById,
+			Diagnostics);
+	}
 
 	LoadSkillDefinitions(
 		SkillsFullPath,
@@ -120,8 +123,9 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 
 	// 旧版无印夹具沿用默认请求；自定义路径直接交给读取器报告缺失文件。
 	const FHeroKillDataBatchRequest DefaultRequest;
-	if (!Request.MainSealsRelativePath.Equals(DefaultRequest.MainSealsRelativePath, ESearchCase::CaseSensitive)
-		|| FPaths::FileExists(MainSealsFullPath))
+	if (Request.bLoadMainSeals
+		&& (!Request.MainSealsRelativePath.Equals(DefaultRequest.MainSealsRelativePath, ESearchCase::CaseSensitive)
+			|| FPaths::FileExists(MainSealsFullPath)))
 	{
 		LoadMainSealDefinitions(
 			MainSealsFullPath,
@@ -133,8 +137,9 @@ FHeroKillDataLoadResult FHeroKillGameDataLoader::LoadAndValidateBatch(
 			Snapshot->MainSealsById,
 			Diagnostics);
 	}
-	if (!Request.SupportSealsRelativePath.Equals(DefaultRequest.SupportSealsRelativePath, ESearchCase::CaseSensitive)
-		|| FPaths::FileExists(SupportSealsFullPath))
+	if (Request.bLoadSupportSeals
+		&& (!Request.SupportSealsRelativePath.Equals(DefaultRequest.SupportSealsRelativePath, ESearchCase::CaseSensitive)
+			|| FPaths::FileExists(SupportSealsFullPath)))
 	{
 		LoadSupportSealDefinitions(
 			SupportSealsFullPath,

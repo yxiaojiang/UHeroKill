@@ -4,12 +4,82 @@
 // 生命周期边界：均复用单一权威事件栈与 Trick 帧（FrameKind=Trick），底牌与剩余池牌在收尾时按事件号精确清理。
 
 #include "Effects/HeroKillTrickPlay.h"
+#include "Effects/HeroKillCardPlayDispatcher.h"
 
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardDefinition.h"
 #include "Skills/HeroKillSkillInteraction.h"
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillStrikePlay.h"
+#include "Effects/HeroKillZoneEffects.h"
+
+bool FHeroKillTrickPlay::StartSpecialNullify(FHeroKillBattle& Battle, FString& OutError)
+{
+	const FHeroKillCardDefinition* Definition = Battle.FindCardDefinition(Battle.Trick.EffectiveCardId);
+	if (Definition == nullptr || Definition->ResponseCardIds.IsEmpty())
+	{
+		OutError = TEXT("正式锦囊缺少无懈白名单");
+		return false;
+	}
+	Battle.Trick.NullifyCardIds = Definition->ResponseCardIds;
+	Battle.Trick.bEnableMultiLayerNullify = true;
+	Battle.Trick.NullifyAskOrder.Reset();
+	for (int32 Step = 0; Step < Battle.GetSeatCount(); ++Step)
+	{
+		const int32 Seat = (Battle.ActiveSeat + Step) % Battle.GetSeatCount();
+		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
+		if (Player != nullptr && Player->bAlive) { Battle.Trick.NullifyAskOrder.Add(Seat); }
+	}
+	Battle.Trick.NullifyAskIndex = 0;
+	return Battle.TrySuspendForDecision(Battle.Trick.NullifyAskOrder[0], EHeroKillRequestKind::TrickNullify,
+		Battle.Trick.EventId, { TEXT("Nullify"), TEXT("Resolve") }, OutError);
+}
+
+bool FHeroKillTrickPlay::ContinueSpecialAfterNullify(FHeroKillBattle& Battle, bool bCanceled, FString& OutError)
+{
+	if (Battle.Trick.Mode == EHeroKillTrickMode::FormalDraw)
+	{
+		const int32 Seat = Battle.Trick.TargetSeats[0];
+		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
+		if (!bCanceled && Player != nullptr && Player->bAlive)
+		{
+			const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, Seat, Battle.Trick.EffectAmounts[0], Battle.Trick.EventId);
+			if (!Drawn.bSuccess) { OutError = Drawn.ErrorReason; return false; }
+		}
+		return FinishTrick(Battle, OutError);
+	}
+	if (Battle.Trick.Mode == EHeroKillTrickMode::SelectTarget)
+	{
+		const int32 Seat = Battle.SelectTarget.TargetSeat;
+		const FHeroKillPlayerState* Target = Battle.FindPlayer(Seat);
+		const bool bEmpty = Battle.Zones.GetHandCards(Seat).IsEmpty()
+			&& Battle.Zones.GetAllEquipmentCards(Seat).IsEmpty() && Battle.Zones.GetJudgmentCards(Seat).IsEmpty();
+		if (bCanceled || Target == nullptr || !Target->bAlive || bEmpty)
+		{
+			Battle.SelectTarget.Reset();
+			return FinishTrick(Battle, OutError);
+		}
+		Battle.Trick.Reset();
+		Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::CardSelect;
+		return FHeroKillCardPlayDispatcher::BeginTargetSelection(Battle, OutError);
+	}
+	if (Battle.Trick.Mode == EHeroKillTrickMode::HarvestPool)
+	{
+		if (bCanceled) { ++Battle.Trick.Cursor; return AdvanceHarvest(Battle, OutError); }
+		const int32 Seat = Battle.Trick.TargetSeats[Battle.Trick.Cursor];
+		if (!Battle.TrySuspendForDecision(Seat, EHeroKillRequestKind::PoolSelectCard, Battle.Trick.EventId, { TEXT("Pick") }, OutError)) { return false; }
+		Battle.OpenRequest.PoolCardIds = Battle.Trick.PoolCardIds;
+		return true;
+	}
+	if (bCanceled) { return FinishTrick(Battle, OutError); }
+	if (Battle.Trick.Mode == EHeroKillTrickMode::Duel)
+	{
+		return Battle.TrySuspendForDecision(Battle.Trick.DuelSeats[1], EHeroKillRequestKind::DuelRespond,
+			Battle.Trick.EventId, { TEXT("PlayStrike"), TEXT("Pass") }, OutError);
+	}
+	return Battle.TrySuspendForDecision(Battle.Trick.TargetSeats[0], EHeroKillRequestKind::BorrowAttackRespond,
+		Battle.Trick.EventId, { TEXT("Attack"), TEXT("Pass") }, OutError);
+}
 
 bool FHeroKillTrickPlay::MoveTrickCard(
 	FHeroKillBattle& Battle,
@@ -45,7 +115,7 @@ bool FHeroKillTrickPlay::TryBeginDuel(
 	const TArray<FString>& StrikeCardIds,
 	int32 InitiatorNeedStrikes,
 	int32 TargetNeedStrikes,
-	FString& OutError)
+	FString& OutError, bool bFormalNullify)
 {
 	if (!Battle.EnsureCanAct(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("决斗"), OutError))
 	{
@@ -87,6 +157,7 @@ bool FHeroKillTrickPlay::TryBeginDuel(
 	Battle.Trick.EventId = EventId;
 	Battle.Trick.SourceSeat = Battle.ActiveSeat;
 	Battle.Trick.Mode = EHeroKillTrickMode::Duel;
+	Battle.Trick.TargetSeats = { TargetSeat };
 	Battle.Trick.BaseCardIds = { TrickCardId };
 	Battle.Trick.DuelSeats[0] = Battle.ActiveSeat;
 	Battle.Trick.DuelSeats[1] = TargetSeat;
@@ -106,6 +177,7 @@ bool FHeroKillTrickPlay::TryBeginDuel(
 		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
 	}
 
+	if (bFormalNullify) { return StartSpecialNullify(Battle, OutError); }
 	return Battle.TrySuspendForDecision(
 		Battle.Trick.DuelSeats[1],
 		EHeroKillRequestKind::DuelRespond,
@@ -203,7 +275,7 @@ bool FHeroKillTrickPlay::TryBeginBorrowKnife(
 	int32 HolderSeat,
 	int32 VictimSeat,
 	const TArray<FString>& StrikeCardIds,
-	FString& OutError)
+	FString& OutError, bool bFormalNullify)
 {
 	if (!Battle.EnsureCanAct(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("借刀杀人"), OutError))
 	{
@@ -260,6 +332,7 @@ bool FHeroKillTrickPlay::TryBeginBorrowKnife(
 		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
 	}
 
+	if (bFormalNullify) { return StartSpecialNullify(Battle, OutError); }
 	return Battle.TrySuspendForDecision(
 		HolderSeat,
 		EHeroKillRequestKind::BorrowAttackRespond,
@@ -290,12 +363,23 @@ bool FHeroKillTrickPlay::ContinueAfterBorrowResponse(FHeroKillBattle& Battle, co
 		}
 		Battle.Trick.bWaitingBorrowAttack = true;
 		Battle.TrySetResumeCursor(Battle.Trick.EventId, 1, OutError);
+		TArray<FString> DefendResponses = { TEXT("CARD_DODGE") };
+		if (const FHeroKillEntityCard* PaidStrike = Battle.Zones.FindEntityCard(Response.EntityCardId))
+		{
+			if (const FHeroKillCardDefinition* StrikeDef = Battle.FindCardDefinition(PaidStrike->CardId))
+			{
+				if (!StrikeDef->ResponseCardIds.IsEmpty())
+				{
+					DefendResponses = StrikeDef->ResponseCardIds;
+				}
+			}
+		}
 		return FHeroKillStrikePlay::TryBeginNestedStrike(
 			Battle,
 			HolderSeat,
 			VictimSeat,
 			1,
-			{ TEXT("CARD_DODGE") },
+			DefendResponses,
 			Battle.Trick.EventId,
 			false,
 			OutError);
@@ -331,7 +415,7 @@ bool FHeroKillTrickPlay::TryBeginHarvestPool(
 	int32 TrickCardId,
 	const TArray<int32>& TargetSeats,
 	int32 PoolCount,
-	FString& OutError)
+	FString& OutError, bool bFormalNullify)
 {
 	if (!Battle.EnsureCanAct(Battle.ActiveSeat, EHeroKillTurnPhase::Play, TEXT("五谷丰登"), OutError))
 	{
@@ -393,6 +477,7 @@ bool FHeroKillTrickPlay::TryBeginHarvestPool(
 	Battle.Trick.EffectiveCardId = TrickCardDefId;
 	Battle.Trick.UsageMode = EHeroKillUsageMode::Native;
 	Battle.Trick.bRecordActivePlayOnFinish = true;
+	Battle.Trick.bEnableMultiLayerNullify = bFormalNullify;
 	Battle.bRoundProgress = true;
 	Battle.S28B.LastUsageMode = EHeroKillUsageMode::Native;
 	if (const FHeroKillCardDefinition* TrickDef = Battle.FindCardDefinition(TrickCardDefId))
@@ -400,23 +485,7 @@ bool FHeroKillTrickPlay::TryBeginHarvestPool(
 		FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, Battle.ActiveSeat, *TrickDef, EHeroKillUsageMode::Native, EventId);
 	}
 
-	while (Battle.Trick.Cursor < Battle.Trick.TargetSeats.Num() && Battle.Trick.PoolCardIds.Num() > 0)
-	{
-		const int32 Seat = Battle.Trick.TargetSeats[Battle.Trick.Cursor];
-		const FHeroKillPlayerState* P = Battle.FindPlayer(Seat);
-		if (P == nullptr || !P->bAlive)
-		{
-			Battle.Trick.Cursor += 1;
-			continue;
-		}
-		if (!Battle.TrySuspendForDecision(Seat, EHeroKillRequestKind::PoolSelectCard, EventId, { TEXT("Pick") }, OutError))
-		{
-			return false;
-		}
-		Battle.OpenRequest.PoolCardIds = Battle.Trick.PoolCardIds;
-		return true;
-	}
-	return FinishTrick(Battle, OutError);
+	return AdvanceHarvest(Battle, OutError);
 }
 
 bool FHeroKillTrickPlay::ContinueAfterPoolSelectResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError)
@@ -436,19 +505,31 @@ bool FHeroKillTrickPlay::ContinueAfterPoolSelectResponse(FHeroKillBattle& Battle
 	Battle.Trick.PoolCardIds.Remove(PickedId);
 	Battle.Trick.Cursor += 1;
 
+	return AdvanceHarvest(Battle, OutError);
+}
+
+bool FHeroKillTrickPlay::AdvanceHarvest(FHeroKillBattle& Battle, FString& OutError)
+{
 	while (Battle.Trick.Cursor < Battle.Trick.TargetSeats.Num() && Battle.Trick.PoolCardIds.Num() > 0)
 	{
-		const int32 Seat = Battle.Trick.TargetSeats[Battle.Trick.Cursor];
-		const FHeroKillPlayerState* P = Battle.FindPlayer(Seat);
-		if (P == nullptr || !P->bAlive)
+		const FHeroKillPlayerState* Source = Battle.FindPlayer(Battle.Trick.SourceSeat);
+		if (Battle.MatchOutcome != EHeroKillMatchOutcome::None
+			|| (!Battle.Trick.bContinueAfterActorDeath && (Source == nullptr || !Source->bAlive)))
 		{
-			Battle.Trick.Cursor += 1;
+			break;
+		}
+		const int32 Seat = Battle.Trick.TargetSeats[Battle.Trick.Cursor];
+		const FHeroKillPlayerState* Player = Battle.FindPlayer(Seat);
+		if (Player == nullptr || !Player->bAlive) { ++Battle.Trick.Cursor; continue; }
+		if (Battle.PhaseHookConfig.GroupTrickSkipDrawSeats.Contains(Seat))
+		{
+			const FHeroKillDrawResult Drawn = FHeroKillZoneEffects::TryDrawForSeat(Battle, Seat, 1, Battle.Trick.EventId);
+			if (!Drawn.bSuccess) { OutError = Drawn.ErrorReason; return false; }
+			++Battle.Trick.Cursor;
 			continue;
 		}
-		if (!Battle.TrySuspendForDecision(Seat, EHeroKillRequestKind::PoolSelectCard, Battle.Trick.EventId, { TEXT("Pick") }, OutError))
-		{
-			return false;
-		}
+		if (Battle.Trick.bEnableMultiLayerNullify) { return StartSpecialNullify(Battle, OutError); }
+		if (!Battle.TrySuspendForDecision(Seat, EHeroKillRequestKind::PoolSelectCard, Battle.Trick.EventId, { TEXT("Pick") }, OutError)) { return false; }
 		Battle.OpenRequest.PoolCardIds = Battle.Trick.PoolCardIds;
 		return true;
 	}

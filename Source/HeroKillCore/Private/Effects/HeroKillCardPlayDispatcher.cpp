@@ -10,6 +10,7 @@
 #include "Effects/HeroKillDelayedPlay.h"
 #include "Effects/HeroKillEquipmentPlay.h"
 #include "Effects/HeroKillJudgment.h"
+#include "Effects/HeroKillOfficialTrickPlay.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
 #include "Effects/HeroKillVitality.h"
@@ -287,7 +288,8 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 			DefaultResponder,
 			DrawCount,
 			true,
-			OutError);
+			OutError,
+			Def->CardId == TEXT("CARD_EX_NIHILO"));
 	}
 
 	// 3.4 弃置/转移目标牌（过拆 / 顺牵）：EFF_DISCARD_TARGET_CARD / EFF_TRANSFER_TARGET_CARD
@@ -382,47 +384,24 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		Battle.SelectTarget.TargetSeat = TargetSeat;
 		Battle.SelectTarget.SourceCardId = EntityCardId;
 
-		int32 NextHandToken = 1;
-		for (const int32 HandEntityId : Battle.Zones.GetHandCards(TargetSeat))
+		if (!Def->ResponseCardIds.IsEmpty())
 		{
-			FHeroKillSelectCandidate Cand;
-			Cand.Zone = EHeroKillCardZone::Hand;
-			Cand.PublicEntityCardId = 0;
-			Cand.HandOpaqueToken = NextHandToken;
-			Battle.SelectTarget.HandTokenToEntityId.Add(NextHandToken, HandEntityId);
-			Battle.SelectTarget.Candidates.Add(Cand);
-			++NextHandToken;
+			Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::Trick;
+			Battle.Trick.Reset();
+			Battle.Trick.bActive = true;
+			Battle.Trick.EventId = EventId;
+			Battle.Trick.SourceSeat = Seat;
+			Battle.Trick.Mode = EHeroKillTrickMode::SelectTarget;
+			Battle.Trick.TargetSeats = { TargetSeat };
+			Battle.Trick.BaseCardIds = { EntityCardId };
+			Battle.Trick.EffectiveCardId = Def->CardId;
+			Battle.Trick.bRecordActivePlayOnFinish = true;
+			return FHeroKillTrickPlay::StartSpecialNullify(Battle, OutError);
 		}
-		for (const int32 EquipEntityId : Battle.Zones.GetAllEquipmentCards(TargetSeat))
-		{
-			FHeroKillSelectCandidate Cand;
-			Cand.Zone = EHeroKillCardZone::Equipment;
-			Cand.PublicEntityCardId = EquipEntityId;
-			Cand.HandOpaqueToken = 0;
-			Battle.SelectTarget.Candidates.Add(Cand);
-		}
-		for (const int32 JudgeEntityId : Battle.Zones.GetJudgmentCards(TargetSeat))
-		{
-			FHeroKillSelectCandidate Cand;
-			Cand.Zone = EHeroKillCardZone::Judgment;
-			Cand.PublicEntityCardId = JudgeEntityId;
-			Cand.HandOpaqueToken = 0;
-			Battle.SelectTarget.Candidates.Add(Cand);
-		}
-
-		if (!Battle.TrySuspendForDecision(Seat, EHeroKillRequestKind::SelectTargetCard, EventId, { TEXT("SelectCard") }, OutError))
-		{
-			Battle.SelectTarget.Reset();
-			Battle.MarkInternalFault(OutError);
-			return false;
-		}
-		Battle.OpenRequest.TargetSeat = TargetSeat;
-		Battle.OpenRequest.SelectCandidates = Battle.SelectTarget.Candidates;
-		OutError.Reset();
-		return true;
+		return BeginTargetSelection(Battle, OutError);
 	}
 
-	// 3.5 延时判定牌（乐思）：EFF_DELAY_JUDGMENT_SKIP_PLAY
+	// 3.5 延时判定牌（乐思 / 画地为牢）：EFF_DELAY_JUDGMENT_SKIP_PLAY
 	if (HandlerId == TEXT("EFF_DELAY_JUDGMENT_SKIP_PLAY"))
 	{
 		if (TargetSeats.Num() != 1 || TargetSeats.Num() < Def->MinTargets || TargetSeats.Num() > Def->MaxTargets)
@@ -451,6 +430,165 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 		Binding.bSkipPlayOnFail = true;
 		Binding.DrawOnSuccess = 0;
 		return FHeroKillDelayedPlay::TryPlace(Battle, Binding, TargetSeats[0], OutError);
+	}
+
+	// 3.5b 传递型延时致伤牌（手捧雷）：EFF_DELAY_JUDGMENT_LIGHTNING
+	if (HandlerId == TEXT("EFF_DELAY_JUDGMENT_LIGHTNING"))
+	{
+		if (TargetSeats.Num() > 1 || (TargetSeats.Num() == 1 && TargetSeats[0] != Seat))
+		{
+			OutError = TEXT("手捧雷只能放置于自身判定区");
+			return false;
+		}
+		FString MatchSuitStr = TEXT("Spade");
+		TryGetStringParam(PrimaryEffect, TEXT("MatchSuit"), MatchSuitStr);
+		EHeroKillCardSuit MatchSuit = EHeroKillCardSuit::Spade;
+		if (!FHeroKillCardAttributeRules::TryParseConcreteSuit(MatchSuitStr, MatchSuit))
+		{
+			OutError = TEXT("手捧雷缺少合法的 MatchSuit 参数");
+			return false;
+		}
+		int32 RankMin = 2;
+		int32 RankMax = 9;
+		int32 Damage = 3;
+		TryGetIntParam(PrimaryEffect, TEXT("RankMin"), RankMin);
+		TryGetIntParam(PrimaryEffect, TEXT("RankMax"), RankMax);
+		TryGetIntParam(PrimaryEffect, TEXT("Damage"), Damage);
+		if (RankMin < 1 || RankMax > 13 || RankMin > RankMax || Damage <= 0)
+		{
+			OutError = TEXT("手捧雷点数区间或伤害参数非法");
+			return false;
+		}
+		FHeroKillDelayedBinding Binding;
+		Binding.EntityCardId = EntityCardId;
+		Binding.CardName = Def->CardId;
+		Binding.Predicate.bMatchSuit = true;
+		Binding.Predicate.Suit = MatchSuit;
+		Binding.Predicate.bMatchRank = true;
+		Binding.Predicate.RankMin = RankMin;
+		Binding.Predicate.RankMax = RankMax;
+		Binding.bDamageDelayed = true;
+		Binding.DamageAmount = Damage;
+		Binding.bTransferOnFailOrNoCard = true;
+		Binding.OriginSeat = Seat;
+		Binding.bAllowTakeAfterRescue = true;
+		return FHeroKillDelayedPlay::TryPlace(Battle, Binding, Seat, OutError);
+	}
+
+	// 3.5c 决斗：EFF_DUEL
+	if (HandlerId == TEXT("EFF_DUEL"))
+	{
+		if (TargetSeats.Num() != 1 || TargetSeats.Num() < Def->MinTargets || TargetSeats.Num() > Def->MaxTargets)
+		{
+			OutError = TEXT("决斗必须且只能指定 1 名目标");
+			return false;
+		}
+		FString StrikeCardId = TEXT("CARD_STRIKE");
+		TryGetStringParam(PrimaryEffect, TEXT("StrikeCardId"), StrikeCardId);
+		if (StrikeCardId.IsEmpty())
+		{
+			OutError = TEXT("决斗缺少合法的 StrikeCardId 参数");
+			return false;
+		}
+		return FHeroKillTrickPlay::TryBeginDuel(Battle, EntityCardId, TargetSeats[0], { StrikeCardId }, 1, 1, OutError, true);
+	}
+
+	// 3.5d 借刀杀人：EFF_BORROW_KNIFE（TargetSeats = [持武器者, 受击者]）
+	if (HandlerId == TEXT("EFF_BORROW_KNIFE"))
+	{
+		if (TargetSeats.Num() != 2)
+		{
+			OutError = TEXT("借刀杀人必须指定 2 个座位（依次为持武器者与受击者）");
+			return false;
+		}
+		const int32 HolderSeat = TargetSeats[0];
+		const int32 VictimSeat = TargetSeats[1];
+		if (HolderSeat == Seat)
+		{
+			OutError = TEXT("借刀杀人不能指定自己作为持武器者");
+			return false;
+		}
+		const FHeroKillPlayerState* Holder = Battle.FindPlayer(HolderSeat);
+		const FHeroKillPlayerState* Victim = Battle.FindPlayer(VictimSeat);
+		if (Holder == nullptr || !Holder->bAlive || Victim == nullptr || !Victim->bAlive || HolderSeat == VictimSeat)
+		{
+			OutError = TEXT("借刀持武器者或受击者无效");
+			return false;
+		}
+		if (Battle.GetZones().GetEquipmentCardInSlot(HolderSeat, EHeroKillEquipmentSlot::Weapon) == FHeroKillEntityCard::InvalidEntityCardId)
+		{
+			OutError = TEXT("借刀目标装备区没有实体武器");
+			return false;
+		}
+		const FHeroKillDistanceInput HolderDist = FHeroKillEquipmentPlay::GetDistance(Battle, HolderSeat, VictimSeat);
+		if (!FHeroKillCombatRules::IsWithinAttackRange(HolderDist))
+		{
+			OutError = TEXT("受击者不在持武器者的攻击范围内");
+			return false;
+		}
+		FString StrikeCardId = TEXT("CARD_STRIKE");
+		TryGetStringParam(PrimaryEffect, TEXT("StrikeCardId"), StrikeCardId);
+		return FHeroKillTrickPlay::TryBeginBorrowKnife(Battle, EntityCardId, HolderSeat, VictimSeat, { StrikeCardId }, OutError, true);
+	}
+
+	// 3.5e 五谷丰登：EFF_HARVEST_POOL（支持威强优先座位与蝶魂钩子）
+	if (HandlerId == TEXT("EFF_HARVEST_POOL"))
+	{
+		if (TargetSeats.Num() > 0)
+		{
+			OutError = TEXT("五谷丰登为全场群体锦囊，无需手传目标");
+			return false;
+		}
+		TArray<int32> AliveTargets;
+		const int32 SeatCount = Battle.GetSeatCount();
+		const int32 PrioritySeat = Battle.PhaseHookConfig.HarvestPrioritySeat;
+		if (Battle.IsValidSeat(PrioritySeat))
+		{
+			const FHeroKillPlayerState* PriorityPlayer = Battle.FindPlayer(PrioritySeat);
+			if (PriorityPlayer != nullptr && PriorityPlayer->bAlive)
+			{
+				AliveTargets.Add(PrioritySeat);
+			}
+		}
+		for (int32 Step = 0; Step < SeatCount; ++Step)
+		{
+			const int32 Candidate = (Seat + Step) % SeatCount;
+			const FHeroKillPlayerState* CandidatePlayer = Battle.FindPlayer(Candidate);
+			if (CandidatePlayer != nullptr && CandidatePlayer->bAlive && !AliveTargets.Contains(Candidate))
+			{
+				AliveTargets.Add(Candidate);
+			}
+		}
+		return FHeroKillTrickPlay::TryBeginHarvestPool(Battle, EntityCardId, AliveTargets, AliveTargets.Num(), OutError, true);
+	}
+
+	// 3.5f 群体响应锦囊（烽火狼烟 / 万箭齐发）：EFF_AOE_STRIKE_OR_DAMAGE / EFF_AOE_DODGE_OR_DAMAGE
+	if (HandlerId == TEXT("EFF_AOE_STRIKE_OR_DAMAGE") || HandlerId == TEXT("EFF_AOE_DODGE_OR_DAMAGE"))
+	{
+		if (TargetSeats.Num() > 0)
+		{
+			OutError = TEXT("群体进攻锦囊无需手传目标");
+			return false;
+		}
+		const bool bIsDodge = (HandlerId == TEXT("EFF_AOE_DODGE_OR_DAMAGE"));
+		FString RequiredCardId = bIsDodge ? TEXT("CARD_DODGE") : TEXT("CARD_STRIKE");
+		TryGetStringParam(PrimaryEffect, TEXT("RequiredCardId"), RequiredCardId);
+		int32 Damage = 1;
+		TryGetIntParam(PrimaryEffect, TEXT("Damage"), Damage);
+		return FHeroKillOfficialTrickPlay::TryBeginAoeRespond(Battle, EntityCardId, { RequiredCardId }, bIsDodge, Damage, OutError);
+	}
+
+	// 3.5g 休养生息：EFF_AOE_HEAL（全员满血禁发）
+	if (HandlerId == TEXT("EFF_AOE_HEAL"))
+	{
+		if (TargetSeats.Num() > 0)
+		{
+			OutError = TEXT("休养生息无需手传目标");
+			return false;
+		}
+		int32 HealAmount = 1;
+		TryGetIntParam(PrimaryEffect, TEXT("Heal"), HealAmount);
+		return FHeroKillOfficialTrickPlay::TryExecuteRecuperate(Battle, EntityCardId, HealAmount, OutError);
 	}
 
 	// 3.6 即时判定摸牌（观星判）：EFF_IMMEDIATE_JUDGMENT_DRAW
@@ -589,6 +727,52 @@ bool FHeroKillCardPlayDispatcher::TryPlayCard(
 
 	OutError = FString::Printf(TEXT("未接入统一出牌派发的效果处理器 %s"), *HandlerId);
 	return false;
+}
+
+bool FHeroKillCardPlayDispatcher::BeginTargetSelection(FHeroKillBattle& Battle, FString& OutError)
+{
+	const int32 Seat = Battle.SelectTarget.ActorSeat;
+	const int32 TargetSeat = Battle.SelectTarget.TargetSeat;
+	const uint64 EventId = Battle.SelectTarget.EventId;
+
+	int32 NextHandToken = 1;
+	for (const int32 HandEntityId : Battle.Zones.GetHandCards(TargetSeat))
+	{
+		FHeroKillSelectCandidate Cand;
+		Cand.Zone = EHeroKillCardZone::Hand;
+		Cand.PublicEntityCardId = 0;
+		Cand.HandOpaqueToken = NextHandToken;
+		Battle.SelectTarget.HandTokenToEntityId.Add(NextHandToken, HandEntityId);
+		Battle.SelectTarget.Candidates.Add(Cand);
+		++NextHandToken;
+	}
+	for (const int32 EquipEntityId : Battle.Zones.GetAllEquipmentCards(TargetSeat))
+	{
+		FHeroKillSelectCandidate Cand;
+		Cand.Zone = EHeroKillCardZone::Equipment;
+		Cand.PublicEntityCardId = EquipEntityId;
+		Cand.HandOpaqueToken = 0;
+		Battle.SelectTarget.Candidates.Add(Cand);
+	}
+	for (const int32 JudgeEntityId : Battle.Zones.GetJudgmentCards(TargetSeat))
+	{
+		FHeroKillSelectCandidate Cand;
+		Cand.Zone = EHeroKillCardZone::Judgment;
+		Cand.PublicEntityCardId = JudgeEntityId;
+		Cand.HandOpaqueToken = 0;
+		Battle.SelectTarget.Candidates.Add(Cand);
+	}
+
+	if (!Battle.TrySuspendForDecision(Seat, EHeroKillRequestKind::SelectTargetCard, EventId, { TEXT("SelectCard") }, OutError))
+	{
+		Battle.SelectTarget.Reset();
+		Battle.MarkInternalFault(OutError);
+		return false;
+	}
+	Battle.OpenRequest.TargetSeat = TargetSeat;
+	Battle.OpenRequest.SelectCandidates = Battle.SelectTarget.Candidates;
+	OutError.Reset();
+	return true;
 }
 
 bool FHeroKillCardPlayDispatcher::ContinueAfterSelectResponse(

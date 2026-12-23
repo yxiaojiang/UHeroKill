@@ -8,6 +8,7 @@
 #include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardDefinition.h"
 #include "Effects/HeroKillDamagePlay.h"
+#include "Effects/HeroKillOfficialTrickPlay.h"
 #include "Effects/HeroKillZoneEffects.h"
 #include "Skills/HeroKillSkillInteraction.h"
 
@@ -169,7 +170,7 @@ bool FHeroKillTrickPlay::TryExecuteLockedDrawTrick(
 	int32 DefaultResponderSeat,
 	int32 DrawCount,
 	bool bRecordActivePlay,
-	FString& OutError)
+	FString& OutError, bool bFormalNullify)
 {
 	Battle.S28B.LastUsageMode = UsageMode;
 	FHeroKillSkillInteraction::TriggerMiaojiForTrickUsage(Battle, ActorSeat, EffectiveDef, UsageMode, EventId);
@@ -178,6 +179,21 @@ bool FHeroKillTrickPlay::TryExecuteLockedDrawTrick(
 		if (Battle.EventStack.Num() > 0 && Battle.EventStack.Last().EventId == EventId)
 		{
 			Battle.EventStack.Last().FrameKind = EHeroKillEventFrameKind::Trick;
+		}
+		if (bFormalNullify)
+		{
+			Battle.Trick.Reset();
+			Battle.Trick.bActive = true;
+			Battle.Trick.EventId = EventId;
+			Battle.Trick.SourceSeat = ActorSeat;
+			Battle.Trick.Mode = EHeroKillTrickMode::FormalDraw;
+			Battle.Trick.BaseCardIds = BaseCardIds;
+			Battle.Trick.TargetSeats = { EffectSeat };
+			Battle.Trick.EffectAmounts = { DrawCount };
+			Battle.Trick.EffectiveCardId = EffectiveDef.CardId;
+			Battle.Trick.UsageMode = UsageMode;
+			Battle.Trick.bRecordActivePlayOnFinish = bRecordActivePlay;
+			return StartSpecialNullify(Battle, OutError);
 		}
 		FHeroKillTrickTarget Target;
 		Target.Seat = DefaultResponderSeat;
@@ -413,16 +429,17 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 		{
 			return false;
 		}
-		// S28A-R1-05：若启用多层无懈，按当前目标保存层次，每次出牌后从出牌者下家起重新开启完整反制环。
+		// 群体响应锦囊每层从回合归属者开始，其他既有流程保留原有询问顺序。
 		if (Battle.Trick.bEnableMultiLayerNullify)
 		{
 			Battle.Trick.CurrentNullifyLayer += 1;
 			Battle.Trick.bNullifyPlayedThisRound = true;
 			Battle.Trick.NullifyAskOrder.Reset();
 			const int32 SeatCount = FMath::Max(1, Battle.GetSeatCount());
-			for (int32 Step = 1; Step <= SeatCount; ++Step)
+			for (int32 Step = 0; Step < SeatCount; ++Step)
 			{
-				const int32 Cand = (Response.ResponderSeat + Step) % SeatCount;
+				const int32 Start = Battle.Trick.Mode != EHeroKillTrickMode::Standard ? Battle.ActiveSeat : (Response.ResponderSeat + 1) % SeatCount;
+				const int32 Cand = (Start + Step) % SeatCount;
 				const FHeroKillPlayerState* P = Battle.FindPlayer(Cand);
 				if (P != nullptr && P->bAlive)
 				{
@@ -449,8 +466,8 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 		return AskOrFinish(Battle, OutError);
 	}
 
-	// S28A-R1-05：多层无懈模式下，若处于反制轮，只有整轮全部存活席位放弃后才按奇偶结算本目标。
-	if (Battle.Trick.bEnableMultiLayerNullify && Battle.Trick.CurrentNullifyLayer > 0)
+	// 整轮所有存活席位放弃后才按奇偶结算本目标。
+	if (Battle.Trick.bEnableMultiLayerNullify && (Battle.Trick.CurrentNullifyLayer > 0 || Battle.Trick.Mode != EHeroKillTrickMode::Standard))
 	{
 		Battle.Trick.NullifyAskIndex += 1;
 		if (Battle.Trick.NullifyAskIndex < Battle.Trick.NullifyAskOrder.Num())
@@ -470,6 +487,18 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 			Battle.Trick.NullifyAskOrder.Reset();
 			Battle.Trick.NullifyAskIndex = 0;
 			Battle.Trick.bNullifyPlayedThisRound = false;
+			if (Battle.Trick.Mode == EHeroKillTrickMode::AoeRespond)
+			{
+				return FHeroKillOfficialTrickPlay::ContinueAoeAfterNullify(Battle, true, OutError);
+			}
+			if (Battle.Trick.Mode == EHeroKillTrickMode::Recuperate)
+			{
+				return FHeroKillOfficialTrickPlay::ContinueRecuperateAfterNullify(Battle, true, OutError);
+			}
+			if (Battle.Trick.Mode == EHeroKillTrickMode::Duel || Battle.Trick.Mode == EHeroKillTrickMode::BorrowKnife || Battle.Trick.Mode == EHeroKillTrickMode::HarvestPool || Battle.Trick.Mode == EHeroKillTrickMode::SelectTarget || Battle.Trick.Mode == EHeroKillTrickMode::FormalDraw)
+			{
+				return ContinueSpecialAfterNullify(Battle, true, OutError);
+			}
 			Battle.Trick.Cursor += 1;
 			return AskOrFinish(Battle, OutError);
 		}
@@ -478,6 +507,18 @@ bool FHeroKillTrickPlay::ContinueAfterResponse(FHeroKillBattle& Battle, const FH
 	Battle.Trick.NullifyAskOrder.Reset();
 	Battle.Trick.NullifyAskIndex = 0;
 	Battle.Trick.bNullifyPlayedThisRound = false;
+	if (Battle.Trick.Mode == EHeroKillTrickMode::AoeRespond)
+	{
+		return FHeroKillOfficialTrickPlay::ContinueAoeAfterNullify(Battle, false, OutError);
+	}
+	if (Battle.Trick.Mode == EHeroKillTrickMode::Recuperate)
+	{
+		return FHeroKillOfficialTrickPlay::ContinueRecuperateAfterNullify(Battle, false, OutError);
+	}
+	if (Battle.Trick.Mode == EHeroKillTrickMode::Duel || Battle.Trick.Mode == EHeroKillTrickMode::BorrowKnife || Battle.Trick.Mode == EHeroKillTrickMode::HarvestPool || Battle.Trick.Mode == EHeroKillTrickMode::SelectTarget || Battle.Trick.Mode == EHeroKillTrickMode::FormalDraw)
+	{
+		return ContinueSpecialAfterNullify(Battle, false, OutError);
+	}
 
 	// Resolve：若效果目标已死亡则跳过；否则执行摸牌或伤害。
 	const int32 EffectSeat = EffectSeatOf(AskedSeat, Battle.Trick.EffectSeats[Index]);

@@ -1,0 +1,131 @@
+{
+  "formatVersion": 1,
+  "contentVersion": "1.0.0",
+  "dataScope": "OFFICIAL",
+  "decks": [
+    {
+      "deckId": "DECK_OFFICIAL_106_V1",
+      "name": "英雄杀 V1 正式 106 张标准牌库",
+      "version": "1.0.0",
+      "shuffle": true,
+      "allowDiscardRecycle": true,
+      "expectedTotalCount": 106,
+      "entries": [
+        { "cardId": "CARD_STRIKE", "suit": "Spade", "rank": 7, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Spade", "rank": 8, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Spade", "rank": 9, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Spade", "rank": 10, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 2, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 3, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 4, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 5, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 6, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 7, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 8, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 9, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 10, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Club", "rank": 11, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Heart", "rank": 10, "count": 2 },
+        { "cardId": "CARD_STRIKE", "suit": "Heart", "rank": 11, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Diamond", "rank": 6, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Diamond", "rank": 7, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Diamond", "rank": 8, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Diamond", "rank": 9, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Diamond", "rank": 10, "count": 1 },
+        { "cardId": "CARD_STRIKE", "suit": "Diamond", "rank": 13, "count": 1 },
+
+        { "cardId": "CARD_DODGE", "suit": "Heart", "rank": 2, "count": 2 },
+        { "cardId": "CARD_DODGE", "suit": "Heart", "rank": 13, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 2, "count": 2 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 3, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 4, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 5, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 6, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 7, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 8, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 9, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 10, "count": 1 },
+        { "cardId": "CARD_DODGE", "suit": "Diamond", "rank": 11, "count": 2 },
+
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 3, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 4, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 6, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 7, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 8, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 9, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Heart", "rank": 12, "count": 1 },
+        { "cardId": "CARD_PEACH", "suit": "Diamond", "rank": 12, "count": 1 },
+
+        { "cardId": "CARD_DISMANTLE", "suit": "Spade", "rank": 3, "count": 1 },
+        { "cardId": "CARD_DISMANTLE", "suit": "Spade", "rank": 4, "count": 1 },
+        { "cardId": "CARD_DISMANTLE", "suit": "Spade", "rank": 12, "count": 1 },
+        { "cardId": "CARD_DISMANTLE", "suit": "Club", "rank": 3, "count": 1 },
+        { "cardId": "CARD_DISMANTLE", "suit": "Club", "rank": 4, "count": 1 },
+        { "cardId": "CARD_DISMANTLE", "suit": "Heart", "rank": 12, "count": 1 },
+
+        { "cardId": "CARD_SNATCH", "suit": "Spade", "rank": 3, "count": 1 },
+        { "cardId": "CARD_SNATCH", "suit": "Spade", "rank": 4, "count": 1 },
+        { "cardId": "CARD_SNATCH", "suit": "Spade", "rank": 11, "count": 1 },
+        { "cardId": "CARD_SNATCH", "suit": "Diamond", "rank": 3, "count": 1 },
+        { "cardId": "CARD_SNATCH", "suit": "Diamond", "rank": 4, "count": 1 },
+
+        { "cardId": "CARD_EX_NIHILO", "suit": "Heart", "rank": 7, "count": 1 },
+        { "cardId": "CARD_EX_NIHILO", "suit": "Heart", "rank": 8, "count": 1 },
+        { "cardId": "CARD_EX_NIHILO", "suit": "Heart", "rank": 9, "count": 1 },
+        { "cardId": "CARD_EX_NIHILO", "suit": "Heart", "rank": 11, "count": 1 },
+
+        { "cardId": "CARD_NULLIFY", "suit": "Spade", "rank": 11, "count": 1 },
+        { "cardId": "CARD_NULLIFY", "suit": "Club", "rank": 12, "count": 1 },
+        { "cardId": "CARD_NULLIFY", "suit": "Club", "rank": 13, "count": 1 },
+        { "cardId": "CARD_NULLIFY", "suit": "Diamond", "rank": 12, "count": 1 },
+
+        { "cardId": "CARD_DUEL", "suit": "Spade", "rank": 1, "count": 1 },
+        { "cardId": "CARD_DUEL", "suit": "Club", "rank": 1, "count": 1 },
+        { "cardId": "CARD_DUEL", "suit": "Diamond", "rank": 1, "count": 1 },
+
+        { "cardId": "CARD_IMPRISON", "suit": "Spade", "rank": 6, "count": 1 },
+        { "cardId": "CARD_IMPRISON", "suit": "Club", "rank": 6, "count": 1 },
+        { "cardId": "CARD_IMPRISON", "suit": "Heart", "rank": 6, "count": 1 },
+
+        { "cardId": "CARD_BEACON_FIRE", "suit": "Spade", "rank": 7, "count": 1 },
+        { "cardId": "CARD_BEACON_FIRE", "suit": "Spade", "rank": 13, "count": 1 },
+        { "cardId": "CARD_BEACON_FIRE", "suit": "Club", "rank": 7, "count": 1 },
+
+        { "cardId": "CARD_BORROW_KNIFE", "suit": "Club", "rank": 12, "count": 1 },
+        { "cardId": "CARD_BORROW_KNIFE", "suit": "Club", "rank": 13, "count": 1 },
+
+        { "cardId": "CARD_HARVEST", "suit": "Heart", "rank": 3, "count": 1 },
+        { "cardId": "CARD_HARVEST", "suit": "Heart", "rank": 4, "count": 1 },
+
+        { "cardId": "CARD_LIGHTNING", "suit": "Spade", "rank": 1, "count": 1 },
+        { "cardId": "CARD_LIGHTNING", "suit": "Heart", "rank": 12, "count": 1 },
+
+        { "cardId": "CARD_ARROW_BARRAGE", "suit": "Heart", "rank": 1, "count": 1 },
+
+        { "cardId": "CARD_RECUPERATE", "suit": "Heart", "rank": 1, "count": 1 },
+
+        { "cardId": "CARD_EQUIP_TIGER_TALLY", "suit": "Club", "rank": 1, "count": 1 },
+        { "cardId": "CARD_EQUIP_TIGER_TALLY", "suit": "Diamond", "rank": 1, "count": 1 },
+
+        { "cardId": "CARD_EQUIP_JADE_RUYI", "suit": "Spade", "rank": 2, "count": 1 },
+        { "cardId": "CARD_EQUIP_JADE_RUYI", "suit": "Club", "rank": 2, "count": 1 },
+
+        { "cardId": "CARD_EQUIP_YUCHANG_SWORD", "suit": "Spade", "rank": 6, "count": 1 },
+        { "cardId": "CARD_EQUIP_DRAGON_BLADE", "suit": "Spade", "rank": 2, "count": 1 },
+        { "cardId": "CARD_EQUIP_PANLONG_STAFF", "suit": "Spade", "rank": 5, "count": 1 },
+        { "cardId": "CARD_EQUIP_BOLANG_HAMMER", "suit": "Diamond", "rank": 5, "count": 1 },
+        { "cardId": "CARD_EQUIP_WOLF_MACE", "suit": "Diamond", "rank": 12, "count": 1 },
+        { "cardId": "CARD_EQUIP_OVERLORD_BOW", "suit": "Heart", "rank": 5, "count": 1 },
+        { "cardId": "CARD_EQUIP_REED_SPEAR", "suit": "Spade", "rank": 12, "count": 1 },
+
+        { "cardId": "CARD_EQUIP_HORSE_CHITU", "suit": "Heart", "rank": 5, "count": 1 },
+        { "cardId": "CARD_EQUIP_HORSE_HANXUE", "suit": "Spade", "rank": 13, "count": 1 },
+        { "cardId": "CARD_EQUIP_HORSE_WUZHUI", "suit": "Diamond", "rank": 13, "count": 1 },
+
+        { "cardId": "CARD_EQUIP_HORSE_DILU", "suit": "Club", "rank": 5, "count": 1 },
+        { "cardId": "CARD_EQUIP_HORSE_JUEYING", "suit": "Spade", "rank": 5, "count": 1 },
+        { "cardId": "CARD_EQUIP_HORSE_ZHAOHUANG", "suit": "Heart", "rank": 13, "count": 1 }
+      ]
+    }
+  ]
+}

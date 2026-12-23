@@ -318,6 +318,12 @@ struct HEROKILLCORE_API FHeroKillPhaseHookConfig
 	/** 判定成功后是否保留最终牌并开放取牌（用于救回后取牌窗口验证）。 */
 	bool bAllowTakeJudgmentCard = false;
 
+	/** 五谷丰登优先结算座位钩子（威强类规则，-1 表示默认从出牌者起逆时针）。 */
+	int32 HarvestPrioritySeat = -1;
+
+	/** 群体锦囊免效改暗摸 1 张座位钩子（蝶魂类规则，覆盖烽火/万箭/五谷/休养）。 */
+	TArray<int32> GroupTrickSkipDrawSeats;
+
 	void Reset()
 	{
 		bEnableDrawWindow = false;
@@ -330,6 +336,8 @@ struct HEROKILLCORE_API FHeroKillPhaseHookConfig
 		DelayedNullifyCardIds.Reset();
 		EffectiveSuitOverride = EHeroKillCardSuit::None;
 		bAllowTakeJudgmentCard = false;
+		HarvestPrioritySeat = -1;
+		GroupTrickSkipDrawSeats.Reset();
 	}
 };
 
@@ -409,5 +417,17 @@ enum class EHeroKillTrickMode : uint8
 	BorrowKnife,
 
 	/** 五谷丰登：公共亮牌池逐人选取，收尾弃置剩余池牌。 */
-	HarvestPool
+	HarvestPool,
+
+	/** 群体响应锦囊：烽火狼烟（出杀）或万箭齐发（出闪/玉如意），未响应受非杀伤害。 */
+	AoeRespond,
+
+	/** 群体回复锦囊逐目标结算。 */
+	Recuperate,
+
+	/** 普通锦囊无懈后选择目标区域的牌。 */
+	SelectTarget,
+
+	/** 正式摸牌锦囊先经过完整无懈环。 */
+	FormalDraw
 };

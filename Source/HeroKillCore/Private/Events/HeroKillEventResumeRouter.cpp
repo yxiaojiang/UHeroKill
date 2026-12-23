@@ -9,6 +9,7 @@
 #include "Effects/HeroKillDamagePlay.h"
 #include "Effects/HeroKillDelayedPlay.h"
 #include "Effects/HeroKillJudgment.h"
+#include "Effects/HeroKillOfficialTrickPlay.h"
 #include "Effects/HeroKillStrikePlay.h"
 #include "Effects/HeroKillTrickPlay.h"
 #include "Effects/HeroKillDyingExclusive.h"
@@ -208,7 +209,14 @@ bool FHeroKillBattle::ResumeTopFrame(FString& OutError)
 							OutError);
 					}
 					Strike.bWasDefended = true;
-					return FHeroKillStrikePlay::TryCompleteAfterDamage(*this, OutError);
+					const uint64 PrevSkillTriggerEventId = SkillTrigger.bActive ? SkillTrigger.EventId : 0ULL;
+					if (!FHeroKillSkillExecutor::TryTriggerTiming(
+						*this, TEXT("AfterStrikeDefended"), true, Strike.DefenderSeat, {}, OutError))
+					{
+						return false;
+					}
+					const bool bNewSkillTriggerStarted = (SkillTrigger.bActive && SkillTrigger.EventId != PrevSkillTriggerEventId);
+					return bNewSkillTriggerStarted || FHeroKillStrikePlay::TryCompleteAfterDamage(*this, OutError);
 				}
 				Strike.bReopenDefendOnChildReturn = true;
 			}
@@ -232,6 +240,17 @@ bool FHeroKillBattle::ResumeTopFrame(FString& OutError)
 	case EHeroKillEventFrameKind::Trick:
 		if (Trick.bActive && Trick.EventId == EventId)
 		{
+			if (Trick.Mode == EHeroKillTrickMode::AoeRespond)
+			{
+				if (Trick.bAoeAwaitingArmorJudge)
+				{
+					return FHeroKillOfficialTrickPlay::ContinueAoeAfterArmorJudge(*this, ChildOutcome, OutError);
+				}
+				if (Trick.bWaitingDamage)
+				{
+					return FHeroKillOfficialTrickPlay::ContinueAoeAfterDamage(*this, OutError);
+				}
+			}
 			if (Trick.bWaitingBorrowAttack)
 			{
 				return FHeroKillTrickPlay::ContinueBorrowAfterEmbeddedAttack(*this, ChildOutcome, OutError);
@@ -457,6 +476,9 @@ bool FHeroKillBattle::TrySubmitResponse(const FHeroKillResponse& Response, FStri
 		break;
 	case EHeroKillRequestKind::DyingFarewell:
 		bOk = FHeroKillDyingExclusive::ContinueFarewell(*this, Normalized, OutError);
+		break;
+	case EHeroKillRequestKind::AoeTrickRespond:
+		bOk = FHeroKillOfficialTrickPlay::ContinueAfterAoeResponse(*this, Normalized, OutError);
 		break;
 	default:
 		OutError = TEXT("未知的响应续体类型");

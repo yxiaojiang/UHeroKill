@@ -74,7 +74,10 @@ enum class EHeroKillRequestKind : uint8
 	SheshenAssign,
 
 	/** Step 28B：濒死求药前的诀别窗口（Farewell / Pass）。 */
-	DyingFarewell
+	DyingFarewell,
+
+	/** 群体锦囊（烽火狼烟/万箭齐发）逐目标响应窗口（Respond / Pass）。 */
+	AoeTrickRespond
 };
 
 /**

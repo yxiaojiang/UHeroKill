@@ -449,7 +449,9 @@ bool FHeroKillVirtualCardConvert::TryCommitConversion(
 	{
 		if (const FHeroKillEntityCard* FoundCard = Battle.Zones.FindEntityCard(CardEntityId))
 		{
-			BaseCardSnapshot.Add(CardEntityId, *FoundCard);
+			FHeroKillEntityCard EffectiveCopy = *FoundCard;
+			EffectiveCopy.Suit = FHeroKillEffectiveSuit::ResolveSuit(Battle, Seat, *FoundCard);
+			BaseCardSnapshot.Add(CardEntityId, EffectiveCopy);
 		}
 	}
 	FHeroKillVirtualCard VirtualCard;

@@ -786,7 +786,7 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	}
 
 	// 7. 判定成功：检查是否需要请求后续效果目标或分支选择（仅在判定成功后才请求）。
-	const TArray<FString> AllowedBranches = FHeroKillSkillEffects::ExtractAllowedBranches(Def);
+	TArray<FString> AllowedBranches = FHeroKillSkillEffects::ExtractAllowedBranches(Def);
 	const bool bNeedTargetSelection = FHeroKillSkillEffects::HasExplicitTargetChoiceParam(Def)
 		|| (!bHasPreboundTarget && Def.TargetRule != TEXT("None"));
 	const TArray<int32> AllowedTargets = bNeedTargetSelection
@@ -796,6 +796,19 @@ bool FHeroKillSkillExecutor::ExecuteConfirmedSkill(
 	const int32 LockedTarget = bHasPreboundTarget
 		? PreboundTargetSeat
 		: (Def.TargetRule == TEXT("Self") ? Instance.OwnerSeat : -1);
+	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	{
+		if (Effect.HandlerId == TEXT("EFF_DISCARD_TARGET_MOUNT") && Battle.IsValidSeat(LockedTarget))
+		{
+			const int32 Offensive = Battle.Zones.GetEquipmentCardInSlot(LockedTarget, EHeroKillEquipmentSlot::OffensiveHorse);
+			const int32 Defensive = Battle.Zones.GetEquipmentCardInSlot(LockedTarget, EHeroKillEquipmentSlot::DefensiveHorse);
+			if (Offensive != FHeroKillEntityCard::InvalidEntityCardId && Defensive != FHeroKillEntityCard::InvalidEntityCardId)
+			{
+				AllowedBranches.AddUnique(TEXT("OffensiveHorse"));
+				AllowedBranches.AddUnique(TEXT("DefensiveHorse"));
+			}
+		}
+	}
 
 	if (AllowedBranches.Num() > 0 || (bNeedTargetSelection && AllowedTargets.Num() > 0))
 	{

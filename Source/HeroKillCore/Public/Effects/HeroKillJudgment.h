@@ -102,6 +102,7 @@ private:
 	friend class FHeroKillStrikePlay;
 	friend class FHeroKillBattle;
 	friend class FHeroKillBattleTestAccessor;
+	friend class FHeroKillOfficialTrickPlay;
 
 	/**
 	 * 内部翻牌入口（仅限延时判定续体与测试夹具调用，严禁作为外部顶层命令绕过行动闸门）。

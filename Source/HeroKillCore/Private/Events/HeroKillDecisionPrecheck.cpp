@@ -734,6 +734,108 @@ bool FHeroKillBattle::ValidateDecision(const FHeroKillResponse& Response, EHeroK
 		}
 		return true;
 	}
+	case EHeroKillRequestKind::AoeTrickRespond:
+	{
+		if (!Trick.bActive || Trick.Mode != EHeroKillTrickMode::AoeRespond || Trick.EventId != OpenRequest.SourceEventId)
+		{
+			OutError = TEXT("没有等待响应的活动群体锦囊");
+			return false;
+		}
+		if (Response.ChosenAction == TEXT("Respond"))
+		{
+			if (Response.UsageMode != EHeroKillUsageMode::Native
+				&& Response.UsageMode != EHeroKillUsageMode::Respond
+				&& Response.UsageMode != EHeroKillUsageMode::Convert)
+			{
+				OutError = TEXT("群体锦囊响应不接受仿用或费用使用模式");
+				return false;
+			}
+			const TArray<int32> Bases = FHeroKillUnifiedResponse::GetBaseCards(Response);
+			if (Bases.Num() == 0)
+			{
+				if (!Trick.bAoeIsDodge || Trick.bAoeArmorJudgeConsumed || Response.UsageMode == EHeroKillUsageMode::Convert)
+				{
+					OutError = TEXT("仅万箭齐发首次出闪机会允许合法防具零底牌判定");
+					return false;
+				}
+				const int32 ArmorId = Zones.GetEquipmentCardInSlot(Response.ResponderSeat, EHeroKillEquipmentSlot::Armor);
+				const FHeroKillSkillInstance* ArmorInst = SkillRegistry.Find(Response.SourceInstanceId);
+				const FHeroKillSkillDefinition* ArmorDef = ArmorInst ? FindSkillDefinition(ArmorInst->DefId) : nullptr;
+				bool bArmorJudgeSkill = false;
+				if (ArmorDef != nullptr)
+				{
+					for (const FHeroKillEffectSpec& Effect : ArmorDef->Effects)
+					{
+						if (Effect.HandlerId == TEXT("EFF_ARMOR_JUDGE"))
+						{
+							bArmorJudgeSkill = true;
+							break;
+						}
+					}
+				}
+				if (Response.SourceInstanceId == 0ULL || ArmorId == FHeroKillEntityCard::InvalidEntityCardId
+					|| ArmorInst == nullptr || ArmorInst->OwnerSeat != Response.ResponderSeat
+					|| ArmorInst->BoundEntityCardId != ArmorId
+					|| !SkillRegistry.IsInstanceAnchoredAndEnabled(*this, *ArmorInst)
+					|| !bArmorJudgeSkill)
+				{
+					OutError = TEXT("万箭齐发零底牌响应必须提供绑定当前防具且具备判定能力的合法来源");
+					return false;
+				}
+				OutConfirmedUsageMode = EHeroKillUsageMode::Respond;
+				return true;
+			}
+			if (Response.UsageMode == EHeroKillUsageMode::Convert)
+			{
+				const FHeroKillSkillInstance* Instance = SkillRegistry.Find(Response.SourceInstanceId);
+				const FHeroKillSkillDefinition* Def = Instance ? FindSkillDefinition(Instance->DefId) : nullptr;
+				if (Instance == nullptr || Def == nullptr || Instance->OwnerSeat != Response.ResponderSeat
+					|| !SkillRegistry.IsInstanceAnchoredAndEnabled(*this, *Instance)
+					|| !FHeroKillVirtualCardConvert::IsConversionSkill(*Def))
+				{
+					OutError = TEXT("群体锦囊转化响应缺少当前有效的转化技能来源");
+					return false;
+				}
+				FHeroKillSkillDefinition EffectiveDef;
+				ResolveEffectiveSkillDefinition(*Instance, *Def, INDEX_NONE, EffectiveDef);
+				FString TreatedAs;
+				if (!FHeroKillVirtualCardConvert::ValidateResponsePrecheck(*this, Response.ResponderSeat, EffectiveDef, Bases, TreatedAs, OutError))
+				{
+					return false;
+				}
+				if (Trick.StrikeCardIds.Num() == 0 || !Trick.StrikeCardIds.Contains(TreatedAs))
+				{
+					OutError = TEXT("转化结果不在当前群体锦囊允许的响应白名单中");
+					return false;
+				}
+				OutConfirmedUsageMode = EHeroKillUsageMode::Convert;
+				return true;
+			}
+			if (Response.SourceInstanceId != 0ULL)
+			{
+				OutError = TEXT("群体锦囊原生响应不接受冲突的技能来源实例");
+				return false;
+			}
+			if (Bases.Num() != 1)
+			{
+				OutError = TEXT("群体锦囊原生响应必须提交恰好一张底牌");
+				return false;
+			}
+			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Bases[0]);
+			if (Card == nullptr || Card->Location != FHeroKillCardLocation::MakeHand(Response.ResponderSeat))
+			{
+				OutError = TEXT("群体锦囊响应牌不在手牌中");
+				return false;
+			}
+			if (Trick.StrikeCardIds.Num() == 0 || !Trick.StrikeCardIds.Contains(Card->CardId))
+			{
+				OutError = TEXT("该牌不在当前群体锦囊允许的响应白名单中");
+				return false;
+			}
+			OutConfirmedUsageMode = EHeroKillUsageMode::Respond;
+		}
+		return true;
+	}
 	default:
 		OutError = TEXT("当前挂起请求不是正式响应类型");
 		return false;

@@ -39,6 +39,10 @@ public:
 
 private:
 	friend class FHeroKillBattle;
+	friend class FHeroKillTrickPlay;
+
+	/** 在无懈链结束后按当前牌区重建脱敏选牌请求；失败原因写入 OutError。 */
+	static bool BeginTargetSelection(FHeroKillBattle& Battle, FString& OutError);
 
 	/**
 	 * 目标选牌响应（SelectTargetCard）预检通过后的内部续体推进入口（仅限 FHeroKillBattle::TrySubmitResponse 调用）。

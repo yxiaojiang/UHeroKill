@@ -171,6 +171,8 @@ struct FHeroKillStrikeContinuation
 	TArray<int32> LockedTargetSeats;
 	/** 生效牌定义 ID（原生与转化杀结清后统一写入主动出牌记录）。 */
 	FString EffectiveCardId;
+	/** 龙鳞刀等命中免伤标记：为 true 时跳过实际伤害结算。 */
+	bool bDamagePrevented = false;
 
 	void Reset()
 	{
@@ -201,6 +203,7 @@ struct FHeroKillStrikeContinuation
 		DefendPaidCount = 0;
 		LockedTargetSeats.Reset();
 		EffectiveCardId.Reset();
+		bDamagePrevented = false;
 	}
 };
 
@@ -306,6 +309,11 @@ struct FHeroKillTrickContinuation
 	bool bWaitingBorrowAttack = false;
 	/** Step 28A：五谷丰登公共亮牌池实体 ID 列表（暂驻本事件结算区）。 */
 	TArray<int32> PoolCardIds;
+	/** 群体响应锦囊参数：true=需出闪（万箭齐发），false=需出杀（烽火狼烟）；伤害值与当前目标防具判定消耗状态。 */
+	bool bAoeIsDodge = false;
+	int32 AoeDamage = 1;
+	bool bAoeArmorJudgeConsumed = false;
+	bool bAoeAwaitingArmorJudge = false;
 
 	void Reset()
 	{
@@ -341,6 +349,10 @@ struct FHeroKillTrickContinuation
 		BorrowVictimSeat = -1;
 		bWaitingBorrowAttack = false;
 		PoolCardIds.Reset();
+		bAoeIsDodge = false;
+		AoeDamage = 1;
+		bAoeArmorJudgeConsumed = false;
+		bAoeAwaitingArmorJudge = false;
 	}
 };
 
@@ -840,6 +852,8 @@ private:
 	friend class FHeroKillSkillInteraction;
 	friend class FHeroKillDyingExclusive;
 	friend class FHeroKillEffectiveSuit;
+	friend class FHeroKillOfficialTrickPlay;
+	friend class FHeroKillOfficialEquipment;
 
 	uint64 BattleId = 0ULL;
 	uint64 BattleSeed = 0ULL;

@@ -47,6 +47,7 @@ private:
 	friend class FHeroKillVirtualCardConvert;
 	friend class FHeroKillSkillExecutor;
 	friend class FHeroKillBattleTestAccessor;
+	friend class FHeroKillOfficialTrickPlay;
 
 	/**
 	 * 内部多目标锦囊入口（仅限 FHeroKillCardPlayDispatcher::TryPlayCard 与受控测试夹具调用，严禁绕过定义派发）。
@@ -96,7 +97,7 @@ private:
 		int32 DefaultResponderSeat,
 		int32 DrawCount,
 		bool bRecordActivePlay,
-		FString& OutError);
+		FString& OutError, bool bFormalNullify = false);
 
 	/**
 	 * 内部按事件号收尾底牌（仅限锦囊续体与测试夹具调用）。
@@ -118,6 +119,11 @@ private:
 	/** 从当前游标起询问下一个存活目标；若已终局或无剩余目标则立即收尾。 */
 	static bool AskOrFinish(FHeroKillBattle& Battle, FString& OutError);
 
+	/** 为正式特殊锦囊的当前目标启动无懈环；失败原因写入 OutError。 */
+	static bool StartSpecialNullify(FHeroKillBattle& Battle, FString& OutError);
+	/** 无懈环结束后按结果恢复特殊锦囊；失败原因写入 OutError。 */
+	static bool ContinueSpecialAfterNullify(FHeroKillBattle& Battle, bool bCanceled, FString& OutError);
+
 	/** Step 28A：启用多层无懈反制链的多目标锦囊入口（奇数抵消、偶数生效）。 */
 	static bool TryBeginMultiLayerNullify(
 		FHeroKillBattle& Battle,
@@ -134,7 +140,7 @@ private:
 		const TArray<FString>& StrikeCardIds,
 		int32 InitiatorNeedStrikes,
 		int32 TargetNeedStrikes,
-		FString& OutError);
+		FString& OutError, bool bFormalNullify = false);
 	static bool ContinueAfterDuelResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
 
 	/** Step 28A：借刀杀人内嵌攻击（目标可对受害者发起嵌套进攻，或放弃并交出武器）。 */
@@ -144,7 +150,7 @@ private:
 		int32 HolderSeat,
 		int32 VictimSeat,
 		const TArray<FString>& StrikeCardIds,
-		FString& OutError);
+		FString& OutError, bool bFormalNullify = false);
 	static bool ContinueAfterBorrowResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
 	static bool ContinueBorrowAfterEmbeddedAttack(FHeroKillBattle& Battle, uint8 ChildOutcome, FString& OutError);
 
@@ -154,8 +160,10 @@ private:
 		int32 TrickCardId,
 		const TArray<int32>& TargetSeats,
 		int32 PoolCount,
-		FString& OutError);
+		FString& OutError, bool bFormalNullify = false);
 	static bool ContinueAfterPoolSelectResponse(FHeroKillBattle& Battle, const FHeroKillResponse& Response, FString& OutError);
+	/** 五谷按当前游标推进，等待无懈或选牌；OutError 接收失败原因。 */
+	static bool AdvanceHarvest(FHeroKillBattle& Battle, FString& OutError);
 
 	/** 只弃仍在本事件结算区的费用牌，然后弹出锦囊帧并清空续体。 */
 	static bool FinishTrick(FHeroKillBattle& Battle, FString& OutError);
