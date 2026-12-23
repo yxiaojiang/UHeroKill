@@ -219,14 +219,29 @@ class BuildPanelHandler(BaseHTTPRequestHandler):
             return
         self.send_error(404)
 
+    def drain_bounded_body(self, max_bytes=4096):
+        """在早期拒绝 POST 前排空受限体积的请求体，避免 Windows 关连接时因残余字节发出 TCP RST（WinError 10053）。"""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return
+        if 0 < length <= max_bytes:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+
     def do_POST(self):
         if not self.is_allowed_host():
+            self.drain_bounded_body()
             self.send_json(403, {"error": "拒绝非本机 Host 请求。"})
             return
         if self.path != "/api/run":
+            self.drain_bounded_body()
             self.send_error(404)
             return
         if self.headers.get("X-Panel-Token") != PANEL_TOKEN:
+            self.drain_bounded_body()
             self.send_json(403, {"error": "页面令牌无效，请刷新面板。"})
             return
         try:

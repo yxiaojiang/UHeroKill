@@ -1,0 +1,490 @@
+// 职责：在隔离工作树内验证强类型事件续体能否复用已审牌区、体力与概率原语。
+// 依赖：HeroKillCore 的公开值类型和 AutomationTest；没有第三方引擎代码。
+// 生命周期边界：仅 Editor 架构实验，采用合成监听与响应，不作为正式玩法验收或产品实现。
+
+#include "CoreMinimal.h"
+#include "Algo/Reverse.h"
+#include "Decks/HeroKillCardZoneManager.h"
+#include "Players/HeroKillPlayerState.h"
+#include "Probability/HeroKillPermyriad.h"
+#include "Probability/HeroKillBattleRng.h"
+#include "Misc/AutomationTest.h"
+
+namespace HeroKillArchitectureEval
+{
+	enum class EFact : uint8 { EmptyHand, Discarded, GainedCard, GainedBatch };
+	enum class EJob : uint8 { DiscardTwice, Window, Refill, Claim, Heal, CountCard, CountBatch, Damage, Rescue, Cycle };
+
+	struct FListener
+	{
+		int32 Id;
+		int32 Seat;
+		EFact Fact;
+		int32 Subject;
+		EJob Effect;
+		bool bMandatory;
+		int32 Priority;
+		bool bActive = true;
+	};
+
+	struct FFrame
+	{
+		EJob Job;
+		int32 Subject = INDEX_NONE;
+		int32 Card = INDEX_NONE;
+		int32 Step = 0;
+		int32 Cursor = 0;
+		int32 Answer = INDEX_NONE;
+		TArray<int32> CandidateIds;
+	};
+
+	struct FPublicRequest
+	{
+		uint64 BattleId = 0;
+		uint64 Seq = 0;
+		int32 Seat = INDEX_NONE;
+		TArray<uint64> Tokens;
+	};
+
+	// 真实牌区和随机流留在共同状态；仅事件顺序、候选、预算和选择属于本实验。
+	class FProbe
+	{
+	public:
+		FHeroKillCardZoneManager Zones;
+		FHeroKillBattleRng Rng{20261223};
+		TArray<FHeroKillPlayerState> Players;
+		TArray<FListener> Sources;
+		TArray<FFrame> Frames;
+		TArray<FString> Trace;
+		FHeroKillNaturalRollStats Rolls;
+		int32 CardGainCount = 0;
+		int32 BatchGainCount = 0;
+		int32 Discards = 0;
+		int32 Budget = 256;
+		int32 UsedBudget = 0;
+		bool bTerminal = false;
+		bool bBudgetStopped = false;
+		FString Error;
+
+		bool Initialize()
+		{
+			FHeroKillDeckDefinition Deck;
+			Deck.DeckId = TEXT("ARCH_EVAL");
+			Deck.Name = TEXT("架构验证合成牌表");
+			Deck.Version = TEXT("1");
+			Deck.bShuffle = false;
+			Deck.bAllowDiscardRecycle = true;
+			Deck.ExpectedTotalCount = 24;
+			FHeroKillDeckEntry Entry;
+			Entry.CardId = TEXT("ARCH_NEUTRAL");
+			Entry.Suit = EHeroKillCardSuit::Heart;
+			FHeroKillCardRank::TryCreatePhysical(7, Entry.Rank);
+			Entry.Count = 24;
+			Deck.Entries.Add(Entry);
+			Players.SetNum(7);
+			for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
+			{
+				Players[Seat].Seat = Seat;
+				Players[Seat].MaxHp = 4;
+				Players[Seat].CurrentHp = 4;
+				Players[Seat].bIsHuman = Seat == 0;
+			}
+			Players[4].CurrentHp = 1;
+			return Zones.InitializeFromDeck(Deck, Players.Num(), Error);
+		}
+
+		bool SeedHand(int32 Seat, int32 Count)
+		{
+			const FHeroKillDrawResult Result = Zones.DrawCards(Seat, Count, Rng, 1);
+			return Result.bSuccess && Result.DrawnEntityIds.Num() == Count;
+		}
+
+		bool Register(const FListener& Source)
+		{
+			if (Sources.ContainsByPredicate([&](const FListener& Item) { return Item.Id == Source.Id; }))
+			{
+				return false;
+			}
+			Sources.Add(Source);
+			return true;
+		}
+
+		void Push(EJob Job, int32 Subject = INDEX_NONE, int32 Card = INDEX_NONE)
+		{
+			if (UsedBudget >= Budget)
+			{
+				bBudgetStopped = true;
+				return;
+			}
+			++UsedBudget;
+			FFrame Frame;
+			Frame.Job = Job;
+			Frame.Subject = Subject;
+			Frame.Card = Card;
+			Frames.Add(MoveTemp(Frame));
+		}
+
+		void Publish(EFact Fact, int32 Subject, int32 Card = INDEX_NONE)
+		{
+			FFrame Window;
+			Window.Job = EJob::Window;
+			Window.Subject = Subject;
+			Window.Card = Card;
+			TArray<FListener> Candidates;
+			for (const FListener& Source : Sources)
+			{
+				if (Source.bActive && Source.Fact == Fact && (Source.Subject == INDEX_NONE || Source.Subject == Subject))
+				{
+					Candidates.Add(Source);
+				}
+			}
+			// 本实验固定回合归属 6，逆时针为座位编号递增，与批准版环形规则一致。
+			Candidates.Sort([](const FListener& A, const FListener& B)
+			{
+				const int32 DistanceA = (A.Seat + 7 - 6) % 7;
+				const int32 DistanceB = (B.Seat + 7 - 6) % 7;
+				if (DistanceA != DistanceB) { return DistanceA < DistanceB; }
+				if (A.bMandatory != B.bMandatory) { return A.bMandatory; }
+				if (A.Priority != B.Priority) { return A.Priority > B.Priority; }
+				return A.Id < B.Id;
+			});
+			for (const FListener& Candidate : Candidates) { Window.CandidateIds.Add(Candidate.Id); }
+			if (!Window.CandidateIds.IsEmpty()) { Frames.Add(MoveTemp(Window)); }
+		}
+
+		FPublicRequest ViewRequest(int32 Viewer) const
+		{
+			return Request.Seat == Viewer ? Request : FPublicRequest{};
+		}
+
+		bool Submit(uint64 BattleId, int32 Seat, uint64 Seq, uint64 Token)
+		{
+			const int32 Index = Request.Tokens.Find(Token);
+			if (BattleId != Request.BattleId || Seq != Request.Seq || Seat != Request.Seat || Index == INDEX_NONE || Frames.IsEmpty())
+			{
+				return false;
+			}
+			Frames.Last().Answer = Answers[Index];
+			Request = {};
+			Answers.Reset();
+			return true;
+		}
+
+		bool Waiting() const { return Request.Seq != 0; }
+
+		FHeroKillCardMoveResult DiscardBatch(int32 Seat, const TArray<int32>& Cards)
+		{
+			FHeroKillCardMoveBatchRequest Move;
+			Move.BatchEventId = ++CommitId;
+			Move.ReasonTag = TEXT("架构验证弃置");
+			for (int32 Card : Cards)
+			{
+				FHeroKillCardMoveItem Item;
+				Item.EntityCardId = Card;
+				Item.FromLocation = FHeroKillCardLocation::MakeHand(Seat);
+				Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+				Move.Items.Add(Item);
+			}
+			const int32 Before = Zones.GetHandCards(Seat).Num();
+			FHeroKillCardMoveResult Result = Zones.MoveCards(Move);
+			if (Result.bSuccess)
+			{
+				Discards += Result.Records.Num();
+				Trace.Add(FString::Printf(TEXT("弃置提交:%d"), Result.Records.Num()));
+				for (int32 I = Result.Records.Num()-1; I >= 0; --I)
+				{
+					Publish(EFact::Discarded, Seat, Result.Records[I].EntityCardId);
+				}
+				if (Before > 0 && Zones.GetHandCards(Seat).IsEmpty()) { Publish(EFact::EmptyHand, Seat); }
+			}
+			return Result;
+		}
+
+		void Advance()
+		{
+			while (!Frames.IsEmpty() && !Waiting() && !bTerminal && !bBudgetStopped && Error.IsEmpty())
+			{
+				Step();
+			}
+		}
+
+	private:
+		uint64 CommitId = 1;
+		uint64 NextRequest = 0;
+		FPublicRequest Request;
+		TArray<int32> Answers;
+
+		void Ask(int32 Seat, const TArray<int32>& Options)
+		{
+			Request.BattleId = 71;
+			Request.Seq = ++NextRequest;
+			Request.Seat = Seat;
+			Answers = Options;
+			for (int32 Index = 0; Index < Options.Num(); ++Index)
+			{
+				Request.Tokens.Add(Request.Seq * 1000 + Index + 1);
+			}
+		}
+
+		void PublishGain(int32 Seat, const TArray<int32>& Cards)
+		{
+			if (Cards.IsEmpty()) { return; }
+			Publish(EFact::GainedBatch, Seat);
+			for (int32 Index = Cards.Num() - 1; Index >= 0; --Index) { Publish(EFact::GainedCard, Seat, Cards[Index]); }
+		}
+
+		void StepDiscard(FFrame Frame)
+		{
+			if (Frame.Step == 0)
+			{
+				if (Frame.Cursor >= 2 || Zones.GetHandCards(Frame.Subject).IsEmpty())
+				{
+					Trace.Add(TEXT("父事件结束"));
+					Frames.Pop();
+					return;
+				}
+				Trace.Add(FString::Printf(TEXT("第%d次询问"), Frame.Cursor + 1));
+				Frames.Last().Step = 1;
+				Ask(6, Zones.GetHandCards(Frame.Subject));
+				return;
+			}
+			Frames.Last().Step = 0;
+			++Frames.Last().Cursor;
+			if (!DiscardBatch(Frame.Subject, {Frame.Answer}).bSuccess) { Error = TEXT("弃置提交失败"); }
+		}
+
+		void StepWindow(FFrame Frame)
+		{
+			if (Frame.Cursor >= Frame.CandidateIds.Num()) { Frames.Pop(); return; }
+			++Frames.Last().Cursor;
+			const FListener* Source = Sources.FindByPredicate([&](const FListener& Item) { return Item.Id == Frame.CandidateIds[Frame.Cursor]; });
+			if (Source && Source->bActive && Players[Source->Seat].bAlive)
+			{
+				Trace.Add(FString::Printf(TEXT("来源:%d"), Source->Id));
+				Push(Source->Effect, Source->Seat, Frame.Card);
+			}
+		}
+
+		void Step()
+		{
+			const FFrame Frame = Frames.Last();
+			switch (Frame.Job)
+			{
+			case EJob::DiscardTwice: StepDiscard(Frame); break;
+			case EJob::Window: StepWindow(Frame); break;
+			case EJob::Refill:
+			{
+				Frames.Pop();
+				const FHeroKillDrawResult Drawn = Zones.DrawCards(Frame.Subject, 2, Rng, ++CommitId);
+				if (!Drawn.bSuccess) { Error = TEXT("补摸失败"); break; }
+				Trace.Add(FString::Printf(TEXT("补摸:%d"), Drawn.DrawnEntityIds.Num()));
+				PublishGain(Frame.Subject, Drawn.DrawnEntityIds);
+				break;
+			}
+			case EJob::Claim:
+			{
+				const auto* Card = Zones.FindEntityCard(Frame.Card);
+				if (!Card || Card->Location.Zone != EHeroKillCardZone::DiscardPile) { Frames.Pop(); break; }
+				if (Frame.Step == 0) { Frames.Last().Step = 1; Ask(Frame.Subject, {1, 0}); break; }
+				Frames.Pop();
+				if (Frame.Answer != 1) { break; }
+				FHeroKillCardMoveBatchRequest Move;
+				Move.BatchEventId = ++CommitId;
+				Move.ReasonTag = TEXT("合成承接");
+				FHeroKillCardMoveItem Item;
+				Item.EntityCardId = Frame.Card;
+				Item.FromLocation = FHeroKillCardLocation::MakeDiscardPile();
+				Item.ToLocation = FHeroKillCardLocation::MakeHand(Frame.Subject);
+				Move.Items.Add(Item);
+				const auto Result = Zones.MoveCards(Move);
+				if (!Result.bSuccess) { Error = TEXT("承接提交失败"); break; }
+				Trace.Add(TEXT("承接完成"));
+				PublishGain(Frame.Subject, {Frame.Card});
+				break;
+			}
+			case EJob::Heal:
+			{
+				if (Frame.Step == 0)
+				{
+					if (Players[Frame.Subject].CurrentHp >= Players[Frame.Subject].MaxHp) { Frames.Pop(); break; }
+					FHeroKillPermyriadRequest Roll;
+					Roll.Threshold = 8000;
+					FHeroKillPermyriadResult Result;
+					if (!FHeroKillPermyriad::TryRoll(Rng, Roll, Rolls, Result, Error)) { break; }
+					Trace.Add(FString::Printf(TEXT("判定:%d"), Result.SampleU));
+					Frames.Last().Step = 1;
+					// 合成监听只在自然判定成功后开放回复，用于验证等待不重复抽数。
+					if (!Result.bSuccess) { Frames.Pop(); break; }
+					Ask(Frame.Subject, {1, 0});
+					break;
+				}
+				Frames.Pop();
+				if (Frame.Answer == 1)
+				{
+					Players[Frame.Subject].TrySetCurrentHp(Players[Frame.Subject].CurrentHp + 1, Error);
+					Trace.Add(TEXT("回复完成"));
+				}
+				break;
+			}
+			case EJob::CountCard: ++CardGainCount; Frames.Pop(); break;
+			case EJob::CountBatch: ++BatchGainCount; Frames.Pop(); break;
+			case EJob::Damage:
+				if (Frame.Step == 0)
+				{
+					Players[Frame.Subject].ApplyResolutionHp(-1, true);
+					Frames.Last().Step = 1;
+					Trace.Add(TEXT("进入濒死"));
+					Push(EJob::Rescue, Frame.Subject);
+				}
+				else { Trace.Add(TEXT("恢复伤后")); Frames.Pop(); }
+				break;
+			case EJob::Rescue:
+				if (Frame.Step == 0) { Frames.Last().Step = 1; Ask(Frame.Subject, {1, 0}); break; }
+				if (Frame.Answer == 1)
+				{
+					Players[Frame.Subject].ApplyResolutionHp(Players[Frame.Subject].CurrentHp + 1, true);
+					if (Players[Frame.Subject].CurrentHp > 0) { Trace.Add(TEXT("脱险")); Frames.Pop(); }
+					else { Frames.Last().Step = 0; }
+				}
+				else
+				{
+					Players[Frame.Subject].ApplyResolutionHp(0, false);
+					Trace.Add(TEXT("终局停止"));
+					bTerminal = Players[Frame.Subject].bIsHuman;
+					Frames.Pop();
+				}
+				break;
+			case EJob::Cycle: Push(EJob::Cycle); break;
+			}
+		}
+	};
+
+	bool Answer(FProbe& Probe, int32 Seat, int32 Index)
+	{
+		const FPublicRequest Request = Probe.ViewRequest(Seat);
+		return Request.Tokens.IsValidIndex(Index) && Probe.Submit(Request.BattleId, Seat, Request.Seq, Request.Tokens[Index]);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillArchitectureNested, "HeroKill.ArchitectureEval.NestedReuseAndReplay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHeroKillArchitectureNested::RunTest(const FString& Parameters)
+{
+	using namespace HeroKillArchitectureEval;
+	auto Run = [this](bool ReverseRegistration)
+	{
+		FProbe Probe;
+		if (!TestTrue(TEXT("七席合成牌表"), Probe.Initialize()) || !TestTrue(TEXT("目标初始唯一手牌"), Probe.SeedHand(2, 1))) { return FString(); }
+		TArray<FListener> List = {
+			{1, 2, EFact::EmptyHand, 2, EJob::Refill, true, 0},
+			{2, 3, EFact::Discarded, 2, EJob::Claim, false, 0},
+			{3, 4, EFact::GainedCard, 3, EJob::Heal, false, 0},
+			{4, 5, EFact::GainedCard, INDEX_NONE, EJob::CountCard, true, 0},
+			{5, 1, EFact::GainedBatch, INDEX_NONE, EJob::CountBatch, true, 0}
+		};
+		if (ReverseRegistration) { Algo::Reverse(List); }
+		for (const FListener& Source : List) { TestTrue(TEXT("稳定实例登记"), Probe.Register(Source)); }
+		TestFalse(TEXT("同实例重复拒绝"), Probe.Register(List[0]));
+		Probe.Push(EJob::DiscardTwice, 2);
+		Probe.Advance();
+		const FPublicRequest First = Probe.ViewRequest(6);
+		if (!TestEqual(TEXT("首问只有一个令牌"), First.Tokens.Num(), 1)) { return FString(); }
+		TestTrue(TEXT("其他座位无首问令牌"), Probe.ViewRequest(1).Tokens.IsEmpty());
+		TestTrue(TEXT("确认首弃"), Answer(Probe, 6, 0));
+		Probe.Advance();
+		TestEqual(TEXT("空手后真实补摸二张"), Probe.Zones.GetHandCards(2).Num(), 2);
+		TestEqual(TEXT("全场承接座位请求已开启"), Probe.ViewRequest(3).Seq != 0, true);
+		TestFalse(TEXT("旧首问拒绝"), Probe.Submit(First.BattleId, 6, First.Seq, First.Tokens[0]));
+		TestTrue(TEXT("确认承接"), Answer(Probe, 3, 0));
+		Probe.Advance();
+		TestTrue(TEXT("第三方回复处挂起"), Probe.ViewRequest(4).Seq != 0);
+		TestEqual(TEXT("原动作仍仅弃一张"), Probe.Discards, 1);
+		const uint64 Draws = Probe.Rng.GetSkillStream().GetRawDrawsConsumed();
+		Probe.Advance();
+		TestEqual(TEXT("等待不重复抽数"), Probe.Rng.GetSkillStream().GetRawDrawsConsumed(), Draws);
+		TestTrue(TEXT("确认合成回复"), Answer(Probe, 4, 0));
+		Probe.Advance();
+		const FPublicRequest Second = Probe.ViewRequest(6);
+		TestEqual(TEXT("第二问重建两张新牌令牌"), Second.Tokens.Num(), 2);
+		TestTrue(TEXT("第二问序号更新"), Second.Seq > First.Seq);
+		TestTrue(TEXT("第二弃提交"), Answer(Probe, 6, 0));
+		Probe.Advance();
+		TestTrue(TEXT("第二弃子树仍须等待"), Probe.Waiting());
+		TestTrue(TEXT("末次承接放弃"), Answer(Probe, 3, 1));
+		Probe.Advance();
+		TestTrue(TEXT("父事件结清"), Probe.Frames.IsEmpty());
+		TestEqual(TEXT("目标最终手牌一张"), Probe.Zones.GetHandCards(2).Num(), 1);
+		TestEqual(TEXT("两次成功弃置"), Probe.Discards, 2);
+		TestEqual(TEXT("按张三次"), Probe.CardGainCount, 3);
+		TestEqual(TEXT("按批二次"), Probe.BatchGainCount, 2);
+		TestEqual(TEXT("回复后体力"), Probe.Players[4].CurrentHp, 2);
+		TestEqual(TEXT("自然判定一次"), Probe.Rolls.Attempts, 1);
+		TestTrue(TEXT("无错误且守恒"), Probe.Error.IsEmpty() && Probe.Zones.VerifyConservation(Probe.Error));
+		AddInfo(FString::Join(Probe.Trace, TEXT(" -> ")));
+		return FString::Join(Probe.Trace, TEXT("|"));
+	};
+	const FString Forward = Run(false);
+	const FString Reverse = Run(true);
+	TestEqual(TEXT("固定种子与反向来源登记轨迹相同"), Reverse, Forward);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillArchitectureAtomic, "HeroKill.ArchitectureEval.AtomicBatchAndSeatOrder",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHeroKillArchitectureAtomic::RunTest(const FString& Parameters)
+{
+	using namespace HeroKillArchitectureEval;
+	FProbe Probe;
+	if (!TestTrue(TEXT("初始化"), Probe.Initialize()) || !TestTrue(TEXT("起手两张"), Probe.SeedHand(2, 2))) { return false; }
+	const TArray<int32> Hand = Probe.Zones.GetHandCards(2);
+	Probe.Register({10, 2, EFact::EmptyHand, 2, EJob::Refill, true, 0});
+	Probe.Register({11, 5, EFact::GainedBatch, INDEX_NONE, EJob::CountBatch, true, 99});
+	Probe.Register({12, 6, EFact::GainedBatch, INDEX_NONE, EJob::CountBatch, true, 1});
+	TestFalse(TEXT("重复牌整笔拒绝"), Probe.DiscardBatch(2, {Hand[0], Hand[0]}).bSuccess);
+	TestTrue(TEXT("失败零移牌、零窗口"), Probe.Zones.GetHandCards(2) == Hand && Probe.Frames.IsEmpty() && Probe.Trace.IsEmpty());
+	TestTrue(TEXT("整批弃两张成功"), Probe.DiscardBatch(2, Hand).bSuccess);
+	TestEqual(TEXT("提交完成时手牌已空"), Probe.Zones.GetHandCards(2).Num(), 0);
+	Probe.Advance();
+	TestEqual(TEXT("批次只补一次"), Probe.Zones.GetHandCards(2).Num(), 2);
+	TestEqual(TEXT("真正弃掉两张"), Probe.Discards, 2);
+	TestEqual(TEXT("两个不同监听各一次"), Probe.BatchGainCount, 2);
+	TestTrue(TEXT("普通座次优先于远席高优先级"), Probe.Trace.Contains(TEXT("来源:12")) && Probe.Trace.Contains(TEXT("来源:11")) && Probe.Trace.Find(TEXT("来源:12")) < Probe.Trace.Find(TEXT("来源:11")));
+	TestTrue(TEXT("守恒"), Probe.Zones.VerifyConservation(Probe.Error));
+	AddInfo(FString::Join(Probe.Trace, TEXT(" -> ")));
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillArchitectureVitality, "HeroKill.ArchitectureEval.RescueTerminalAndBudget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHeroKillArchitectureVitality::RunTest(const FString& Parameters)
+{
+	using namespace HeroKillArchitectureEval;
+	FProbe Rescue;
+	TestTrue(TEXT("初始化"), Rescue.Initialize());
+	Rescue.Push(EJob::Damage, 0);
+	Rescue.Advance();
+	TestTrue(TEXT("负体力仍为濒死存活"), Rescue.Players[0].bAlive && Rescue.Players[0].CurrentHp == -1);
+	TestTrue(TEXT("首轮救援"), Answer(Rescue, 0, 0));
+	Rescue.Advance();
+	TestTrue(TEXT("零体力仍等待救援"), Rescue.Waiting() && Rescue.Players[0].CurrentHp == 0);
+	TestTrue(TEXT("第二次救援"), Answer(Rescue, 0, 0));
+	Rescue.Advance();
+	TestTrue(TEXT("脱险后恢复父伤害"), Rescue.Trace.Contains(TEXT("脱险")) && Rescue.Trace.Last() == TEXT("恢复伤后"));
+	FProbe Dead;
+	TestTrue(TEXT("初始化"), Dead.Initialize());
+	Dead.Push(EJob::Damage, 0);
+	Dead.Advance();
+	TestTrue(TEXT("拒绝救援"), Answer(Dead, 0, 1));
+	Dead.Advance();
+	TestTrue(TEXT("真人终局截断父帧"), Dead.bTerminal && !Dead.Trace.Contains(TEXT("恢复伤后")));
+	FProbe Loop;
+	TestTrue(TEXT("初始化"), Loop.Initialize());
+	Loop.Budget = 12;
+	Loop.Push(EJob::Cycle);
+	Loop.Advance();
+	TestTrue(TEXT("循环受预算限制，保留诊断帧，不伪造终局"), Loop.bBudgetStopped && !Loop.bTerminal && Loop.UsedBudget == 12 && !Loop.Frames.IsEmpty());
+	return !HasAnyErrors();
+}
