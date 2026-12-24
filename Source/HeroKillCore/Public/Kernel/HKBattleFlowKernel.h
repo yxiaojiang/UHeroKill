@@ -135,6 +135,11 @@ public:
 	const TArray<int32>& GetActiveHarvestPool() const { return ActiveHarvestPool; }
 
 #if WITH_DEV_AUTOMATION_TESTS
+	/** 仅测试读取事件、事实、批次、提交、请求、伤害、目标项与令牌的下一编号。 */
+	TArray<uint64> TestOnly_GetNextIds() const
+	{
+		return {NextEventId, NextFactId, NextBatchId, NextCommitSeq, NextRequestSeq, NextDamageId, NextTargetItemId, NextOpaqueToken};
+	}
 	bool TestOnly_SetSeatHp(int32 Seat, int32 NewHp, FString& OutError);
 	bool TestOnly_SetTurnOwnerSeat(int32 Seat, FString& OutError);
 	bool TestOnly_SetSeatAliveTransition(int32 Seat, bool bAlive, FString& OutError);
@@ -304,6 +309,7 @@ private:
 		bool bCancelledBeforeFlip = false;
 		bool bNoCardAvailable = false;
 		bool bMatched = false;
+		TOptional<EHKJudgmentOutcome> FinalOutcome;
 		bool bFinalCardTaken = false;
 		int32 CancelCursorOffset = 0;
 		int32 ModifyCursorOffset = 0;
@@ -520,6 +526,7 @@ private:
 
 	EHKStepOutcome StepJudgmentFrame(int32 FrameIdx);
 	bool HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	bool PassThunder(FDelayedSettleContext& Ctx, uint64 EventId);
 	EHKStepOutcome StepDelayedSettleFrame(int32 FrameIdx);
 
 	EHKStepOutcome StepTrickFrame(int32 FrameIdx);
@@ -534,6 +541,7 @@ private:
 	bool ExecuteWindowListenerAction(const FHKCandidateEntry& Cand, const FHKFlowListenerSpec& Spec, const FHKAtomicFactRecord& Fact, uint64 WindowEventId);
 	static uint64 ResolveSettlementOwnerEventId(const FHKAtomicFactRecord& Fact);
 
+	bool CanStartPindian(const FHKSpecialInteractionInput& Input) const;
 	EHKStepOutcome StepSpecialInterFrame(int32 FrameIdx);
 	bool HandleSpecialInterDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 
@@ -608,7 +616,6 @@ private:
 	TMap<FString, int32> SpecialDepOrderBySkillId;
 	TMap<int32, uint64> EquipEntityToSourceId;
 	TMap<int32, FHKDelayedCardBinding> DelayedBindings;
-	TMap<int32, bool> DelayedIsThunderByEntityId;
 	TMap<int32, int32> SpecialDeathTransferTargetBySeat;
 	TMap<FHKOpportunityKey, EHKOpportunityStatus> GlobalOpportunityStates;
 	TArray<int32> ActiveHarvestPool;

@@ -5,6 +5,12 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+bool FHKBattleFlowKernel::CanStartPindian(const FHKSpecialInteractionInput& Input) const
+{
+	return Input.ActorSeat != Input.TargetSeat && IsSeatAlive(Input.ActorSeat) && IsSeatAlive(Input.TargetSeat)
+		&& !Zones.GetHandCards(Input.ActorSeat).IsEmpty() && !Zones.GetHandCards(Input.TargetSeat).IsEmpty();
+}
+
 bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteractionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
 	OutRootEventId = 0ULL;
@@ -15,6 +21,12 @@ bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteraction
 	}
 	if (IsExternalMutationBlocked(OutError))
 	{
+		return false;
+	}
+
+	if (Input.Kind == EHKSpecialInteractionKind::Pindian && !CanStartPindian(Input))
+	{
+		OutError = TEXT("拼点须由两名不同的存活持牌者参与");
 		return false;
 	}
 
@@ -94,6 +106,11 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 
 	if (Ctx->Input.Kind == EHKSpecialInteractionKind::Pindian)
 	{
+		if (!CanStartPindian(Ctx->Input))
+		{
+			ExecutionLog.Add(TEXT("PindianUnavailable"));
+			return EHKStepOutcome::Completed;
+		}
 		if (!Ctx->bActorSubmitted)
 		{
 			Ctx->bWaitingDecision = true;
@@ -110,16 +127,16 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 		}
 		if (!Ctx->bRevealed)
 		{
-			Ctx->bRevealed = true;
 			const FHeroKillEntityCard* ACard = Zones.FindEntityCard(Ctx->ActorSealedCardId);
 			const FHeroKillEntityCard* TCard = Zones.FindEntityCard(Ctx->TargetSealedCardId);
-			int32 ARank = 0;
-			if (ACard) ACard->Rank.TryGetValue(ARank);
-			int32 TRank = 0;
-			if (TCard) TCard->Rank.TryGetValue(TRank);
-			LastPindianWinnerSeat = (ARank > TRank) ? Ctx->Input.ActorSeat : ((TRank > ARank) ? Ctx->Input.TargetSeat : INDEX_NONE);
-			ExecutionLog.Add(FString::Printf(TEXT("PindianRevealed:ActorRank=%d:TargetRank=%d:Winner=%d"), ARank, TRank, LastPindianWinnerSeat));
-
+			if (!ACard || !TCard || ACard->Location != FHeroKillCardLocation::MakeHand(Ctx->Input.ActorSeat)
+				|| TCard->Location != FHeroKillCardLocation::MakeHand(Ctx->Input.TargetSeat))
+			{
+				ExecutionLog.Add(TEXT("PindianSealInvalidated"));
+				return EHKStepOutcome::Completed;
+			}
+			const auto ActorRank = ACard->Rank;
+			const auto TargetRank = TCard->Rank;
 			FString IgnoredErr;
 			FHKCardMoveWriteInput MoveIn;
 			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
@@ -129,7 +146,18 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (ACard) { FHeroKillCardMoveItem It; It.EntityCardId = ACard->EntityCardId; It.FromLocation = ACard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile(); MoveIn.BatchRequest.Items.Add(It); }
 			if (TCard) { FHeroKillCardMoveItem It; It.EntityCardId = TCard->EntityCardId; It.FromLocation = TCard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile(); MoveIn.BatchRequest.Items.Add(It); }
 			FHKCardMoveWriteResult Res;
-			CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
+			if (!CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr))
+			{
+				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PindianDiscard"), IgnoredErr);
+				return EHKStepOutcome::Faulted;
+			}
+			Ctx->bRevealed = true;
+			int32 ARank = 0;
+			ActorRank.TryGetValue(ARank);
+			int32 TRank = 0;
+			TargetRank.TryGetValue(TRank);
+			LastPindianWinnerSeat = (ARank > TRank) ? Ctx->Input.ActorSeat : ((TRank > ARank) ? Ctx->Input.TargetSeat : INDEX_NONE);
+			ExecutionLog.Add(FString::Printf(TEXT("PindianRevealed:ActorRank=%d:TargetRank=%d:Winner=%d"), ARank, TRank, LastPindianWinnerSeat));
 		}
 		return EHKStepOutcome::Completed;
 	}
@@ -203,7 +231,7 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 	if (Sub.Kind == EHKFlowRequestKind::PindianSubmitCard)
 	{
 		const FHeroKillEntityCard* C = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-		if (!C || C->Location.Zone != EHeroKillCardZone::Hand || C->Location.OwnerSeat != Sub.ResponderSeat)
+		if (!Sub.bAccept || !C || C->Location.Zone != EHeroKillCardZone::Hand || C->Location.OwnerSeat != Sub.ResponderSeat)
 		{
 			OutError = TEXT("拼点封存牌不在应答席手牌中");
 			return false;

@@ -63,19 +63,19 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 	Item.ToLocation = FHeroKillCardLocation::MakeJudgment(TargetSeat);
 	MoveIn.BatchRequest.Items.Add(Item);
 
+	FHKDelayedCardBinding Binding;
+	Binding.EntityCardId = EntityCardId;
+	Binding.OwnerSeat = TargetSeat;
+	Binding.EffectiveCardId = EffectiveCardId;
+	Binding.bIsThunder = bIsThunder;
+	MoveIn.NewDelayedBinding = Binding;
+
 	FHKCardMoveWriteResult Res;
 	if (!CommitCardMove(MoveTemp(MoveIn), false, Res, OutError))
 	{
 		return false;
 	}
 
-	FHKDelayedCardBinding Binding;
-	Binding.EntityCardId = EntityCardId;
-	Binding.OwnerSeat = TargetSeat;
-	Binding.EffectiveCardId = EffectiveCardId;
-	Binding.bActive = true;
-	DelayedBindings.Add(EntityCardId, Binding);
-	DelayedIsThunderByEntityId.Add(EntityCardId, bIsThunder);
 	return true;
 }
 
@@ -130,6 +130,58 @@ bool FHKBattleFlowKernel::BeginDelayedJudgmentPhaseInternal(int32 OwnerSeat, boo
 	return true;
 }
 
+bool FHKBattleFlowKernel::PassThunder(FDelayedSettleContext& Ctx, uint64 EventId)
+{
+	const int32 CardId = Ctx.CurrentDelayedEntityId;
+	int32 Receiver = INDEX_NONE;
+	for (int32 Offset = 1; Offset <= SeatCount; ++Offset)
+	{
+		const int32 Seat = GetSeatOffsetOrder(Ctx.OwnerSeat, Offset);
+		if (!IsSeatAlive(Seat)) continue;
+		const bool bDuplicate = Zones.GetJudgmentCards(Seat).ContainsByPredicate([&](int32 Id)
+		{
+			const auto* Other = DelayedBindings.Find(Id);
+			return Id != CardId && Other && Other->bActive && Other->EffectiveCardId == Ctx.CurrentEffectiveCardId;
+		});
+		if (!bDuplicate)
+		{
+			Receiver = Seat;
+			break;
+		}
+	}
+	if (Receiver == Ctx.OwnerSeat)
+	{
+		Ctx.ProcessedEntityIds.Add(CardId);
+		ExecutionLog.Add(FString::Printf(TEXT("ThunderStayedSelfNoLoop:Card=%d"), CardId));
+		return true;
+	}
+	FHKCardMoveWriteInput Move;
+	Move.BattleId = BattleId;
+	Move.RootEventId = CurrentRootEventId;
+	Move.ParentEventId = EventId;
+	Move.EventId = NextEventId++;
+	Move.BusinessBatchId = NextBatchId++;
+	Move.CommitSeq = NextCommitSeq++;
+	Move.ActorSeat = Ctx.OwnerSeat;
+	Move.TurnOwnerSeat = TurnOwnerSeat;
+	Move.Reason = Receiver == INDEX_NONE ? EHKCardMoveReason::SettlementFinish : EHKCardMoveReason::UseCard;
+	Move.ReasonTag = TEXT("ThunderPass");
+	FHeroKillCardMoveItem Item;
+	Item.EntityCardId = CardId;
+	Item.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+	Item.ToLocation = Receiver == INDEX_NONE ? FHeroKillCardLocation::MakeDiscardPile() : FHeroKillCardLocation::MakeJudgment(Receiver);
+	Move.BatchRequest.Items.Add(Item);
+	FHKCardMoveWriteResult Result;
+	FString Error;
+	if (!CommitCardMove(MoveTemp(Move), false, Result, Error))
+	{
+		SealFault(EHKFaultCode::InternalWriteFailure, TEXT("ThunderPass"), Error);
+		return false;
+	}
+	Ctx.ProcessedEntityIds.Add(CardId);
+	return true;
+}
+
 EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 {
 	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
@@ -154,61 +206,10 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 			Ctx->bCurrentNegated = (Val != 0);
 			if (Ctx->bCurrentNegated)
 			{
-				Ctx->ProcessedEntityIds.Add(Ctx->CurrentDelayedEntityId);
+
 				if (Ctx->bCurrentIsThunder)
 				{
-					int32 PassSeat = INDEX_NONE;
-					for (int32 Off = 1; Off <= SeatCount; ++Off)
-					{
-						const int32 Cand = GetSeatOffsetOrder(Ctx->OwnerSeat, Off);
-						if (!IsSeatAlive(Cand)) continue;
-						bool bHasSame = false;
-						for (int32 DId : Zones.GetJudgmentCards(Cand))
-						{
-							if (DId != Ctx->CurrentDelayedEntityId && DelayedBindings.Contains(DId)
-								&& DelayedBindings[DId].EffectiveCardId == Ctx->CurrentEffectiveCardId)
-							{
-								bHasSame = true;
-								break;
-							}
-						}
-						if (!bHasSame)
-						{
-							PassSeat = Cand;
-							break;
-						}
-					}
-					FString IgnoredErr;
-					if (PassSeat != INDEX_NONE && PassSeat != Ctx->OwnerSeat)
-					{
-						FHKCardMoveWriteInput MoveIn;
-						MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-						MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-						MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-						MoveIn.Reason = EHKCardMoveReason::UseCard; MoveIn.ReasonTag = TEXT("ThunderPass");
-						FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
-						It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
-						It.ToLocation = FHeroKillCardLocation::MakeJudgment(PassSeat);
-						MoveIn.BatchRequest.Items.Add(It);
-						FHKCardMoveWriteResult Res;
-						CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-						DelayedBindings[Ctx->CurrentDelayedEntityId].OwnerSeat = PassSeat;
-					}
-					else if (PassSeat == INDEX_NONE)
-					{
-						FHKCardMoveWriteInput MoveIn;
-						MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-						MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-						MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-						MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("ThunderDiscardNoTarget");
-						FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
-						It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
-						It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-						MoveIn.BatchRequest.Items.Add(It);
-						FHKCardMoveWriteResult Res;
-						CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-						DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
-					}
+					if (!PassThunder(*Ctx, FrameEventId)) return EHKStepOutcome::Faulted;
 				}
 				else
 				{
@@ -223,8 +224,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 					It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 					MoveIn.BatchRequest.Items.Add(It);
 					FHKCardMoveWriteResult Res;
-					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-					DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
+					if (!CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr)) return EHKStepOutcome::Faulted;
+
 				}
 				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
@@ -259,11 +260,12 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 		else if (Ctx->bWaitingJudge)
 		{
 			Ctx->bWaitingJudge = false;
-			Ctx->ProcessedEntityIds.Add(Ctx->CurrentDelayedEntityId);
+
 			const int32 JudgeCode = Val;
 
 			if (JudgeCode == 2)
 			{
+				Ctx->ProcessedEntityIds.Add(Ctx->CurrentDelayedEntityId);
 				ExecutionLog.Add(FString::Printf(TEXT("DelayedKeptInZoneByCancel:Card=%d"), Ctx->CurrentDelayedEntityId));
 				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
@@ -285,8 +287,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 				It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 				MoveIn.BatchRequest.Items.Add(It);
 				FHKCardMoveWriteResult Res;
-				CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-				DelayedBindings.Remove(DelayedIdVal);
+				if (!CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr)) return EHKStepOutcome::Faulted;
+
 
 				FHKDamageInput Dmg;
 				Dmg.bExplicitSourceless = true;
@@ -303,62 +305,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 			}
 			else if (Ctx->bCurrentIsThunder)
 			{
-				int32 PassSeat = INDEX_NONE;
-				for (int32 Off = 1; Off <= SeatCount; ++Off)
-				{
-					const int32 Cand = GetSeatOffsetOrder(Ctx->OwnerSeat, Off);
-					if (!IsSeatAlive(Cand)) continue;
-					bool bBlocked = false;
-					for (int32 DId : Zones.GetJudgmentCards(Cand))
-					{
-						if (DId != Ctx->CurrentDelayedEntityId && DelayedBindings.Contains(DId)
-							&& DelayedBindings[DId].EffectiveCardId == Ctx->CurrentEffectiveCardId)
-						{
-							bBlocked = true;
-							break;
-						}
-					}
-					if (!bBlocked)
-					{
-						PassSeat = Cand;
-						break;
-					}
-				}
-				FString IgnoredErr;
-				if (PassSeat != INDEX_NONE && PassSeat != Ctx->OwnerSeat)
-				{
-					FHKCardMoveWriteInput MoveIn;
-					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-					MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-					MoveIn.Reason = EHKCardMoveReason::UseCard; MoveIn.ReasonTag = TEXT("ThunderPassNext");
-					FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
-					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
-					It.ToLocation = FHeroKillCardLocation::MakeJudgment(PassSeat);
-					MoveIn.BatchRequest.Items.Add(It);
-					FHKCardMoveWriteResult Res;
-					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-					DelayedBindings[Ctx->CurrentDelayedEntityId].OwnerSeat = PassSeat;
-				}
-				else if (PassSeat == INDEX_NONE)
-				{
-					FHKCardMoveWriteInput MoveIn;
-					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-					MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-					MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("ThunderDiscardImmune");
-					FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
-					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
-					It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-					MoveIn.BatchRequest.Items.Add(It);
-					FHKCardMoveWriteResult Res;
-					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-					DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
-				}
-				else
-				{
-					ExecutionLog.Add(FString::Printf(TEXT("ThunderStayedSelfNoLoop:Card=%d"), Ctx->CurrentDelayedEntityId));
-				}
+				if (!PassThunder(*Ctx, FrameEventId)) return EHKStepOutcome::Faulted;
 				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
 			else
@@ -374,8 +321,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 				It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 				MoveIn.BatchRequest.Items.Add(It);
 				FHKCardMoveWriteResult Res;
-				CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-				DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
+				if (!CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr)) return EHKStepOutcome::Faulted;
+
 				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
 		}
@@ -400,7 +347,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 		}
 		Ctx->CurrentDelayedEntityId = CardId;
 		Ctx->CurrentEffectiveCardId = DelayedBindings.Contains(CardId) ? DelayedBindings[CardId].EffectiveCardId : TEXT("DELAYED_UNKNOWN");
-		Ctx->bCurrentIsThunder = DelayedIsThunderByEntityId.Contains(CardId) ? DelayedIsThunderByEntityId[CardId] : false;
+		Ctx->bCurrentIsThunder = DelayedBindings.Contains(CardId) && DelayedBindings[CardId].bIsThunder;
 		Ctx->bWaitingNullify = true;
 		const int32 OwnerSeatVal = Ctx->OwnerSeat;
 		const FString EffCardVal = Ctx->CurrentEffectiveCardId;

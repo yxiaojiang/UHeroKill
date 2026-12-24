@@ -52,6 +52,41 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 		}
 	}
 
+	// 先验证全部迁移，牌区提交后只执行已确认的归属变更。
+	if (Input.NewDelayedBinding.IsSet())
+	{
+		const auto& Binding = Input.NewDelayedBinding.GetValue();
+		const auto& Items = Input.BatchRequest.Items;
+		if (Items.Num() != 1 || Items[0].EntityCardId != Binding.EntityCardId ||
+			Items[0].ToLocation.Zone != EHeroKillCardZone::Judgment || Items[0].ToLocation.OwnerSeat != Binding.OwnerSeat ||
+			Binding.EffectiveCardId.IsEmpty() || DelayedBindings.Contains(Binding.EntityCardId))
+		{
+			Res.ErrorReason = TEXT("延时绑定与放置不匹配");
+			return Res;
+		}
+	}
+	for (const auto& Item : Input.BatchRequest.Items)
+	{
+		if (Item.FromLocation.Zone == EHeroKillCardZone::Judgment && Item.ToLocation.Zone == EHeroKillCardZone::Judgment)
+		{
+			const auto* Binding = DelayedBindings.Find(Item.EntityCardId);
+			if (!Binding || !Binding->bActive || Binding->OwnerSeat != Item.FromLocation.OwnerSeat)
+			{
+				Res.ErrorReason = TEXT("传递缺少原主有效绑定");
+				return Res;
+			}
+			for (int32 Id : Zones.GetJudgmentCards(Item.ToLocation.OwnerSeat))
+			{
+				const auto* Other = DelayedBindings.Find(Id);
+				if (Other && Other->bActive && Other->EffectiveCardId == Binding->EffectiveCardId)
+				{
+					Res.ErrorReason = TEXT("目标已有同名延时");
+					return Res;
+				}
+			}
+		}
+	}
+
 	const int32 SeatCount = Zones.GetSeatCount();
 	TArray<int32> HandBefore;
 	HandBefore.SetNum(SeatCount);
@@ -73,6 +108,12 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 	else
 	{
 		MoveRes.bSuccess = true;
+	}
+
+	if (Input.NewDelayedBinding.IsSet())
+	{
+		const auto& Binding = Input.NewDelayedBinding.GetValue();
+		DelayedBindings.Add(Binding.EntityCardId, Binding);
 	}
 
 	// 严格按“先离槽后入槽”应用已通过预演的装备来源同步，不依赖批次条目书写顺序
@@ -296,7 +337,14 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 
 		if (Rec.FromLocation.Zone == EHeroKillCardZone::Judgment)
 		{
-			DelayedBindings.Remove(Rec.EntityCardId);
+			if (Rec.ToLocation.Zone == EHeroKillCardZone::Judgment)
+			{
+				DelayedBindings.FindChecked(Rec.EntityCardId).OwnerSeat = Rec.ToLocation.OwnerSeat;
+			}
+			else
+			{
+				DelayedBindings.Remove(Rec.EntityCardId);
+			}
 			Emit(EHKAtomicMoment::M17, EHKUnitKind::PerEntity, static_cast<uint64>(Rec.EntityCardId), ItemParts, [&](FHKAtomicFactRecord& F)
 			{
 				F.EntityCardIds = { Rec.EntityCardId };

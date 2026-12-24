@@ -285,8 +285,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		}
 		if (Ctx->bCancelledBeforeFlip)
 		{
-			LastJudgmentOutcome = EHKJudgmentOutcome::CancelledBeforeFlip;
-			FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(EHKJudgmentOutcome::CancelledBeforeFlip);
+			Ctx->FinalOutcome = EHKJudgmentOutcome::CancelledBeforeFlip;
 			FrameStack[FrameIdx].Step = 6U;
 			const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
 			const FString ReasonVal = Ctx->Input.ReasonTag;
@@ -300,7 +299,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			return EHKStepOutcome::Completed;
+			return EHKStepOutcome::Progressed;
 		}
 		FrameStack[FrameIdx].Step = 1U;
 	}
@@ -346,8 +345,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		if (Zones.GetDrawPile().Num() == 0)
 		{
 			Ctx->bNoCardAvailable = true;
-			LastJudgmentOutcome = EHKJudgmentOutcome::NoCardB112;
-			FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(EHKJudgmentOutcome::NoCardB112);
+			Ctx->FinalOutcome = EHKJudgmentOutcome::NoCardB112;
 			FrameStack[FrameIdx].Step = 6U;
 			const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
 			FHKFactParticipants P; P.ActorSeat = JudgeSeatVal; P.AffectedSeat = JudgeSeatVal;
@@ -360,7 +358,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			return EHKStepOutcome::Completed;
+			return EHKStepOutcome::Progressed;
 		}
 
 		const int32 TopCardId = Zones.GetDrawPile()[0];
@@ -504,8 +502,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			FinalCardIdStr = FinalCard->CardId;
 			Ctx->bMatched = HKJudgmentFlowInternal::DoesCardMatchJudgeCondition(Ctx->Input, FinalEffSuit, FinalRankNum);
 		}
-		LastJudgmentOutcome = Ctx->bMatched ? EHKJudgmentOutcome::Matched : EHKJudgmentOutcome::Unmatched;
-		FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(LastJudgmentOutcome);
+		Ctx->FinalOutcome = Ctx->bMatched ? EHKJudgmentOutcome::Matched : EHKJudgmentOutcome::Unmatched;
 		FrameStack[FrameIdx].Step = 4U;
 
 		const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
@@ -526,9 +523,9 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
 			Draft.EntityCardIds = { FlippedIdVal };
 			Draft.EffectiveCardId = FinalCardIdStr;
-			Draft.Amount = static_cast<int32>(LastJudgmentOutcome);
+			Draft.Amount = static_cast<int32>(Ctx->FinalOutcome.GetValue());
 			Draft.ReasonTag = FString::Printf(TEXT("%s|Card=%d|Suit=%d|Rank=%d|Outcome=%d"),
-				*Ctx->Input.ReasonTag, FlippedIdVal, static_cast<int32>(FinalEffSuit), FinalRankNum, static_cast<int32>(LastJudgmentOutcome));
+				*Ctx->Input.ReasonTag, FlippedIdVal, static_cast<int32>(FinalEffSuit), FinalRankNum, static_cast<int32>(Ctx->FinalOutcome.GetValue()));
 			FHKAtomicFactRecord Frozen;
 			FString JErr;
 			if (!FHKAtomicFactBuilder::TryBuildBusinessFact(Draft, Frozen, JErr)
@@ -612,6 +609,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 	}
+	if (!Ctx->FinalOutcome.IsSet())
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("JudgmentResult"), TEXT("判定缺少最终结果"));
+		return EHKStepOutcome::Faulted;
+	}
+	// 子窗共用回执字段，只有本帧退出时才能交付最终结果。
+	LastJudgmentOutcome = Ctx->FinalOutcome.GetValue();
+	FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(LastJudgmentOutcome);
 	return EHKStepOutcome::Completed;
 }
 

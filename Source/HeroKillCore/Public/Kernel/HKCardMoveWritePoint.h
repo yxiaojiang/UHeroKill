@@ -54,6 +54,16 @@ struct HEROKILLCORE_API FHKLogicalCardMeta
 	TArray<int32> OrderedBackingCardIds;
 };
 
+/** 延时实体在判定区内的生效身份，随唯一移牌写点迁移。 */
+struct HEROKILLCORE_API FHKDelayedCardBinding
+{
+	int32 EntityCardId = FHeroKillEntityCard::InvalidEntityCardId;
+	int32 OwnerSeat = INDEX_NONE;
+	FString EffectiveCardId;
+	bool bActive = true;
+	bool bIsThunder = false;
+};
+
 /**
  * 单次整批原子移牌写点输入。
  */
@@ -70,6 +80,7 @@ struct HEROKILLCORE_API FHKCardMoveWriteInput
 	EHKCardMoveReason Reason = EHKCardMoveReason::Unknown;
 	FString ReasonTag;
 	FHeroKillCardMoveBatchRequest BatchRequest;
+	TOptional<FHKDelayedCardBinding> NewDelayedBinding;
 	TOptional<FHKLogicalCardMeta> LogicalCard;
 	TMap<int32, FHKSourceRegistrationSpec> EquipSourceSpecsByEntityId;
 };
@@ -108,13 +119,7 @@ struct HEROKILLCORE_API FHKDrawWriteInput
 /**
  * 延时牌绑定元数据（用于 M16/M17 延时入区、取判定牌精确解绑）。
  */
-struct HEROKILLCORE_API FHKDelayedCardBinding
-{
-	int32 EntityCardId = FHeroKillEntityCard::InvalidEntityCardId;
-	int32 OwnerSeat = INDEX_NONE;
-	FString EffectiveCardId;
-	bool bActive = true;
-};
+
 
 /**
  * 移牌或摸牌写点执行结果（含规范原子事实投影列表与受影响的来源/绑定变更）。

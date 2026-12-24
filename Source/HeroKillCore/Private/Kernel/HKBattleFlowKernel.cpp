@@ -223,7 +223,6 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	SpecialDepOrderBySkillId = MoveTemp(LocalDepOrders);
 	EquipEntityToSourceId.Reset();
 	DelayedBindings.Reset();
-	DelayedIsThunderByEntityId.Reset();
 	SpecialDeathTransferTargetBySeat.Reset();
 	GlobalOpportunityStates.Reset();
 	ActiveHarvestPool.Reset();
