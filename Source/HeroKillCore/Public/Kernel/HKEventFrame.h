@@ -63,6 +63,9 @@ enum class EHKBattleOutcome : uint8
 	InProgress = 0,
 	AllyWin,
 	EnemyWin,
+	TieDeath,
+	DrawExhausted,
+	DrawRoundLimit,
 	Faulted
 };
 
