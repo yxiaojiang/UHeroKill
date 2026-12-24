@@ -1,5 +1,35 @@
 # HK-CORE-008｜第一段执行记录
 
+## 第 2 轮 · 2026-12-24 · Executor · Review Tier `L2`
+
+本轮基线 `49c6457`，整改起点 `e0ae566`。按[第 1 轮审核](REVIEW.md)整改三项，交独立复核。审查本轮用 `git diff 49c6457 HEAD`，第一段全量用 `git diff e0ae566 HEAD`。
+
+### 反例与对照
+
+先在独立副本 `Temps/HK008` 用固定牌序、黑桃或红桃 5 及原内核重放。修前[断言报告](../Temps/HK008/AutomationReports/redR2b/index.json) 10/13，三组失败，退出 255。修后[专项报告](../Temps/HK008/AutomationReports/greenR2/index.json) 14/14，退出 0。原 10 个 HK008 测试体逐字比对一致，提取[共用夹具](../Source/HeroKillTests/Private/HeroKill008Fixture.h)，新增[四个正式用例](../Source/HeroKillTests/Private/HeroKill008ReviewTest.cpp)。
+
+- **008-R1-01**　`DeathClose` 种子 8102～8105。三席各一牌，席 0 放雷至三血席 1，正常轮转，全部放弃救援。修前雷已弃但 J10 为零。现在先回收再按同一项号发 J10，存活检查只限制后续判定。对照无监听、J10 确认挂起、先置画地再判雷，验 M03 回收一次、J09/J10 同号各一次、仅一张判定、挂起时仍在席 1，恢复后 T11 和过点各一次，轮转到席 2。双席真人死亡保持终局截断。原 `Delayed` 继续验证救回取雷。
+- **008-R1-02**　`SkipReason` 种子 8100、8101、8122、8123。席 1 直接预约与黑桃判画地原先均记 `SkipPhase`。现按席和阶段存去重原因，T07 消费时区分 `SkipPhase` 与 `CARD_IMPRISON`，两者重叠依排程顺序合并为 `SkipPhase|CARD_IMPRISON`。验证重复预约、真实确认挂起、连续跳过、轮转，跳过出牌无 T04/T05/T06。`SkipInterrupted` 种子 8124 在 T07 内致死，复活原席后自然轮转，剩余预约不再触发。
+- **008-R1-03**　`DelayedBatch` 种子 8110～8115。三席各两张，席 0、1 分别放置延时。修前同名同批迁入席 2 和同名新建绑定均误成功，腾位及互换误拒。现写点先排除所有同批离区项，再逐项计入留存及迁入生效名。冲突整批拒绝，核对有序手牌与判定区、移牌序号、绑定、事实号与来源世代和计次。单张、异名同入、先迁入后移出及同名换位均通过。原 `Binding` 保留同名拒绝与取走解绑。
+
+### 原工程五项门禁
+
+- 新增注释与接口契约使用中文。UE 5.4.3，`D:/Ga/UEEngine/UnrealEngine-5.4.3-release/Engine`，MSVC 14.38.33145（工具目录 14.38.33130），Windows SDK 10.0.19041.0。`Build.bat HeroKillEditor Win64 Development -Project=D:/TEmp/HeroKill/HeroKill.uproject -WaitMutex -NoHotReloadFromIDE -MaxParallelActions=5` 退出 0，无编译警告。[构建日志](../AutomationReports/HK008_R2_build.log)
+- `UnrealEditor-Cmd.exe HeroKill.uproject -DDC=NoZenLocalFallback -NoZenAutoLaunch -NullRHI -NoSound -Unattended -NoSplash -stdout -FullStdOutLogOutput -CrashForUAT "-ExecCmds=Automation RunTests StartsWith:HeroKill;Quit" "-ReportExportPath=D:/TEmp/HeroKill/AutomationReports/HK008_R2"` 退出 0，完成日志正常。[报告](../AutomationReports/HK008_R2/index.json) · [日志](../AutomationReports/HK008_R2.log)。逐名核对第 1 轮 386 项、历史 376 项和迁移表，新增 4 项，390/390 全绿，失败、漏跑、警告均 0，含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。
+- `Tools/Scripts/StaticGuard.bat` 退出 0，295 个手写文件，最长 993 行。末两行
+
+```text
+[静态红线] ERROR 0 / WARN 0 / INFO 40
+[静态红线通过] 无阻断项。
+```
+
+- `git diff --check`、`git diff --cached --check`、`git status --short -uall` 及两种差异核对。新增文件限夹具头和复审测试，构建产物均在忽略目录。Git 提示用户级 ignore 读取权限与换行转换。
+- 范围截至 A4，隔离内核及自动化夹具。第二段 A6、B1/B2、A7 与 M5 待用户另行启动，正式牌库、实机、Shipping 与[延期项](DEFERRED.md)按原口径承接。
+
+---
+
+## 第 1 轮执行记录
+
 2026-12-24 · 第 1 轮 · Executor · Review Tier `L2` · [交接状态](STATUS.md)
 
 ## 范围及提交

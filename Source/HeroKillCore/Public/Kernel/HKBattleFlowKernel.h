@@ -35,8 +35,9 @@ public:
 	/** 弃牌阶段整批提交超额手牌弃置（经唯一移牌写点，弃空标记排除强运）。 */
 	bool TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityCardIds, FString& OutError);
 
-	/** 计划跳过指定席位的某阶段（如画地为牢跳出牌阶段）或整回合。 */
+	/** 预约席位 Seat 跳过阶段 Phase，重复预约合并。成功返回 true，未开局、越界或在途时返回 false 并写 OutError。 */
 	bool ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase, FString& OutError);
+	/** 预约席位 Seat 跳过整回合，成功返回 true，未开局、越界或在途时返回 false 并写 OutError。 */
 	bool ScheduleSkipFullTurn(int32 Seat, FString& OutError);
 
 	/** 添加回合/局内作用域状态（支持 T01 到点过期、T09 回合末清理、B132 清理与跨回合保留）。 */
@@ -573,7 +574,8 @@ private:
 	EHeroKillTurnPhase PendingPhaseTarget = EHeroKillTurnPhase::Start;
 	int32 PendingRoundStartSeat = INDEX_NONE;
 	TArray<FHKFlowTurnStatus> ActiveTurnStatuses;
-	TMap<int32, TSet<EHeroKillTurnPhase>> ScheduledSkipPhases;
+	// 每席同一阶段只跳一次，按排程顺序保留不同原因。
+	TMap<int32, TMap<EHeroKillTurnPhase, TArray<FString>>> ScheduledSkipPhases;
 	TSet<int32> ScheduledSkipFullTurns;
 	TSet<int32> PendingSeatsThisRound;
 	EHKBattleOutcome Outcome = EHKBattleOutcome::InProgress;

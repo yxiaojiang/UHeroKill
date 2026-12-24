@@ -52,38 +52,63 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 		}
 	}
 
-	// 先验证全部迁移，牌区提交后只执行已确认的归属变更。
-	if (Input.NewDelayedBinding.IsSet())
+	// 先扣除本批所有离区项，再逐项计入迁入名，允许换位且与条目顺序无关。
+	const auto& Items = Input.BatchRequest.Items;
+	const auto* NewBinding = Input.NewDelayedBinding.IsSet() ? &Input.NewDelayedBinding.GetValue() : nullptr;
+	if (NewBinding)
 	{
-		const auto& Binding = Input.NewDelayedBinding.GetValue();
-		const auto& Items = Input.BatchRequest.Items;
-		if (Items.Num() != 1 || Items[0].EntityCardId != Binding.EntityCardId ||
-			Items[0].ToLocation.Zone != EHeroKillCardZone::Judgment || Items[0].ToLocation.OwnerSeat != Binding.OwnerSeat ||
-			Binding.EffectiveCardId.IsEmpty() || DelayedBindings.Contains(Binding.EntityCardId))
+		const auto* Placement = Items.FindByPredicate([&](const FHeroKillCardMoveItem& Item)
+		{
+			return Item.EntityCardId == NewBinding->EntityCardId;
+		});
+		if (!Placement || Placement->ToLocation != FHeroKillCardLocation::MakeJudgment(NewBinding->OwnerSeat)
+			|| Placement->FromLocation.Zone == EHeroKillCardZone::Judgment || !NewBinding->bActive
+			|| NewBinding->EffectiveCardId.IsEmpty() || DelayedBindings.Contains(NewBinding->EntityCardId))
 		{
 			Res.ErrorReason = TEXT("延时绑定与放置不匹配");
 			return Res;
 		}
 	}
-	for (const auto& Item : Input.BatchRequest.Items)
+	TSet<int32> Leaving;
+	for (const auto& Item : Items)
 	{
-		if (Item.FromLocation.Zone == EHeroKillCardZone::Judgment && Item.ToLocation.Zone == EHeroKillCardZone::Judgment)
+		if (Item.FromLocation.Zone == EHeroKillCardZone::Judgment) Leaving.Add(Item.EntityCardId);
+	}
+	TMap<int32, TSet<FString>> NamesBySeat;
+	for (const auto& Item : Items)
+	{
+		if (Item.ToLocation.Zone != EHeroKillCardZone::Judgment) continue;
+		const FHKDelayedCardBinding* Binding = nullptr;
+		if (Item.FromLocation.Zone == EHeroKillCardZone::Judgment)
 		{
-			const auto* Binding = DelayedBindings.Find(Item.EntityCardId);
+			Binding = DelayedBindings.Find(Item.EntityCardId);
 			if (!Binding || !Binding->bActive || Binding->OwnerSeat != Item.FromLocation.OwnerSeat)
 			{
 				Res.ErrorReason = TEXT("传递缺少原主有效绑定");
 				return Res;
 			}
-			for (int32 Id : Zones.GetJudgmentCards(Item.ToLocation.OwnerSeat))
+		}
+		else if (NewBinding && NewBinding->EntityCardId == Item.EntityCardId)
+		{
+			Binding = NewBinding;
+		}
+		if (!Binding) continue;
+		const int32 Target = Item.ToLocation.OwnerSeat;
+		if (!NamesBySeat.Contains(Target))
+		{
+			auto& Names = NamesBySeat.Add(Target);
+			for (int32 Id : Zones.GetJudgmentCards(Target))
 			{
 				const auto* Other = DelayedBindings.Find(Id);
-				if (Other && Other->bActive && Other->EffectiveCardId == Binding->EffectiveCardId)
-				{
-					Res.ErrorReason = TEXT("目标已有同名延时");
-					return Res;
-				}
+				if (Other && Other->bActive && !Leaving.Contains(Id)) Names.Add(Other->EffectiveCardId);
 			}
+		}
+		bool bDuplicate = false;
+		NamesBySeat.FindChecked(Target).Add(Binding->EffectiveCardId, &bDuplicate);
+		if (bDuplicate)
+		{
+			Res.ErrorReason = TEXT("目标已有同名延时");
+			return Res;
 		}
 	}
 
@@ -110,10 +135,9 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 		MoveRes.bSuccess = true;
 	}
 
-	if (Input.NewDelayedBinding.IsSet())
+	if (NewBinding)
 	{
-		const auto& Binding = Input.NewDelayedBinding.GetValue();
-		DelayedBindings.Add(Binding.EntityCardId, Binding);
+		DelayedBindings.Add(NewBinding->EntityCardId, *NewBinding);
 	}
 
 	// 严格按“先离槽后入槽”应用已通过预演的装备来源同步，不依赖批次条目书写顺序

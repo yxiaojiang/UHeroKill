@@ -80,7 +80,7 @@ struct HEROKILLCORE_API FHKCardMoveWriteInput
 	EHKCardMoveReason Reason = EHKCardMoveReason::Unknown;
 	FString ReasonTag;
 	FHeroKillCardMoveBatchRequest BatchRequest;
-	TOptional<FHKDelayedCardBinding> NewDelayedBinding;
+	TOptional<FHKDelayedCardBinding> NewDelayedBinding; // 本批新置入的延时实体，随批次校验生效名和归属。
 	TOptional<FHKLogicalCardMeta> LogicalCard;
 	TMap<int32, FHKSourceRegistrationSpec> EquipSourceSpecsByEntityId;
 };
@@ -115,11 +115,6 @@ struct HEROKILLCORE_API FHKDrawWriteInput
 	uint64 SettlementEventId = 0ULL;
 	FString ReasonTag;
 };
-
-/**
- * 延时牌绑定元数据（用于 M16/M17 延时入区、取判定牌精确解绑）。
- */
-
 
 /**
  * 移牌或摸牌写点执行结果（含规范原子事实投影列表与受影响的来源/绑定变更）。

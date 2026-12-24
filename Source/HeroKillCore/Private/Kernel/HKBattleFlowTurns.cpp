@@ -28,7 +28,7 @@ bool FHKBattleFlowKernel::ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase
 	{
 		return false;
 	}
-	ScheduledSkipPhases.FindOrAdd(Seat).Add(Phase);
+	ScheduledSkipPhases.FindOrAdd(Seat).FindOrAdd(Phase).AddUnique(TEXT("SkipPhase"));
 	return true;
 }
 
@@ -303,8 +303,9 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 	}
 	case EFlowTurnResumeStep::Phase_AfterT03:
 	{
-		TSet<EHeroKillTurnPhase>* SkipSet = ScheduledSkipPhases.Find(TurnOwnerSeat);
-		if (SkipSet && SkipSet->Remove(CurrentPhase) > 0)
+		auto* Pending = ScheduledSkipPhases.Find(TurnOwnerSeat);
+		TArray<FString> Reasons;
+		if (Pending && Pending->RemoveAndCopyValue(CurrentPhase, Reasons))
 		{
 			ExecutionLog.Add(FString::Printf(TEXT("TurnSkipPhase:Seat=%d:Phase=%d"), TurnOwnerSeat, static_cast<int32>(CurrentPhase)));
 			// T07 监听可能挂起，恢复时直接进入下一阶段或回合收尾。
@@ -313,7 +314,7 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 				PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
 			}
 			TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT07;
-			EmitPhaseFact(EHKAtomicMoment::T07, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("SkipPhase"), true);
+			EmitPhaseFact(EHKAtomicMoment::T07, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), FString::Join(Reasons, TEXT("|")), true);
 			break;
 		}
 		TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT04;

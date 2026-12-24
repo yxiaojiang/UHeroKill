@@ -335,7 +335,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 					JudgeCode == EHKJudgmentOutcome::Unmatched &&
 					Ctx->OwnerSeat == TurnOwnerSeat && CurrentPhase == EHeroKillTurnPhase::Judgment && !bCurrentTurnInterruptedByDeath)
 				{
-					ScheduledSkipPhases.FindOrAdd(TurnOwnerSeat).Add(EHeroKillTurnPhase::Play);
+					ScheduledSkipPhases.FindOrAdd(TurnOwnerSeat).FindOrAdd(EHeroKillTurnPhase::Play).AddUnique(Ctx->CurrentBinding.EffectiveCardId);
 				}
 
 			}
@@ -352,11 +352,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 		}
 	}
 
-	// 后放先判：从判定区尾部向前寻找第一张本阶段尚未处理的延时牌。
-	if (!IsSeatAlive(Ctx->OwnerSeat))
-	{
-		return EHKStepOutcome::Completed;
-	}
+	// 非终局死亡仍须结清已开始的延时项，存活检查只限制下一项。
+	if (!IsSeatAlive(Ctx->OwnerSeat)) Ctx->bPendingNullify = false;
 	if (Ctx->ItemEventId != 0 && !Ctx->bPendingNullify)
 	{
 		const uint64 ItemEvent = Ctx->ItemEventId;
@@ -368,6 +365,11 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 		Ctx = DelayedPool.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+	// 后放先判：从判定区尾部向前寻找第一张本阶段尚未处理的延时牌。
+	if (!IsSeatAlive(Ctx->OwnerSeat))
+	{
+		return EHKStepOutcome::Completed;
 	}
 	if (!Ctx->bPendingNullify)
 	{
