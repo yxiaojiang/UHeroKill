@@ -588,7 +588,15 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 		{
 			Rec.CommitSeq = DamageCommitSeq;
 			Rec.ReasonTag = CatTag;
-			if (bCardCausedDamage && FrameParentId > 0ULL)
+			if (Ctx->Input.Category == EHKDamageCategory::DelayedThunder && Ctx->Input.BackingCardIds.Num() == 1)
+			{
+				const auto* Thunder = Zones.FindEntityCard(Ctx->Input.BackingCardIds[0]);
+				if (Thunder && Thunder->Location.Zone == EHeroKillCardZone::Settlement)
+				{
+					Rec.LogicalCardId = Thunder->Location.SettlementEventId;
+				}
+			}
+			else if (bCardCausedDamage && FrameParentId > 0ULL)
 			{
 				// 致伤牌伤害事实显式绑定致伤牌事件号，使伤害后取底牌与按剩余底牌摸牌不依赖结算区是否为空。
 				Rec.LogicalCardId = FrameParentId;

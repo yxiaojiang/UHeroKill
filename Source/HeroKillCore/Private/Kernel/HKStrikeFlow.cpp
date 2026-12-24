@@ -52,7 +52,7 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 	return BeginStrikeInternal(Input, false, OutRootEventId, OutError);
 }
 
-bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
+bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError, FTrickContext* PendingCollateral)
 {
 	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
@@ -64,7 +64,8 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	{
 		return false;
 	}
-	if (OpenRequest.bOpen)
+	if (OpenRequest.bOpen && !(PendingCollateral && bInternalCall && Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed
+		&& OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield && PendingCollateral->bWaitingDecision))
 	{
 		OutError = TEXT("存在未结清开放请求，禁止并发发起新攻击");
 		return false;
@@ -109,6 +110,11 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 
 	// B289 绝击豁免仅限具备真实能力授权的单目标攻击，禁止普通攻击自报或多目标使用。
 	const FHKSeatCombatProfile AttProfile = GetProfile(Input.AttackerSeat);
+	if (AttProfile.bStrikeForbidden)
+	{
+		OutError = TEXT("当前禁止出杀");
+		return false;
+	}
 	if (Input.bB289SingleTargetExempt && (!AttProfile.bHasB289SingleTargetExempt || Input.TargetSeats.Num() != 1))
 	{
 		OutError = TEXT("B289 豁免仅限具备授权能力的单目标攻击，禁止普通或多目标攻击使用");
@@ -250,6 +256,14 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 
+	// 借刀内杀与普通杀共享完整只读预检，联合预留成功才消费父问。
+	if (PendingCollateral)
+	{
+		OpenRequest.Reset();
+		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		PendingCollateral->bWaitingDecision = false;
+		PendingCollateral->bWaitingSubFrame = true;
+	}
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
 	FStrikeContext& Ctx = StrikePool.Acquire(PoolIdx, PoolGen);

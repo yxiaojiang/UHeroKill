@@ -290,18 +290,11 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		}
 		SeenTargets.Add(RawTarget);
 	}
-	if (Input.Kind == EHKTrickKind::Collateral)
+	if (Input.Kind == EHKTrickKind::Collateral && (Input.TargetSeats.Num() != 1 ||
+		!IsSeatAlive(Input.TargetSeats[0]) || !IsSeatAlive(Input.CollateralVictimSeat)))
 	{
-		if (Input.TargetSeats.Num() != 1 || !IsSeatAlive(Input.TargetSeats[0]) || !IsSeatAlive(Input.CollateralVictimSeat))
-		{
-			OutError = TEXT("借刀杀人必须指定 1 名存活目标及 1 名存活内杀目标");
-			return false;
-		}
-		if (Zones.GetEquipmentCardInSlot(Input.TargetSeats[0], EHeroKillEquipmentSlot::Weapon) == FHeroKillEntityCard::InvalidEntityCardId)
-		{
-			OutError = TEXT("借刀目标未装备武器，禁止发动");
-			return false;
-		}
+		OutError = TEXT("借刀须指定存活持刀者与受击者");
+		return false;
 	}
 
 	// B108/B173：写前先应用改写与完全免疫排除，若最终无合法目标则原子拒绝、底牌留手且零预算变动。
@@ -331,6 +324,19 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	}
 
 	// 校验休养生息全满血禁发
+	int32 LockedWeapon = FHeroKillEntityCard::InvalidEntityCardId;
+	if (Input.Kind == EHKTrickKind::Collateral)
+	{
+		const int32 Holder = PreResolvedTargets[0];
+		const int32 Victim = Input.CollateralVictimSeat;
+		LockedWeapon = Zones.GetEquipmentCardInSlot(Holder, EHeroKillEquipmentSlot::Weapon);
+		if (Holder == Input.ActorSeat || Holder == Victim || LockedWeapon == FHeroKillEntityCard::InvalidEntityCardId ||
+			!IsInAttackRange(Holder, Victim, TSet<int32>(Input.BackingCardIds)))
+		{
+			OutError = TEXT("借刀指定关系、武器或支付后射程无效");
+			return false;
+		}
+	}
 	if (Input.Kind == EHKTrickKind::PeachGarden)
 	{
 		bool bAnyInjured = false;
@@ -411,6 +417,12 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
 	Ctx.bDerivedCanBeNullified = (bHasZeroBackingAuth || bHasConvertAuth) ? Input.bCanBeNullified : RuleSpec.bDefaultNullifiable;
 	Ctx.ResolvedTargets = MoveTemp(PreResolvedTargets);
+	if (Input.Kind == EHKTrickKind::Collateral)
+	{
+		Ctx.CollateralTargetSeat = Ctx.ResolvedTargets[0];
+		Ctx.CollateralVictimSeat = Input.CollateralVictimSeat;
+		Ctx.CollateralWeaponId = LockedWeapon;
+	}
 	ExecutionLog.Append(TargetResolveLogs);
 
 	uint64 TrickEv = 0ULL;

@@ -260,6 +260,11 @@ struct HEROKILLCORE_API FHKStrikeTargetItem
 	// 伤害修正与防伤替换
 	int32 BaseDamage = 1;
 	int32 SourceDamageBonus = 0;
+	bool bMenShenChecked = false;
+	bool bChenYuChecked = false;
+	bool bAfterDodgeAsked = false;
+	bool bPreventAsked = false;
+	bool bHitDispatched = false;
 	bool bDamagePreventedLocked = false;
 	bool bB289SurviveSourceDeath = false; // B289 单项绝击特例（仅非终局允许继续）
 	EHKStrikeTargetOutcome Outcome = EHKStrikeTargetOutcome::Pending;
@@ -421,6 +426,8 @@ struct HEROKILLCORE_API FHKFlowDecisionSubmission
  */
 struct HEROKILLCORE_API FHKSeatCombatProfile
 {
+	bool bImmuneToThunder = false; // 传雷时跳过免疫席，绕回自身也须检查。
+	bool bStrikeForbidden = false; // 当前规则禁止出杀，供公开资格检查。
 	int32 MaxStrikeTargets = 1;          // 合法主动杀目标上限（默认 1，狼牙棒末手/特殊授权可扩）
 	TArray<FString> AuthorizedZeroBackingSources; // 合法零底牌授权来源白名单
 	TArray<FString> AuthorizedConvertSources;     // 合法转化来源白名单（未在角色表细化时兼容）

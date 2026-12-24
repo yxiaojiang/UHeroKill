@@ -5,6 +5,57 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+bool FHKBattleFlowKernel::IsInAttackRange(int32 Holder, int32 Victim, const TSet<int32>& Excluded) const
+{
+	int32 Range = 1;
+	bool bUnlimited = false;
+	int32 Quota = 0;
+	FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, EquipRulesByCardId, Holder, Excluded, 1, 0, Range, bUnlimited, Quota);
+	const int32 Distance = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Holder, Victim, Excluded);
+	return Distance > 0 && Distance <= Range;
+}
+
+bool FHKBattleFlowKernel::IsCollateralStillValid(const FTrickContext& Ctx) const
+{
+	return IsSeatAlive(Ctx.Input.ActorSeat) && IsSeatAlive(Ctx.CollateralTargetSeat) && IsSeatAlive(Ctx.CollateralVictimSeat)
+		&& Zones.GetEquipmentCardInSlot(Ctx.CollateralTargetSeat, EHeroKillEquipmentSlot::Weapon) == Ctx.CollateralWeaponId;
+}
+
+bool FHKBattleFlowKernel::FinishCollateral(FTrickContext& Ctx, int32 FrameIdx, bool bYield, FString& OutError)
+{
+	const uint64 EventId = FrameStack[FrameIdx].EventId;
+	if (Ctx.bWaitingDecision)
+	{
+		OpenRequest.Reset();
+		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		Ctx.bWaitingDecision = false;
+	}
+	++Ctx.CurrentTargetIdx;
+	FrameStack[FrameIdx].Step = 0U;
+	if (!bYield || !IsCollateralStillValid(Ctx)) return true;
+
+	FHKCardMoveWriteInput Move;
+	Move.BattleId = BattleId;
+	Move.RootEventId = CurrentRootEventId;
+	Move.ParentEventId = EventId;
+	Move.EventId = NextEventId++;
+	Move.BusinessBatchId = NextBatchId++;
+	Move.CommitSeq = NextCommitSeq++;
+	Move.ActorSeat = Ctx.Input.ActorSeat;
+	Move.TurnOwnerSeat = TurnOwnerSeat;
+	Move.Reason = EHKCardMoveReason::StealTake;
+	Move.ReasonTag = TEXT("CollateralTakeWeapon");
+	FHeroKillCardMoveItem Item;
+	Item.EntityCardId = Ctx.CollateralWeaponId;
+	Item.FromLocation = FHeroKillCardLocation::MakeEquipment(Ctx.CollateralTargetSeat, EHeroKillEquipmentSlot::Weapon);
+	Item.ToLocation = FHeroKillCardLocation::MakeHand(Ctx.Input.ActorSeat);
+	Move.BatchRequest.Items.Add(Item);
+	FHKCardMoveWriteResult Result;
+	if (CommitCardMove(MoveTemp(Move), true, Result, OutError)) return true;
+	if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("CollateralTakeWeapon"), OutError);
+	return false;
+}
+
 EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 {
 	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
@@ -182,8 +233,15 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 
 		if (Ctx->Input.Kind == EHKTrickKind::Collateral)
 		{
-			Ctx->CollateralTargetSeat = TargetSeat;
-			Ctx->CollateralVictimSeat = Ctx->Input.CollateralVictimSeat;
+			const bool bValid = IsCollateralStillValid(*Ctx);
+			// 省问只看公开状态，暗手牌是否能出杀必须由持刀者自行应答。
+			if (!bValid || GetProfile(TargetSeat).bStrikeForbidden || !IsInAttackRange(TargetSeat, Ctx->CollateralVictimSeat, {}))
+			{
+				FString Error;
+				if (!FinishCollateral(*Ctx, FrameIdx, bValid, Error)) return EHKStepOutcome::Faulted;
+				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+				continue;
+			}
 			Ctx->bWaitingDecision = true;
 			OpenFlowRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::CollateralStrikeOrYield, true, TEXT("CollateralChoice"), {});
 			return EHKStepOutcome::WaitingInput;
@@ -317,6 +375,12 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 	{
 		if (Sub.bAccept)
 		{
+			if (!IsCollateralStillValid(*Ctx)) return FinishCollateral(*Ctx, FrameIdx, false, OutError);
+			if (GetProfile(Ctx->CollateralTargetSeat).bStrikeForbidden ||
+				!IsInAttackRange(Ctx->CollateralTargetSeat, Ctx->CollateralVictimSeat, {}))
+			{
+				return FinishCollateral(*Ctx, FrameIdx, true, OutError);
+			}
 			FHKStrikeActionInput StrikeIn;
 			StrikeIn.AttackerSeat = Ctx->CollateralTargetSeat;
 			StrikeIn.UsageKind = EHKStrikeUsageKind::CollateralEmbed;
@@ -325,7 +389,7 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 			{
 				const FHeroKillEntityCard* SCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-				if (!SCard || SCard->Location.Zone != EHeroKillCardZone::Hand || SCard->Location.OwnerSeat != Ctx->CollateralTargetSeat
+				if (!SCard || (SCard->Location.Zone != EHeroKillCardZone::Hand && !(Sub.bUseVirtualConvert && SCard->Location.Zone == EHeroKillCardZone::Equipment)) || SCard->Location.OwnerSeat != Ctx->CollateralTargetSeat
 					|| !IsCardAuthorizedForRole(Ctx->CollateralTargetSeat, *SCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
 				{
 					OutError = TEXT("借刀内嵌出杀必须交出合法手牌杀，保留原请求");
@@ -348,53 +412,10 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 				StrikeIn.SourceKey = TEXT("CollateralSlash");
 			}
 
-			TSet<int32> Excl(StrikeIn.BackingCardIds);
-			int32 EffRange = 1; bool bUnlim = false; int32 RemQ = 0;
-			FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, EquipRulesByCardId, Ctx->CollateralTargetSeat, Excl, 1, 0, EffRange, bUnlim, RemQ);
-			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Ctx->CollateralTargetSeat, Ctx->CollateralVictimSeat, Excl);
-			if (Dist == INDEX_NONE || Dist > EffRange)
-			{
-				OutError = TEXT("借刀内杀目标超出攻击范围，保留原请求");
-				return false;
-			}
-
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx->bWaitingDecision = false;
-			Ctx->bWaitingSubFrame = true;
 			uint64 StrikeEv = 0ULL;
-			return BeginStrikeInternal(StrikeIn, true, StrikeEv, OutError);
+			return BeginStrikeInternal(StrikeIn, true, StrikeEv, OutError, Ctx);
 		}
-
-		const int32 CollTargetVal = Ctx->CollateralTargetSeat;
-		const int32 ActorSeatVal = Ctx->Input.ActorSeat;
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx->bWaitingDecision = false;
-		++Ctx->CurrentTargetIdx;
-		FrameStack[FrameIdx].Step = 0U;
-
-		for (int32 EquipId : Zones.GetAllEquipmentCards(CollTargetVal))
-		{
-			const FHeroKillEntityCard* Eq = Zones.FindEntityCard(EquipId);
-			if (Eq && Eq->Location.EquipmentSlot == EHeroKillEquipmentSlot::Weapon)
-			{
-				FHKCardMoveWriteInput MoveIn;
-				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-				MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-				MoveIn.ActorSeat = ActorSeatVal; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-				MoveIn.Reason = EHKCardMoveReason::StealTake; MoveIn.ReasonTag = TEXT("CollateralTakeWeapon");
-				FHeroKillCardMoveItem It; It.EntityCardId = EquipId; It.FromLocation = Eq->Location; It.ToLocation = FHeroKillCardLocation::MakeHand(ActorSeatVal);
-				MoveIn.BatchRequest.Items.Add(It);
-				FHKCardMoveWriteResult Res;
-				if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError))
-				{
-					return false;
-				}
-				break;
-			}
-		}
-		return true;
+		return FinishCollateral(*Ctx, FrameIdx, true, OutError);
 	}
 
 	if (Sub.Kind == EHKFlowRequestKind::GroupTrickRespond)

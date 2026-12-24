@@ -162,6 +162,7 @@ private:
 		None = 0,
 		Phase_AfterT05,
 		Phase_AfterT06,
+		Phase_AfterT07,
 		Phase_AfterT03,
 		Phase_AfterT04,
 		Draw_AfterD01,
@@ -225,18 +226,18 @@ private:
 		bool bTargetsLocked = false;
 		bool bA02Dispatched = false;
 		int32 A02Cursor = 0;
-		bool bA07DispatchedForCurrent = false;
-		bool bMenShenChecked = false;
-		bool bChenYuChecked = false;
 		bool bWaitingDecision = false;
 		bool bWaitingArmorJudge = false;
-		bool bWaitingAfterDodgeChoice = false;
-		bool bWaitingPreventConfirm = false;
 		bool bArmorJudgeSuccess = false;
 		int32 PendingDodgeSlotIndex = 0;
 		uint64 ActiveArmorJudgeEventId = 0ULL;
 		uint64 ActiveDamageEventId = 0ULL;
 		uint64 ActivePreventDiscardEventId = 0ULL;
+		void FinishTarget(EHKStrikeTargetOutcome Result)
+		{
+			Targets[CurrentTargetIdx].Outcome = Result;
+			++CurrentTargetIdx;
+		}
 		SIZE_T GetInnerAllocatedBytes() const { return Targets.GetAllocatedSize(); }
 	};
 
@@ -331,10 +332,9 @@ private:
 		bool bActive = false;
 		int32 OwnerSeat = INDEX_NONE;
 		TArray<int32> ProcessedEntityIds;
-		int32 CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
-		FString CurrentEffectiveCardId;
-		bool bCurrentIsThunder = false;
-		bool bCurrentNegated = false;
+		FHKDelayedCardBinding CurrentBinding;
+		uint64 ItemEventId = 0;
+		bool bPendingNullify = false;
 		bool bWaitingNullify = false;
 		bool bWaitingJudge = false;
 		bool bWaitingThunderDamage = false;
@@ -361,6 +361,7 @@ private:
 		int32 DuelProvidedSlash = 0;
 		int32 CollateralTargetSeat = INDEX_NONE;
 		int32 CollateralVictimSeat = INDEX_NONE;
+		int32 CollateralWeaponId = FHeroKillEntityCard::InvalidEntityCardId;
 		TArray<int32> HarvestOrderSeats;
 		int32 HarvestOrderIdx = 0;
 		TArray<int32> HarvestPoolCardIds;
@@ -462,7 +463,7 @@ private:
 			|| PeachResumeStep != EFlowPeachResumeStep::None
 			|| JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None;
 	}
-	bool BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError, FTrickContext* PendingCollateral = nullptr);
 	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);
 	bool BeginJudgmentInternal(const FHKJudgmentInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
@@ -526,9 +527,13 @@ private:
 
 	EHKStepOutcome StepJudgmentFrame(int32 FrameIdx);
 	bool HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	bool PublishDelayedMoment(const FDelayedSettleContext& Ctx, EHKAtomicMoment Moment, uint64 FrameEvent, uint64 ItemEvent);
 	bool PassThunder(FDelayedSettleContext& Ctx, uint64 EventId);
 	EHKStepOutcome StepDelayedSettleFrame(int32 FrameIdx);
 
+	bool IsInAttackRange(int32 Holder, int32 Victim, const TSet<int32>& Excluded) const;
+	bool IsCollateralStillValid(const FTrickContext& Ctx) const;
+	bool FinishCollateral(FTrickContext& Ctx, int32 FrameIdx, bool bYield, FString& OutError);
 	EHKStepOutcome StepTrickFrame(int32 FrameIdx);
 	bool HandleTrickDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 	EHKStepOutcome StepNullifyFrame(int32 FrameIdx);

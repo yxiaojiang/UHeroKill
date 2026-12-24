@@ -259,6 +259,12 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 	{
 		return;
 	}
+	if (bCurrentTurnInterruptedByDeath)
+	{
+		TurnResumeStep = EFlowTurnResumeStep::None;
+		FinishInterruptedTurnIfIdle();
+		return;
+	}
 	const EFlowTurnResumeStep Step = TurnResumeStep;
 	TurnResumeStep = EFlowTurnResumeStep::None;
 
@@ -279,6 +285,7 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 		EmitPhaseFact(EHKAtomicMoment::T06, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("PhaseEnd"), true);
 		break;
 	}
+	case EFlowTurnResumeStep::Phase_AfterT07:
 	case EFlowTurnResumeStep::Phase_AfterT06:
 	{
 		if (CurrentPhase == EHeroKillTurnPhase::End)
@@ -300,12 +307,13 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 		if (SkipSet && SkipSet->Remove(CurrentPhase) > 0)
 		{
 			ExecutionLog.Add(FString::Printf(TEXT("TurnSkipPhase:Seat=%d:Phase=%d"), TurnOwnerSeat, static_cast<int32>(CurrentPhase)));
-			EmitPhaseFact(EHKAtomicMoment::T07, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("SkipPhase"), true);
-			if (CurrentPhase == EHeroKillTurnPhase::Play)
+			// T07 监听可能挂起，恢复时直接进入下一阶段或回合收尾。
+			if (CurrentPhase != EHeroKillTurnPhase::End)
 			{
-				PendingPhaseTarget = EHeroKillTurnPhase::Discard;
-				TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT06;
+				PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
 			}
+			TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT07;
+			EmitPhaseFact(EHKAtomicMoment::T07, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("SkipPhase"), true);
 			break;
 		}
 		TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT04;
@@ -734,6 +742,7 @@ void FHKBattleFlowKernel::RotateToNextAliveTurnOwner()
 		++Players[TurnOwnerSeat].CompletedTurnCount;
 		Players[TurnOwnerSeat].PerTurnCounter = 0;
 	}
+	ScheduledSkipPhases.Remove(TurnOwnerSeat);
 	StrikesUsedThisTurn = 0;
 	bCurrentTurnInterruptedByDeath = false;
 	PendingSeatsThisRound.Remove(TurnOwnerSeat);

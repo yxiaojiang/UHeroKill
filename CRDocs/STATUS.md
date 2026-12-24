@@ -1,10 +1,10 @@
 # 当前代码审查状态（STATUS）
 
-- **审查状态**　`IDLE`（M1～M4 内核跨阶段复核第 5 轮独立 L2 复审 `APPROVED`，已完整归档并复 `IDLE`），2026-12-24。
-- **分支与基线**　`codex/architecture-eval`，最近终审：M1～M4 内核跨阶段复核（376/376 全绿、`StaticGuard` `ERROR 0 / WARN 0 / INFO 42`、`KA-R1-01`～`08`/`KA-R2-01`/`KA-R4-01` 全部 `RESOLVED`）。
-- **边界声明**　纯 C++ 内存态无头内核验收范围，无 UI、实机、性能或 Shipping 终验；[延期清单](DEFERRED.md) 保留 `M2-D03`～`M2-D05` 不变。
-- **下一步**　暂不进入 Step M5，待用户明确指令启动下一阶段。
-- **活动轮次**　无在途轮次 · [延期清单](DEFERRED.md)
+- **状态**　`READY_FOR_REVIEW` · 2026-12-24 · HK-CORE-008 第 1 轮 · Review Tier `L2` · Executor Codex。
+- **范围**　分支 `codex/architecture-eval`，整改起点 `e0ae566`，业务基线 `37d3cdf`。第一段截至 A4，含判定回执、A1、A5、S2 拆分、B5、A3、A2、A4。
+- **执行证据**　[实施记录](IMPLEMENTATION.md) · [具名基线和迁移表](HK-CORE-008-Baseline.md) · [无头报告](../AutomationReports/HK008_A4/index.json) · [补充说明](../PlanDocs/HK-CORE-008/SUPPLEMENT.md)。
+- **下一位**　独立审核者按 L2 复核第一段，重点复验传雷、借刀预算及阶段续点。用户指定本段先交接。第二段 A6、B1/B2、A7 和 M5 待另行指令。正式验收点与[延期项](DEFERRED.md)保持原口径。
+- **活动轮次**　第 1 轮 [执行](IMPLEMENTATION.md) · [独立审核](REVIEW.md)。
 
 ## 最近归档
 

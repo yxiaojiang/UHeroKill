@@ -104,10 +104,13 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		if (const FStrikeContext* C = StrikePool.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CurrentTargetIdx)); Mix(static_cast<uint64>(C->A02Cursor));
-			Mix((C->bA02Dispatched ? 1ULL : 0ULL) | (C->bA07DispatchedForCurrent ? 2ULL : 0ULL)
-				| (C->bMenShenChecked ? 4ULL : 0ULL) | (C->bChenYuChecked ? 8ULL : 0ULL)
-				| (C->bWaitingDecision ? 16ULL : 0ULL) | (C->bWaitingArmorJudge ? 32ULL : 0ULL));
-			Mix(C->ActiveDamageEventId); Mix(C->ActivePreventDiscardEventId);
+			Mix((C->bA02Dispatched ? 1ULL : 0ULL) | (C->bWaitingDecision ? 16ULL : 0ULL) | (C->bWaitingArmorJudge ? 32ULL : 0ULL));
+			if (C->Targets.IsValidIndex(C->CurrentTargetIdx))
+			{
+				const auto& Item = C->Targets[C->CurrentTargetIdx];
+				Mix((Item.bHitDispatched ? 1ULL : 0ULL) | (Item.bMenShenChecked ? 2ULL : 0ULL)
+					| (Item.bChenYuChecked ? 4ULL : 0ULL) | (Item.bAfterDodgeAsked ? 8ULL : 0ULL) | (Item.bPreventAsked ? 16ULL : 0ULL));
+			}
 		}
 		break;
 	case EHKFlowFrameKind::DamageApply:
@@ -136,7 +139,8 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 	case EHKFlowFrameKind::DelayedSettle:
 		if (const FDelayedSettleContext* C = DelayedPool.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
-			Mix(static_cast<uint64>(C->ProcessedEntityIds.Num())); Mix(static_cast<uint64>(C->CurrentDelayedEntityId + 2));
+			Mix(static_cast<uint64>(C->ProcessedEntityIds.Num())); Mix(static_cast<uint64>(C->CurrentBinding.EntityCardId + 2));
+			Mix(C->ItemEventId);
 			Mix((C->bWaitingNullify ? 1ULL : 0ULL) | (C->bWaitingJudge ? 2ULL : 0ULL) | (C->bWaitingThunderDamage ? 4ULL : 0ULL));
 		}
 		break;
