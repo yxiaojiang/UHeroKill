@@ -12,6 +12,10 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 		OutError = TEXT("对局未开始或目标席非法");
 		return false;
 	}
+	if (IsExternalMutationBlocked(OutError))
+	{
+		return false;
+	}
 	if (EffectiveCardId.IsEmpty())
 	{
 		OutError = TEXT("延时锦囊必须提供生效牌名");
@@ -37,11 +41,16 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 		return false;
 	}
 
+	if (!BeginFreshRootScope(FString::Printf(TEXT("PlaceDelayed(Actor=%d,Target=%d,Card=%s)"), ActorSeat, TargetSeat, *EffectiveCardId), {}, true, OutError, false))
+	{
+		return false;
+	}
+
 	FHKCardMoveWriteInput MoveIn;
 	MoveIn.BattleId = BattleId;
 	MoveIn.RootEventId = CurrentRootEventId;
 	MoveIn.ParentEventId = 0ULL;
-	MoveIn.EventId = NextEventId++;
+	MoveIn.EventId = CurrentRootEventId;
 	MoveIn.BusinessBatchId = NextBatchId++;
 	MoveIn.CommitSeq = NextCommitSeq++;
 	MoveIn.ActorSeat = ActorSeat;
@@ -72,26 +81,38 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 
 bool FHKBattleFlowKernel::TryBeginDelayedJudgmentPhase(int32 OwnerSeat, uint64& OutRootEventId, FString& OutError)
 {
+	return BeginDelayedJudgmentPhaseInternal(OwnerSeat, false, OutRootEventId, OutError);
+}
+
+bool FHKBattleFlowKernel::BeginDelayedJudgmentPhaseInternal(int32 OwnerSeat, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
+{
+	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !IsSeatAlive(OwnerSeat))
 	{
 		OutError = TEXT("无法启动判定阶段延时结算");
 		return false;
 	}
-
-	// 阶段生命周期内部调用判定阶段延时结算时复用当前阶段根与预算，不重置诊断也不递归调用 Advance。
-	const bool bIsNewRoot = (FrameStack.Num() == 0 && !bInTurnLifecycleRoot);
-	const uint64 ParentEv = (FrameStack.Num() > 0) ? FrameStack.Last().EventId : (bInTurnLifecycleRoot ? CurrentRootEventId : 0ULL);
-	if (bIsNewRoot)
+	if (!bInternalCall && IsExternalMutationBlocked(OutError))
 	{
-		ResetDiagnosticAndCommand(FString::Printf(TEXT("DelayedJudgmentPhase(Seat=%d)"), OwnerSeat), {});
+		return false;
 	}
 
-	FDelayedSettleContext Ctx;
-	Ctx.bActive = true;
+	const bool bIsNewRoot = !bInternalCall;
+	const uint64 ParentEv = bIsNewRoot ? 0ULL : ((FrameStack.Num() > 0) ? FrameStack.Last().EventId : CurrentRootEventId);
+	if (bIsNewRoot)
+	{
+		if (!BeginFreshRootScope(FString::Printf(TEXT("DelayedJudgmentPhase(Seat=%d)"), OwnerSeat), {}, false, OutError, false))
+		{
+			return false;
+		}
+	}
+
+	int32 PoolIdx = INDEX_NONE;
+	uint32 PoolGen = 0U;
+	FDelayedSettleContext& Ctx = DelayedPool.Acquire(PoolIdx, PoolGen);
 	Ctx.OwnerSeat = OwnerSeat;
-	const int32 PoolIdx = DelayedPool.Add(MoveTemp(Ctx));
 	uint64 EvId = 0ULL;
-	if (!PushFrame(EHKFlowFrameKind::DelayedSettle, ParentEv, PoolIdx, true, EvId, OutError))
+	if (!PushFrame(EHKFlowFrameKind::DelayedSettle, ParentEv, PoolIdx, PoolGen, true, EvId, OutError, false, bIsNewRoot))
 	{
 		return false;
 	}
@@ -109,36 +130,43 @@ bool FHKBattleFlowKernel::TryBeginDelayedJudgmentPhase(int32 OwnerSeat, uint64& 
 	return true;
 }
 
-EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(FFlowFrame& Frame)
+EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 {
-	FDelayedSettleContext& Ctx = DelayedPool[Frame.PoolIndex];
-
-	if (Frame.bHasChildResult)
+	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FDelayedSettleContext* Ctx = DelayedPool.Find(PoolIdx, PoolGen);
+	if (!Ctx)
 	{
-		const int32 Val = Frame.ChildNumericValue;
-		Frame.bHasChildResult = false;
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepDelayedSettleFrame"), TEXT("延时结算帧池槽已失效或世代不匹配"));
+		return EHKStepOutcome::Faulted;
+	}
 
-		if (Ctx.bWaitingNullify)
+	if (FrameStack[FrameIdx].bHasChildResult)
+	{
+		const int32 Val = FrameStack[FrameIdx].ChildNumericValue;
+		FrameStack[FrameIdx].bHasChildResult = false;
+
+		if (Ctx->bWaitingNullify)
 		{
-			Ctx.bWaitingNullify = false;
-			Ctx.bCurrentNegated = (Val != 0);
-			if (Ctx.bCurrentNegated)
+			Ctx->bWaitingNullify = false;
+			Ctx->bCurrentNegated = (Val != 0);
+			if (Ctx->bCurrentNegated)
 			{
-				// 被无懈抵消：手捧雷尝试传给下家，其他延时直接弃置。
-				Ctx.ProcessedEntityIds.Add(Ctx.CurrentDelayedEntityId);
-				if (Ctx.bCurrentIsThunder)
+				Ctx->ProcessedEntityIds.Add(Ctx->CurrentDelayedEntityId);
+				if (Ctx->bCurrentIsThunder)
 				{
-					// 查找下一个无同名延时的合法存活席
 					int32 PassSeat = INDEX_NONE;
 					for (int32 Off = 1; Off <= SeatCount; ++Off)
 					{
-						const int32 Cand = GetSeatOffsetOrder(Ctx.OwnerSeat, Off);
+						const int32 Cand = GetSeatOffsetOrder(Ctx->OwnerSeat, Off);
 						if (!IsSeatAlive(Cand)) continue;
 						bool bHasSame = false;
 						for (int32 DId : Zones.GetJudgmentCards(Cand))
 						{
-							if (DId != Ctx.CurrentDelayedEntityId && DelayedBindings.Contains(DId)
-								&& DelayedBindings[DId].EffectiveCardId == Ctx.CurrentEffectiveCardId)
+							if (DId != Ctx->CurrentDelayedEntityId && DelayedBindings.Contains(DId)
+								&& DelayedBindings[DId].EffectiveCardId == Ctx->CurrentEffectiveCardId)
 							{
 								bHasSame = true;
 								break;
@@ -151,67 +179,64 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(FFlowFrame& Frame)
 						}
 					}
 					FString IgnoredErr;
-					if (PassSeat != INDEX_NONE && PassSeat != Ctx.OwnerSeat)
+					if (PassSeat != INDEX_NONE && PassSeat != Ctx->OwnerSeat)
 					{
 						FHKCardMoveWriteInput MoveIn;
-						MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+						MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 						MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-						MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+						MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 						MoveIn.Reason = EHKCardMoveReason::UseCard; MoveIn.ReasonTag = TEXT("ThunderPass");
-						FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-						It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+						FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
+						It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
 						It.ToLocation = FHeroKillCardLocation::MakeJudgment(PassSeat);
 						MoveIn.BatchRequest.Items.Add(It);
 						FHKCardMoveWriteResult Res;
 						CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-						DelayedBindings[Ctx.CurrentDelayedEntityId].OwnerSeat = PassSeat;
+						DelayedBindings[Ctx->CurrentDelayedEntityId].OwnerSeat = PassSeat;
 					}
 					else if (PassSeat == INDEX_NONE)
 					{
-						// 自身亦免疫/无处可传则弃置
 						FHKCardMoveWriteInput MoveIn;
-						MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+						MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 						MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-						MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+						MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 						MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("ThunderDiscardNoTarget");
-						FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-						It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+						FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
+						It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
 						It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 						MoveIn.BatchRequest.Items.Add(It);
 						FHKCardMoveWriteResult Res;
 						CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-						DelayedBindings.Remove(Ctx.CurrentDelayedEntityId);
+						DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
 					}
-					// 若 PassSeat == Ctx.OwnerSeat：留回自身，但因已记入 ProcessedEntityIds 本阶段绝不重判！
 				}
 				else
 				{
 					FString IgnoredErr;
 					FHKCardMoveWriteInput MoveIn;
-					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-					MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+					MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 					MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("DelayedNegatedDiscard");
-					FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+					FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
+					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
 					It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 					MoveIn.BatchRequest.Items.Add(It);
 					FHKCardMoveWriteResult Res;
 					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-					DelayedBindings.Remove(Ctx.CurrentDelayedEntityId);
+					DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
 				}
-				Ctx.CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
+				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
 			else
 			{
-				// 未被无懈：进入四步判定
 				FHKJudgmentInput JIn;
-				JIn.JudgeSeat = Ctx.OwnerSeat;
-				JIn.ReasonTag = Ctx.CurrentEffectiveCardId;
+				JIn.JudgeSeat = Ctx->OwnerSeat;
+				JIn.ReasonTag = Ctx->CurrentEffectiveCardId;
 				JIn.bIsDelayedTrick = true;
-				JIn.DelayedEntityCardId = Ctx.CurrentDelayedEntityId;
-				JIn.ParentEventId = Frame.EventId;
-				if (Ctx.bCurrentIsThunder)
+				JIn.DelayedEntityCardId = Ctx->CurrentDelayedEntityId;
+				JIn.ParentEventId = FrameEventId;
+				if (Ctx->bCurrentIsThunder)
 				{
 					JIn.RequiredSuit = EHeroKillCardSuit::Spade;
 					JIn.MinRank = 2;
@@ -219,75 +244,75 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(FFlowFrame& Frame)
 				}
 				else
 				{
-					JIn.RequiredSuit = EHeroKillCardSuit::Heart; // 画地：非红桃中招，测试按 Suit 匹配
+					JIn.RequiredSuit = EHeroKillCardSuit::Heart;
 				}
+				Ctx->bWaitingJudge = true;
 				uint64 JEv = 0ULL;
 				FString Err;
-				if (!TryBeginJudgment(JIn, JEv, Err))
+				if (!BeginJudgmentInternal(JIn, true, JEv, Err))
 				{
 					return EHKStepOutcome::Faulted;
 				}
-				Ctx.bWaitingJudge = true;
 				return EHKStepOutcome::PushedChild;
 			}
 		}
-		else if (Ctx.bWaitingJudge)
+		else if (Ctx->bWaitingJudge)
 		{
-			Ctx.bWaitingJudge = false;
-			Ctx.ProcessedEntityIds.Add(Ctx.CurrentDelayedEntityId);
-			const int32 JudgeCode = Val; // 1=Matched, 0=Unmatched, 2=CancelledBeforeFlip, 3=NoCardB112
+			Ctx->bWaitingJudge = false;
+			Ctx->ProcessedEntityIds.Add(Ctx->CurrentDelayedEntityId);
+			const int32 JudgeCode = Val;
 
 			if (JudgeCode == 2)
 			{
-				// 翻前取消（天香）：延时牌原位留置，不弃置不传递。
-				ExecutionLog.Add(FString::Printf(TEXT("DelayedKeptInZoneByCancel:Card=%d"), Ctx.CurrentDelayedEntityId));
-				Ctx.CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
+				ExecutionLog.Add(FString::Printf(TEXT("DelayedKeptInZoneByCancel:Card=%d"), Ctx->CurrentDelayedEntityId));
+				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
-			else if (Ctx.bCurrentIsThunder && JudgeCode == 1)
+			else if (Ctx->bCurrentIsThunder && JudgeCode == 1)
 			{
-				// 手捧雷命中：先弃置延时牌，再造成 3 点无源雷伤。
+				const int32 DelayedIdVal = Ctx->CurrentDelayedEntityId;
+				const int32 OwnerSeatVal = Ctx->OwnerSeat;
+				Ctx->bWaitingThunderDamage = true;
+				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
+
 				FString IgnoredErr;
 				FHKCardMoveWriteInput MoveIn;
-				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 				MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-				MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+				MoveIn.ActorSeat = OwnerSeatVal; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 				MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("ThunderExplodeDiscard");
-				FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-				It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+				FHeroKillCardMoveItem It; It.EntityCardId = DelayedIdVal;
+				It.FromLocation = FHeroKillCardLocation::MakeJudgment(OwnerSeatVal);
 				It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 				MoveIn.BatchRequest.Items.Add(It);
 				FHKCardMoveWriteResult Res;
 				CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-				DelayedBindings.Remove(Ctx.CurrentDelayedEntityId);
+				DelayedBindings.Remove(DelayedIdVal);
 
 				FHKDamageInput Dmg;
 				Dmg.bExplicitSourceless = true;
-				Dmg.TargetSeat = Ctx.OwnerSeat;
+				Dmg.TargetSeat = OwnerSeatVal;
 				Dmg.Category = EHKDamageCategory::DelayedThunder;
 				Dmg.BaseAmount = 3;
-				Dmg.ParentEventId = Frame.EventId;
+				Dmg.ParentEventId = FrameEventId;
 				uint64 DmgEv = 0ULL;
-				if (!TryBeginDamage(Dmg, DmgEv, IgnoredErr))
+				if (!BeginDamageInternal(Dmg, true, DmgEv, IgnoredErr))
 				{
 					return EHKStepOutcome::Faulted;
 				}
-				Ctx.bWaitingThunderDamage = true;
-				Ctx.CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 				return EHKStepOutcome::PushedChild;
 			}
-			else if (Ctx.bCurrentIsThunder)
+			else if (Ctx->bCurrentIsThunder)
 			{
-				// 未炸（含 B112 无牌可判）：尝试传递给下家；若绕场仅自身合法则留回且本阶段不重判，若自身亦免疫则弃置。
 				int32 PassSeat = INDEX_NONE;
 				for (int32 Off = 1; Off <= SeatCount; ++Off)
 				{
-					const int32 Cand = GetSeatOffsetOrder(Ctx.OwnerSeat, Off);
+					const int32 Cand = GetSeatOffsetOrder(Ctx->OwnerSeat, Off);
 					if (!IsSeatAlive(Cand)) continue;
 					bool bBlocked = false;
 					for (int32 DId : Zones.GetJudgmentCards(Cand))
 					{
-						if (DId != Ctx.CurrentDelayedEntityId && DelayedBindings.Contains(DId)
-							&& DelayedBindings[DId].EffectiveCardId == Ctx.CurrentEffectiveCardId)
+						if (DId != Ctx->CurrentDelayedEntityId && DelayedBindings.Contains(DId)
+							&& DelayedBindings[DId].EffectiveCardId == Ctx->CurrentEffectiveCardId)
 						{
 							bBlocked = true;
 							break;
@@ -300,99 +325,99 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(FFlowFrame& Frame)
 					}
 				}
 				FString IgnoredErr;
-				if (PassSeat != INDEX_NONE && PassSeat != Ctx.OwnerSeat)
+				if (PassSeat != INDEX_NONE && PassSeat != Ctx->OwnerSeat)
 				{
 					FHKCardMoveWriteInput MoveIn;
-					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-					MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+					MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 					MoveIn.Reason = EHKCardMoveReason::UseCard; MoveIn.ReasonTag = TEXT("ThunderPassNext");
-					FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+					FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
+					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
 					It.ToLocation = FHeroKillCardLocation::MakeJudgment(PassSeat);
 					MoveIn.BatchRequest.Items.Add(It);
 					FHKCardMoveWriteResult Res;
 					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-					DelayedBindings[Ctx.CurrentDelayedEntityId].OwnerSeat = PassSeat;
+					DelayedBindings[Ctx->CurrentDelayedEntityId].OwnerSeat = PassSeat;
 				}
 				else if (PassSeat == INDEX_NONE)
 				{
 					FHKCardMoveWriteInput MoveIn;
-					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-					MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+					MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 					MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("ThunderDiscardImmune");
-					FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+					FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
+					It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
 					It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 					MoveIn.BatchRequest.Items.Add(It);
 					FHKCardMoveWriteResult Res;
 					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-					DelayedBindings.Remove(Ctx.CurrentDelayedEntityId);
+					DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
 				}
 				else
 				{
-					ExecutionLog.Add(FString::Printf(TEXT("ThunderStayedSelfNoLoop:Card=%d"), Ctx.CurrentDelayedEntityId));
+					ExecutionLog.Add(FString::Printf(TEXT("ThunderStayedSelfNoLoop:Card=%d"), Ctx->CurrentDelayedEntityId));
 				}
-				Ctx.CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
+				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
 			else
 			{
-				// 非传递型延时牌：判定结束后弃置
 				FString IgnoredErr;
 				FHKCardMoveWriteInput MoveIn;
-				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 				MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-				MoveIn.ActorSeat = Ctx.OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+				MoveIn.ActorSeat = Ctx->OwnerSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 				MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("DelayedFinishDiscard");
-				FHeroKillCardMoveItem It; It.EntityCardId = Ctx.CurrentDelayedEntityId;
-				It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx.OwnerSeat);
+				FHeroKillCardMoveItem It; It.EntityCardId = Ctx->CurrentDelayedEntityId;
+				It.FromLocation = FHeroKillCardLocation::MakeJudgment(Ctx->OwnerSeat);
 				It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 				MoveIn.BatchRequest.Items.Add(It);
 				FHKCardMoveWriteResult Res;
 				CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-				DelayedBindings.Remove(Ctx.CurrentDelayedEntityId);
-				Ctx.CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
+				DelayedBindings.Remove(Ctx->CurrentDelayedEntityId);
+				Ctx->CurrentDelayedEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 			}
 		}
-		else if (Ctx.bWaitingThunderDamage)
+		else if (Ctx->bWaitingThunderDamage)
 		{
-			Ctx.bWaitingThunderDamage = false;
+			Ctx->bWaitingThunderDamage = false;
 		}
 	}
 
 	// 后放先判：从判定区尾部向前寻找第一张本阶段尚未处理的延时牌。
-	if (!IsSeatAlive(Ctx.OwnerSeat))
+	if (!IsSeatAlive(Ctx->OwnerSeat))
 	{
 		return EHKStepOutcome::Completed;
 	}
-	const TArray<int32> DelayedList = Zones.GetJudgmentCards(Ctx.OwnerSeat);
+	const TArray<int32> DelayedList = Zones.GetJudgmentCards(Ctx->OwnerSeat);
 	for (int32 i = DelayedList.Num() - 1; i >= 0; --i)
 	{
 		const int32 CardId = DelayedList[i];
-		if (Ctx.ProcessedEntityIds.Contains(CardId))
+		if (Ctx->ProcessedEntityIds.Contains(CardId))
 		{
 			continue;
 		}
-		Ctx.CurrentDelayedEntityId = CardId;
-		Ctx.CurrentEffectiveCardId = DelayedBindings.Contains(CardId) ? DelayedBindings[CardId].EffectiveCardId : TEXT("DELAYED_UNKNOWN");
-		Ctx.bCurrentIsThunder = DelayedIsThunderByEntityId.Contains(CardId) ? DelayedIsThunderByEntityId[CardId] : false;
-		ExecutionLog.Add(FString::Printf(TEXT("DelayedStartLIFO:Card=%d:Name=%s"), CardId, *Ctx.CurrentEffectiveCardId));
+		Ctx->CurrentDelayedEntityId = CardId;
+		Ctx->CurrentEffectiveCardId = DelayedBindings.Contains(CardId) ? DelayedBindings[CardId].EffectiveCardId : TEXT("DELAYED_UNKNOWN");
+		Ctx->bCurrentIsThunder = DelayedIsThunderByEntityId.Contains(CardId) ? DelayedIsThunderByEntityId[CardId] : false;
+		Ctx->bWaitingNullify = true;
+		const int32 OwnerSeatVal = Ctx->OwnerSeat;
+		const FString EffCardVal = Ctx->CurrentEffectiveCardId;
+		ExecutionLog.Add(FString::Printf(TEXT("DelayedStartLIFO:Card=%d:Name=%s"), CardId, *EffCardVal));
 
-		// 先走无懈反制链
-		FNullifyContext NCtx;
-		NCtx.bActive = true;
-		NCtx.OriginActorSeat = Ctx.OwnerSeat;
-		NCtx.TargetSeat = Ctx.OwnerSeat;
-		NCtx.TargetCardId = Ctx.CurrentEffectiveCardId;
-		const int32 NIdx = NullifyPool.Add(MoveTemp(NCtx));
+		int32 NIdx = INDEX_NONE;
+		uint32 NGen = 0U;
+		FNullifyContext& NCtx = NullifyPool.Acquire(NIdx, NGen);
+		NCtx.OriginActorSeat = OwnerSeatVal;
+		NCtx.TargetSeat = OwnerSeatVal;
+		NCtx.TargetCardId = EffCardVal;
 		uint64 NEv = 0ULL;
 		FString Err;
-		if (!PushFrame(EHKFlowFrameKind::NullifyChain, Frame.EventId, NIdx, true, NEv, Err))
+		if (!PushFrame(EHKFlowFrameKind::NullifyChain, FrameEventId, NIdx, NGen, true, NEv, Err))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		Ctx.bWaitingNullify = true;
 		return EHKStepOutcome::PushedChild;
 	}
 

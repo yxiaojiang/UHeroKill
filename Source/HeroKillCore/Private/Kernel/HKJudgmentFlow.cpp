@@ -34,9 +34,19 @@ namespace HKJudgmentFlowInternal
 
 bool FHKBattleFlowKernel::TryBeginJudgment(const FHKJudgmentInput& Input, uint64& OutRootEventId, FString& OutError)
 {
+	return BeginJudgmentInternal(Input, false, OutRootEventId, OutError);
+}
+
+bool FHKBattleFlowKernel::BeginJudgmentInternal(const FHKJudgmentInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
+{
+	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
 		OutError = TEXT("对局未开始或已结束，无法发起判定");
+		return false;
+	}
+	if (!bInternalCall && IsExternalMutationBlocked(OutError))
+	{
 		return false;
 	}
 	if (!IsSeatAlive(Input.JudgeSeat))
@@ -45,19 +55,22 @@ bool FHKBattleFlowKernel::TryBeginJudgment(const FHKJudgmentInput& Input, uint64
 		return false;
 	}
 
-	const bool bIsNewRoot = (FrameStack.Num() == 0 && !bInTurnLifecycleRoot && Input.ParentEventId == 0ULL);
+	const bool bIsNewRoot = !bInternalCall;
 	const uint64 ParentEv = Input.ParentEventId > 0ULL ? Input.ParentEventId : (bIsNewRoot ? 0ULL : (FrameStack.Num() > 0 ? FrameStack.Last().EventId : CurrentRootEventId));
 	if (bIsNewRoot)
 	{
-		ResetDiagnosticAndCommand(FString::Printf(TEXT("BeginJudgment(Seat=%d,Reason=%s)"), Input.JudgeSeat, *Input.ReasonTag), {});
+		if (!BeginFreshRootScope(FString::Printf(TEXT("BeginJudgment(Seat=%d,Reason=%s)"), Input.JudgeSeat, *Input.ReasonTag), {}, false, OutError, false))
+		{
+			return false;
+		}
 	}
 
-	FJudgmentContext Ctx;
-	Ctx.bActive = true;
+	int32 PoolIdx = INDEX_NONE;
+	uint32 PoolGen = 0U;
+	FJudgmentContext& Ctx = JudgmentPool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
-	const int32 PoolIdx = JudgmentPool.Add(MoveTemp(Ctx));
 	uint64 JudgeEv = 0ULL;
-	if (!PushFrame(EHKFlowFrameKind::JudgmentFourStep, ParentEv, PoolIdx, true, JudgeEv, OutError))
+	if (!PushFrame(EHKFlowFrameKind::JudgmentFourStep, ParentEv, PoolIdx, PoolGen, true, JudgeEv, OutError, false, bIsNewRoot))
 	{
 		return false;
 	}
@@ -83,9 +96,8 @@ bool FHKBattleFlowKernel::TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityC
 		OutError = TEXT("对局未开始或已结束，无法使用判定摸牌");
 		return false;
 	}
-	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation())
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("存在未结清帧或开放请求，禁止使用判定摸牌");
 		return false;
 	}
 	if (CurrentPhase != EHeroKillTurnPhase::Play || ActorSeat != TurnOwnerSeat || !IsSeatAlive(ActorSeat))
@@ -116,7 +128,10 @@ bool FHKBattleFlowKernel::TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityC
 		if (Override->DrawCount > 0) DrawCnt = Override->DrawCount;
 	}
 
-	BeginFreshRootScope(FString::Printf(TEXT("PlayJudgmentDraw(Seat=%d,Card=%s)"), ActorSeat, *Card->CardId), {});
+	if (!BeginFreshRootScope(FString::Printf(TEXT("PlayJudgmentDraw(Seat=%d,Card=%s)"), ActorSeat, *Card->CardId), {}, true, OutError, false))
+	{
+		return false;
+	}
 	FHKCardMoveWriteInput MoveIn;
 	MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = CurrentRootEventId; MoveIn.EventId = NextEventId++;
 	MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
@@ -150,134 +165,155 @@ bool FHKBattleFlowKernel::TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityC
 	return true;
 }
 
-EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(FFlowFrame& Frame)
+EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 {
-	FJudgmentContext& Ctx = JudgmentPool[Frame.PoolIndex];
-	if (Ctx.bWaitingDecision)
+	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FJudgmentContext* Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+	if (!Ctx)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepJudgmentFrame"), TEXT("判定帧池槽已失效或世代不匹配"));
+		return EHKStepOutcome::Faulted;
+	}
+	if (Ctx->bWaitingDecision)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
-	if (Frame.bHasChildResult)
+	if (FrameStack[FrameIdx].bHasChildResult)
 	{
-		Frame.bHasChildResult = false;
-		if (Ctx.bWaitingDiscardSubtree)
+		FrameStack[FrameIdx].bHasChildResult = false;
+		if (Ctx->bWaitingDiscardSubtree)
 		{
-			Ctx.bWaitingDiscardSubtree = false;
+			Ctx->bWaitingDiscardSubtree = false;
 		}
 	}
 	// 翻牌移牌子树结清后，顺次派发 J04 翻牌监听窗（绝不与移牌子窗重叠压栈）。
-	if (Ctx.bPendingJ04AfterFlip)
+	if (Ctx->bPendingJ04AfterFlip)
 	{
-		Ctx.bPendingJ04AfterFlip = false;
-		const bool bUseRes = Ctx.bHasReservedJ04;
-		Ctx.bHasReservedJ04 = false;
+		Ctx->bPendingJ04AfterFlip = false;
+		const bool bUseRes = Ctx->bHasReservedJ04;
+		Ctx->bHasReservedJ04 = false;
 		FHKAtomicFactRecord J04Draft;
 		J04Draft.BattleId = BattleId;
 		J04Draft.RootEventId = CurrentRootEventId;
-		J04Draft.ParentEventId = Frame.EventId;
-		J04Draft.EventId = Frame.EventId;
+		J04Draft.ParentEventId = FrameParentId;
+		J04Draft.EventId = FrameEventId;
 		J04Draft.CommitSeq = NextCommitSeq++;
 		J04Draft.FactId = NextFactId++;
 		J04Draft.Moment = EHKAtomicMoment::J04;
 		J04Draft.UnitKind = EHKUnitKind::PerEntity;
-		J04Draft.UnitIndex = static_cast<uint64>(Ctx.FlippedEntityCardId);
-		J04Draft.Participants.ActorSeat = Ctx.Input.JudgeSeat;
-		J04Draft.Participants.AffectedSeat = Ctx.Input.JudgeSeat;
+		J04Draft.UnitIndex = static_cast<uint64>(Ctx->FlippedEntityCardId);
+		J04Draft.Participants.ActorSeat = Ctx->Input.JudgeSeat;
+		J04Draft.Participants.AffectedSeat = Ctx->Input.JudgeSeat;
 		J04Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
-		J04Draft.Amount = Ctx.FlippedEntityCardId;
-		J04Draft.ReasonTag = Ctx.Input.ReasonTag;
+		J04Draft.Amount = Ctx->FlippedEntityCardId;
+		J04Draft.ReasonTag = Ctx->Input.ReasonTag;
 		FHKAtomicFactRecord J04Frozen;
 		FString J04Err;
 		if (!FHKAtomicFactBuilder::TryBuildBusinessFact(J04Draft, J04Frozen, J04Err)
-			|| !PublishAndPushWindow({ J04Frozen }, Frame.EventId, true, J04Err, bUseRes))
+			|| !PublishAndPushWindow({ J04Frozen }, FrameEventId, true, J04Err, bUseRes))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		if (FrameStack.Last().EventId != Frame.EventId)
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			return EHKStepOutcome::PushedChild;
 		}
+		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
 	// 改判原子移牌子树结清后，再顺次派发 J06 改判完成监听窗（绝不与移牌子窗重叠压栈）。
-	if (Ctx.bPendingJ06AfterModify && !Ctx.bWaitingDiscardSubtree)
+	if (Ctx->bPendingJ06AfterModify && !Ctx->bWaitingDiscardSubtree)
 	{
-		Ctx.bPendingJ06AfterModify = false;
-		const bool bUseRes = Ctx.bHasReservedJ06;
-		Ctx.bHasReservedJ06 = false;
+		Ctx->bPendingJ06AfterModify = false;
+		const bool bUseRes = Ctx->bHasReservedJ06;
+		Ctx->bHasReservedJ06 = false;
 		FHKAtomicFactRecord J06Draft;
 		J06Draft.BattleId = BattleId;
 		J06Draft.RootEventId = CurrentRootEventId;
-		J06Draft.ParentEventId = Frame.EventId;
-		J06Draft.EventId = Frame.EventId;
+		J06Draft.ParentEventId = FrameParentId;
+		J06Draft.EventId = FrameEventId;
 		J06Draft.CommitSeq = NextCommitSeq++;
 		J06Draft.FactId = NextFactId++;
 		J06Draft.Moment = EHKAtomicMoment::J06;
 		J06Draft.UnitKind = EHKUnitKind::PerOpportunity;
-		J06Draft.Participants.ActorSeat = Ctx.PendingJ06ActorSeat;
-		J06Draft.Participants.AffectedSeat = Ctx.Input.JudgeSeat;
+		J06Draft.Participants.ActorSeat = Ctx->PendingJ06ActorSeat;
+		J06Draft.Participants.AffectedSeat = Ctx->Input.JudgeSeat;
 		J06Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
-		J06Draft.Amount = Ctx.PendingJ06NewCardId;
-		J06Draft.ReasonTag = Ctx.Input.ReasonTag;
+		J06Draft.Amount = Ctx->PendingJ06NewCardId;
+		J06Draft.ReasonTag = Ctx->Input.ReasonTag;
 		FHKAtomicFactRecord J06Frozen;
 		FString J06Err;
 		if (!FHKAtomicFactBuilder::TryBuildBusinessFact(J06Draft, J06Frozen, J06Err)
-			|| !PublishAndPushWindow({ J06Frozen }, Frame.EventId, true, J06Err, bUseRes))
+			|| !PublishAndPushWindow({ J06Frozen }, FrameEventId, true, J06Err, bUseRes))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		if (FrameStack.Last().EventId != Frame.EventId)
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			return EHKStepOutcome::PushedChild;
 		}
+		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
 	// Step 0: 翻前取消窗口（从判定席起逆时针询问，首位支付即停止后问，取消不翻牌、不改判）。
-	if (Frame.Step == 0U)
+	if (FrameStack[FrameIdx].Step == 0U)
 	{
-		if (Ctx.Input.bAllowBeforeCancel)
+		if (Ctx->Input.bAllowBeforeCancel)
 		{
-			while (Ctx.CancelCursorOffset < SeatCount)
+			while (Ctx->CancelCursorOffset < SeatCount)
 			{
-				const int32 CandSeat = GetSeatOffsetOrder(Ctx.Input.JudgeSeat, Ctx.CancelCursorOffset);
-				++Ctx.CancelCursorOffset;
+				const int32 CandSeat = GetSeatOffsetOrder(Ctx->Input.JudgeSeat, Ctx->CancelCursorOffset);
+				++Ctx->CancelCursorOffset;
 				if (IsSeatAlive(CandSeat) && GetProfile(CandSeat).bHasBeforeJudgeCancel)
 				{
-					Ctx.bWaitingDecision = true;
-					Ctx.WaitingResponderSeat = CandSeat;
-					OpenFlowRequest(Frame.EventId, CandSeat, EHKFlowRequestKind::JudgeBeforeCancel, true, TEXT("JudgeBeforeCancel"), {});
+					Ctx->bWaitingDecision = true;
+					Ctx->WaitingResponderSeat = CandSeat;
+					OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::JudgeBeforeCancel, true, TEXT("JudgeBeforeCancel"), {});
 					return EHKStepOutcome::WaitingInput;
 				}
 			}
 		}
-		if (Ctx.bCancelledBeforeFlip)
+		if (Ctx->bCancelledBeforeFlip)
 		{
 			LastJudgmentOutcome = EHKJudgmentOutcome::CancelledBeforeFlip;
-			Frame.ChildNumericValue = static_cast<int32>(EHKJudgmentOutcome::CancelledBeforeFlip);
-			Frame.Step = 6U;
-			FHKFactParticipants P; P.ActorSeat = Ctx.Input.JudgeSeat; P.AffectedSeat = Ctx.Input.JudgeSeat;
+			FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(EHKJudgmentOutcome::CancelledBeforeFlip);
+			FrameStack[FrameIdx].Step = 6U;
+			const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
+			const FString ReasonVal = Ctx->Input.ReasonTag;
+			FHKFactParticipants P; P.ActorSeat = JudgeSeatVal; P.AffectedSeat = JudgeSeatVal;
 			FString IgnErr;
-			if (!PublishSingleFact(EHKAtomicMoment::J03, EHKUnitKind::PerOpportunity, 0ULL, P, 0, Ctx.Input.ReasonTag, Frame.EventId, Frame.EventId, 0ULL, true, true, IgnErr))
+			if (!PublishSingleFact(EHKAtomicMoment::J03, EHKUnitKind::PerOpportunity, 0ULL, P, 0, ReasonVal, FrameParentId, FrameEventId, 0ULL, true, true, IgnErr))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			ExecutionLog.Add(FString::Printf(TEXT("JudgmentCancelledBeforeFlip:Seat=%d"), Ctx.Input.JudgeSeat));
-			if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+			ExecutionLog.Add(FString::Printf(TEXT("JudgmentCancelledBeforeFlip:Seat=%d"), JudgeSeatVal));
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 			return EHKStepOutcome::Completed;
 		}
-		Frame.Step = 1U;
+		FrameStack[FrameIdx].Step = 1U;
 	}
 
 	// Step 1: 翻牌入结算区（牌堆双空 B112 不改判、不算失败，返回 NoCardB112）。
-	if (Frame.Step == 1U)
+	if (FrameStack[FrameIdx].Step == 1U)
 	{
 		if (Zones.GetDrawPile().Num() == 0 && Zones.GetDiscardPile().Num() > 0 && Zones.AllowsDiscardRecycle())
 		{
-			// 经唯一移牌写点 CommitCardMove 回收弃牌堆至摸牌堆再洗牌，产出正规 D07 事实。
 			FHKCardMoveWriteInput RecIn;
-			RecIn.BattleId = BattleId; RecIn.RootEventId = CurrentRootEventId; RecIn.ParentEventId = Frame.EventId; RecIn.EventId = NextEventId++;
+			RecIn.BattleId = BattleId; RecIn.RootEventId = CurrentRootEventId; RecIn.ParentEventId = FrameEventId; RecIn.EventId = NextEventId++;
 			RecIn.BusinessBatchId = NextBatchId++; RecIn.CommitSeq = NextCommitSeq++;
-			RecIn.ActorSeat = Ctx.Input.JudgeSeat; RecIn.TurnOwnerSeat = TurnOwnerSeat;
+			RecIn.ActorSeat = Ctx->Input.JudgeSeat; RecIn.TurnOwnerSeat = TurnOwnerSeat;
 			RecIn.Reason = EHKCardMoveReason::RecycleShuffle; RecIn.ReasonTag = TEXT("JudgeRecycle");
 			for (int32 DCard : Zones.GetDiscardPile())
 			{
@@ -298,45 +334,54 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(FFlowFrame& Frame)
 				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("JudgeRecycleShuffle"), RecErr);
 				return EHKStepOutcome::Faulted;
 			}
-			if (FrameStack.Last().EventId != Frame.EventId)
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId))
 			{
 				return EHKStepOutcome::PushedChild;
 			}
+			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 		if (Zones.GetDrawPile().Num() == 0)
 		{
-			Ctx.bNoCardAvailable = true;
+			Ctx->bNoCardAvailable = true;
 			LastJudgmentOutcome = EHKJudgmentOutcome::NoCardB112;
-			Frame.ChildNumericValue = static_cast<int32>(EHKJudgmentOutcome::NoCardB112);
-			Frame.Step = 6U;
-			FHKFactParticipants P; P.ActorSeat = Ctx.Input.JudgeSeat; P.AffectedSeat = Ctx.Input.JudgeSeat;
+			FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(EHKJudgmentOutcome::NoCardB112);
+			FrameStack[FrameIdx].Step = 6U;
+			const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
+			FHKFactParticipants P; P.ActorSeat = JudgeSeatVal; P.AffectedSeat = JudgeSeatVal;
 			FString IgnErr;
-			if (!PublishSingleFact(EHKAtomicMoment::J07, EHKUnitKind::PerOpportunity, 0ULL, P, static_cast<int32>(EHKJudgmentOutcome::NoCardB112), TEXT("NoCardB112"), Frame.EventId, Frame.EventId, 0ULL, true, true, IgnErr))
+			if (!PublishSingleFact(EHKAtomicMoment::J07, EHKUnitKind::PerOpportunity, 0ULL, P, static_cast<int32>(EHKJudgmentOutcome::NoCardB112), TEXT("NoCardB112"), FrameParentId, FrameEventId, 0ULL, true, true, IgnErr))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			ExecutionLog.Add(FString::Printf(TEXT("JudgmentNoCardB112:Seat=%d"), Ctx.Input.JudgeSeat));
-			if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+			ExecutionLog.Add(FString::Printf(TEXT("JudgmentNoCardB112:Seat=%d"), JudgeSeatVal));
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 			return EHKStepOutcome::Completed;
 		}
 
 		const int32 TopCardId = Zones.GetDrawPile()[0];
+		const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
+		const FString ReasonVal = Ctx->Input.ReasonTag;
 		// 写前联合预演 J04 监听窗预算：若 J04 有可执行监听且预算不足，在动摸牌堆前拦截封口，原牌留堆。
 		FHKAtomicFactRecord J04Draft;
 		J04Draft.BattleId = BattleId;
 		J04Draft.RootEventId = CurrentRootEventId;
-		J04Draft.ParentEventId = Frame.EventId;
-		J04Draft.EventId = Frame.EventId;
+		J04Draft.ParentEventId = FrameParentId;
+		J04Draft.EventId = FrameEventId;
 		J04Draft.CommitSeq = NextCommitSeq;
 		J04Draft.FactId = NextFactId;
 		J04Draft.Moment = EHKAtomicMoment::J04;
 		J04Draft.UnitKind = EHKUnitKind::PerEntity;
 		J04Draft.UnitIndex = static_cast<uint64>(TopCardId);
-		J04Draft.Participants.ActorSeat = Ctx.Input.JudgeSeat;
-		J04Draft.Participants.AffectedSeat = Ctx.Input.JudgeSeat;
+		J04Draft.Participants.ActorSeat = JudgeSeatVal;
+		J04Draft.Participants.AffectedSeat = JudgeSeatVal;
 		J04Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
 		J04Draft.Amount = TopCardId;
-		J04Draft.ReasonTag = Ctx.Input.ReasonTag;
+		J04Draft.ReasonTag = ReasonVal;
 		FHKAtomicFactRecord J04Preview;
 		FString Err;
 		bool bJ04NeedsWin = false;
@@ -347,18 +392,18 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(FFlowFrame& Frame)
 		FHKCardMoveWriteInput MoveIn;
 		MoveIn.BattleId = BattleId;
 		MoveIn.RootEventId = CurrentRootEventId;
-		MoveIn.ParentEventId = Frame.EventId;
-		MoveIn.EventId = Frame.EventId;
+		MoveIn.ParentEventId = FrameParentId;
+		MoveIn.EventId = FrameEventId;
 		MoveIn.BusinessBatchId = NextBatchId++;
 		MoveIn.CommitSeq = NextCommitSeq++;
-		MoveIn.ActorSeat = Ctx.Input.JudgeSeat;
+		MoveIn.ActorSeat = JudgeSeatVal;
 		MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 		MoveIn.Reason = EHKCardMoveReason::UseCard;
 		MoveIn.ReasonTag = TEXT("JudgmentFlip");
 		FHeroKillCardMoveItem Item;
 		Item.EntityCardId = TopCardId;
 		Item.FromLocation = FHeroKillCardLocation::MakeDrawPile();
-		Item.ToLocation = FHeroKillCardLocation::MakeSettlement(Frame.EventId);
+		Item.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
 		MoveIn.BatchRequest.Items.Add(Item);
 
 		bool bFlipMoveNeedsWin = false;
@@ -372,6 +417,13 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(FFlowFrame& Frame)
 		{
 			return EHKStepOutcome::Faulted;
 		}
+
+		// 压栈前先保存续点，避免 CommitCardMove 内部 PushFrame 扩容后读写旧栈元素引用。
+		Ctx->FlippedEntityCardId = TopCardId;
+		Ctx->bPendingJ04AfterFlip = true;
+		Ctx->bHasReservedJ04 = bJ04NeedsWin;
+		FrameStack[FrameIdx].Step = 2U;
+
 		FHKCardMoveWriteResult Res;
 		if (!CommitCardMove(MoveTemp(MoveIn), true, Res, Err, bFlipMoveNeedsWin))
 		{
@@ -379,170 +431,199 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(FFlowFrame& Frame)
 			{
 				ReleaseReservedBudgetSlots(1);
 			}
-			SealFault(EHKFaultCode::InternalWriteFailure, TEXT("JudgmentFlip"), Err);
+			if (Outcome != EHKBattleOutcome::Faulted)
+			{
+				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("JudgmentFlip"), Err);
+			}
 			return EHKStepOutcome::Faulted;
 		}
-		Ctx.FlippedEntityCardId = TopCardId;
-		Frame.Step = 2U;
-		Ctx.bPendingJ04AfterFlip = true;
-		Ctx.bHasReservedJ04 = bJ04NeedsWin;
-		if (FrameStack.Last().EventId != Frame.EventId)
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx.bPendingJ04AfterFlip = false;
-		Ctx.bHasReservedJ04 = false;
+		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+		Ctx->bPendingJ04AfterFlip = false;
+		Ctx->bHasReservedJ04 = false;
 		{
 			J04Draft.CommitSeq = NextCommitSeq++;
 			J04Draft.FactId = NextFactId++;
 			FHKAtomicFactRecord J04Frozen;
 			if (!FHKAtomicFactBuilder::TryBuildBusinessFact(J04Draft, J04Frozen, Err)
-				|| !PublishAndPushWindow({ J04Frozen }, Frame.EventId, true, Err, bJ04NeedsWin))
+				|| !PublishAndPushWindow({ J04Frozen }, FrameEventId, true, Err, bJ04NeedsWin))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 	}
 
 	// Step 2: 逐人改判（从实际判定席起逆时针，每来源默认一次；旧牌立弃并先等弃牌子树结清，后席看最新牌）。
-	if (Frame.Step == 2U)
+	if (FrameStack[FrameIdx].Step == 2U)
 	{
-		if (Ctx.Input.bAllowModify)
+		if (Ctx->Input.bAllowModify)
 		{
-			while (Ctx.ModifyCursorOffset < SeatCount)
+			while (Ctx->ModifyCursorOffset < SeatCount)
 			{
-				const int32 CandSeat = GetSeatOffsetOrder(Ctx.Input.JudgeSeat, Ctx.ModifyCursorOffset);
-				++Ctx.ModifyCursorOffset;
-				if (IsSeatAlive(CandSeat) && GetProfile(CandSeat).bHasJudgeModify && !Ctx.ModifiedSeats.Contains(CandSeat))
+				const int32 CandSeat = GetSeatOffsetOrder(Ctx->Input.JudgeSeat, Ctx->ModifyCursorOffset);
+				++Ctx->ModifyCursorOffset;
+				if (IsSeatAlive(CandSeat) && GetProfile(CandSeat).bHasJudgeModify && !Ctx->ModifiedSeats.Contains(CandSeat))
 				{
-					Ctx.bWaitingDecision = true;
-					Ctx.WaitingResponderSeat = CandSeat;
+					Ctx->bWaitingDecision = true;
+					Ctx->WaitingResponderSeat = CandSeat;
 					FHKRequestOption InfoOpt;
 					InfoOpt.OpaqueToken = NextOpaqueToken++;
 					InfoOpt.bPublicCard = true;
-					InfoOpt.PublicEntityCardId = Ctx.FlippedEntityCardId;
-					InfoOpt.PublicLabel = FString::Printf(TEXT("CurrentJudgeCard=%d"), Ctx.FlippedEntityCardId);
-					OpenFlowRequest(Frame.EventId, CandSeat, EHKFlowRequestKind::JudgeModifyCard, true, TEXT("JudgeModify"), { InfoOpt });
+					InfoOpt.PublicEntityCardId = Ctx->FlippedEntityCardId;
+					InfoOpt.PublicLabel = FString::Printf(TEXT("CurrentJudgeCard=%d"), Ctx->FlippedEntityCardId);
+					OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::JudgeModifyCard, true, TEXT("JudgeModify"), { InfoOpt });
 					return EHKStepOutcome::WaitingInput;
 				}
 			}
 		}
-		Frame.Step = 3U;
+		FrameStack[FrameIdx].Step = 3U;
 	}
 
 	// Step 3: 按实际判定者有效花色求值 + 可选取牌窗口 + 最终牌唯一去向（已被取走不再弃置）。
-	if (Frame.Step == 3U)
+	if (FrameStack[FrameIdx].Step == 3U)
 	{
-		const FHeroKillEntityCard* FinalCard = Zones.FindEntityCard(Ctx.FlippedEntityCardId);
+		const FHeroKillEntityCard* FinalCard = Zones.FindEntityCard(Ctx->FlippedEntityCardId);
 		EHeroKillCardSuit FinalEffSuit = EHeroKillCardSuit::None;
 		int32 FinalRankNum = 0;
 		FString FinalCardIdStr;
 		if (FinalCard)
 		{
-			FinalEffSuit = QueryEffectiveSuit(Ctx.Input.JudgeSeat, *FinalCard);
+			FinalEffSuit = QueryEffectiveSuit(Ctx->Input.JudgeSeat, *FinalCard);
 			FinalCard->Rank.TryGetValue(FinalRankNum);
 			FinalCardIdStr = FinalCard->CardId;
-			Ctx.bMatched = HKJudgmentFlowInternal::DoesCardMatchJudgeCondition(Ctx.Input, FinalEffSuit, FinalRankNum);
+			Ctx->bMatched = HKJudgmentFlowInternal::DoesCardMatchJudgeCondition(Ctx->Input, FinalEffSuit, FinalRankNum);
 		}
-		LastJudgmentOutcome = Ctx.bMatched ? EHKJudgmentOutcome::Matched : EHKJudgmentOutcome::Unmatched;
-		Frame.ChildNumericValue = static_cast<int32>(LastJudgmentOutcome);
+		LastJudgmentOutcome = Ctx->bMatched ? EHKJudgmentOutcome::Matched : EHKJudgmentOutcome::Unmatched;
+		FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(LastJudgmentOutcome);
+		FrameStack[FrameIdx].Step = 4U;
+
+		const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
+		const int32 FlippedIdVal = Ctx->FlippedEntityCardId;
+		const bool bMatchedVal = Ctx->bMatched;
 		{
-			// 构造完整 J07 最终判定事实（固定最终牌实体号、有效花色、点数、牌名与结果）并开放监听窗。
 			FHKAtomicFactRecord Draft;
 			Draft.BattleId = BattleId;
 			Draft.RootEventId = CurrentRootEventId;
-			Draft.ParentEventId = Frame.EventId;
-			Draft.EventId = Frame.EventId;
+			Draft.ParentEventId = FrameParentId;
+			Draft.EventId = FrameEventId;
 			Draft.CommitSeq = NextCommitSeq++;
 			Draft.FactId = NextFactId++;
 			Draft.Moment = EHKAtomicMoment::J07;
 			Draft.UnitKind = EHKUnitKind::PerOpportunity;
-			Draft.Participants.ActorSeat = Ctx.Input.JudgeSeat;
-			Draft.Participants.AffectedSeat = Ctx.Input.JudgeSeat;
+			Draft.Participants.ActorSeat = JudgeSeatVal;
+			Draft.Participants.AffectedSeat = JudgeSeatVal;
 			Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
-			Draft.EntityCardIds = { Ctx.FlippedEntityCardId };
+			Draft.EntityCardIds = { FlippedIdVal };
 			Draft.EffectiveCardId = FinalCardIdStr;
 			Draft.Amount = static_cast<int32>(LastJudgmentOutcome);
 			Draft.ReasonTag = FString::Printf(TEXT("%s|Card=%d|Suit=%d|Rank=%d|Outcome=%d"),
-				*Ctx.Input.ReasonTag, Ctx.FlippedEntityCardId, static_cast<int32>(FinalEffSuit), FinalRankNum, static_cast<int32>(LastJudgmentOutcome));
+				*Ctx->Input.ReasonTag, FlippedIdVal, static_cast<int32>(FinalEffSuit), FinalRankNum, static_cast<int32>(LastJudgmentOutcome));
 			FHKAtomicFactRecord Frozen;
 			FString JErr;
 			if (!FHKAtomicFactBuilder::TryBuildBusinessFact(Draft, Frozen, JErr)
-				|| !PublishAndPushWindow({ Frozen }, Frame.EventId, true, JErr))
+				|| !PublishAndPushWindow({ Frozen }, FrameEventId, true, JErr))
 			{
 				return EHKStepOutcome::Faulted;
 			}
 		}
 
 		ExecutionLog.Add(FString::Printf(TEXT("JudgmentEvaluated:Seat=%d:Card=%d:Matched=%d"),
-			Ctx.Input.JudgeSeat, Ctx.FlippedEntityCardId, Ctx.bMatched ? 1 : 0));
+			JudgeSeatVal, FlippedIdVal, bMatchedVal ? 1 : 0));
 
-		// 统一转入 Step 4 处理可选取牌窗（无论 J07 是否挂起均只在 Step 4 签发一次，杜绝放弃后重复询问）。
-		Frame.Step = 4U;
-		if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
 	// Step 4: 可选最终判定牌取牌窗口（先推进至 Step 5 再签发，确保接受或放弃后均仅此一次）。
-	if (Frame.Step == 4U)
+	if (FrameStack[FrameIdx].Step == 4U)
 	{
-		Frame.Step = 5U;
-		if (Ctx.Input.bAllowTakeFinalCard && !Ctx.bFinalCardTaken && IsSeatAlive(Ctx.Input.TakeFinalCardSeat)
-			&& Zones.GetSettlementCardsByEvent(Frame.EventId).Contains(Ctx.FlippedEntityCardId))
+		FrameStack[FrameIdx].Step = 5U;
+		if (Ctx->Input.bAllowTakeFinalCard && !Ctx->bFinalCardTaken && IsSeatAlive(Ctx->Input.TakeFinalCardSeat)
+			&& Zones.GetSettlementCardsByEvent(FrameEventId).Contains(Ctx->FlippedEntityCardId))
 		{
-			Ctx.bWaitingDecision = true;
-			Ctx.WaitingResponderSeat = Ctx.Input.TakeFinalCardSeat;
-			OpenFlowRequest(Frame.EventId, Ctx.Input.TakeFinalCardSeat, EHKFlowRequestKind::JudgeTakeCard, true, TEXT("JudgeTakeFinalCard"), {});
+			Ctx->bWaitingDecision = true;
+			Ctx->WaitingResponderSeat = Ctx->Input.TakeFinalCardSeat;
+			OpenFlowRequest(FrameEventId, Ctx->Input.TakeFinalCardSeat, EHKFlowRequestKind::JudgeTakeCard, true, TEXT("JudgeTakeFinalCard"), {});
 			return EHKStepOutcome::WaitingInput;
 		}
 	}
-	if (Frame.Step == 5U)
+	if (FrameStack[FrameIdx].Step == 5U)
 	{
-		if (!Frame.bExitCleaned)
+		if (!FrameStack[FrameIdx].bExitCleaned)
 		{
-			Frame.bExitCleaned = true;
-			if (!Ctx.bFinalCardTaken)
+			FrameStack[FrameIdx].bExitCleaned = true;
+			if (!Ctx->bFinalCardTaken)
 			{
 				FString IgnoredErr;
-				if (!RecycleSettlementCardsForEvent(Frame.EventId, Ctx.Input.JudgeSeat, IgnoredErr, true))
+				if (!RecycleSettlementCardsForEvent(FrameEventId, Ctx->Input.JudgeSeat, IgnoredErr, true))
 				{
 					return EHKStepOutcome::Faulted;
 				}
-				if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+				Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+				if (!Ctx) return EHKStepOutcome::Faulted;
 			}
 		}
-		Frame.Step = 6U;
+		FrameStack[FrameIdx].Step = 6U;
 		{
-			FHKFactParticipants P; P.ActorSeat = Ctx.Input.JudgeSeat; P.AffectedSeat = Ctx.Input.JudgeSeat;
+			FHKFactParticipants P; P.ActorSeat = Ctx->Input.JudgeSeat; P.AffectedSeat = Ctx->Input.JudgeSeat;
 			FString IgnErr;
-			if (!PublishSingleFact(EHKAtomicMoment::J08, EHKUnitKind::PerOpportunity, 0ULL, P, Ctx.bFinalCardTaken ? 1 : 0, Ctx.Input.ReasonTag, Frame.EventId, Frame.EventId, 0ULL, true, true, IgnErr))
+			if (!PublishSingleFact(EHKAtomicMoment::J08, EHKUnitKind::PerOpportunity, 0ULL, P, Ctx->bFinalCardTaken ? 1 : 0, Ctx->Input.ReasonTag, FrameParentId, FrameEventId, 0ULL, true, true, IgnErr))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 	}
-	if (Frame.Step == 6U && Ctx.bMatched && Ctx.Input.DrawOnMatchCount > 0 && IsSeatAlive(Ctx.Input.JudgeSeat))
+	if (FrameStack[FrameIdx].Step == 6U && Ctx->bMatched && Ctx->Input.DrawOnMatchCount > 0 && IsSeatAlive(Ctx->Input.JudgeSeat))
 	{
-		Frame.Step = 7U;
+		FrameStack[FrameIdx].Step = 7U;
 		FHKDrawWriteInput DIn;
-		DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = Frame.EventId; DIn.EventId = NextEventId++;
+		DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = FrameEventId; DIn.EventId = NextEventId++;
 		DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
-		DIn.ActorSeat = Ctx.Input.JudgeSeat; DIn.BeneficiarySeat = Ctx.Input.JudgeSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
-		DIn.RequestedCount = Ctx.Input.DrawOnMatchCount; DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = Ctx.Input.ReasonTag;
+		DIn.ActorSeat = Ctx->Input.JudgeSeat; DIn.BeneficiarySeat = Ctx->Input.JudgeSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
+		DIn.RequestedCount = Ctx->Input.DrawOnMatchCount; DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = Ctx->Input.ReasonTag;
 		FHKCardMoveWriteResult DRes; FString DErr;
 		if (!CommitDrawCards(MoveTemp(DIn), true, DRes, DErr))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 	}
 	return EHKStepOutcome::Completed;
 }
 
-bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError)
+bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
-	FJudgmentContext& Ctx = JudgmentPool[Frame.PoolIndex];
+	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("判定帧索引无效"); return false; }
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FJudgmentContext* Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+	if (!Ctx) { OutError = TEXT("判定帧池槽已失效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::JudgeBeforeCancel)
 	{
@@ -557,7 +638,7 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 				return false;
 			}
 			FHKCardMoveWriteInput CostIn;
-			CostIn.BattleId = BattleId; CostIn.RootEventId = CurrentRootEventId; CostIn.ParentEventId = Frame.EventId; CostIn.EventId = NextEventId++;
+			CostIn.BattleId = BattleId; CostIn.RootEventId = CurrentRootEventId; CostIn.ParentEventId = FrameEventId; CostIn.EventId = NextEventId++;
 			CostIn.BusinessBatchId = NextBatchId++; CostIn.CommitSeq = NextCommitSeq++;
 			CostIn.ActorSeat = Sub.ResponderSeat; CostIn.TurnOwnerSeat = TurnOwnerSeat;
 			CostIn.Reason = EHKCardMoveReason::CostPayment; CostIn.ReasonTag = TEXT("JudgeBeforeCancelCost");
@@ -568,14 +649,16 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 			{
 				return false;
 			}
+			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return false;
 		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
 		if (Sub.bAccept)
 		{
-			Ctx.bCancelledBeforeFlip = true;
-			Ctx.CancelCursorOffset = SeatCount; // 首位支付成功即停止后续询问
+			Ctx->bCancelledBeforeFlip = true;
+			Ctx->CancelCursorOffset = SeatCount;
 		}
 		return true;
 	}
@@ -586,7 +669,7 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 		{
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
 			return true;
 		}
 
@@ -598,13 +681,13 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 			return false;
 		}
 
-		const int32 OldCardId = Ctx.FlippedEntityCardId;
-		// 单批原子移动新牌入结算区 + 旧牌离结算区入弃牌堆，写前预留完整预算并统一派发离场/空手/失装备子树。
+		const int32 OldCardId = Ctx->FlippedEntityCardId;
+		const int32 NewCardId = NewCard->EntityCardId;
 		FHKCardMoveWriteInput SwapIn;
 		SwapIn.BattleId = BattleId;
 		SwapIn.RootEventId = CurrentRootEventId;
-		SwapIn.ParentEventId = Frame.EventId;
-		SwapIn.EventId = Frame.EventId;
+		SwapIn.ParentEventId = FrameEventId;
+		SwapIn.EventId = NextEventId++;
 		SwapIn.BusinessBatchId = NextBatchId++;
 		SwapIn.CommitSeq = NextCommitSeq++;
 		SwapIn.ActorSeat = Sub.ResponderSeat;
@@ -612,35 +695,33 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 		SwapIn.Reason = EHKCardMoveReason::RespondCard;
 		SwapIn.ReasonTag = TEXT("JudgeModifyAtomicSwap");
 		FHeroKillCardMoveItem PutItem;
-		PutItem.EntityCardId = NewCard->EntityCardId;
+		PutItem.EntityCardId = NewCardId;
 		PutItem.FromLocation = NewCard->Location;
-		PutItem.ToLocation = FHeroKillCardLocation::MakeSettlement(Frame.EventId);
+		PutItem.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
 		SwapIn.BatchRequest.Items.Add(PutItem);
 		FHeroKillCardMoveItem OldItem;
 		OldItem.EntityCardId = OldCardId;
-		OldItem.FromLocation = FHeroKillCardLocation::MakeSettlement(Frame.EventId);
+		OldItem.FromLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
 		OldItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		SwapIn.BatchRequest.Items.Add(OldItem);
 
-		// 联合预演改判移牌窗口与 J06 监听窗预算，先预留再单批提交，且将 J06 延至移牌子树结清后顺次派发。
 		bool bSwapNeedsWin = false;
 		if (!PreviewCardMoveNeedsWindow(SwapIn, true, bSwapNeedsWin, OutError))
 		{
 			return false;
 		}
 		FHKAtomicFactRecord J06Draft;
-		J06Draft.BattleId = BattleId; J06Draft.RootEventId = CurrentRootEventId; J06Draft.ParentEventId = Frame.EventId;
-		J06Draft.EventId = Frame.EventId; J06Draft.CommitSeq = NextCommitSeq; J06Draft.FactId = NextFactId;
+		J06Draft.BattleId = BattleId; J06Draft.RootEventId = CurrentRootEventId; J06Draft.ParentEventId = FrameParentId;
+		J06Draft.EventId = FrameEventId; J06Draft.CommitSeq = NextCommitSeq; J06Draft.FactId = NextFactId;
 		J06Draft.Moment = EHKAtomicMoment::J06; J06Draft.UnitKind = EHKUnitKind::PerOpportunity;
-		J06Draft.Participants.ActorSeat = Sub.ResponderSeat; J06Draft.Participants.AffectedSeat = Ctx.Input.JudgeSeat; J06Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
-		J06Draft.Amount = NewCard->EntityCardId; J06Draft.ReasonTag = Ctx.Input.ReasonTag;
+		J06Draft.Participants.ActorSeat = Sub.ResponderSeat; J06Draft.Participants.AffectedSeat = Ctx->Input.JudgeSeat; J06Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
+		J06Draft.Amount = NewCardId; J06Draft.ReasonTag = Ctx->Input.ReasonTag;
 		FHKAtomicFactRecord J06Preview;
 		bool bJ06NeedsWin = false;
 		if (FHKAtomicFactBuilder::TryBuildBusinessFact(J06Draft, J06Preview, OutError))
 		{
 			bJ06NeedsWin = HasAnyExecutableListenerForProjections({ J06Preview });
 		}
-		// 改判移牌窗与 J06 监听窗合并为单次写前联合预留，避免移牌落地后才发现 J06 预算不足或重复计费。
 		const int32 TotalModifySlots = (bSwapNeedsWin ? 1 : 0) + (bJ06NeedsWin ? 1 : 0);
 		if (TotalModifySlots > 0 && !TryReserveBudgetSlots(TotalModifySlots, TEXT("JudgeModifyJointPreReserve"), OutError))
 		{
@@ -655,21 +736,23 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 			}
 			return false;
 		}
+		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return false;
 
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
-		Ctx.ModifiedSeats.Add(Sub.ResponderSeat);
-		Ctx.FlippedEntityCardId = NewCard->EntityCardId;
-		if (FrameStack.Last().EventId != Frame.EventId)
+		Ctx->bWaitingDecision = false;
+		Ctx->ModifiedSeats.Add(Sub.ResponderSeat);
+		Ctx->FlippedEntityCardId = NewCardId;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
-			Ctx.bWaitingDiscardSubtree = true;
+			Ctx->bWaitingDiscardSubtree = true;
 		}
-		Ctx.bPendingJ06AfterModify = true;
-		Ctx.PendingJ06ActorSeat = Sub.ResponderSeat;
-		Ctx.PendingJ06NewCardId = NewCard->EntityCardId;
-		Ctx.bHasReservedJ06 = bJ06NeedsWin;
-		ExecutionLog.Add(FString::Printf(TEXT("JudgeModified:Seat=%d:Old=%d:New=%d"), Sub.ResponderSeat, OldCardId, NewCard->EntityCardId));
+		Ctx->bPendingJ06AfterModify = true;
+		Ctx->PendingJ06ActorSeat = Sub.ResponderSeat;
+		Ctx->PendingJ06NewCardId = NewCardId;
+		Ctx->bHasReservedJ06 = bJ06NeedsWin;
+		ExecutionLog.Add(FString::Printf(TEXT("JudgeModified:Seat=%d:Old=%d:New=%d"), Sub.ResponderSeat, OldCardId, NewCardId));
 		return true;
 	}
 
@@ -677,13 +760,15 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 	{
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
 		if (Sub.bAccept)
 		{
+			const int32 FlippedIdVal = Ctx->FlippedEntityCardId;
+			Ctx->bFinalCardTaken = true;
 			FHKCardMoveWriteInput TakeIn;
 			TakeIn.BattleId = BattleId;
 			TakeIn.RootEventId = CurrentRootEventId;
-			TakeIn.ParentEventId = Frame.EventId;
+			TakeIn.ParentEventId = FrameEventId;
 			TakeIn.EventId = NextEventId++;
 			TakeIn.BusinessBatchId = NextBatchId++;
 			TakeIn.CommitSeq = NextCommitSeq++;
@@ -692,8 +777,8 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 			TakeIn.Reason = EHKCardMoveReason::JudgmentTake;
 			TakeIn.ReasonTag = TEXT("JudgeTakeFinal");
 			FHeroKillCardMoveItem Item;
-			Item.EntityCardId = Ctx.FlippedEntityCardId;
-			Item.FromLocation = FHeroKillCardLocation::MakeSettlement(Frame.EventId);
+			Item.EntityCardId = FlippedIdVal;
+			Item.FromLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
 			Item.ToLocation = FHeroKillCardLocation::MakeHand(Sub.ResponderSeat);
 			TakeIn.BatchRequest.Items.Add(Item);
 			FHKCardMoveWriteResult Res;
@@ -701,7 +786,6 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlo
 			{
 				return false;
 			}
-			Ctx.bFinalCardTaken = true;
 		}
 		return true;
 	}

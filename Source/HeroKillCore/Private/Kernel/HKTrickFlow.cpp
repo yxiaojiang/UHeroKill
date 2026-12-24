@@ -65,14 +65,14 @@ namespace HKTrickFlowInternal
 
 bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
+	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
 		OutError = TEXT("对局未开始或已结束，无法发起锦囊");
 		return false;
 	}
-	if (OpenRequest.bOpen)
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("存在未结清开放请求，禁止并发发起新锦囊");
 		return false;
 	}
 	if (!IsSeatAlive(Input.ActorSeat))
@@ -81,11 +81,11 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		return false;
 	}
 
-	const bool bIsNewRoot = (FrameStack.Num() == 0);
-	const uint64 ParentEv = bIsNewRoot ? 0ULL : FrameStack.Last().EventId;
+	const bool bIsNewRoot = true;
+	const uint64 ParentEv = 0ULL;
 	const FHKSeatCombatProfile ActorProf = GetProfile(Input.ActorSeat);
 	const bool bHasZeroBackingAuth = !Input.SourceKey.IsEmpty() && ActorProf.AuthorizedZeroBackingSources.Contains(Input.SourceKey);
-	const bool bHasConvertAuth = !Input.SourceKey.IsEmpty() && ActorProf.AuthorizedConvertSources.Contains(Input.SourceKey);
+	const bool bHasConvertAuth = IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick);
 	FString ResolvedCardId = Input.EffectiveCardId;
 	HKTrickFlowInternal::FHKTrickCardRuleSpec RuleSpec;
 
@@ -354,7 +354,7 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	FHKCardMoveWriteInput PreviewMoveIn;
 	PreviewMoveIn.BattleId = BattleId;
 	PreviewMoveIn.RootEventId = bIsNewRoot ? PreviewTrickEv : CurrentRootEventId;
-	PreviewMoveIn.ParentEventId = PreviewTrickEv;
+	PreviewMoveIn.ParentEventId = ParentEv;
 	PreviewMoveIn.EventId = PreviewTrickEv;
 	PreviewMoveIn.BusinessBatchId = NextBatchId;
 	PreviewMoveIn.CommitSeq = NextCommitSeq;
@@ -390,7 +390,10 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Nullify="), Input.AllowedNullifyCardIds);
 		const FString Cmd = FString::Printf(TEXT("BeginTrick(Actor=%d,Card=%s,%s)"),
 			Input.ActorSeat, *ResolvedCardId, *WlStr);
-		ResetDiagnosticAndCommand(Cmd, { WlStr });
+		if (!BeginFreshRootScope(Cmd, { WlStr }, false, OutError, false))
+		{
+			return false;
+		}
 	}
 
 	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0);
@@ -399,20 +402,19 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		return false;
 	}
 
-	FTrickContext Ctx;
-	Ctx.bActive = true;
+	int32 PoolIdx = INDEX_NONE;
+	uint32 PoolGen = 0U;
+	FTrickContext& Ctx = TrickPool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
 	Ctx.DerivedAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : FMath::Max(1, Input.Amount);
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
-	// 普通锦囊无懈资格由牌定义派生，仅当来源具备真实授权（如红颜决斗）才允许关闭无懈。
 	Ctx.bDerivedCanBeNullified = (bHasZeroBackingAuth || bHasConvertAuth) ? Input.bCanBeNullified : RuleSpec.bDefaultNullifiable;
 	Ctx.ResolvedTargets = MoveTemp(PreResolvedTargets);
 	ExecutionLog.Append(TargetResolveLogs);
 
-	const int32 PoolIdx = TrickPool.Add(MoveTemp(Ctx));
 	uint64 TrickEv = 0ULL;
-	if (!PushFrame(EHKFlowFrameKind::TrickResolve, ParentEv, PoolIdx, true, TrickEv, OutError, true))
+	if (!PushFrame(EHKFlowFrameKind::TrickResolve, ParentEv, PoolIdx, PoolGen, true, TrickEv, OutError, true, bIsNewRoot))
 	{
 		if (bMoveNeedsWin) ReleaseReservedBudgetSlots(1);
 		return false;
@@ -420,36 +422,41 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	OutRootEventId = TrickEv;
 	bAnyProgressThisRound = true;
 
-	// 将锦囊底牌（含授权零底牌）经唯一写点提交以产出 C03 逻辑用牌事实（直接消费已预留槽，不释放重预留）。
 	PreviewMoveIn.RootEventId = CurrentRootEventId;
-	PreviewMoveIn.ParentEventId = TrickEv;
+	PreviewMoveIn.ParentEventId = ParentEv;
 	PreviewMoveIn.EventId = TrickEv;
 	PreviewMoveIn.BusinessBatchId = NextBatchId++;
 	PreviewMoveIn.CommitSeq = NextCommitSeq++;
 	PreviewMoveIn.LogicalCard->LogicalCardId = TrickEv;
+	for (FHeroKillCardMoveItem& It : PreviewMoveIn.BatchRequest.Items)
+	{
+		if (It.ToLocation.Zone == EHeroKillCardZone::Settlement)
+		{
+			It.ToLocation = FHeroKillCardLocation::MakeSettlement(TrickEv);
+		}
+	}
 	FHKCardMoveWriteResult MoveRes;
 	if (!CommitCardMove(MoveTemp(PreviewMoveIn), true, MoveRes, OutError, bMoveNeedsWin))
 	{
 		return false;
 	}
 
-	// 五谷丰登：开局亮牌进入结算区公开池（不算任何席获得），并按威强优先序排列选牌席。
 	if (Input.Kind == EHKTrickKind::Harvest)
 	{
-		FTrickContext& TC = TrickPool[PoolIdx];
-		if (TC.ResolvedTargets.Num() > 0)
+		FTrickContext* TC = TrickPool.Find(PoolIdx, PoolGen);
+		if (TC && TC->ResolvedTargets.Num() > 0)
 		{
 			FHKDrawWriteInput DrawIn;
 			DrawIn.BattleId = BattleId;
 			DrawIn.RootEventId = CurrentRootEventId;
 			DrawIn.ParentEventId = TrickEv;
-			DrawIn.EventId = TrickEv;
+			DrawIn.EventId = NextEventId++;
 			DrawIn.BusinessBatchId = NextBatchId++;
 			DrawIn.CommitSeq = NextCommitSeq++;
 			DrawIn.ActorSeat = Input.ActorSeat;
 			DrawIn.BeneficiarySeat = INDEX_NONE;
 			DrawIn.TurnOwnerSeat = TurnOwnerSeat;
-			DrawIn.RequestedCount = TC.ResolvedTargets.Num();
+			DrawIn.RequestedCount = TC->ResolvedTargets.Num();
 			DrawIn.Reason = EHKCardMoveReason::HarvestReveal;
 			DrawIn.DestinationKind = EHKDrawDestinationKind::SettlementPublicPool;
 			DrawIn.SettlementEventId = TrickEv;
@@ -459,21 +466,23 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 			{
 				return false;
 			}
-			TC.HarvestPoolCardIds = DrawRes.DrawnEntityIds;
-			ActiveHarvestPool = TC.HarvestPoolCardIds;
+			TC = TrickPool.Find(PoolIdx, PoolGen);
+			if (!TC) return false;
+			TC->HarvestPoolCardIds = DrawRes.DrawnEntityIds;
+			ActiveHarvestPool = TC->HarvestPoolCardIds;
 
-			if (Input.PriorityHarvestSeat != INDEX_NONE && TC.ResolvedTargets.Contains(Input.PriorityHarvestSeat))
+			if (Input.PriorityHarvestSeat != INDEX_NONE && TC->ResolvedTargets.Contains(Input.PriorityHarvestSeat))
 			{
-				TC.HarvestOrderSeats.Add(Input.PriorityHarvestSeat);
+				TC->HarvestOrderSeats.Add(Input.PriorityHarvestSeat);
 			}
-			for (int32 S : TC.ResolvedTargets)
+			for (int32 S : TC->ResolvedTargets)
 			{
-				if (!TC.HarvestOrderSeats.Contains(S))
+				if (!TC->HarvestOrderSeats.Contains(S))
 				{
-					TC.HarvestOrderSeats.Add(S);
+					TC->HarvestOrderSeats.Add(S);
 				}
 			}
-			TC.ResolvedTargets = TC.HarvestOrderSeats;
+			TC->ResolvedTargets = TC->HarvestOrderSeats;
 		}
 	}
 
@@ -489,188 +498,208 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	return true;
 }
 
-EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(FFlowFrame& Frame)
+EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 {
-	FTrickContext& Ctx = TrickPool[Frame.PoolIndex];
-	if (Ctx.bWaitingDecision)
+	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FTrickContext* Ctx = TrickPool.Find(PoolIdx, PoolGen);
+	if (!Ctx)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepTrickFrame"), TEXT("锦囊帧池槽已失效或世代不匹配"));
+		return EHKStepOutcome::Faulted;
+	}
+	if (Ctx->bWaitingDecision)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
 
-	if (Frame.bHasChildResult)
+	if (FrameStack[FrameIdx].bHasChildResult)
 	{
-		const int32 ChildVal = Frame.ChildNumericValue;
-		Frame.bHasChildResult = false;
-		if (Ctx.bWaitingNullify)
+		const int32 ChildVal = FrameStack[FrameIdx].ChildNumericValue;
+		FrameStack[FrameIdx].bHasChildResult = false;
+		if (Ctx->bWaitingNullify)
 		{
-			Ctx.bWaitingNullify = false;
-			Ctx.bCurrentTargetNegated = (ChildVal != 0);
-			if (Ctx.bCurrentTargetNegated)
+			Ctx->bWaitingNullify = false;
+			Ctx->bCurrentTargetNegated = (ChildVal != 0);
+			if (Ctx->bCurrentTargetNegated)
 			{
-				// 本目标被无懈，直接跳至下一目标（不影响其他目标）。
-				++Ctx.CurrentTargetIdx;
+				++Ctx->CurrentTargetIdx;
 			}
 			else
 			{
-				// 未被无懈：进入本目标真实结算（设置 Step=1 表示已过无懈）。
-				Frame.Step = 1U;
+				FrameStack[FrameIdx].Step = 1U;
 			}
 		}
-		else if (Ctx.bWaitingSubFrame)
+		else if (Ctx->bWaitingSubFrame)
 		{
-			Ctx.bWaitingSubFrame = false;
-			++Ctx.CurrentTargetIdx;
-			Frame.Step = 0U;
+			Ctx->bWaitingSubFrame = false;
+			++Ctx->CurrentTargetIdx;
+			FrameStack[FrameIdx].Step = 0U;
 		}
 	}
 
-	while (Ctx.CurrentTargetIdx < Ctx.ResolvedTargets.Num())
+	while (Ctx->CurrentTargetIdx < Ctx->ResolvedTargets.Num())
 	{
-		// R1-05/B76：多目标锦囊/群攻发起者中途阵亡即停后续目标，已结不退，随后走 N2 回收底牌。
-		if (!IsSeatAlive(Ctx.Input.ActorSeat))
+		if (!IsSeatAlive(Ctx->Input.ActorSeat))
 		{
 			ExecutionLog.Add(FString::Printf(TEXT("TrickStoppedByActorDeathB76:Actor=%d:Remaining=%d"),
-				Ctx.Input.ActorSeat, Ctx.ResolvedTargets.Num() - Ctx.CurrentTargetIdx));
+				Ctx->Input.ActorSeat, Ctx->ResolvedTargets.Num() - Ctx->CurrentTargetIdx));
 			break;
 		}
-		const int32 TargetSeat = Ctx.ResolvedTargets[Ctx.CurrentTargetIdx];
+		const int32 TargetSeat = Ctx->ResolvedTargets[Ctx->CurrentTargetIdx];
 		if (!IsSeatAlive(TargetSeat))
 		{
-			++Ctx.CurrentTargetIdx;
-			Frame.Step = 0U;
+			++Ctx->CurrentTargetIdx;
+			FrameStack[FrameIdx].Step = 0U;
 			continue;
 		}
 
-		// Step 0: 若允许无懈则先开启本目标的多层无懈链（仅授权禁无懈可跳过）。
-		if (Frame.Step == 0U)
+		if (FrameStack[FrameIdx].Step == 0U)
 		{
-			if (Ctx.bDerivedCanBeNullified)
+			if (Ctx->bDerivedCanBeNullified)
 			{
-				FNullifyContext NCtx;
-				NCtx.bActive = true;
-				NCtx.OriginActorSeat = Ctx.Input.ActorSeat;
+				const int32 ActorSeatVal = Ctx->Input.ActorSeat;
+				const FString TargetCardVal = Ctx->ResolvedEffectiveCardId;
+				const TArray<FString> AllowedNullifyVal = Ctx->Input.AllowedNullifyCardIds;
+				Ctx->bWaitingNullify = true;
+
+				int32 NIdx = INDEX_NONE;
+				uint32 NGen = 0U;
+				FNullifyContext& NCtx = NullifyPool.Acquire(NIdx, NGen);
+				NCtx.OriginActorSeat = ActorSeatVal;
 				NCtx.TargetSeat = TargetSeat;
-				NCtx.TargetCardId = Ctx.ResolvedEffectiveCardId;
-				NCtx.AllowedNullifyCardIds = Ctx.Input.AllowedNullifyCardIds;
-				const int32 NIdx = NullifyPool.Add(MoveTemp(NCtx));
+				NCtx.TargetCardId = TargetCardVal;
+				NCtx.AllowedNullifyCardIds = AllowedNullifyVal;
 				uint64 NEv = 0ULL;
 				FString Err;
-				if (!PushFrame(EHKFlowFrameKind::NullifyChain, Frame.EventId, NIdx, true, NEv, Err))
+				if (!PushFrame(EHKFlowFrameKind::NullifyChain, FrameEventId, NIdx, NGen, true, NEv, Err))
 				{
 					return EHKStepOutcome::Faulted;
 				}
-				Ctx.bWaitingNullify = true;
 				return EHKStepOutcome::PushedChild;
 			}
-			Frame.Step = 1U;
+			FrameStack[FrameIdx].Step = 1U;
 		}
 
-		// Step 1: 逐类型执行本目标效果（数量、偷取与无懈均取自牌定义派生字段，不信赖自报字符串或随意数值）
-		if (Ctx.Input.Kind == EHKTrickKind::NormalDraw)
+		if (Ctx->Input.Kind == EHKTrickKind::NormalDraw)
 		{
+			++Ctx->CurrentTargetIdx;
+			FrameStack[FrameIdx].Step = 0U;
 			FHKDrawWriteInput DIn;
-			DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = Frame.EventId; DIn.EventId = NextEventId++;
+			DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = FrameEventId; DIn.EventId = NextEventId++;
 			DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
-			DIn.ActorSeat = Ctx.Input.ActorSeat; DIn.BeneficiarySeat = TargetSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
-			DIn.RequestedCount = Ctx.DerivedAmount;
-			DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = Ctx.ResolvedEffectiveCardId;
+			DIn.ActorSeat = Ctx->Input.ActorSeat; DIn.BeneficiarySeat = TargetSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
+			DIn.RequestedCount = Ctx->DerivedAmount;
+			DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = Ctx->ResolvedEffectiveCardId;
 			FHKCardMoveWriteResult Res;
 			FString Err;
 			if (!CommitDrawCards(MoveTemp(DIn), true, Res, Err))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			++Ctx.CurrentTargetIdx;
-			Frame.Step = 0U;
-			if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = TrickPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 			continue;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::NormalDamage)
+		if (Ctx->Input.Kind == EHKTrickKind::NormalDamage)
 		{
+			Ctx->bWaitingSubFrame = true;
 			FHKDamageInput Dmg;
-			Dmg.SourceSeat = Ctx.Input.ActorSeat; Dmg.TargetSeat = TargetSeat;
+			Dmg.SourceSeat = Ctx->Input.ActorSeat; Dmg.TargetSeat = TargetSeat;
 			Dmg.Category = EHKDamageCategory::GroupTrick;
-			Dmg.BaseAmount = Ctx.DerivedAmount;
-			Dmg.BackingCardIds = Ctx.Input.BackingCardIds;
-			Dmg.ParentEventId = Frame.EventId;
+			Dmg.BaseAmount = Ctx->DerivedAmount;
+			Dmg.BackingCardIds = Ctx->Input.BackingCardIds;
+			Dmg.ParentEventId = FrameEventId;
 			uint64 DmgEv = 0ULL; FString Err;
-			if (!TryBeginDamage(Dmg, DmgEv, Err)) return EHKStepOutcome::Faulted;
-			Ctx.bWaitingSubFrame = true;
+			if (!BeginDamageInternal(Dmg, true, DmgEv, Err)) return EHKStepOutcome::Faulted;
 			return EHKStepOutcome::PushedChild;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::NormalDiscardOrSteal)
+		if (Ctx->Input.Kind == EHKTrickKind::NormalDiscardOrSteal)
 		{
-			// 釜底抽薪（弃置）或探囊取物（偷取入发动者手牌）：压入顺次三区选牌子帧，走不透明令牌盲选。
-			FSeqDiscardContext SD;
-			SD.bActive = true;
-			SD.ActorSeat = Ctx.Input.ActorSeat;
+			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
+			const int32 DerivedAmtVal = Ctx->DerivedAmount;
+			const bool bStealVal = Ctx->bDerivedStealToActor;
+			Ctx->bWaitingSubFrame = true;
+
+			int32 SDIdx = INDEX_NONE;
+			uint32 SDGen = 0U;
+			FSeqDiscardContext& SD = SeqDiscardPool.Acquire(SDIdx, SDGen);
+			SD.ActorSeat = ActorSeatVal;
 			SD.TargetSeat = TargetSeat;
-			SD.MaxCount = Ctx.DerivedAmount;
-			SD.bStealToActor = Ctx.bDerivedStealToActor;
-			const int32 SDIdx = SeqDiscardPool.Add(MoveTemp(SD));
+			SD.MaxCount = DerivedAmtVal;
+			SD.bStealToActor = bStealVal;
 			uint64 SDEv = 0ULL;
 			FString Err;
-			if (!PushFrame(EHKFlowFrameKind::SequentialDiscard, Frame.EventId, SDIdx, true, SDEv, Err))
+			if (!PushFrame(EHKFlowFrameKind::SequentialDiscard, FrameEventId, SDIdx, SDGen, true, SDEv, Err))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			Ctx.bWaitingSubFrame = true;
 			return EHKStepOutcome::PushedChild;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::PeachGarden)
+		if (Ctx->Input.Kind == EHKTrickKind::PeachGarden)
 		{
+			const int32 DerivedAmtVal = Ctx->DerivedAmount;
+			++Ctx->CurrentTargetIdx;
+			FrameStack[FrameIdx].Step = 0U;
 			int32 Actual = 0; FString IgnoredErr;
-			TryRecoverHp(TargetSeat, Ctx.DerivedAmount, TEXT("PeachGarden"), Actual, IgnoredErr);
-			++Ctx.CurrentTargetIdx;
-			Frame.Step = 0U;
-			if (FrameStack.Last().EventId != Frame.EventId) return EHKStepOutcome::PushedChild;
+			ExecuteRecoverHpInCurrentRoot(TargetSeat, DerivedAmtVal, TEXT("PeachGarden"), FrameEventId, Actual, IgnoredErr);
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = TrickPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 			continue;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::Duel)
+		if (Ctx->Input.Kind == EHKTrickKind::Duel)
 		{
-			if (Ctx.DuelTurnSeat == INDEX_NONE)
+			if (Ctx->DuelTurnSeat == INDEX_NONE)
 			{
-				Ctx.DuelTurnSeat = TargetSeat;
-				Ctx.DuelOtherSeat = Ctx.Input.ActorSeat;
-				Ctx.DuelRequiredSlash = FMath::Max(1, Ctx.Input.Amount);
-				Ctx.DuelProvidedSlash = 0;
+				Ctx->DuelTurnSeat = TargetSeat;
+				Ctx->DuelOtherSeat = Ctx->Input.ActorSeat;
+				Ctx->DuelRequiredSlash = FMath::Max(1, Ctx->Input.Amount);
+				Ctx->DuelProvidedSlash = 0;
 			}
-			Ctx.bWaitingDecision = true;
-			OpenFlowRequest(Frame.EventId, Ctx.DuelTurnSeat, EHKFlowRequestKind::DuelResponseSlash, true, TEXT("DuelSlash"), {});
+			Ctx->bWaitingDecision = true;
+			OpenFlowRequest(FrameEventId, Ctx->DuelTurnSeat, EHKFlowRequestKind::DuelResponseSlash, true, TEXT("DuelSlash"), {});
 			return EHKStepOutcome::WaitingInput;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::Collateral)
+		if (Ctx->Input.Kind == EHKTrickKind::Collateral)
 		{
-			Ctx.CollateralTargetSeat = TargetSeat;
-			Ctx.CollateralVictimSeat = Ctx.Input.CollateralVictimSeat;
-			Ctx.bWaitingDecision = true;
-			OpenFlowRequest(Frame.EventId, TargetSeat, EHKFlowRequestKind::CollateralStrikeOrYield, true, TEXT("CollateralChoice"), {});
+			Ctx->CollateralTargetSeat = TargetSeat;
+			Ctx->CollateralVictimSeat = Ctx->Input.CollateralVictimSeat;
+			Ctx->bWaitingDecision = true;
+			OpenFlowRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::CollateralStrikeOrYield, true, TEXT("CollateralChoice"), {});
 			return EHKStepOutcome::WaitingInput;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::GroupSavage || Ctx.Input.Kind == EHKTrickKind::GroupArrows)
+		if (Ctx->Input.Kind == EHKTrickKind::GroupSavage || Ctx->Input.Kind == EHKTrickKind::GroupArrows)
 		{
-			Ctx.bWaitingDecision = true;
-			OpenFlowRequest(Frame.EventId, TargetSeat, EHKFlowRequestKind::GroupTrickRespond, true,
-				Ctx.Input.Kind == EHKTrickKind::GroupSavage ? TEXT("SavageRespondSlash") : TEXT("ArrowsRespondDodge"), {});
+			Ctx->bWaitingDecision = true;
+			OpenFlowRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::GroupTrickRespond, true,
+				Ctx->Input.Kind == EHKTrickKind::GroupSavage ? TEXT("SavageRespondSlash") : TEXT("ArrowsRespondDodge"), {});
 			return EHKStepOutcome::WaitingInput;
 		}
 
-		if (Ctx.Input.Kind == EHKTrickKind::Harvest)
+		if (Ctx->Input.Kind == EHKTrickKind::Harvest)
 		{
-			if (Ctx.HarvestPoolCardIds.Num() == 0)
+			if (Ctx->HarvestPoolCardIds.Num() == 0)
 			{
-				++Ctx.CurrentTargetIdx;
-				Frame.Step = 0U;
+				++Ctx->CurrentTargetIdx;
+				FrameStack[FrameIdx].Step = 0U;
 				continue;
 			}
 			TArray<FHKRequestOption> Opts;
-			for (int32 CId : Ctx.HarvestPoolCardIds)
+			for (int32 CId : Ctx->HarvestPoolCardIds)
 			{
 				FHKRequestOption Opt;
 				Opt.OpaqueToken = NextOpaqueToken++;
@@ -679,26 +708,28 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(FFlowFrame& Frame)
 				Opt.PublicLabel = FString::Printf(TEXT("HarvestCard=%d"), CId);
 				Opts.Add(Opt);
 			}
-			Ctx.bWaitingDecision = true;
-			OpenFlowRequest(Frame.EventId, TargetSeat, EHKFlowRequestKind::HarvestPickCard, false, TEXT("HarvestPick"), MoveTemp(Opts));
+			Ctx->bWaitingDecision = true;
+			OpenFlowRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::HarvestPickCard, false, TEXT("HarvestPick"), MoveTemp(Opts));
 			return EHKStepOutcome::WaitingInput;
 		}
 
-		++Ctx.CurrentTargetIdx;
-		Frame.Step = 0U;
+		++Ctx->CurrentTargetIdx;
+		FrameStack[FrameIdx].Step = 0U;
 	}
 
-	// 五谷剩余未选亮牌只清理一次，连同锦囊底牌统一按 EventId 回收。
 	ActiveHarvestPool.Reset();
-	if (!Frame.bExitCleaned)
+	if (!FrameStack[FrameIdx].bExitCleaned)
 	{
-		Frame.bExitCleaned = true;
+		FrameStack[FrameIdx].bExitCleaned = true;
+		const int32 ActorSeatVal = Ctx->Input.ActorSeat;
 		FString IgnoredErr;
-		if (!RecycleSettlementCardsForEvent(Frame.EventId, Ctx.Input.ActorSeat, IgnoredErr, true))
+		if (!RecycleSettlementCardsForEvent(FrameEventId, ActorSeatVal, IgnoredErr, true))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		if (FrameStack.Last().EventId != Frame.EventId)
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			return EHKStepOutcome::PushedChild;
 		}
@@ -706,32 +737,35 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(FFlowFrame& Frame)
 	return EHKStepOutcome::Completed;
 }
 
-bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError)
+bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
-	FTrickContext& Ctx = TrickPool[Frame.PoolIndex];
+	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("锦囊帧索引无效"); return false; }
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FTrickContext* Ctx = TrickPool.Find(PoolIdx, PoolGen);
+	if (!Ctx) { OutError = TEXT("锦囊帧池槽已失效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::DuelResponseSlash)
 	{
 		if (!Sub.bAccept)
 		{
-			// 决斗响应不足方失败，承受 Duel 类型伤害（可触发反击）。
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
-			const int32 Loser = Ctx.DuelTurnSeat;
-			const int32 Winner = Ctx.DuelOtherSeat;
-			Ctx.DuelTurnSeat = INDEX_NONE;
+			Ctx->bWaitingDecision = false;
+			const int32 Loser = Ctx->DuelTurnSeat;
+			const int32 Winner = Ctx->DuelOtherSeat;
+			Ctx->DuelTurnSeat = INDEX_NONE;
+			Ctx->bWaitingSubFrame = true;
 
 			FHKDamageInput Dmg;
 			Dmg.SourceSeat = Winner; Dmg.TargetSeat = Loser;
 			Dmg.Category = EHKDamageCategory::Duel;
 			Dmg.BaseAmount = 1;
-			Dmg.BackingCardIds = Ctx.Input.BackingCardIds;
-			Dmg.ParentEventId = Frame.EventId;
+			Dmg.BackingCardIds = Ctx->Input.BackingCardIds;
+			Dmg.ParentEventId = FrameEventId;
 			uint64 DmgEv = 0ULL;
-			if (!TryBeginDamage(Dmg, DmgEv, OutError)) return false;
-			Ctx.bWaitingSubFrame = true;
-			return true;
+			return BeginDamageInternal(Dmg, true, DmgEv, OutError);
 		}
 
 		const FHeroKillEntityCard* Slash = Zones.FindEntityCard(Sub.ChosenEntityCardId);
@@ -740,17 +774,24 @@ bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDe
 			OutError = TEXT("决斗响应杀不在应答席手牌中，保留原请求");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Slash, TEXT("Strike"), TEXT(""), Sub.bUseVirtualConvert))
+		if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Slash, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
 		{
 			OutError = TEXT("决斗响应必须交出合法杀牌，普通无关牌拒绝并保留原请求");
 			return false;
 		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
+		++Ctx->DuelProvidedSlash;
+		if (Ctx->DuelProvidedSlash >= Ctx->DuelRequiredSlash)
+		{
+			Swap(Ctx->DuelTurnSeat, Ctx->DuelOtherSeat);
+			Ctx->DuelProvidedSlash = 0;
+			Ctx->DuelRequiredSlash = 1;
+		}
 
 		FHKCardMoveWriteInput MoveIn;
-		MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+		MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 		MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
 		MoveIn.ActorSeat = Sub.ResponderSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 		MoveIn.Reason = EHKCardMoveReason::RespondCard; MoveIn.ReasonTag = TEXT("DuelSlash");
@@ -762,43 +803,36 @@ bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDe
 		FHeroKillCardMoveItem It; It.EntityCardId = Slash->EntityCardId; It.FromLocation = Slash->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		MoveIn.BatchRequest.Items.Add(It);
 		FHKCardMoveWriteResult Res;
-		if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError)) return false;
-
-		++Ctx.DuelProvidedSlash;
-		if (Ctx.DuelProvidedSlash >= Ctx.DuelRequiredSlash)
-		{
-			// 轮换到另一方出杀（决斗双方交替响应）
-			Swap(Ctx.DuelTurnSeat, Ctx.DuelOtherSeat);
-			Ctx.DuelProvidedSlash = 0;
-			Ctx.DuelRequiredSlash = 1;
-		}
-		return true;
+		return CommitCardMove(MoveTemp(MoveIn), true, Res, OutError);
 	}
 
 	if (Sub.Kind == EHKFlowRequestKind::CollateralStrikeOrYield)
 	{
 		if (Sub.bAccept)
 		{
-			// R1-03：借刀内嵌杀必须提供合法杀牌（或授权零底牌）且内杀目标在真实攻击范围内，先校验再清原请求。
 			FHKStrikeActionInput StrikeIn;
-			StrikeIn.AttackerSeat = Ctx.CollateralTargetSeat;
+			StrikeIn.AttackerSeat = Ctx->CollateralTargetSeat;
 			StrikeIn.UsageKind = EHKStrikeUsageKind::CollateralEmbed;
-			StrikeIn.TargetSeats = { Ctx.CollateralVictimSeat };
+			StrikeIn.TargetSeats = { Ctx->CollateralVictimSeat };
 			StrikeIn.bIgnoreDistance = false;
 			if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 			{
 				const FHeroKillEntityCard* SCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-				if (!SCard || SCard->Location.Zone != EHeroKillCardZone::Hand || SCard->Location.OwnerSeat != Ctx.CollateralTargetSeat
-					|| !IsCardAuthorizedForRole(Ctx.CollateralTargetSeat, *SCard, TEXT("Strike"), TEXT(""), Sub.bUseVirtualConvert))
+				if (!SCard || SCard->Location.Zone != EHeroKillCardZone::Hand || SCard->Location.OwnerSeat != Ctx->CollateralTargetSeat
+					|| !IsCardAuthorizedForRole(Ctx->CollateralTargetSeat, *SCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
 				{
 					OutError = TEXT("借刀内嵌出杀必须交出合法手牌杀，保留原请求");
 					return false;
 				}
 				StrikeIn.BackingCardIds = { Sub.ChosenEntityCardId };
+				if (Sub.bUseVirtualConvert)
+				{
+					StrikeIn.SourceKey = Sub.ChosenActionKey;
+				}
 			}
 			else
 			{
-				const FHKSeatCombatProfile Prof = GetProfile(Ctx.CollateralTargetSeat);
+				const FHKSeatCombatProfile Prof = GetProfile(Ctx->CollateralTargetSeat);
 				if (!Prof.AuthorizedZeroBackingSources.Contains(TEXT("CollateralSlash")))
 				{
 					OutError = TEXT("借刀内嵌出杀未提供杀牌且无授权零底牌来源，保留原请求");
@@ -807,11 +841,10 @@ bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDe
 				StrikeIn.SourceKey = TEXT("CollateralSlash");
 			}
 
-			// 校验真实攻击范围（排除拟移出牌后）
 			TSet<int32> Excl(StrikeIn.BackingCardIds);
 			int32 EffRange = 1; bool bUnlim = false; int32 RemQ = 0;
-			FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, EquipRulesByCardId, Ctx.CollateralTargetSeat, Excl, 1, 0, EffRange, bUnlim, RemQ);
-			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Ctx.CollateralTargetSeat, Ctx.CollateralVictimSeat, Excl);
+			FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, EquipRulesByCardId, Ctx->CollateralTargetSeat, Excl, 1, 0, EffRange, bUnlim, RemQ);
+			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Ctx->CollateralTargetSeat, Ctx->CollateralVictimSeat, Excl);
 			if (Dist == INDEX_NONE || Dist > EffRange)
 			{
 				OutError = TEXT("借刀内杀目标超出攻击范围，保留原请求");
@@ -820,29 +853,31 @@ bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDe
 
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
+			Ctx->bWaitingSubFrame = true;
 			uint64 StrikeEv = 0ULL;
-			if (!TryBeginStrike(StrikeIn, StrikeEv, OutError)) return false;
-			Ctx.bWaitingSubFrame = true;
-			return true;
+			return BeginStrikeInternal(StrikeIn, true, StrikeEv, OutError);
 		}
 
+		const int32 CollTargetVal = Ctx->CollateralTargetSeat;
+		const int32 ActorSeatVal = Ctx->Input.ActorSeat;
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
+		++Ctx->CurrentTargetIdx;
+		FrameStack[FrameIdx].Step = 0U;
 
-		// 不出杀：将武器移交借刀发起者
-		for (int32 EquipId : Zones.GetAllEquipmentCards(Ctx.CollateralTargetSeat))
+		for (int32 EquipId : Zones.GetAllEquipmentCards(CollTargetVal))
 		{
 			const FHeroKillEntityCard* Eq = Zones.FindEntityCard(EquipId);
 			if (Eq && Eq->Location.EquipmentSlot == EHeroKillEquipmentSlot::Weapon)
 			{
 				FHKCardMoveWriteInput MoveIn;
-				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+				MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 				MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-				MoveIn.ActorSeat = Ctx.Input.ActorSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+				MoveIn.ActorSeat = ActorSeatVal; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 				MoveIn.Reason = EHKCardMoveReason::StealTake; MoveIn.ReasonTag = TEXT("CollateralTakeWeapon");
-				FHeroKillCardMoveItem It; It.EntityCardId = EquipId; It.FromLocation = Eq->Location; It.ToLocation = FHeroKillCardLocation::MakeHand(Ctx.Input.ActorSeat);
+				FHeroKillCardMoveItem It; It.EntityCardId = EquipId; It.FromLocation = Eq->Location; It.ToLocation = FHeroKillCardLocation::MakeHand(ActorSeatVal);
 				MoveIn.BatchRequest.Items.Add(It);
 				FHKCardMoveWriteResult Res;
 				if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError))
@@ -852,8 +887,6 @@ bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDe
 				break;
 			}
 		}
-		++Ctx.CurrentTargetIdx;
-		Frame.Step = 0U;
 		return true;
 	}
 
@@ -861,84 +894,82 @@ bool FHKBattleFlowKernel::HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDe
 	{
 		if (Sub.bAccept)
 		{
-			// R1-03：先完整校验手牌位置与牌种（烽火需杀、万箭需闪），合法后再清原请求。
 			const FHeroKillEntityCard* C = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 			if (!C || C->Location.Zone != EHeroKillCardZone::Hand || C->Location.OwnerSeat != Sub.ResponderSeat)
 			{
 				OutError = TEXT("群攻响应牌不在应答席手牌中，保留原请求");
 				return false;
 			}
-			const FString RequiredRole = (Ctx.Input.Kind == EHKTrickKind::GroupSavage) ? TEXT("Strike") : TEXT("Dodge");
-			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, TEXT(""), Sub.bUseVirtualConvert))
+			const EHKCardRole RequiredRole = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKCardRole::Strike : EHKCardRole::Dodge;
+			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
 			{
 				OutError = TEXT("群攻响应牌种不匹配（烽火须出杀、万箭须出闪），保留原请求");
 				return false;
 			}
+			const bool bIsSavage = (Ctx->Input.Kind == EHKTrickKind::GroupSavage);
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
+			++Ctx->CurrentTargetIdx;
+			FrameStack[FrameIdx].Step = 0U;
 
 			FHKCardMoveWriteInput MoveIn;
-			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 			MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
 			MoveIn.ActorSeat = Sub.ResponderSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 			MoveIn.Reason = EHKCardMoveReason::RespondCard; MoveIn.ReasonTag = TEXT("GroupTrickRespond");
 			FHKLogicalCardMeta RespMeta;
 			RespMeta.LogicalCardId = MoveIn.EventId;
-			RespMeta.EffectiveCardId = (Ctx.Input.Kind == EHKTrickKind::GroupSavage) ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
+			RespMeta.EffectiveCardId = bIsSavage ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
 			RespMeta.OrderedBackingCardIds = { C->EntityCardId };
 			MoveIn.LogicalCard = RespMeta;
 			FHeroKillCardMoveItem It; It.EntityCardId = C->EntityCardId; It.FromLocation = C->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 			MoveIn.BatchRequest.Items.Add(It);
 			FHKCardMoveWriteResult Res;
-			if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError)) return false;
-			++Ctx.CurrentTargetIdx;
-			Frame.Step = 0U;
-			return true;
+			return CommitCardMove(MoveTemp(MoveIn), true, Res, OutError);
 		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
+		Ctx->bWaitingSubFrame = true;
 		FHKDamageInput Dmg;
-		Dmg.SourceSeat = Ctx.Input.ActorSeat; Dmg.TargetSeat = Sub.ResponderSeat;
+		Dmg.SourceSeat = Ctx->Input.ActorSeat; Dmg.TargetSeat = Sub.ResponderSeat;
 		Dmg.Category = EHKDamageCategory::GroupTrick;
-		Dmg.BaseAmount = FMath::Max(1, Ctx.Input.Amount);
-		Dmg.BackingCardIds = Ctx.Input.BackingCardIds;
-		Dmg.ParentEventId = Frame.EventId;
+		Dmg.BaseAmount = FMath::Max(1, Ctx->Input.Amount);
+		Dmg.BackingCardIds = Ctx->Input.BackingCardIds;
+		Dmg.ParentEventId = FrameEventId;
 		uint64 DmgEv = 0ULL;
-		if (!TryBeginDamage(Dmg, DmgEv, OutError)) return false;
-		Ctx.bWaitingSubFrame = true;
-		return true;
+		return BeginDamageInternal(Dmg, true, DmgEv, OutError);
 	}
 
 	if (Sub.Kind == EHKFlowRequestKind::HarvestPickCard)
 	{
-		if (!Ctx.HarvestPoolCardIds.Contains(Sub.ChosenEntityCardId))
+		if (!Ctx->HarvestPoolCardIds.Contains(Sub.ChosenEntityCardId))
 		{
 			OutError = TEXT("五谷所选牌不在当前公开亮牌池中");
 			return false;
 		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
-		Ctx.HarvestPoolCardIds.Remove(Sub.ChosenEntityCardId);
-		ActiveHarvestPool = Ctx.HarvestPoolCardIds;
+		Ctx->bWaitingDecision = false;
+		Ctx->HarvestPoolCardIds.Remove(Sub.ChosenEntityCardId);
+		ActiveHarvestPool = Ctx->HarvestPoolCardIds;
+		++Ctx->CurrentTargetIdx;
+		FrameStack[FrameIdx].Step = 0U;
 
 		FHKCardMoveWriteInput MoveIn;
-		MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = Frame.EventId; MoveIn.EventId = NextEventId++;
+		MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 		MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
 		MoveIn.ActorSeat = Sub.ResponderSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 		MoveIn.Reason = EHKCardMoveReason::StealTake; MoveIn.ReasonTag = TEXT("HarvestPick");
 		FHeroKillCardMoveItem It; It.EntityCardId = Sub.ChosenEntityCardId;
-		It.FromLocation = FHeroKillCardLocation::MakeSettlement(Frame.EventId);
+		It.FromLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
 		It.ToLocation = FHeroKillCardLocation::MakeHand(Sub.ResponderSeat);
 		MoveIn.BatchRequest.Items.Add(It);
 		FHKCardMoveWriteResult Res;
 		if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError)) return false;
 
 		ExecutionLog.Add(FString::Printf(TEXT("HarvestPicked:Seat=%d:Card=%d"), Sub.ResponderSeat, Sub.ChosenEntityCardId));
-		++Ctx.CurrentTargetIdx;
-		Frame.Step = 0U;
 		return true;
 	}
 

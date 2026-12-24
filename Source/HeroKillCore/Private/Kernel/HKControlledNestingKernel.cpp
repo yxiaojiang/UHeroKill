@@ -101,8 +101,8 @@ bool FHKAtomicKernel::TryStartInternal(
 		OutError = TEXT("普通开局禁止修改默认 256 根预算上限。");
 		return false;
 	}
-	if (!Config.SpecialDependencies.IsEmpty()
-		&& !FHKWindowScheduler::ValidateSpecialDependencies(Config.SpecialDependencies, OutError))
+	TMap<FString, int32> DependencyOrder;
+	if (!FHKWindowScheduler::ComputeSpecialDependencyOrders(Config.SpecialDependencies, DependencyOrder, OutError))
 	{
 		return false;
 	}
@@ -334,17 +334,7 @@ bool FHKAtomicKernel::TryStartInternal(
 		}
 	}
 
-	// 按已通过无环校验的专项依赖计算先后层级。未涉及专项的来源沿用其原排序键。
-	TMap<FString, int32> DependencyOrder;
-	for (int32 Pass = 0; Pass < Config.SpecialDependencies.Num(); ++Pass)
-	{
-		for (const FHKSpecialDepEdge& Edge : Config.SpecialDependencies)
-		{
-			const int32 AfterOrder = DependencyOrder.FindRef(Edge.AfterSkillId);
-			int32& BeforeOrder = DependencyOrder.FindOrAdd(Edge.BeforeSkillId);
-			BeforeOrder = FMath::Max(BeforeOrder, AfterOrder + 1);
-		}
-	}
+	// 使用已校验并计算完成的专项依赖排序层级；未涉及专项的来源沿用其原排序键。
 	TMap<uint64, FHKAtomicSourceBehavior> LocalBehaviors;
 	for (const FHKAtomicSourceBehavior& ConfigBehavior : Config.SourceBehaviors)
 	{

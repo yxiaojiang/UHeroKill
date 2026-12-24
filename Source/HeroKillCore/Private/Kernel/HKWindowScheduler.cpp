@@ -89,6 +89,42 @@ bool FHKWindowScheduler::ValidateSpecialDependencies(
 	return true;
 }
 
+bool FHKWindowScheduler::ComputeSpecialDependencyOrders(
+	const TArray<FHKSpecialDepEdge>& Edges,
+	TMap<FString, int32>& OutOrderBySkillId,
+	FString& OutError)
+{
+	OutOrderBySkillId.Reset();
+	OutError.Reset();
+	if (Edges.IsEmpty())
+	{
+		return true;
+	}
+	if (!ValidateSpecialDependencies(Edges, OutError))
+	{
+		return false;
+	}
+	for (int32 Pass = 0; Pass < Edges.Num(); ++Pass)
+	{
+		bool bChanged = false;
+		for (const FHKSpecialDepEdge& Edge : Edges)
+		{
+			const int32 AfterOrder = OutOrderBySkillId.FindRef(Edge.AfterSkillId);
+			int32& BeforeOrder = OutOrderBySkillId.FindOrAdd(Edge.BeforeSkillId);
+			if (BeforeOrder < AfterOrder + 1)
+			{
+				BeforeOrder = AfterOrder + 1;
+				bChanged = true;
+			}
+		}
+		if (!bChanged)
+		{
+			break;
+		}
+	}
+	return true;
+}
+
 void FHKWindowScheduler::SortCandidatesB68(
 	TArray<FHKCandidateEntry>& InOutCandidates,
 	int32 StartSeat,

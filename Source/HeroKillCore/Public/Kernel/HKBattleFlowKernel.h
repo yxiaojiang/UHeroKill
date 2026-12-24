@@ -8,6 +8,7 @@
 #include "CoreMinimal.h"
 #include "Decks/HeroKillCardZoneManager.h"
 #include "Kernel/HKBattleFlowTypes.h"
+#include "Kernel/HKFramePool.h"
 #include "Kernel/HKWindowScheduler.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
@@ -107,8 +108,12 @@ public:
 	const FHKDecisionRequest& GetOpenRequest() const { return OpenRequest; }
 	EHKFlowRequestKind GetOpenFlowRequestKind() const { return OpenFlowRequestKind; }
 	uint64 GetOpenRequestOwnerEventId() const { return OpenRequest.SourceEventId; }
+	uint64 GetTopFrameParentEventId() const { return FrameStack.Num() > 0 ? FrameStack.Last().ParentEventId : 0ULL; }
 	int32 GetFrameStackDepth() const { return FrameStack.Num(); }
 	int32 GetActiveContextSlotCount() const;
+	int32 GetPoolSlotCapacityTotal() const;
+	int32 GetPeakActiveContextSlotCount() const;
+	SIZE_T GetPoolAllocatedBytes() const;
 	const FHKBudgetState& GetBudget() const { return Budget; }
 	const FHKFlowDiagnostic& GetDiagnostic() const { return Diagnostic; }
 	const FHeroKillCardZoneManager& GetZones() const { return Zones; }
@@ -139,6 +144,10 @@ public:
 	bool TestOnly_MoveCardDirect(int32 EntityCardId, const FHeroKillCardLocation& ToLoc, FString& OutError);
 	bool TestOnly_ForceMarkSeatDeadForTerminal(int32 Seat, FString& OutError);
 	bool TestOnly_SetSeatSpecialDeathTransfer(int32 DyingSeat, int32 ReceiverSeat, FString& OutError);
+	bool TestOnly_PushFaultProbeFrame(bool bEmptyWaitingInput, FString& OutError);
+	int32 TestOnly_GetWindowPoolCapacity() const { return WindowPool.GetSlotCapacity(); }
+	int32 TestOnly_GetWindowPoolPeakActive() const { return WindowPool.GetPeakActiveCount(); }
+	bool TestOnly_IsPoolSlotValid(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 Generation) const;
 #endif
 
 private:
@@ -180,7 +189,7 @@ private:
 		AfterJudgment
 	};
 
-	/** 帧栈单帧轻量头（按类型索引独立池槽）。 */
+	/** 帧栈单帧轻量头（按类型索引独立池槽并校验世代号）。 */
 	struct FFlowFrame
 	{
 		uint64 RootEventId = 0ULL;
@@ -189,7 +198,9 @@ private:
 		uint64 ExpectedChildEventId = 0ULL;
 		EHKFlowFrameKind Kind = EHKFlowFrameKind::None;
 		int32 PoolIndex = INDEX_NONE;
+		uint32 PoolGeneration = 0U;
 		uint16 Step = 0U;
+		uint8 FaultProbeMode = 0U; // 0=常规；1=停滞探针；2=空等待探针（仅测试入口置位）
 		bool bExitCleaned = false;
 		bool bAbortCleaned = false;
 		bool bHasChildResult = false;
@@ -221,6 +232,7 @@ private:
 		uint64 ActiveArmorJudgeEventId = 0ULL;
 		uint64 ActiveDamageEventId = 0ULL;
 		uint64 ActivePreventDiscardEventId = 0ULL;
+		SIZE_T GetInnerAllocatedBytes() const { return Targets.GetAllocatedSize(); }
 	};
 
 	struct FDamageContext
@@ -247,6 +259,12 @@ private:
 		bool bWaitingRevengeChoice = false;
 		int32 RevengeActorSeat = INDEX_NONE;
 		int32 RevengeTargetSeat = INDEX_NONE;
+		SIZE_T GetInnerAllocatedBytes() const
+		{
+			SIZE_T Bytes = TransferChainSeats.GetAllocatedSize() + LockedPostDamageProjections.GetAllocatedSize() + FrozenPostDamageCandidatesByProj.GetAllocatedSize();
+			for (const TArray<FHKCandidateEntry>& List : FrozenPostDamageCandidatesByProj) { Bytes += List.GetAllocatedSize(); }
+			return Bytes;
+		}
 	};
 
 	struct FDyingContext
@@ -267,6 +285,7 @@ private:
 		int32 PendingRecoverRescuerSeat = INDEX_NONE;
 		int32 PendingRecoverAmount = 1;
 		TSet<int32> DeclinedThisRound;
+		SIZE_T GetInnerAllocatedBytes() const { return DeclinedThisRound.GetAllocatedSize(); }
 	};
 
 	struct FDeathContext
@@ -298,6 +317,7 @@ private:
 		int32 PendingJ06ActorSeat = INDEX_NONE;
 		int32 PendingJ06NewCardId = FHeroKillEntityCard::InvalidEntityCardId;
 		bool bHasReservedJ06 = false;
+		SIZE_T GetInnerAllocatedBytes() const { return ModifiedSeats.GetAllocatedSize(); }
 	};
 
 	struct FDelayedSettleContext
@@ -312,6 +332,7 @@ private:
 		bool bWaitingNullify = false;
 		bool bWaitingJudge = false;
 		bool bWaitingThunderDamage = false;
+		SIZE_T GetInnerAllocatedBytes() const { return ProcessedEntityIds.GetAllocatedSize(); }
 	};
 
 	struct FTrickContext
@@ -337,6 +358,7 @@ private:
 		TArray<int32> HarvestOrderSeats;
 		int32 HarvestOrderIdx = 0;
 		TArray<int32> HarvestPoolCardIds;
+		SIZE_T GetInnerAllocatedBytes() const { return ResolvedTargets.GetAllocatedSize() + HarvestOrderSeats.GetAllocatedSize() + HarvestPoolCardIds.GetAllocatedSize(); }
 	};
 
 	struct FNullifyContext
@@ -351,6 +373,7 @@ private:
 		bool bWaitingDecision = false;
 		int32 WaitingResponderSeat = INDEX_NONE;
 		TSet<int32> DeclinedCurrentLayer;
+		SIZE_T GetInnerAllocatedBytes() const { return AllowedNullifyCardIds.GetAllocatedSize() + DeclinedCurrentLayer.GetAllocatedSize(); }
 	};
 
 	struct FSeqDiscardContext
@@ -363,6 +386,7 @@ private:
 		bool bStealToActor = false;
 		bool bWaitingDecision = false;
 		TMap<uint64, int32> TokenToEntityId;
+		SIZE_T GetInnerAllocatedBytes() const { return TokenToEntityId.GetAllocatedSize(); }
 	};
 
 	struct FWindowContext
@@ -380,6 +404,12 @@ private:
 		bool bPendingExecuteAfterCost = false;
 		FHKCandidateEntry PendingCostCand;
 		TMap<uint64, uint64> TokenToInstanceId;
+		SIZE_T GetInnerAllocatedBytes() const
+		{
+			SIZE_T Bytes = Projections.GetAllocatedSize() + FrozenCandidatesByProj.GetAllocatedSize() + TokenToInstanceId.GetAllocatedSize();
+			for (const TArray<FHKCandidateEntry>& List : FrozenCandidatesByProj) { Bytes += List.GetAllocatedSize(); }
+			return Bytes;
+		}
 	};
 
 	struct FSpecialInterContext
@@ -398,15 +428,22 @@ private:
 		bool bWaitingGongxinDamage = false;
 		int32 AssignCursor = 0;
 		TArray<int32> PendingDrawnIds;
+		SIZE_T GetInnerAllocatedBytes() const { return PendingDrawnIds.GetAllocatedSize(); }
 	};
 
 	// 核心调度与工具方法（HKBattleFlowKernel.cpp）
+	bool IsExternalMutationBlocked(FString& OutError) const;
+	bool IsFrameAlive(int32 FrameIdx, uint64 ExpectedEventId) const;
+	bool HasPushedChildAbove(int32 FrameIdx, uint64 ExpectedEventId) const;
+	uint64 ComputeTopFrameProgressFingerprint() const;
 	void ResetDiagnosticAndCommand(const FString& CommandStr, const TArray<FString>& Inputs);
 	void AppendDiagnosticInput(const FString& StepInput);
 	bool TryReserveBudgetSlots(int32 Slots, const FString& SourceTag, FString& OutError);
 	void ReleaseReservedBudgetSlots(int32 Slots);
 	void ConsumeReservedBudgetSlots(int32 Slots);
 	bool TryReserveAndConsumeBudget(int32 Slots, const FString& SourceTag, FString& OutError);
+	bool CanSeatPayDiscardCost(int32 Seat) const;
+	bool IsListenerCandidateCurrentlyExecutable(const FHKCandidateEntry& Entry, bool& bOutTransientShortage, FString& OutReason) const;
 	bool HasAnyListenerForMoment(EHKAtomicMoment Moment) const;
 	bool HasAnyListenerForAnyMoment(const TArray<EHKAtomicMoment>& Moments) const;
 	bool HasAnyExecutableListenerForProjections(const TArray<FHKAtomicFactRecord>& Projections) const;
@@ -419,16 +456,21 @@ private:
 			|| PeachResumeStep != EFlowPeachResumeStep::None
 			|| JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None;
 	}
+	bool BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);
+	bool BeginJudgmentInternal(const FHKJudgmentInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool BeginDelayedJudgmentPhaseInternal(int32 OwnerSeat, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 Amount, const FString& ReasonTag, uint64 ParentEventId, int32& OutActualRecovered, FString& OutError);
-	void BeginFreshRootScope(const FString& CommandStr, const TArray<FString>& Inputs);
+	bool BeginFreshRootScope(const FString& CommandStr, const TArray<FString>& Inputs, bool bChargeInitialRootBudget, FString& OutError, bool bMarkTurnLifecycle = false);
 	void PumpTurnLifecycle();
 	void FinishInterruptedTurnIfIdle();
 	void RotateToNextAliveTurnOwner();
 	void ClearMenShenBindingsForSeat(int32 Seat);
 	void CleanupDeadSeatFromRound(int32 DeadSeat);
 	void SealFault(EHKFaultCode Code, const FString& LastSource, const FString& Reason);
-	bool PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId, int32 PoolIdx, bool bChargeBudget, uint64& OutEventId, FString& OutError, bool bUseReservedSlot = false);
-	void ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx);
+	bool PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId, int32 PoolIdx, uint32 PoolGen, bool bChargeBudget, uint64& OutEventId, FString& OutError, bool bUseReservedSlot = false, bool bUseCurrentRootAsEventId = false);
+	void ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 PoolGen);
 	void AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome);
 	bool CheckAndTriggerImmediateTerminal();
 	void OpenFlowRequest(uint64 SourceEventId, int32 ResponderSeat, EHKFlowRequestKind FlowKind, bool bCanDecline, const FString& PromptKey, TArray<FHKRequestOption> Options);
@@ -446,50 +488,54 @@ private:
 		const FHKFactParticipants& Participants,
 		int32 Amount,
 		const FString& ReasonTag,
-		uint64 ParentEventId,
+		uint64 FactParentEventId,
 		uint64 ExplicitEventId,
 		uint64 ExplicitDamageId,
 		bool bPushWindow,
 		bool bChargeBudget,
 		FString& OutError,
-		bool bUseReservedSlot = false);
+		bool bUseReservedSlot = false,
+		uint64 ExplicitWindowParentEventId = 0ULL);
 	bool RecycleSettlementCardsForEvent(uint64 OwnerEventId, int32 ActorSeat, FString& OutError, bool bPushWindow = true);
 	bool CommitCardMove(FHKCardMoveWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError, bool bUsePreReservedSlot = false);
 	bool CommitDrawCards(FHKDrawWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError);
-	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, const FString& RoleTag, const FString& SourceKey, bool bUseVirtualConvert) const;
+	EHKCardRole ResolveNativeCardRole(const FString& CardId) const;
+	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole) const;
+	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert) const;
 	int32 GetSeatOffsetOrder(int32 StartSeat, int32 Offset) const;
 	bool IsSeatAlive(int32 Seat) const;
 	FHKSeatCombatProfile GetProfile(int32 Seat) const;
 
-	// 各子系统帧步进与决策处理（分散在对应 .cpp 中保持单文件 < 800 行）
-	EHKStepOutcome StepStrikeFrame(FFlowFrame& Frame);
-	bool HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	// 各子系统帧步进与决策处理（按帧索引访问，禁止跨扩容持有栈或池元素引用）
+	EHKStepOutcome StepStrikeFrame(int32 FrameIdx);
+	bool HandleStrikeDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 	void LockStrikeTargetSnapshots(FStrikeContext& Ctx);
 	void EvaluateStrikeTargetDefenseMarks(FStrikeContext& Ctx, FHKStrikeTargetItem& Item);
 
-	EHKStepOutcome StepDamageFrame(FFlowFrame& Frame);
-	bool HandleDamageDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
-	EHKStepOutcome StepDyingFrame(FFlowFrame& Frame);
-	bool HandleDyingDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
-	EHKStepOutcome StepDeathFrame(FFlowFrame& Frame);
+	EHKStepOutcome StepDamageFrame(int32 FrameIdx);
+	bool HandleDamageDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepDyingFrame(int32 FrameIdx);
+	bool HandleDyingDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepDeathFrame(int32 FrameIdx);
 
-	EHKStepOutcome StepJudgmentFrame(FFlowFrame& Frame);
-	bool HandleJudgmentDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
-	EHKStepOutcome StepDelayedSettleFrame(FFlowFrame& Frame);
+	EHKStepOutcome StepJudgmentFrame(int32 FrameIdx);
+	bool HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepDelayedSettleFrame(int32 FrameIdx);
 
-	EHKStepOutcome StepTrickFrame(FFlowFrame& Frame);
-	bool HandleTrickDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
-	EHKStepOutcome StepNullifyFrame(FFlowFrame& Frame);
-	bool HandleNullifyDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepTrickFrame(int32 FrameIdx);
+	bool HandleTrickDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepNullifyFrame(int32 FrameIdx);
+	bool HandleNullifyDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 
-	EHKStepOutcome StepSeqDiscardFrame(FFlowFrame& Frame);
-	bool HandleSeqDiscardDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
-	EHKStepOutcome StepWindowFrame(FFlowFrame& Frame);
-	bool HandleWindowDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
-	void ExecuteWindowListenerAction(const FHKCandidateEntry& Cand, const FHKFlowListenerSpec& Spec, const FHKAtomicFactRecord& Fact, uint64 WindowEventId);
+	EHKStepOutcome StepSeqDiscardFrame(int32 FrameIdx);
+	bool HandleSeqDiscardDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepWindowFrame(int32 FrameIdx);
+	bool HandleWindowDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	bool ExecuteWindowListenerAction(const FHKCandidateEntry& Cand, const FHKFlowListenerSpec& Spec, const FHKAtomicFactRecord& Fact, uint64 WindowEventId);
+	static uint64 ResolveSettlementOwnerEventId(const FHKAtomicFactRecord& Fact);
 
-	EHKStepOutcome StepSpecialInterFrame(FFlowFrame& Frame);
-	bool HandleSpecialInterDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	EHKStepOutcome StepSpecialInterFrame(int32 FrameIdx);
+	bool HandleSpecialInterDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 
 	// 成员状态
 	bool bStarted = false;
@@ -559,6 +605,7 @@ private:
 	TMap<int32, FHKSeatCombatProfile> SeatProfiles;
 	TMap<uint64, FHKFlowListenerSpec> ListenersBySourceId;
 	TArray<FHKSpecialDepEdge> SpecialDependencies;
+	TMap<FString, int32> SpecialDepOrderBySkillId;
 	TMap<int32, uint64> EquipEntityToSourceId;
 	TMap<int32, FHKDelayedCardBinding> DelayedBindings;
 	TMap<int32, bool> DelayedIsThunderByEntityId;
@@ -567,17 +614,17 @@ private:
 	TArray<int32> ActiveHarvestPool;
 
 	TArray<FFlowFrame> FrameStack;
-	TArray<FStrikeContext> StrikePool;
-	TArray<FDamageContext> DamagePool;
-	TArray<FDyingContext> DyingPool;
-	TArray<FDeathContext> DeathPool;
-	TArray<FJudgmentContext> JudgmentPool;
-	TArray<FDelayedSettleContext> DelayedPool;
-	TArray<FTrickContext> TrickPool;
-	TArray<FNullifyContext> NullifyPool;
-	TArray<FSeqDiscardContext> SeqDiscardPool;
-	TArray<FWindowContext> WindowPool;
-	TArray<FSpecialInterContext> SpecialInterPool;
+	THKFrameContextPool<FStrikeContext> StrikePool;
+	THKFrameContextPool<FDamageContext> DamagePool;
+	THKFrameContextPool<FDyingContext> DyingPool;
+	THKFrameContextPool<FDeathContext> DeathPool;
+	THKFrameContextPool<FJudgmentContext> JudgmentPool;
+	THKFrameContextPool<FDelayedSettleContext> DelayedPool;
+	THKFrameContextPool<FTrickContext> TrickPool;
+	THKFrameContextPool<FNullifyContext> NullifyPool;
+	THKFrameContextPool<FSeqDiscardContext> SeqDiscardPool;
+	THKFrameContextPool<FWindowContext> WindowPool;
+	THKFrameContextPool<FSpecialInterContext> SpecialInterPool;
 
 	FHKDecisionRequest OpenRequest;
 	EHKFlowRequestKind OpenFlowRequestKind = EHKFlowRequestKind::None;

@@ -196,11 +196,25 @@ struct HEROKILLCORE_API FHKFlowListenerSpec
 };
 
 /**
+ * 强类型卡牌功能角色枚举（替代易混淆子串匹配，用于杀/闪/药/无懈/锦囊的精确识别与转化目标校验）。
+ */
+enum class EHKCardRole : uint8
+{
+	None = 0,
+	Strike,
+	Dodge,
+	Peach,
+	Nullify,
+	Trick
+};
+
+/**
  * 局内牌定义参数覆盖（用于真实数据驱动验证 Damage / DrawCount / Heal / DiscardCount，防外部自报篡改）。
  */
 struct HEROKILLCORE_API FHKCardEffectParamOverride
 {
 	bool bEnabled = true;   // false 表示牌定义已禁用，主动出牌与回复均写前零副作用拒绝
+	EHKCardRole Role = EHKCardRole::None; // 显式强类型卡牌角色声明（非 None 时优先于精确 ID 映射）
 	int32 Damage = 0;       // >0 覆盖杀或伤害锦囊基础伤害
 	int32 DrawCount = 0;    // >0 覆盖摸牌锦囊摸牌张数
 	int32 Heal = -1;        // >=0 覆盖药牌回复量（0 表示非法回复定义，>0 表示合法回复量）
@@ -409,7 +423,8 @@ struct HEROKILLCORE_API FHKSeatCombatProfile
 {
 	int32 MaxStrikeTargets = 1;          // 合法主动杀目标上限（默认 1，狼牙棒末手/特殊授权可扩）
 	TArray<FString> AuthorizedZeroBackingSources; // 合法零底牌授权来源白名单
-	TArray<FString> AuthorizedConvertSources;     // 合法转化来源白名单
+	TArray<FString> AuthorizedConvertSources;     // 合法转化来源白名单（未在角色表细化时兼容）
+	TMap<FString, TArray<EHKCardRole>> AuthorizedConvertRolesBySource; // 按来源限定的允许转化目标角色表
 	bool bHasBaoTouSnapshot = false;     // 豹头：目标手牌 <= 指定阈值时指定即强命
 	int32 BaoTouHandThreshold = 2;
 	bool bHasPrecision = false;          // 精准：判定是否强命

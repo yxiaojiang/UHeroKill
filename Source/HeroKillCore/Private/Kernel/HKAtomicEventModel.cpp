@@ -72,6 +72,11 @@ bool FHKAtomicFactBuilder::TryBuildBusinessFact(
 		OutError = TEXT("原子事实必须具备非零 EventId 与 FactId。");
 		return false;
 	}
+	if (Draft.ParentEventId == Draft.EventId)
+	{
+		OutError = TEXT("原子事实父事件号不得等于自身事件号，禁止自指环路。");
+		return false;
+	}
 
 	// 实体牌与底牌去重校验
 	TSet<int32> SeenEntities;

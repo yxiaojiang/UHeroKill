@@ -50,6 +50,15 @@ public:
 		FString& OutError);
 
 	/**
+	 * 校验并计算明文专项依赖边的分层排序值（BeforeSkillId 严格大于 AfterSkillId）。
+	 * 供各内核共用，确保校验与排序计算同源一致。
+	 */
+	static bool ComputeSpecialDependencyOrders(
+		const TArray<FHKSpecialDepEdge>& Edges,
+		TMap<FString, int32>& OutOrderBySkillId,
+		FString& OutError);
+
+	/**
 	 * 按 B68 契约对候选数组执行确定性排序（不依赖注册顺序与槽位号）。
 	 */
 	static void SortCandidatesB68(

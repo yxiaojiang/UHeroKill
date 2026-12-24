@@ -44,11 +44,11 @@ namespace HKStrikeFlowInternal
 		return FirstColor;
 	}
 
-	static bool IsCardAllowedByWhitelist(const FString& CardId, const TArray<FString>& Whitelist)
+	static bool IsCardAllowedByWhitelist(const FString& CardId, const TArray<FString>& Whitelist, EHKCardRole NativeRole)
 	{
 		if (Whitelist.Num() == 0)
 		{
-			return CardId.Contains(TEXT("DODGE")) || CardId.Contains(TEXT("SHAN"));
+			return NativeRole == EHKCardRole::Dodge;
 		}
 		for (const FString& Allowed : Whitelist)
 		{
@@ -63,9 +63,19 @@ namespace HKStrikeFlowInternal
 
 bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
+	return BeginStrikeInternal(Input, false, OutRootEventId, OutError);
+}
+
+bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
+{
+	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
 		OutError = TEXT("对局未开始或已结束，无法发起攻击");
+		return false;
+	}
+	if (!bInternalCall && IsExternalMutationBlocked(OutError))
+	{
 		return false;
 	}
 	if (OpenRequest.bOpen)
@@ -140,7 +150,7 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 			OutError = TEXT("攻击底牌不存在");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, TEXT("Strike"), Input.SourceKey, !Input.SourceKey.IsEmpty()))
+		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, !Input.SourceKey.IsEmpty()))
 		{
 			OutError = TEXT("单底牌非杀牌且未获合法转化来源授权");
 			return false;
@@ -156,9 +166,9 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 	}
 	else if (Input.BackingCardIds.Num() >= 2)
 	{
-		if (Input.SourceKey.IsEmpty() || !AttProfile.AuthorizedConvertSources.Contains(Input.SourceKey))
+		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike))
 		{
-			OutError = TEXT("多底牌合杀必须提供已授权的转化能力来源");
+			OutError = TEXT("多底牌合杀必须提供已授权转化为杀的能力来源");
 			return false;
 		}
 	}
@@ -188,15 +198,15 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 		return false;
 	}
 
-	const bool bIsNewRoot = (FrameStack.Num() == 0);
-	const uint64 ParentEv = bIsNewRoot ? 0ULL : FrameStack.Last().EventId;
+	const bool bIsNewRoot = !bInternalCall;
+	const uint64 ParentEv = bIsNewRoot ? 0ULL : (FrameStack.Num() > 0 ? FrameStack.Last().EventId : CurrentRootEventId);
 
 	// 写前构造逻辑牌批次并预演：在改状态、压帧、扣杀额度前先校验逻辑牌元数据与完整监听窗预算。
 	const uint64 PreviewStrikeEvId = NextEventId;
 	FHKCardMoveWriteInput PreviewMoveIn;
 	PreviewMoveIn.BattleId = BattleId;
 	PreviewMoveIn.RootEventId = bIsNewRoot ? PreviewStrikeEvId : CurrentRootEventId;
-	PreviewMoveIn.ParentEventId = PreviewStrikeEvId;
+	PreviewMoveIn.ParentEventId = ParentEv;
 	PreviewMoveIn.EventId = PreviewStrikeEvId;
 	PreviewMoveIn.BusinessBatchId = NextBatchId;
 	PreviewMoveIn.CommitSeq = NextCommitSeq;
@@ -242,7 +252,10 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Responses="), Input.AllowedResponseCardIds);
 		const FString Cmd = FString::Printf(TEXT("BeginStrike(Attacker=%d,Card=%s,%s)"),
 			Input.AttackerSeat, *Input.EffectiveCardId, *WlStr);
-		ResetDiagnosticAndCommand(Cmd, { WlStr });
+		if (!BeginFreshRootScope(Cmd, { WlStr }, false, OutError, false))
+		{
+			return false;
+		}
 	}
 
 	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0);
@@ -251,10 +264,10 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 		return false;
 	}
 
-	FStrikeContext Ctx;
-	Ctx.bActive = true;
+	int32 PoolIdx = INDEX_NONE;
+	uint32 PoolGen = 0U;
+	FStrikeContext& Ctx = StrikePool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
-	// 消费局内牌定义伤害覆盖（如 CARD_DEMO_STRIKE Damage 1 -> 2），使真实杀派发响应数据定义变更。
 	const FString StrikeDefKey = (Input.BackingCardIds.Num() == 1 && Zones.FindEntityCard(Input.BackingCardIds[0]))
 		? Zones.FindEntityCard(Input.BackingCardIds[0])->CardId : Input.EffectiveCardId;
 	if (const FHKCardEffectParamOverride* Param = CardEffectParamsByCardId.Find(StrikeDefKey))
@@ -264,19 +277,14 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 			Ctx.Input.BaseDamage = Param->Damage;
 		}
 	}
-	const bool bAllowColorOverride = !Input.SourceKey.IsEmpty() && AttProfile.AuthorizedConvertSources.Contains(Input.SourceKey);
+	const bool bAllowColorOverride = IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike);
 	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input, bAllowColorOverride);
-	const int32 PoolIdx = StrikePool.Add(MoveTemp(Ctx));
 
 	uint64 StrikeEvId = 0ULL;
-	if (!PushFrame(EHKFlowFrameKind::StrikeAttack, ParentEv, PoolIdx, true, StrikeEvId, OutError, true))
+	if (!PushFrame(EHKFlowFrameKind::StrikeAttack, ParentEv, PoolIdx, PoolGen, true, StrikeEvId, OutError, true, bIsNewRoot))
 	{
 		if (bMoveNeedsWin) ReleaseReservedBudgetSlots(1);
 		return false;
-	}
-	if (bMoveNeedsWin)
-	{
-		ReleaseReservedBudgetSlots(1);
 	}
 	LastAttackEventId = StrikeEvId;
 	OutRootEventId = StrikeEvId;
@@ -287,17 +295,26 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 		++StrikesUsedThisTurn;
 	}
 
-	// 先锁定目标列表项号与指定时快照（豹头快照），再经唯一写点提交底牌/零底牌逻辑用牌产出 C03。
-	LockStrikeTargetSnapshots(StrikePool[PoolIdx]);
+	if (FStrikeContext* LiveCtx = StrikePool.Find(PoolIdx, PoolGen))
+	{
+		LockStrikeTargetSnapshots(*LiveCtx);
+	}
 
 	PreviewMoveIn.RootEventId = CurrentRootEventId;
-	PreviewMoveIn.ParentEventId = StrikeEvId;
+	PreviewMoveIn.ParentEventId = ParentEv;
 	PreviewMoveIn.EventId = StrikeEvId;
 	PreviewMoveIn.BusinessBatchId = NextBatchId++;
 	PreviewMoveIn.CommitSeq = NextCommitSeq++;
 	PreviewMoveIn.LogicalCard->LogicalCardId = StrikeEvId;
+	for (FHeroKillCardMoveItem& It : PreviewMoveIn.BatchRequest.Items)
+	{
+		if (It.ToLocation.Zone == EHeroKillCardZone::Settlement)
+		{
+			It.ToLocation = FHeroKillCardLocation::MakeSettlement(StrikeEvId);
+		}
+	}
 	FHKCardMoveWriteResult MoveRes;
-	if (!CommitCardMove(MoveTemp(PreviewMoveIn), true, MoveRes, OutError))
+	if (!CommitCardMove(MoveTemp(PreviewMoveIn), true, MoveRes, OutError, bMoveNeedsWin))
 	{
 		return false;
 	}
@@ -373,32 +390,39 @@ void FHKBattleFlowKernel::EvaluateStrikeTargetDefenseMarks(FStrikeContext& Ctx, 
 	}
 }
 
-EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(FFlowFrame& Frame)
+EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 {
-	FStrikeContext& Ctx = StrikePool[Frame.PoolIndex];
-	if (Ctx.bWaitingDecision)
+	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FStrikeContext* Ctx = StrikePool.Find(PoolIdx, PoolGen);
+	if (!Ctx)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepStrikeFrame"), TEXT("攻击帧池槽已失效或世代不匹配"));
+		return EHKStepOutcome::Faulted;
+	}
+	if (Ctx->bWaitingDecision)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
 
-	// 消费子帧结果（防具判定 / 顺次双弃 / 真实伤害）
-	if (Frame.bHasChildResult)
+	if (FrameStack[FrameIdx].bHasChildResult)
 	{
-		const uint64 ChildEv = Frame.ChildResultEventId;
-		const bool bChildOk = Frame.bChildSucceeded;
-		const int32 ChildVal = Frame.ChildNumericValue;
-		Frame.bHasChildResult = false;
+		const uint64 ChildEv = FrameStack[FrameIdx].ChildResultEventId;
+		const bool bChildOk = FrameStack[FrameIdx].bChildSucceeded;
+		const int32 ChildVal = FrameStack[FrameIdx].ChildNumericValue;
+		FrameStack[FrameIdx].bHasChildResult = false;
 
-		if (Ctx.bWaitingArmorJudge && ChildEv == Ctx.ActiveArmorJudgeEventId)
+		if (Ctx->bWaitingArmorJudge && ChildEv == Ctx->ActiveArmorJudgeEventId)
 		{
-			Ctx.bWaitingArmorJudge = false;
-			Ctx.ActiveArmorJudgeEventId = 0ULL;
-			FHKStrikeTargetItem& Item = Ctx.Targets[Ctx.CurrentTargetIdx];
+			Ctx->bWaitingArmorJudge = false;
+			Ctx->ActiveArmorJudgeEventId = 0ULL;
+			FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 			Item.bArmorTriedThisOpportunity = true;
-			// R1-06：强类型判定结果校验，仅 Matched(1) 计虚闪成功；翻前取消(2)/双空无牌(3)/翻黑(0) 绝不计成功。
 			if (bChildOk && ChildVal == static_cast<int32>(EHKJudgmentOutcome::Matched))
 			{
-				// 虚闪判定成功（无底牌），进入下一次需闪并重置防具尝试标志。
 				++Item.ProvidedDodgeCount;
 				Item.bArmorTriedThisOpportunity = false;
 				ExecutionLog.Add(FString::Printf(TEXT("StrikeArmorDodgeSuccess:Target=%d:Count=%d"), Item.CurrentTargetSeat, Item.ProvidedDodgeCount));
@@ -408,76 +432,78 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(FFlowFrame& Frame)
 				ExecutionLog.Add(FString::Printf(TEXT("StrikeArmorDodgeFail:Target=%d:Outcome=%d"), Item.CurrentTargetSeat, ChildVal));
 			}
 		}
-		else if (Ctx.ActivePreventDiscardEventId != 0ULL && ChildEv == Ctx.ActivePreventDiscardEventId)
+		else if (Ctx->ActivePreventDiscardEventId != 0ULL && ChildEv == Ctx->ActivePreventDiscardEventId)
 		{
-			Ctx.ActivePreventDiscardEventId = 0ULL;
-			Ctx.Targets[Ctx.CurrentTargetIdx].Outcome = EHKStrikeTargetOutcome::HitPrevented;
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
-			Ctx.bA07DispatchedForCurrent = false;
+			Ctx->ActivePreventDiscardEventId = 0ULL;
+			Ctx->Targets[Ctx->CurrentTargetIdx].Outcome = EHKStrikeTargetOutcome::HitPrevented;
+			++Ctx->CurrentTargetIdx;
+			Ctx->bMenShenChecked = false;
+			Ctx->bChenYuChecked = false;
+			Ctx->bA07DispatchedForCurrent = false;
 		}
-		else if (Ctx.ActiveDamageEventId != 0ULL && ChildEv == Ctx.ActiveDamageEventId)
+		else if (Ctx->ActiveDamageEventId != 0ULL && ChildEv == Ctx->ActiveDamageEventId)
 		{
-			Ctx.ActiveDamageEventId = 0ULL;
-			Ctx.Targets[Ctx.CurrentTargetIdx].Outcome = EHKStrikeTargetOutcome::HitDamaged;
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
-			Ctx.bA07DispatchedForCurrent = false;
+			Ctx->ActiveDamageEventId = 0ULL;
+			Ctx->Targets[Ctx->CurrentTargetIdx].Outcome = EHKStrikeTargetOutcome::HitDamaged;
+			++Ctx->CurrentTargetIdx;
+			Ctx->bMenShenChecked = false;
+			Ctx->bChenYuChecked = false;
+			Ctx->bA07DispatchedForCurrent = false;
 		}
 	}
 
-	// 逐目标项发布 A02 指定目标事实并开放真实监听窗。
-	while (!Ctx.bA02Dispatched && Ctx.A02Cursor < Ctx.Targets.Num())
+	while (!Ctx->bA02Dispatched && Ctx->A02Cursor < Ctx->Targets.Num())
 	{
-		const FHKStrikeTargetItem& TItem = Ctx.Targets[Ctx.A02Cursor++];
+		const FHKStrikeTargetItem TItem = Ctx->Targets[Ctx->A02Cursor++];
+		const int32 AttSeatVal = Ctx->Input.AttackerSeat;
+		const FString EffCardVal = Ctx->Input.EffectiveCardId;
 		FHKFactParticipants AP;
-		AP.ActorSeat = Ctx.Input.AttackerSeat;
+		AP.ActorSeat = AttSeatVal;
 		AP.AffectedSeat = TItem.CurrentTargetSeat;
 		AP.TargetItemId = TItem.TargetItemId;
 		FString A02Err;
-		if (!PublishSingleFact(EHKAtomicMoment::A02, EHKUnitKind::PerTargetItem, TItem.TargetItemId, AP, 1, Ctx.Input.EffectiveCardId, Frame.EventId, Frame.EventId, 0ULL, true, true, A02Err))
+		if (!PublishSingleFact(EHKAtomicMoment::A02, EHKUnitKind::PerTargetItem, TItem.TargetItemId, AP, 1, EffCardVal, FrameParentId, FrameEventId, 0ULL, true, true, A02Err))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		if (FrameStack.Last().EventId != Frame.EventId)
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			return EHKStepOutcome::PushedChild;
 		}
+		Ctx = StrikePool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
-	Ctx.bA02Dispatched = true;
+	Ctx->bA02Dispatched = true;
 
-	// 推进逐目标结算
-	while (Ctx.CurrentTargetIdx < Ctx.Targets.Num())
+	while (Ctx->CurrentTargetIdx < Ctx->Targets.Num())
 	{
-		FHKStrikeTargetItem& Item = Ctx.Targets[Ctx.CurrentTargetIdx];
+		FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 
-		// B76：发起者中途阵亡即停后续目标（预留 B289 单项特例，终局始终优先）。
-		if (!IsSeatAlive(Ctx.Input.AttackerSeat) && !Item.bB289SurviveSourceDeath)
+		if (!IsSeatAlive(Ctx->Input.AttackerSeat) && !Item.bB289SurviveSourceDeath)
 		{
 			Item.Outcome = EHKStrikeTargetOutcome::SkippedByRule;
-			++Ctx.CurrentTargetIdx;
+			++Ctx->CurrentTargetIdx;
 			continue;
 		}
 		if (!IsSeatAlive(Item.CurrentTargetSeat))
 		{
 			Item.Outcome = EHKStrikeTargetOutcome::SkippedByRule;
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
+			++Ctx->CurrentTargetIdx;
+			Ctx->bMenShenChecked = false;
+			Ctx->bChenYuChecked = false;
 			continue;
 		}
 
-		// Step A1: 门神接管（仅按依法绑定的保护关系强制接管，不走未绑定盟友任选；接管后继续核验沉鱼）。
-		if (!Ctx.bMenShenChecked)
+		if (!Ctx->bMenShenChecked)
 		{
-			Ctx.bMenShenChecked = true;
+			Ctx->bMenShenChecked = true;
 			int32 MenShenSeat = INDEX_NONE;
 			for (int32 Off = 0; Off < SeatCount; ++Off)
 			{
 				const int32 S = GetSeatOffsetOrder(TurnOwnerSeat, Off);
-				if (S == Item.CurrentTargetSeat || S == Ctx.Input.AttackerSeat || !IsSeatAlive(S))
+				if (S == Item.CurrentTargetSeat || S == Ctx->Input.AttackerSeat || !IsSeatAlive(S))
 				{
 					continue;
 				}
@@ -490,82 +516,75 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(FFlowFrame& Frame)
 			}
 			if (MenShenSeat != INDEX_NONE)
 			{
-				// B272~276：已绑定保护关系的门神强制接管，按新目标重算标记后继续核验沉鱼。
 				Item.CurrentTargetSeat = MenShenSeat;
 				Item.TransferVisitedSeats.Add(MenShenSeat);
-				const FHKSeatCombatProfile AttProfile = GetProfile(Ctx.Input.AttackerSeat);
+				const FHKSeatCombatProfile AttProfile = GetProfile(Ctx->Input.AttackerSeat);
 				Item.bSnapshotForceHit = (AttProfile.bHasBaoTouSnapshot && Zones.GetHandCards(MenShenSeat).Num() <= AttProfile.BaoTouHandThreshold);
-				EvaluateStrikeTargetDefenseMarks(Ctx, Item);
+				EvaluateStrikeTargetDefenseMarks(*Ctx, Item);
 				ExecutionLog.Add(FString::Printf(TEXT("MenShenMandatoryTakeover:Item=%llu:NewTarget=%d"), Item.TargetItemId, MenShenSeat));
 			}
 		}
 
-		// Step A2: 沉鱼转移（门神接管后对当前目标独立核验，支持连续链式转移，严格禁止回环）。
-		if (!Ctx.bChenYuChecked)
+		if (!Ctx->bChenYuChecked)
 		{
-			Ctx.bChenYuChecked = true;
+			Ctx->bChenYuChecked = true;
 			if (GetProfile(Item.CurrentTargetSeat).bHasChenYuTransfer)
 			{
-				Ctx.bWaitingDecision = true;
-				OpenFlowRequest(Frame.EventId, Item.CurrentTargetSeat, EHKFlowRequestKind::StrikeTargetTransfer, true, TEXT("ChenYuTransfer"), {});
+				Ctx->bWaitingDecision = true;
+				OpenFlowRequest(FrameEventId, Item.CurrentTargetSeat, EHKFlowRequestKind::StrikeTargetTransfer, true, TEXT("ChenYuTransfer"), {});
 				return EHKStepOutcome::WaitingInput;
 			}
 		}
 
-		// Step B: 色盾整张免杀（无闪无追）
 		if (Item.bNegatedByColorShield)
 		{
 			Item.Outcome = EHKStrikeTargetOutcome::NegatedByShield;
 			ExecutionLog.Add(FString::Printf(TEXT("StrikeNegatedByShield:Item=%llu:Target=%d"), Item.TargetItemId, Item.CurrentTargetSeat));
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
+			++Ctx->CurrentTargetIdx;
+			Ctx->bMenShenChecked = false;
+			Ctx->bChenYuChecked = false;
 			continue;
 		}
 
-		// Step C: 闪避需求询问（非强命且尚未达到需求数）
-		const bool bForceHit = Item.bSnapshotForceHit || Item.bPrecisionForceHit || Ctx.Input.bForceHitByCard;
+		const bool bForceHit = Item.bSnapshotForceHit || Item.bPrecisionForceHit || Ctx->Input.bForceHitByCard;
 		if (!bForceHit && Item.ProvidedDodgeCount < Item.RequiredDodgeCount)
 		{
-			Ctx.bWaitingDecision = true;
-			OpenFlowRequest(Frame.EventId, Item.CurrentTargetSeat, EHKFlowRequestKind::StrikeDodge, true, TEXT("StrikeDodge"), {});
+			Ctx->bWaitingDecision = true;
+			OpenFlowRequest(FrameEventId, Item.CurrentTargetSeat, EHKFlowRequestKind::StrikeDodge, true, TEXT("StrikeDodge"), {});
 			return EHKStepOutcome::WaitingInput;
 		}
 
-		// Step D: 完全闪避分支（仅当未强命且实交数 >= 需求数）
 		if (!bForceHit && Item.ProvidedDodgeCount >= Item.RequiredDodgeCount)
 		{
-			if (!Ctx.bWaitingAfterDodgeChoice && (Ctx.Input.bAllowFollowupOnFullDodge || Ctx.Input.bAllowForceHitOnFullDodge) && IsSeatAlive(Ctx.Input.AttackerSeat))
+			if (!Ctx->bWaitingAfterDodgeChoice && (Ctx->Input.bAllowFollowupOnFullDodge || Ctx->Input.bAllowForceHitOnFullDodge) && IsSeatAlive(Ctx->Input.AttackerSeat))
 			{
-				Ctx.bWaitingAfterDodgeChoice = true;
-				Ctx.bWaitingDecision = true;
-				OpenFlowRequest(Frame.EventId, Ctx.Input.AttackerSeat, EHKFlowRequestKind::StrikeAfterDodgeChoice, true, TEXT("AfterFullDodgeChoice"), {});
+				Ctx->bWaitingAfterDodgeChoice = true;
+				Ctx->bWaitingDecision = true;
+				OpenFlowRequest(FrameEventId, Ctx->Input.AttackerSeat, EHKFlowRequestKind::StrikeAfterDodgeChoice, true, TEXT("AfterFullDodgeChoice"), {});
 				return EHKStepOutcome::WaitingInput;
 			}
 			Item.Outcome = EHKStrikeTargetOutcome::FullyDodged;
-			Ctx.bWaitingAfterDodgeChoice = false;
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
+			Ctx->bWaitingAfterDodgeChoice = false;
+			++Ctx->CurrentTargetIdx;
+			Ctx->bMenShenChecked = false;
+			Ctx->bChenYuChecked = false;
 			continue;
 		}
 
-		// Step E: 命中进入防伤替换确认（B437 龙鳞刀）或真实伤害
-		if (Ctx.Input.bEnablePreventReplace && !Ctx.bWaitingPreventConfirm && !Item.bDamagePreventedLocked && IsSeatAlive(Ctx.Input.AttackerSeat))
+		if (Ctx->Input.bEnablePreventReplace && !Ctx->bWaitingPreventConfirm && !Item.bDamagePreventedLocked && IsSeatAlive(Ctx->Input.AttackerSeat))
 		{
 			const int32 TotalTargetCards = Zones.GetHandCards(Item.CurrentTargetSeat).Num()
 				+ Zones.GetAllEquipmentCards(Item.CurrentTargetSeat).Num()
 				+ Zones.GetJudgmentCards(Item.CurrentTargetSeat).Num();
 			if (TotalTargetCards > 0)
 			{
-				Ctx.bWaitingPreventConfirm = true;
-				Ctx.bWaitingDecision = true;
-				OpenFlowRequest(Frame.EventId, Ctx.Input.AttackerSeat, EHKFlowRequestKind::DamagePreventConfirm, true, TEXT("B437PreventReplace"), {});
+				Ctx->bWaitingPreventConfirm = true;
+				Ctx->bWaitingDecision = true;
+				OpenFlowRequest(FrameEventId, Ctx->Input.AttackerSeat, EHKFlowRequestKind::DamagePreventConfirm, true, TEXT("B437PreventReplace"), {});
 				return EHKStepOutcome::WaitingInput;
 			}
 		}
 
-		// 进入真实伤害帧
 		int32 FinalDmg = Item.BaseDamage + Item.SourceDamageBonus;
 		if (Item.bIsThreeAxeStrike)
 		{
@@ -574,58 +593,66 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(FFlowFrame& Frame)
 		if (FinalDmg <= 0)
 		{
 			Item.Outcome = EHKStrikeTargetOutcome::FullyDodged;
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
+			++Ctx->CurrentTargetIdx;
+			Ctx->bMenShenChecked = false;
+			Ctx->bChenYuChecked = false;
 			continue;
 		}
 
-		// 进入真实伤害帧前发布 A07 命中事实并开放真实监听窗（子树结清后再进伤害帧）。
-		if (!Ctx.bA07DispatchedForCurrent)
+		if (!Ctx->bA07DispatchedForCurrent)
 		{
-			Ctx.bA07DispatchedForCurrent = true;
+			Ctx->bA07DispatchedForCurrent = true;
 			FHKFactParticipants HitP;
-			HitP.ActorSeat = Ctx.Input.AttackerSeat;
+			HitP.ActorSeat = Ctx->Input.AttackerSeat;
 			HitP.AffectedSeat = Item.CurrentTargetSeat;
 			HitP.TargetItemId = Item.TargetItemId;
 			FString HitErr;
-			if (!PublishSingleFact(EHKAtomicMoment::A07, EHKUnitKind::PerTargetItem, Item.TargetItemId, HitP, FinalDmg, TEXT("StrikeHit"), Frame.EventId, Frame.EventId, 0ULL, true, true, HitErr))
+			if (!PublishSingleFact(EHKAtomicMoment::A07, EHKUnitKind::PerTargetItem, Item.TargetItemId, HitP, FinalDmg, TEXT("StrikeHit"), FrameParentId, FrameEventId, 0ULL, true, true, HitErr))
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			if (FrameStack.Last().EventId != Frame.EventId)
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId))
 			{
 				return EHKStepOutcome::PushedChild;
 			}
+			Ctx = StrikePool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 		FHKDamageInput DmgIn;
-		DmgIn.SourceSeat = Ctx.Input.AttackerSeat;
-		DmgIn.TargetSeat = Item.CurrentTargetSeat;
+		DmgIn.SourceSeat = Ctx->Input.AttackerSeat;
+		DmgIn.TargetSeat = Ctx->Targets[Ctx->CurrentTargetIdx].CurrentTargetSeat;
 		DmgIn.Category = EHKDamageCategory::Strike;
 		DmgIn.BaseAmount = FinalDmg;
-		DmgIn.BackingCardIds = Ctx.Input.BackingCardIds;
-		DmgIn.ParentEventId = Frame.EventId;
+		DmgIn.BackingCardIds = Ctx->Input.BackingCardIds;
+		DmgIn.ParentEventId = FrameEventId;
 		uint64 DmgEvId = 0ULL;
 		FString Err;
-		if (!TryBeginDamage(DmgIn, DmgEvId, Err))
+		if (!BeginDamageInternal(DmgIn, true, DmgEvId, Err))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		Ctx.ActiveDamageEventId = DmgEvId;
-		Ctx.bWaitingPreventConfirm = false;
+		Ctx = StrikePool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+		Ctx->ActiveDamageEventId = DmgEvId;
+		Ctx->bWaitingPreventConfirm = false;
 		return EHKStepOutcome::PushedChild;
 	}
 
 	// N2 非终局底牌合法收尾：只回收仍归属本攻击 EventId 的结算区底牌（已被取走的不误弃）。
-	if (!Frame.bExitCleaned)
+	if (!FrameStack[FrameIdx].bExitCleaned)
 	{
-		Frame.bExitCleaned = true;
+		FrameStack[FrameIdx].bExitCleaned = true;
+		const int32 AttSeatVal = Ctx->Input.AttackerSeat;
 		FString Err;
-		if (!RecycleSettlementCardsForEvent(Frame.EventId, Ctx.Input.AttackerSeat, Err, true))
+		if (!RecycleSettlementCardsForEvent(FrameEventId, AttSeatVal, Err, true))
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		if (FrameStack.Last().EventId != Frame.EventId)
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			return EHKStepOutcome::PushedChild;
 		}
@@ -633,37 +660,40 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(FFlowFrame& Frame)
 	return EHKStepOutcome::Completed;
 }
 
-bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError)
+bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
-	FStrikeContext& Ctx = StrikePool[Frame.PoolIndex];
-	FHKStrikeTargetItem& Item = Ctx.Targets[Ctx.CurrentTargetIdx];
+	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("攻击帧索引无效"); return false; }
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FStrikeContext* Ctx = StrikePool.Find(PoolIdx, PoolGen);
+	if (!Ctx || !Ctx->Targets.IsValidIndex(Ctx->CurrentTargetIdx)) { OutError = TEXT("攻击帧池槽或目标索引无效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::StrikeTargetTransfer)
 	{
 		if (Sub.bAccept)
 		{
 			const int32 NewTarget = Sub.ChosenTargetSeat;
-			if (!IsSeatAlive(NewTarget) || NewTarget == Ctx.Input.AttackerSeat)
+			if (!IsSeatAlive(NewTarget) || NewTarget == Ctx->Input.AttackerSeat)
 			{
 				OutError = TEXT("目标转移对象非法或已阵亡");
 				return false;
 			}
-			// 沉鱼禁止循环回传已访问目标，且多目标杀不得转入本杀已锁定的其他目标席位。
+			FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 			if (Item.TransferVisitedSeats.Contains(NewTarget))
 			{
 				OutError = TEXT("拒绝循环转移至已访问过的目标席位");
 				return false;
 			}
-			for (int32 idx = 0; idx < Ctx.Targets.Num(); ++idx)
+			for (int32 idx = 0; idx < Ctx->Targets.Num(); ++idx)
 			{
-				if (idx != Ctx.CurrentTargetIdx && Ctx.Targets[idx].CurrentTargetSeat == NewTarget)
+				if (idx != Ctx->CurrentTargetIdx && Ctx->Targets[idx].CurrentTargetSeat == NewTarget)
 				{
 					OutError = TEXT("沉鱼禁止将目标转入本攻击已锁定的其他目标席位");
 					return false;
 				}
 			}
 
-			// B216~221：校验本人手牌/装备支付与模拟支付后真实攻击范围。
 			const FHKSeatCombatProfile RespProf = GetProfile(Sub.ResponderSeat);
 			TSet<int32> ExcludedPayCards;
 			const FHeroKillEntityCard* PayCard = nullptr;
@@ -678,7 +708,6 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 				}
 				ExcludedPayCards.Add(PayCard->EntityCardId);
 			}
-			// B216~221：以沉鱼发动者（Sub.ResponderSeat）模拟支付后的真实攻击范围检验新目标，原出杀者距离与无视距离不参与。
 			int32 EffRange = 1; bool bUnlim = false; int32 RemQ = 0;
 			FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, EquipRulesByCardId, Sub.ResponderSeat, ExcludedPayCards, 1, 0, EffRange, bUnlim, RemQ);
 			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Sub.ResponderSeat, NewTarget, ExcludedPayCards);
@@ -693,7 +722,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 				FHKCardMoveWriteInput PayIn;
 				PayIn.BattleId = BattleId;
 				PayIn.RootEventId = CurrentRootEventId;
-				PayIn.ParentEventId = Frame.EventId;
+				PayIn.ParentEventId = FrameEventId;
 				PayIn.EventId = NextEventId++;
 				PayIn.BusinessBatchId = NextBatchId++;
 				PayIn.CommitSeq = NextCommitSeq++;
@@ -711,38 +740,38 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 				{
 					return false;
 				}
+				Ctx = StrikePool.Find(PoolIdx, PoolGen);
+				if (!Ctx) return false;
 			}
 
-			Item.CurrentTargetSeat = NewTarget;
-			Item.TransferVisitedSeats.Add(NewTarget);
-			// B222/B273：转移后按新目标重新求值豹头、精准与色盾防御标记，不继承旧结果。
-			const FHKSeatCombatProfile AttProfile = GetProfile(Ctx.Input.AttackerSeat);
-			Item.bSnapshotForceHit = (AttProfile.bHasBaoTouSnapshot && Zones.GetHandCards(NewTarget).Num() <= AttProfile.BaoTouHandThreshold);
-			EvaluateStrikeTargetDefenseMarks(Ctx, Item);
-			Ctx.bChenYuChecked = false;
-			ExecutionLog.Add(FString::Printf(TEXT("StrikeTargetTransferred:Item=%llu:NewTarget=%d"), Item.TargetItemId, NewTarget));
+			FHKStrikeTargetItem& LiveItem = Ctx->Targets[Ctx->CurrentTargetIdx];
+			LiveItem.CurrentTargetSeat = NewTarget;
+			LiveItem.TransferVisitedSeats.Add(NewTarget);
+			const FHKSeatCombatProfile AttProfile = GetProfile(Ctx->Input.AttackerSeat);
+			LiveItem.bSnapshotForceHit = (AttProfile.bHasBaoTouSnapshot && Zones.GetHandCards(NewTarget).Num() <= AttProfile.BaoTouHandThreshold);
+			EvaluateStrikeTargetDefenseMarks(*Ctx, LiveItem);
+			Ctx->bChenYuChecked = false;
+			ExecutionLog.Add(FString::Printf(TEXT("StrikeTargetTransferred:Item=%llu:NewTarget=%d"), LiveItem.TargetItemId, NewTarget));
 		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
 		return true;
 	}
 
 	if (Sub.Kind == EHKFlowRequestKind::StrikeDodge)
 	{
+		FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 		if (!Sub.bAccept)
 		{
-			// 放弃继续出闪：标记剩余闪需求结束，直接落入命中结算。
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
 			Item.RequiredDodgeCount = Item.ProvidedDodgeCount;
-			// 用一个强制命中标识区分“放弃闪进入命中”与“完全闪避”。
 			Item.bSnapshotForceHit = true;
 			return true;
 		}
 
-		// 分支 1：防具零底牌判定（玉如意/国色），鱼肠剑禁防具、同一次需闪禁重翻。
 		if (Sub.bUseArmorZeroBacking)
 		{
 			if (Item.bIgnoreArmor)
@@ -760,26 +789,28 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 				OutError = TEXT("本次需闪机会已尝试过防具判定，禁止重复翻判");
 				return false;
 			}
+			const int32 JudgeSeatVal = Item.CurrentTargetSeat;
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
 
 			FHKJudgmentInput JIn;
-			JIn.JudgeSeat = Item.CurrentTargetSeat;
+			JIn.JudgeSeat = JudgeSeatVal;
 			JIn.ReasonTag = TEXT("ArmorDodgeJudge");
 			JIn.RequiredColor = EHeroKillCardColor::Red;
-			JIn.ParentEventId = Frame.EventId;
+			JIn.ParentEventId = FrameEventId;
 			uint64 JudgeEv = 0ULL;
-			if (!TryBeginJudgment(JIn, JudgeEv, OutError))
+			if (!BeginJudgmentInternal(JIn, true, JudgeEv, OutError))
 			{
 				return false;
 			}
-			Ctx.bWaitingArmorJudge = true;
-			Ctx.ActiveArmorJudgeEventId = JudgeEv;
+			Ctx = StrikePool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return false;
+			Ctx->bWaitingArmorJudge = true;
+			Ctx->ActiveArmorJudgeEventId = JudgeEv;
 			return true;
 		}
 
-		// 分支 2：手牌实体闪或合法转化闪（校验白名单保真，非法白名单拒绝并保留原请求）。
 		const FHeroKillEntityCard* DodgeCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 		if (!DodgeCard || (DodgeCard->Location.Zone != EHeroKillCardZone::Hand && (!Sub.bUseVirtualConvert || DodgeCard->Location.Zone != EHeroKillCardZone::Equipment))
 			|| DodgeCard->Location.OwnerSeat != Item.CurrentTargetSeat)
@@ -788,25 +819,30 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 			return false;
 		}
 		const bool bAllowedByConvert = Sub.bUseVirtualConvert
-			&& IsCardAuthorizedForRole(Item.CurrentTargetSeat, *DodgeCard, TEXT("Dodge"), Sub.ChosenActionKey, true);
-		if (!bAllowedByConvert && !HKStrikeFlowInternal::IsCardAllowedByWhitelist(DodgeCard->CardId, Ctx.Input.AllowedResponseCardIds))
+			&& IsCardAuthorizedForRole(Item.CurrentTargetSeat, *DodgeCard, EHKCardRole::Dodge, Sub.ChosenActionKey, true);
+		const bool bAllowedNative = !Sub.bUseVirtualConvert
+			&& HKStrikeFlowInternal::IsCardAllowedByWhitelist(DodgeCard->CardId, Ctx->Input.AllowedResponseCardIds, ResolveNativeCardRole(DodgeCard->CardId));
+		if (!bAllowedByConvert && !bAllowedNative)
 		{
 			OutError = TEXT("所选牌不满足本次攻击合法响应白名单且无授权转化来源，保持请求挂起");
 			return false;
 		}
 
+		const int32 TargetSeatVal = Item.CurrentTargetSeat;
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
+		++Item.ProvidedDodgeCount;
+		Item.bArmorTriedThisOpportunity = false;
 
 		FHKCardMoveWriteInput MoveIn;
 		MoveIn.BattleId = BattleId;
 		MoveIn.RootEventId = CurrentRootEventId;
-		MoveIn.ParentEventId = Frame.EventId;
+		MoveIn.ParentEventId = FrameEventId;
 		MoveIn.EventId = NextEventId++;
 		MoveIn.BusinessBatchId = NextBatchId++;
 		MoveIn.CommitSeq = NextCommitSeq++;
-		MoveIn.ActorSeat = Item.CurrentTargetSeat;
+		MoveIn.ActorSeat = TargetSeatVal;
 		MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 		MoveIn.Reason = EHKCardMoveReason::RespondCard;
 		MoveIn.ReasonTag = TEXT("StrikeDodgeHand");
@@ -821,10 +857,6 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 		MItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 		MoveIn.BatchRequest.Items.Add(MItem);
 
-		// 本次闪成功：先增加已交数并重置防具标记，再派发移牌/空手子树（如强运补 2，补到的新牌立即可供第二闪）。
-		++Item.ProvidedDodgeCount;
-		Item.bArmorTriedThisOpportunity = false;
-
 		FHKCardMoveWriteResult MoveRes;
 		return CommitCardMove(MoveTemp(MoveIn), true, MoveRes, OutError);
 	}
@@ -835,22 +867,21 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 		{
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
 			return true;
 		}
-		// R1-03：先完整校验选项与追杀底牌/授权，合法后再清除原开放请求，非法时原请求完整保留。
-		if (Sub.ChosenActionKey == TEXT("FollowupSlash") && Ctx.Input.bAllowFollowupOnFullDodge)
+		if (Sub.ChosenActionKey == TEXT("FollowupSlash") && Ctx->Input.bAllowFollowupOnFullDodge)
 		{
 			FHKStrikeActionInput FollowIn;
-			FollowIn.AttackerSeat = Ctx.Input.AttackerSeat;
+			FollowIn.AttackerSeat = Ctx->Input.AttackerSeat;
 			FollowIn.UsageKind = EHKStrikeUsageKind::FollowupSlash;
-			FollowIn.TargetSeats = { Item.CurrentTargetSeat };
+			FollowIn.TargetSeats = { Ctx->Targets[Ctx->CurrentTargetIdx].CurrentTargetSeat };
 			FollowIn.bIgnoreDistance = true;
 			if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 			{
 				const FHeroKillEntityCard* FCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-				if (!FCard || FCard->Location.Zone != EHeroKillCardZone::Hand || FCard->Location.OwnerSeat != Ctx.Input.AttackerSeat
-					|| !IsCardAuthorizedForRole(Ctx.Input.AttackerSeat, *FCard, TEXT("Strike"), TEXT(""), Sub.bUseVirtualConvert))
+				if (!FCard || FCard->Location.Zone != EHeroKillCardZone::Hand || FCard->Location.OwnerSeat != Ctx->Input.AttackerSeat
+					|| !IsCardAuthorizedForRole(Ctx->Input.AttackerSeat, *FCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
 				{
 					OutError = TEXT("追杀所选牌不在手牌或非合法杀牌，保留原请求");
 					return false;
@@ -859,7 +890,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 			}
 			else
 			{
-				const FHKSeatCombatProfile AttProf = GetProfile(Ctx.Input.AttackerSeat);
+				const FHKSeatCombatProfile AttProf = GetProfile(Ctx->Input.AttackerSeat);
 				if (!AttProf.AuthorizedZeroBackingSources.Contains(TEXT("FollowupSlash")))
 				{
 					OutError = TEXT("追杀未提供实体杀牌且无授权零底牌来源，保留原请求");
@@ -868,41 +899,47 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 				FollowIn.SourceKey = TEXT("FollowupSlash");
 			}
 
-			// 保存父请求状态，若子入口预检失败则原子回退保持原请求可重试。
 			const FHKDecisionRequest SavedReq = OpenRequest;
 			const EHKFlowRequestKind SavedFlowKind = OpenFlowRequestKind;
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
+			Ctx->bWaitingDecision = false;
 
 			uint64 NewEv = 0ULL;
-			if (!TryBeginStrike(FollowIn, NewEv, OutError))
+			if (!BeginStrikeInternal(FollowIn, true, NewEv, OutError))
 			{
 				if (Outcome == EHKBattleOutcome::InProgress)
 				{
 					OpenRequest = SavedReq;
 					OpenFlowRequestKind = SavedFlowKind;
-					Ctx.bWaitingDecision = true;
+					if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+					{
+						RefCtx->bWaitingDecision = true;
+					}
 				}
 				return false;
 			}
-			Item.Outcome = EHKStrikeTargetOutcome::FullyDodged;
-			Ctx.bWaitingAfterDodgeChoice = false;
-			++Ctx.CurrentTargetIdx;
-			Ctx.bMenShenChecked = false;
-			Ctx.bChenYuChecked = false;
+			// 追杀会向 StrikePool 申请槽位并可能扩容，必须按索引与世代重新获取上下文。
+			if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+			{
+				RefCtx->Targets[RefCtx->CurrentTargetIdx].Outcome = EHKStrikeTargetOutcome::FullyDodged;
+				RefCtx->bWaitingAfterDodgeChoice = false;
+				++RefCtx->CurrentTargetIdx;
+				RefCtx->bMenShenChecked = false;
+				RefCtx->bChenYuChecked = false;
+			}
 			return true;
 		}
-		if (Sub.ChosenActionKey == TEXT("ForceHit") && Ctx.Input.bAllowForceHitOnFullDodge)
+		if (Sub.ChosenActionKey == TEXT("ForceHit") && Ctx->Input.bAllowForceHitOnFullDodge)
 		{
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx.bWaitingDecision = false;
-			// 强行命中沿用原攻击事件号并保留增伤。
+			Ctx->bWaitingDecision = false;
+			FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 			Item.bSnapshotForceHit = true;
-			Item.SourceDamageBonus += Ctx.Input.ForceHitExtraDamage;
-			Ctx.bWaitingAfterDodgeChoice = false;
-			ExecutionLog.Add(FString::Printf(TEXT("StrikeForceHitSameAttack:Event=%llu:Bonus=%d"), Frame.EventId, Item.SourceDamageBonus));
+			Item.SourceDamageBonus += Ctx->Input.ForceHitExtraDamage;
+			Ctx->bWaitingAfterDodgeChoice = false;
+			ExecutionLog.Add(FString::Printf(TEXT("StrikeForceHitSameAttack:Event=%llu:Bonus=%d"), FrameEventId, Item.SourceDamageBonus));
 			return true;
 		}
 		OutError = TEXT("未知的闪避后动作选项，零副作用拒绝并保留原请求");
@@ -913,26 +950,32 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(FFlowFrame& Frame, const FHKFlowD
 	{
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
+		Ctx->bWaitingDecision = false;
 		if (!Sub.bAccept)
 		{
-			// 确认前放弃：正常进入真实伤害。
 			return true;
 		}
-		// B437：确认发动即锁定防伤为 0 伤，随后压入顺次双弃子帧（期间不可取消）。
+		FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 		Item.bDamagePreventedLocked = true;
-		FSeqDiscardContext SD;
-		SD.bActive = true;
-		SD.ActorSeat = Ctx.Input.AttackerSeat;
-		SD.TargetSeat = Item.CurrentTargetSeat;
-		SD.MaxCount = FMath::Max(1, Ctx.Input.PreventReplaceMaxDiscard);
-		const int32 SDIdx = SeqDiscardPool.Add(MoveTemp(SD));
+		const int32 AttSeatVal = Ctx->Input.AttackerSeat;
+		const int32 TgtSeatVal = Item.CurrentTargetSeat;
+		const int32 MaxDiscVal = FMath::Max(1, Ctx->Input.PreventReplaceMaxDiscard);
+
+		int32 SDIdx = INDEX_NONE;
+		uint32 SDGen = 0U;
+		FSeqDiscardContext& SD = SeqDiscardPool.Acquire(SDIdx, SDGen);
+		SD.ActorSeat = AttSeatVal;
+		SD.TargetSeat = TgtSeatVal;
+		SD.MaxCount = MaxDiscVal;
 		uint64 SDEv = 0ULL;
-		if (!PushFrame(EHKFlowFrameKind::SequentialDiscard, Frame.EventId, SDIdx, true, SDEv, OutError))
+		if (!PushFrame(EHKFlowFrameKind::SequentialDiscard, FrameEventId, SDIdx, SDGen, true, SDEv, OutError))
 		{
 			return false;
 		}
-		Ctx.ActivePreventDiscardEventId = SDEv;
+		if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+		{
+			RefCtx->ActivePreventDiscardEventId = SDEv;
+		}
 		return true;
 	}
 

@@ -7,44 +7,52 @@
 
 namespace HKNullifyFlowInternal
 {
-	static bool IsNullifyCardAllowed(const FString& CardId, const TArray<FString>& Whitelist)
+	static bool IsNullifyCardAllowed(const FString& CardId, const TArray<FString>& Whitelist, EHKCardRole NativeRole)
 	{
-		if (Whitelist.Num() == 0) { return CardId.Contains(TEXT("NULLIFY")) || CardId.Contains(TEXT("WUXIE")); }
+		if (Whitelist.Num() == 0) { return NativeRole == EHKCardRole::Nullify; }
 		for (const FString& Allowed : Whitelist) { if (Allowed.Len() == CardId.Len() && Allowed.Equals(CardId, ESearchCase::CaseSensitive)) return true; }
 		return false;
 	}
 }
 
-EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(FFlowFrame& Frame)
+EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 {
-	FNullifyContext& Ctx = NullifyPool[Frame.PoolIndex];
-	if (Ctx.bWaitingDecision)
+	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FNullifyContext* Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+	if (!Ctx)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepNullifyFrame"), TEXT("无懈帧池槽已失效或世代不匹配"));
+		return EHKStepOutcome::Faulted;
+	}
+	if (Ctx->bWaitingDecision)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
-	if (Frame.bHasChildResult)
+	if (FrameStack[FrameIdx].bHasChildResult)
 	{
-		Frame.bHasChildResult = false;
+		FrameStack[FrameIdx].bHasChildResult = false;
 	}
 
 	// 每层自回合归属席起逆时针询问全部存活席（前层放弃者在新层可再入）。
-	while (Ctx.CursorOffset < SeatCount)
+	while (Ctx->CursorOffset < SeatCount)
 	{
-		const int32 CandSeat = GetSeatOffsetOrder(TurnOwnerSeat, Ctx.CursorOffset);
-		++Ctx.CursorOffset;
-		if (!IsSeatAlive(CandSeat) || Ctx.DeclinedCurrentLayer.Contains(CandSeat))
+		const int32 CandSeat = GetSeatOffsetOrder(TurnOwnerSeat, Ctx->CursorOffset);
+		++Ctx->CursorOffset;
+		if (!IsSeatAlive(CandSeat) || Ctx->DeclinedCurrentLayer.Contains(CandSeat))
 		{
 			continue;
 		}
-		// 只有手牌里存在无懈（或配置了测试白名单时允许所有存活席接受询问以核验白名单拒绝）才询问
-		bool bHasNullifyOrTestWl = (Ctx.AllowedNullifyCardIds.Num() > 0);
+		bool bHasNullifyOrTestWl = (Ctx->AllowedNullifyCardIds.Num() > 0);
 		if (!bHasNullifyOrTestWl)
 		{
 			for (int32 CId : Zones.GetHandCards(CandSeat))
 			{
 				if (const FHeroKillEntityCard* C = Zones.FindEntityCard(CId))
 				{
-					if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx.AllowedNullifyCardIds))
+					if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(C->CardId)))
 					{
 						bHasNullifyOrTestWl = true;
 						break;
@@ -57,29 +65,35 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(FFlowFrame& Frame)
 			continue;
 		}
 
-		Ctx.bWaitingDecision = true;
-		Ctx.WaitingResponderSeat = CandSeat;
-		OpenFlowRequest(Frame.EventId, CandSeat, EHKFlowRequestKind::NullifyRespond, true,
-			FString::Printf(TEXT("NullifyLayer=%d"), Ctx.LayerCount), {});
+		Ctx->bWaitingDecision = true;
+		Ctx->WaitingResponderSeat = CandSeat;
+		OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::NullifyRespond, true,
+			FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount), {});
 		return EHKStepOutcome::WaitingInput;
 	}
 
 	// 整圈无新增反制：按奇偶层数回传原目标项（奇数=失效，偶数=有效）。
-	bLastNullifyNegated = ((Ctx.LayerCount % 2) == 1);
-	Frame.ChildNumericValue = bLastNullifyNegated ? 1 : 0;
-	ExecutionLog.Add(FString::Printf(TEXT("NullifyResolved:Layers=%d:Negated=%d"), Ctx.LayerCount, bLastNullifyNegated ? 1 : 0));
+	bLastNullifyNegated = ((Ctx->LayerCount % 2) == 1);
+	FrameStack[FrameIdx].ChildNumericValue = bLastNullifyNegated ? 1 : 0;
+	ExecutionLog.Add(FString::Printf(TEXT("NullifyResolved:Layers=%d:Negated=%d"), Ctx->LayerCount, bLastNullifyNegated ? 1 : 0));
 	return EHKStepOutcome::Completed;
 }
 
-bool FHKBattleFlowKernel::HandleNullifyDecision(FFlowFrame& Frame, const FHKFlowDecisionSubmission& Sub, FString& OutError)
+bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
-	FNullifyContext& Ctx = NullifyPool[Frame.PoolIndex];
+	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("无懈帧索引无效"); return false; }
+	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	FNullifyContext* Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+	if (!Ctx) { OutError = TEXT("无懈帧池槽已失效"); return false; }
+
 	if (!Sub.bAccept)
 	{
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx.bWaitingDecision = false;
-		Ctx.DeclinedCurrentLayer.Add(Sub.ResponderSeat);
+		Ctx->bWaitingDecision = false;
+		Ctx->DeclinedCurrentLayer.Add(Sub.ResponderSeat);
 		return true;
 	}
 
@@ -89,7 +103,7 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(FFlowFrame& Frame, const FHKFlow
 		OutError = TEXT("所选无懈牌不在应答席手牌中");
 		return false;
 	}
-	if (!HKNullifyFlowInternal::IsNullifyCardAllowed(Card->CardId, Ctx.AllowedNullifyCardIds))
+	if (!HKNullifyFlowInternal::IsNullifyCardAllowed(Card->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(Card->CardId)))
 	{
 		OutError = TEXT("所选牌不满足本次无懈白名单，保持请求挂起");
 		return false;
@@ -103,12 +117,16 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(FFlowFrame& Frame, const FHKFlow
 
 	OpenRequest.Reset();
 	OpenFlowRequestKind = EHKFlowRequestKind::None;
-	Ctx.bWaitingDecision = false;
+	Ctx->bWaitingDecision = false;
+	++Ctx->LayerCount;
+	Ctx->CursorOffset = 0;
+	Ctx->DeclinedCurrentLayer.Reset();
+	const int32 NewLayer = Ctx->LayerCount;
 
 	FHKCardMoveWriteInput MoveIn;
 	MoveIn.BattleId = BattleId;
 	MoveIn.RootEventId = CurrentRootEventId;
-	MoveIn.ParentEventId = Frame.EventId;
+	MoveIn.ParentEventId = FrameEventId;
 	MoveIn.EventId = NextEventId++;
 	MoveIn.BusinessBatchId = NextBatchId++;
 	MoveIn.CommitSeq = NextCommitSeq++;
@@ -127,10 +145,6 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(FFlowFrame& Frame, const FHKFlow
 		return false;
 	}
 
-	// 开启新一轮无懈反制层：层数 +1，从回合归属席重开，清空本层放弃集合（允许前层放弃者再入）。
-	++Ctx.LayerCount;
-	Ctx.CursorOffset = 0;
-	Ctx.DeclinedCurrentLayer.Reset();
-	ExecutionLog.Add(FString::Printf(TEXT("NullifyLayerPushed:Seat=%d:Layer=%d"), Sub.ResponderSeat, Ctx.LayerCount));
+	ExecutionLog.Add(FString::Printf(TEXT("NullifyLayerPushed:Seat=%d:Layer=%d"), Sub.ResponderSeat, NewLayer));
 	return true;
 }

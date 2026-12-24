@@ -4,47 +4,10 @@
 // 生命周期边界：纯 C++ 隔离战斗内核，热路径零 UObject、零浮点、零 I/O。
 
 #include "Kernel/HKBattleFlowKernel.h"
+#include "HKFrameAdvance.h"
 
 namespace HKBattleFlowInternal
 {
-	/** 按带长度遍历对单个白名单字符串做 JSON 安全转义，杜绝 C 字符串零字符截断与反斜杠碰撞。 */
-	static FString EscapeDiagnosticToken(const FString& Raw)
-	{
-		FString Out;
-		Out.Reserve(Raw.Len() + 8);
-		const TCHAR* Data = GetData(Raw);
-		const int32 Len = Raw.Len();
-		for (int32 i = 0; i < Len; ++i)
-		{
-			const TCHAR Ch = Data[i];
-			if (Ch == TEXT('\\'))
-			{
-				Out += TEXT("\\\\");
-			}
-			else if (Ch == TEXT('"'))
-			{
-				Out += TEXT("\\\"");
-			}
-			else if (Ch == TCHAR(0))
-			{
-				Out += TEXT("\\u0000");
-			}
-			else if (Ch == TEXT('\r'))
-			{
-				Out += TEXT("\\r");
-			}
-			else if (Ch == TEXT('\n'))
-			{
-				Out += TEXT("\\n");
-			}
-			else
-			{
-				Out.AppendChar(Ch);
-			}
-		}
-		return Out;
-	}
-
 	static EHKRequestKind MapToBaseRequestKind(EHKFlowRequestKind FlowKind)
 	{
 		switch (FlowKind)
@@ -67,23 +30,6 @@ namespace HKBattleFlowInternal
 			return EHKRequestKind::SkillConfirm;
 		}
 	}
-}
-
-FString FHKBattleFlowKernel::EncodeWhitelistForDiagnostic(const FString& FieldPrefix, const TArray<FString>& Whitelist)
-{
-	FString Out = FieldPrefix + FString::FromInt(Whitelist.Num()) + TEXT(":[");
-	for (int32 i = 0; i < Whitelist.Num(); ++i)
-	{
-		if (i > 0)
-		{
-			Out += TEXT(",");
-		}
-		Out += TEXT("\"");
-		Out += HKBattleFlowInternal::EscapeDiagnosticToken(Whitelist[i]);
-		Out += TEXT("\"");
-	}
-	Out += TEXT("]");
-	return Out;
 }
 
 bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FString& OutError)
@@ -145,17 +91,28 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 		LocalPlayers[i].bAlive = true;
 	}
 
+	TMap<FString, int32> LocalDepOrders;
+	if (!FHKWindowScheduler::ComputeSpecialDependencyOrders(Config.SpecialDependencies, LocalDepOrders, OutError))
+	{
+		return false;
+	}
+
 	FHKSourceRegistry LocalRegistry;
 	TMap<uint64, FHKFlowListenerSpec> LocalListeners;
-	for (const FHKFlowListenerSpec& Spec : Config.Listeners)
+	for (const FHKFlowListenerSpec& ConfigSpec : Config.Listeners)
 	{
+		FHKFlowListenerSpec Spec = ConfigSpec;
+		if (const int32* Order = LocalDepOrders.Find(Spec.Registration.SkillId))
+		{
+			Spec.Registration.SpecialDepOrder = *Order;
+		}
 		uint64 SourceId = 0ULL;
 		uint32 SourceGen = 0U;
 		if (!LocalRegistry.TryRegisterSource(Spec.Registration, 1ULL, SourceId, SourceGen, OutError))
 		{
 			return false;
 		}
-		LocalListeners.Add(SourceId, Spec);
+		LocalListeners.Add(SourceId, MoveTemp(Spec));
 	}
 
 	uint64 LocalNextFactId = 1ULL;
@@ -263,6 +220,7 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	SeatProfiles = Config.SeatProfiles;
 	ListenersBySourceId = MoveTemp(LocalListeners);
 	SpecialDependencies = Config.SpecialDependencies;
+	SpecialDepOrderBySkillId = MoveTemp(LocalDepOrders);
 	EquipEntityToSourceId.Reset();
 	DelayedBindings.Reset();
 	DelayedIsThunderByEntityId.Reset();
@@ -293,21 +251,26 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	return true;
 }
 
-int32 FHKBattleFlowKernel::GetActiveContextSlotCount() const
+bool FHKBattleFlowKernel::IsExternalMutationBlocked(FString& OutError) const
 {
-	int32 Count = 0;
-	for (const auto& C : StrikePool) { if (C.bActive) ++Count; }
-	for (const auto& C : DamagePool) { if (C.bActive) ++Count; }
-	for (const auto& C : DyingPool) { if (C.bActive) ++Count; }
-	for (const auto& C : DeathPool) { if (C.bActive) ++Count; }
-	for (const auto& C : JudgmentPool) { if (C.bActive) ++Count; }
-	for (const auto& C : DelayedPool) { if (C.bActive) ++Count; }
-	for (const auto& C : TrickPool) { if (C.bActive) ++Count; }
-	for (const auto& C : NullifyPool) { if (C.bActive) ++Count; }
-	for (const auto& C : SeqDiscardPool) { if (C.bActive) ++Count; }
-	for (const auto& C : WindowPool) { if (C.bActive) ++Count; }
-	for (const auto& C : SpecialInterPool) { if (C.bActive) ++Count; }
-	return Count;
+	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation())
+	{
+		OutError = TEXT("当前存在挂起的开放请求、未结清事件帧或续点，禁止插入外部操作");
+		return true;
+	}
+	return false;
+}
+
+bool FHKBattleFlowKernel::IsFrameAlive(int32 FrameIdx, uint64 ExpectedEventId) const
+{
+	return Outcome == EHKBattleOutcome::InProgress
+		&& FrameStack.IsValidIndex(FrameIdx)
+		&& FrameStack[FrameIdx].EventId == ExpectedEventId;
+}
+
+bool FHKBattleFlowKernel::HasPushedChildAbove(int32 FrameIdx, uint64 ExpectedEventId) const
+{
+	return IsFrameAlive(FrameIdx, ExpectedEventId) && FrameStack.Num() > FrameIdx + 1;
 }
 
 int32 FHKBattleFlowKernel::CountFactsByMoment(EHKAtomicMoment Moment) const
@@ -450,12 +413,12 @@ void FHKBattleFlowKernel::SealFault(EHKFaultCode Code, const FString& LastSource
 	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
 	for (int32 i = FrameStack.Num() - 1; i >= 0; --i)
 	{
-		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex);
+		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex, FrameStack[i].PoolGeneration);
 	}
 	FrameStack.Reset();
 }
 
-bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId, int32 PoolIdx, bool bChargeBudget, uint64& OutEventId, FString& OutError, bool bUseReservedSlot)
+bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId, int32 PoolIdx, uint32 PoolGen, bool bChargeBudget, uint64& OutEventId, FString& OutError, bool bUseReservedSlot, bool bUseCurrentRootAsEventId)
 {
 	if (bChargeBudget)
 	{
@@ -465,12 +428,12 @@ bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId,
 		}
 		else if (!TryReserveAndConsumeBudget(1, FString::Printf(TEXT("FrameKind=%d"), static_cast<int32>(Kind)), OutError))
 		{
-			ReleasePoolSlot(Kind, PoolIdx);
+			ReleasePoolSlot(Kind, PoolIdx, PoolGen);
 			return false;
 		}
 	}
-	const uint64 EvId = NextEventId++;
-	if (FrameStack.Num() == 0 && ((!bInTurnLifecycleRoot && ParentEventId == 0ULL) || CurrentRootEventId == 0ULL))
+	const uint64 EvId = (bUseCurrentRootAsEventId && CurrentRootEventId > 0ULL) ? CurrentRootEventId : NextEventId++;
+	if (FrameStack.Num() == 0 && CurrentRootEventId == 0ULL)
 	{
 		CurrentRootEventId = EvId;
 		Budget.ActiveRootEventId = EvId;
@@ -481,6 +444,7 @@ bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId,
 	F.EventId = EvId;
 	F.Kind = Kind;
 	F.PoolIndex = PoolIdx;
+	F.PoolGeneration = PoolGen;
 	F.Step = 0U;
 	if (FrameStack.Num() > 0)
 	{
@@ -491,28 +455,21 @@ bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId,
 	return true;
 }
 
-void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx)
+void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 PoolGen)
 {
-	auto Clear = [PoolIdx](auto& Pool)
-	{
-		if (Pool.IsValidIndex(PoolIdx))
-		{
-			Pool[PoolIdx].bActive = false;
-		}
-	};
 	switch (Kind)
 	{
-	case EHKFlowFrameKind::StrikeAttack: Clear(StrikePool); break;
-	case EHKFlowFrameKind::DamageApply: Clear(DamagePool); break;
-	case EHKFlowFrameKind::DyingRescue: Clear(DyingPool); break;
-	case EHKFlowFrameKind::DeathFinalize: Clear(DeathPool); break;
-	case EHKFlowFrameKind::JudgmentFourStep: Clear(JudgmentPool); break;
-	case EHKFlowFrameKind::DelayedSettle: Clear(DelayedPool); break;
-	case EHKFlowFrameKind::TrickResolve: Clear(TrickPool); break;
-	case EHKFlowFrameKind::NullifyChain: Clear(NullifyPool); break;
-	case EHKFlowFrameKind::SequentialDiscard: Clear(SeqDiscardPool); break;
-	case EHKFlowFrameKind::PostEventWindow: Clear(WindowPool); break;
-	case EHKFlowFrameKind::SpecialInteraction: Clear(SpecialInterPool); break;
+	case EHKFlowFrameKind::StrikeAttack: StrikePool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DamageApply: DamagePool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DyingRescue: DyingPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DeathFinalize: DeathPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::JudgmentFourStep: JudgmentPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DelayedSettle: DelayedPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::TrickResolve: TrickPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::NullifyChain: NullifyPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::SequentialDiscard: SeqDiscardPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::PostEventWindow: WindowPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::SpecialInteraction: SpecialInterPool.Release(PoolIdx, PoolGen); break;
 	default: break;
 	}
 }
@@ -529,7 +486,7 @@ void FHKBattleFlowKernel::AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome)
 	for (int32 i = FrameStack.Num() - 1; i >= 0; --i)
 	{
 		FrameStack[i].bAbortCleaned = true;
-		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex);
+		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex, FrameStack[i].PoolGeneration);
 	}
 	FrameStack.Reset();
 	ActiveHarvestPool.Reset();
@@ -616,11 +573,7 @@ FHKSeatCombatProfile FHKBattleFlowKernel::GetProfile(int32 Seat) const
 
 EHKStepOutcome FHKBattleFlowKernel::Advance()
 {
-	if (!bStarted)
-	{
-		return EHKStepOutcome::Faulted;
-	}
-	if (Outcome == EHKBattleOutcome::Faulted)
+	if (!bStarted || Outcome == EHKBattleOutcome::Faulted)
 	{
 		return EHKStepOutcome::Faulted;
 	}
@@ -633,11 +586,11 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		return EHKStepOutcome::WaitingInput;
 	}
 
-	int32 GuardLoop = 0;
+	int32 OuterGuard = 0;
 	while (Outcome == EHKBattleOutcome::InProgress && !OpenRequest.bOpen
 		&& (FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation()))
 	{
-		if (++GuardLoop > 4096)
+		if (++OuterGuard > 4096)
 		{
 			SealFault(EHKFaultCode::NoProgressStall, TEXT("Advance"), TEXT("推进循环超出安全迭代上限"));
 			return EHKStepOutcome::Faulted;
@@ -647,8 +600,103 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 			return EHKStepOutcome::Terminal;
 		}
 
+		if (FrameStack.Num() > 0)
+		{
+			const EHKStepOutcome StackOut = HKFrameAdvance::RunWithProgress(
+				bStarted,
+				Outcome,
+				OpenRequest,
+				FrameStack,
+				[this]() -> uint64 { return ComputeTopFrameProgressFingerprint(); },
+				[this]() -> EHKStepOutcome
+				{
+					if (CheckAndTriggerImmediateTerminal())
+					{
+						return EHKStepOutcome::Terminal;
+					}
+					const int32 TopIdx = FrameStack.Num() - 1;
+					if (FrameStack[TopIdx].FaultProbeMode == 1U)
+					{
+						return EHKStepOutcome::Progressed;
+					}
+					if (FrameStack[TopIdx].FaultProbeMode == 2U)
+					{
+						return EHKStepOutcome::WaitingInput;
+					}
+					EHKStepOutcome StepOut = EHKStepOutcome::Faulted;
+					switch (FrameStack[TopIdx].Kind)
+					{
+					case EHKFlowFrameKind::StrikeAttack:       StepOut = StepStrikeFrame(TopIdx); break;
+					case EHKFlowFrameKind::DamageApply:        StepOut = StepDamageFrame(TopIdx); break;
+					case EHKFlowFrameKind::DyingRescue:        StepOut = StepDyingFrame(TopIdx); break;
+					case EHKFlowFrameKind::DeathFinalize:      StepOut = StepDeathFrame(TopIdx); break;
+					case EHKFlowFrameKind::JudgmentFourStep:   StepOut = StepJudgmentFrame(TopIdx); break;
+					case EHKFlowFrameKind::DelayedSettle:      StepOut = StepDelayedSettleFrame(TopIdx); break;
+					case EHKFlowFrameKind::TrickResolve:       StepOut = StepTrickFrame(TopIdx); break;
+					case EHKFlowFrameKind::NullifyChain:       StepOut = StepNullifyFrame(TopIdx); break;
+					case EHKFlowFrameKind::SequentialDiscard:  StepOut = StepSeqDiscardFrame(TopIdx); break;
+					case EHKFlowFrameKind::PostEventWindow:    StepOut = StepWindowFrame(TopIdx); break;
+					case EHKFlowFrameKind::SpecialInteraction: StepOut = StepSpecialInterFrame(TopIdx); break;
+					default:
+						SealFault(EHKFaultCode::InvalidFrameState, TEXT("Advance"), TEXT("未知帧类型"));
+						return EHKStepOutcome::Faulted;
+					}
+					if (Outcome == EHKBattleOutcome::Faulted || StepOut == EHKStepOutcome::Faulted)
+					{
+						if (Outcome != EHKBattleOutcome::Faulted)
+						{
+							SealFault(EHKFaultCode::InternalWriteFailure, TEXT("AdvanceFrameFault"), TEXT("子帧推进返回故障态，强制封口清理"));
+						}
+						return EHKStepOutcome::Faulted;
+					}
+					return StepOut;
+				},
+				[this](EHKStepOutcome DoneOutcome) -> EHKStepOutcome
+				{
+					const FFlowFrame Finished = FrameStack.Pop();
+					ReleasePoolSlot(Finished.Kind, Finished.PoolIndex, Finished.PoolGeneration);
+					if (FrameStack.Num() > 0)
+					{
+						FFlowFrame& Parent = FrameStack.Last();
+						if (Parent.bHasChildResult || (Parent.ExpectedChildEventId != 0ULL && Parent.ExpectedChildEventId != Finished.EventId))
+						{
+							SealFault(EHKFaultCode::InvalidFrameState, TEXT("ChildResultDelivery"), TEXT("子帧返回事件号不匹配或父帧上一子结果尚未消费"));
+							return EHKStepOutcome::Faulted;
+						}
+						Parent.ExpectedChildEventId = 0ULL;
+						Parent.bHasChildResult = true;
+						Parent.ChildResultEventId = Finished.EventId;
+						Parent.bChildSucceeded = (DoneOutcome == EHKStepOutcome::Completed);
+						Parent.bChildAborted = (DoneOutcome == EHKStepOutcome::Aborted);
+						Parent.ChildNumericValue = Finished.ChildNumericValue;
+					}
+					return DoneOutcome;
+				},
+				[this](const FString& FaultReason)
+				{
+					if (Outcome != EHKBattleOutcome::Faulted)
+					{
+						SealFault(EHKFaultCode::NoProgressStall, TEXT("AdvanceContract"), FaultReason);
+					}
+				});
+
+			if (StackOut == EHKStepOutcome::Faulted || Outcome == EHKBattleOutcome::Faulted)
+			{
+				return EHKStepOutcome::Faulted;
+			}
+			if (StackOut == EHKStepOutcome::Terminal || Outcome != EHKBattleOutcome::InProgress)
+			{
+				return EHKStepOutcome::Terminal;
+			}
+			if (StackOut == EHKStepOutcome::WaitingInput || OpenRequest.bOpen)
+			{
+				return EHKStepOutcome::WaitingInput;
+			}
+			continue;
+		}
+
 		// 主动技能费用移牌子树结清后，再执行主动技能本体摸牌（严格遵守 B74 先子树后本体）。
-		if (FrameStack.Num() == 0 && bPendingActiveSkillDraw)
+		if (bPendingActiveSkillDraw)
 		{
 			bPendingActiveSkillDraw = false;
 			const int32 ActSeat = PendingActiveSkillActor;
@@ -672,7 +720,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		}
 
 		// 主动实体药同根续点：先等支付子树结清再回复体力，再等回复子树结清后统一回收底牌。
-		if (FrameStack.Num() == 0 && PeachResumeStep != EFlowPeachResumeStep::None)
+		if (PeachResumeStep != EFlowPeachResumeStep::None)
 		{
 			if (PeachResumeStep == EFlowPeachResumeStep::AfterPayment)
 			{
@@ -702,7 +750,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		}
 
 		// 主动判定摸牌同根续点：先等支付子树结清再启动四步判定，判定与摸牌子树结清后统一回收底牌。
-		if (FrameStack.Num() == 0 && JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None)
+		if (JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None)
 		{
 			if (JudgmentDrawResumeStep == EFlowJudgmentDrawResumeStep::AfterPayment)
 			{
@@ -719,7 +767,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 					JIn.DrawOnMatchCount = PendingJudgmentDrawCount;
 					JIn.ParentEventId = PendingJudgmentDrawUseEventId;
 					uint64 JudgeEv = 0ULL; FString JErr;
-					if (!TryBeginJudgment(JIn, JudgeEv, JErr))
+					if (!BeginJudgmentInternal(JIn, true, JudgeEv, JErr))
 					{
 						if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("JudgmentDrawBeginResume"), JErr);
 						return EHKStepOutcome::Faulted;
@@ -741,80 +789,18 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		}
 
 		// 当帧栈为空但存在回合/阶段显式续点时，推进回合生命周期状态机。
-		if (FrameStack.Num() == 0)
+		PumpTurnLifecycle();
+		if (Outcome == EHKBattleOutcome::Faulted)
 		{
-			PumpTurnLifecycle();
-			if (Outcome == EHKBattleOutcome::Faulted)
-			{
-				return EHKStepOutcome::Faulted;
-			}
-			if (Outcome != EHKBattleOutcome::InProgress)
-			{
-				return EHKStepOutcome::Terminal;
-			}
-			if (OpenRequest.bOpen)
-			{
-				return EHKStepOutcome::WaitingInput;
-			}
-			continue;
-		}
-
-		const int32 TopIdx = FrameStack.Num() - 1;
-		const EHKFlowFrameKind Kind = FrameStack[TopIdx].Kind;
-		EHKStepOutcome StepOut = EHKStepOutcome::Faulted;
-		switch (Kind)
-		{
-		case EHKFlowFrameKind::StrikeAttack:       StepOut = StepStrikeFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::DamageApply:        StepOut = StepDamageFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::DyingRescue:        StepOut = StepDyingFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::DeathFinalize:      StepOut = StepDeathFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::JudgmentFourStep:   StepOut = StepJudgmentFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::DelayedSettle:      StepOut = StepDelayedSettleFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::TrickResolve:       StepOut = StepTrickFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::NullifyChain:       StepOut = StepNullifyFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::SequentialDiscard:  StepOut = StepSeqDiscardFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::PostEventWindow:    StepOut = StepWindowFrame(FrameStack[TopIdx]); break;
-		case EHKFlowFrameKind::SpecialInteraction: StepOut = StepSpecialInterFrame(FrameStack[TopIdx]); break;
-		default:
-			SealFault(EHKFaultCode::InvalidFrameState, TEXT("Advance"), TEXT("未知帧类型"));
 			return EHKStepOutcome::Faulted;
 		}
-
-		if (Outcome == EHKBattleOutcome::Faulted || StepOut == EHKStepOutcome::Faulted)
-		{
-			if (Outcome != EHKBattleOutcome::Faulted)
-			{
-				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("AdvanceFrameFault"), TEXT("子帧推进返回故障态，强制封口清理"));
-			}
-			return EHKStepOutcome::Faulted;
-		}
-		if (Outcome != EHKBattleOutcome::InProgress || StepOut == EHKStepOutcome::Terminal)
+		if (Outcome != EHKBattleOutcome::InProgress)
 		{
 			return EHKStepOutcome::Terminal;
 		}
-		if (StepOut == EHKStepOutcome::WaitingInput || OpenRequest.bOpen)
+		if (OpenRequest.bOpen)
 		{
 			return EHKStepOutcome::WaitingInput;
-		}
-		if (StepOut == EHKStepOutcome::Completed || StepOut == EHKStepOutcome::Aborted)
-		{
-			const FFlowFrame Finished = FrameStack.Pop();
-			ReleasePoolSlot(Finished.Kind, Finished.PoolIndex);
-			if (FrameStack.Num() > 0)
-			{
-				FFlowFrame& Parent = FrameStack.Last();
-				if (Parent.bHasChildResult || (Parent.ExpectedChildEventId != 0ULL && Parent.ExpectedChildEventId != Finished.EventId))
-				{
-					SealFault(EHKFaultCode::InvalidFrameState, TEXT("ChildResultDelivery"), TEXT("子帧返回事件号不匹配或父帧上一子结果尚未消费"));
-					return EHKStepOutcome::Faulted;
-				}
-				Parent.ExpectedChildEventId = 0ULL;
-				Parent.bHasChildResult = true;
-				Parent.ChildResultEventId = Finished.EventId;
-				Parent.bChildSucceeded = (StepOut == EHKStepOutcome::Completed);
-				Parent.bChildAborted = (StepOut == EHKStepOutcome::Aborted);
-				Parent.ChildNumericValue = Finished.ChildNumericValue;
-			}
 		}
 	}
 
@@ -827,7 +813,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		bInTurnLifecycleRoot = false;
 		return EHKStepOutcome::Terminal;
 	}
-	if (!OpenRequest.bOpen && FrameStack.Num() == 0 && TurnResumeStep == EFlowTurnResumeStep::None)
+	if (!OpenRequest.bOpen && FrameStack.Num() == 0 && TurnResumeStep == EFlowTurnResumeStep::None && !HasPendingRootContinuation())
 	{
 		bInTurnLifecycleRoot = false;
 	}
@@ -878,19 +864,20 @@ bool FHKBattleFlowKernel::SubmitDecision(const FHKFlowDecisionSubmission& Submis
 		return false;
 	}
 
-	FFlowFrame& Top = FrameStack.Last();
+	const int32 TopIdx = FrameStack.Num() - 1;
+	const EHKFlowFrameKind TopKind = FrameStack[TopIdx].Kind;
 	bool bHandled = false;
-	switch (Top.Kind)
+	switch (TopKind)
 	{
-	case EHKFlowFrameKind::StrikeAttack:       bHandled = HandleStrikeDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::DamageApply:        bHandled = HandleDamageDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::DyingRescue:        bHandled = HandleDyingDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::JudgmentFourStep:   bHandled = HandleJudgmentDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::TrickResolve:       bHandled = HandleTrickDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::NullifyChain:       bHandled = HandleNullifyDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::SequentialDiscard:  bHandled = HandleSeqDiscardDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::PostEventWindow:    bHandled = HandleWindowDecision(Top, Submission, OutError); break;
-	case EHKFlowFrameKind::SpecialInteraction: bHandled = HandleSpecialInterDecision(Top, Submission, OutError); break;
+	case EHKFlowFrameKind::StrikeAttack:       bHandled = HandleStrikeDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::DamageApply:        bHandled = HandleDamageDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::DyingRescue:        bHandled = HandleDyingDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::JudgmentFourStep:   bHandled = HandleJudgmentDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::TrickResolve:       bHandled = HandleTrickDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::NullifyChain:       bHandled = HandleNullifyDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::SequentialDiscard:  bHandled = HandleSeqDiscardDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::PostEventWindow:    bHandled = HandleWindowDecision(TopIdx, Submission, OutError); break;
+	case EHKFlowFrameKind::SpecialInteraction: bHandled = HandleSpecialInterDecision(TopIdx, Submission, OutError); break;
 	default:
 		OutError = TEXT("当前栈顶帧不支持决策提交");
 		return false;

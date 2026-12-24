@@ -5,11 +5,16 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
-void FHKBattleFlowKernel::BeginFreshRootScope(const FString& CommandStr, const TArray<FString>& Inputs)
+bool FHKBattleFlowKernel::BeginFreshRootScope(const FString& CommandStr, const TArray<FString>& Inputs, bool bChargeInitialRootBudget, FString& OutError, bool bMarkTurnLifecycle)
 {
 	CurrentRootEventId = NextEventId++;
-	bInTurnLifecycleRoot = true;
+	bInTurnLifecycleRoot = bMarkTurnLifecycle;
 	ResetDiagnosticAndCommand(CommandStr, Inputs);
+	if (bChargeInitialRootBudget)
+	{
+		return TryReserveAndConsumeBudget(1, CommandStr, OutError);
+	}
+	return true;
 }
 
 bool FHKBattleFlowKernel::ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase, FString& OutError)
@@ -17,6 +22,10 @@ bool FHKBattleFlowKernel::ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !Players.IsValidIndex(Seat))
 	{
 		OutError = TEXT("计划跳过阶段失败：对局未运行或座位越界");
+		return false;
+	}
+	if (IsExternalMutationBlocked(OutError))
+	{
 		return false;
 	}
 	ScheduledSkipPhases.FindOrAdd(Seat).Add(Phase);
@@ -30,12 +39,20 @@ bool FHKBattleFlowKernel::ScheduleSkipFullTurn(int32 Seat, FString& OutError)
 		OutError = TEXT("计划跳过整回合失败：对局未运行或座位越界");
 		return false;
 	}
+	if (IsExternalMutationBlocked(OutError))
+	{
+		return false;
+	}
 	ScheduledSkipFullTurns.Add(Seat);
 	return true;
 }
 
 bool FHKBattleFlowKernel::TryAddTurnStatus(const FHKFlowTurnStatus& Status, FString& OutError)
 {
+	if (IsExternalMutationBlocked(OutError))
+	{
+		return false;
+	}
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || Status.StatusId.IsEmpty() || !Players.IsValidIndex(Status.OwnerSeat))
 	{
 		OutError = TEXT("状态定义或持有席非法");
@@ -56,9 +73,8 @@ bool FHKBattleFlowKernel::TryBindMenShenProtection(int32 ProtectorSeat, int32 Pr
 		OutError = TEXT("门神绑定失败：席位非法或已阵亡");
 		return false;
 	}
-	if (OpenRequest.bOpen || FrameStack.Num() > 0)
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("门神绑定失败：存在未结清帧或开放请求");
 		return false;
 	}
 	if (ProtectorSeat == ProtectedSeat)
@@ -90,9 +106,8 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 		OutError = TEXT("对局未开始或已结束，无法发动主动技能");
 		return false;
 	}
-	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None)
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("存在未结清帧或开放请求，禁止并发发动主动技能");
 		return false;
 	}
 	if (CurrentPhase != EHeroKillTurnPhase::Play || ActorSeat != TurnOwnerSeat || !IsSeatAlive(ActorSeat))
@@ -109,9 +124,9 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 		OutError = TEXT("主动技能未注册、已失效或被封锁");
 		return false;
 	}
-	if (Inst->Spec.LimitPerTurn > 0 && Inst->UsedThisTurn >= Inst->Spec.LimitPerTurn)
+	if (!Registry.HasAvailableQuota(*SrcIdPtr))
 	{
-		OutError = TEXT("主动技能本回合次数已用尽");
+		OutError = TEXT("主动技能次数额度已用尽");
 		return false;
 	}
 	if (!IsSeatAlive(TargetSeat) || (Spec->bSelfTargetOnly && TargetSeat != ActorSeat))
@@ -142,27 +157,65 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 		}
 	}
 
-	BeginFreshRootScope(FString::Printf(TEXT("ActiveSkill(Seat=%d,Skill=%s)"), ActorSeat, *SkillId), {});
+	// 写前只读预演费用移牌并探测是否会触发费用监听窗，再与根槽联合预留预算，防止超限时提前消耗限次或进展标记。
+	const uint64 PreviewRootEv = NextEventId;
+	bool bCostNeedsWin = false;
+	FHKCardMoveWriteInput CostIn;
+	if (CostCardIds.Num() > 0)
+	{
+		CostIn.BattleId = BattleId;
+		CostIn.RootEventId = PreviewRootEv;
+		CostIn.ParentEventId = PreviewRootEv;
+		CostIn.EventId = PreviewRootEv + 1ULL;
+		CostIn.BusinessBatchId = NextBatchId;
+		CostIn.CommitSeq = NextCommitSeq;
+		CostIn.ActorSeat = ActorSeat;
+		CostIn.TurnOwnerSeat = TurnOwnerSeat;
+		CostIn.Reason = EHKCardMoveReason::CostPayment;
+		CostIn.ReasonTag = SkillId;
+		for (int32 CId : CostCardIds)
+		{
+			const FHeroKillEntityCard* Card = Zones.FindEntityCard(CId);
+			FHeroKillCardMoveItem It;
+			It.EntityCardId = CId;
+			It.FromLocation = Card->Location;
+			It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			CostIn.BatchRequest.Items.Add(It);
+		}
+		if (!PreviewCardMoveNeedsWindow(CostIn, true, bCostNeedsWin, OutError))
+		{
+			return false;
+		}
+	}
+
+	if (!BeginFreshRootScope(FString::Printf(TEXT("ActiveSkill(Seat=%d,Skill=%s)"), ActorSeat, *SkillId), {}, false, OutError, false))
+	{
+		return false;
+	}
+	const int32 TotalNeededSlots = 1 + (bCostNeedsWin ? 1 : 0);
+	if (!TryReserveBudgetSlots(TotalNeededSlots, TEXT("ActiveSkillRootAndCostWindow"), OutError))
+	{
+		return false;
+	}
+	ConsumeReservedBudgetSlots(1);
 	if (!Registry.TryConsumeQuota(*SrcIdPtr, OutError))
 	{
+		if (bCostNeedsWin)
+		{
+			ReleaseReservedBudgetSlots(1);
+		}
 		return false;
 	}
 	bAnyProgressThisRound = true;
 	if (CostCardIds.Num() > 0)
 	{
-		FHKCardMoveWriteInput CostIn;
-		CostIn.BattleId = BattleId; CostIn.RootEventId = CurrentRootEventId; CostIn.ParentEventId = CurrentRootEventId; CostIn.EventId = NextEventId++;
-		CostIn.BusinessBatchId = NextBatchId++; CostIn.CommitSeq = NextCommitSeq++;
-		CostIn.ActorSeat = ActorSeat; CostIn.TurnOwnerSeat = TurnOwnerSeat;
-		CostIn.Reason = EHKCardMoveReason::CostPayment; CostIn.ReasonTag = SkillId;
-		for (int32 CId : CostCardIds)
-		{
-			const FHeroKillEntityCard* Card = Zones.FindEntityCard(CId);
-			FHeroKillCardMoveItem It; It.EntityCardId = CId; It.FromLocation = Card->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			CostIn.BatchRequest.Items.Add(It);
-		}
+		CostIn.RootEventId = CurrentRootEventId;
+		CostIn.ParentEventId = CurrentRootEventId;
+		CostIn.EventId = NextEventId++;
+		CostIn.BusinessBatchId = NextBatchId++;
+		CostIn.CommitSeq = NextCommitSeq++;
 		FHKCardMoveWriteResult CostRes;
-		if (!CommitCardMove(MoveTemp(CostIn), true, CostRes, OutError))
+		if (!CommitCardMove(MoveTemp(CostIn), true, CostRes, OutError, bCostNeedsWin))
 		{
 			return false;
 		}
@@ -267,7 +320,7 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 			{
 				uint64 DelayEv = 0ULL;
 				FString DelayErr;
-				TryBeginDelayedJudgmentPhase(TurnOwnerSeat, DelayEv, DelayErr);
+				BeginDelayedJudgmentPhaseInternal(TurnOwnerSeat, true, DelayEv, DelayErr);
 			}
 		}
 		else if (CurrentPhase == EHeroKillTurnPhase::Draw)
@@ -486,9 +539,8 @@ bool FHKBattleFlowKernel::TryAdvancePhase(FString& OutError)
 		OutError = TEXT("对局未开始或已结束，无法推进阶段");
 		return false;
 	}
-	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None)
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("当前存在未结清的战斗事件帧、阶段续点或开放请求，禁止推进回合阶段");
 		return false;
 	}
 	if (!IsSeatAlive(TurnOwnerSeat))
@@ -513,7 +565,10 @@ bool FHKBattleFlowKernel::TryAdvancePhase(FString& OutError)
 	}
 
 	// 每次独立阶段推进均初始化全新根事件与独立根预算作用域，绝不沿用上一业务根预算。
-	BeginFreshRootScope(FString::Printf(TEXT("AdvancePhase(Seat=%d,Phase=%d)"), TurnOwnerSeat, static_cast<int32>(CurrentPhase)), {});
+	if (!BeginFreshRootScope(FString::Printf(TEXT("AdvancePhase(Seat=%d,Phase=%d)"), TurnOwnerSeat, static_cast<int32>(CurrentPhase)), {}, true, OutError, true))
+	{
+		return false;
+	}
 	if (CurrentPhase != EHeroKillTurnPhase::End)
 	{
 		PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
@@ -542,9 +597,8 @@ bool FHKBattleFlowKernel::TryEndPlay(int32 Seat, FString& OutError)
 		OutError = TEXT("对局未开始或已结束");
 		return false;
 	}
-	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None)
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("存在未结清帧或开放请求，无法结束出牌阶段");
 		return false;
 	}
 	if (CurrentPhase != EHeroKillTurnPhase::Play || Seat != TurnOwnerSeat)
@@ -553,7 +607,10 @@ bool FHKBattleFlowKernel::TryEndPlay(int32 Seat, FString& OutError)
 		return false;
 	}
 
-	BeginFreshRootScope(FString::Printf(TEXT("EndPlay(Seat=%d)"), Seat), {});
+	if (!BeginFreshRootScope(FString::Printf(TEXT("EndPlay(Seat=%d)"), Seat), {}, true, OutError, true))
+	{
+		return false;
+	}
 	PendingPhaseTarget = EHeroKillTurnPhase::Discard;
 	TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
 	FHKFactParticipants P;
@@ -579,9 +636,8 @@ bool FHKBattleFlowKernel::TryDiscardForTurn(int32 Seat, const TArray<int32>& Ent
 		OutError = TEXT("对局未开始或已结束");
 		return false;
 	}
-	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None)
+	if (IsExternalMutationBlocked(OutError))
 	{
-		OutError = TEXT("存在未结清帧或开放请求，无法执行弃牌阶段弃牌");
 		return false;
 	}
 	if (CurrentPhase != EHeroKillTurnPhase::Discard || Seat != TurnOwnerSeat)
@@ -627,7 +683,10 @@ bool FHKBattleFlowKernel::TryDiscardForTurn(int32 Seat, const TArray<int32>& Ent
 	}
 
 	// 写前初始化全新独立根预算作用域，防止沿用上个业务根预算。
-	BeginFreshRootScope(FString::Printf(TEXT("DiscardForTurn(Seat=%d,Count=%d)"), Seat, EntityCardIds.Num()), {});
+	if (!BeginFreshRootScope(FString::Printf(TEXT("DiscardForTurn(Seat=%d,Count=%d)"), Seat, EntityCardIds.Num()), {}, true, OutError, true))
+	{
+		return false;
+	}
 	MoveIn.RootEventId = CurrentRootEventId;
 	MoveIn.EventId = CurrentRootEventId;
 	MoveIn.BusinessBatchId = NextBatchId++;
@@ -781,9 +840,14 @@ bool FHKBattleFlowKernel::TestOnly_SetSeatProfile(int32 Seat, const FHKSeatComba
 
 bool FHKBattleFlowKernel::TestOnly_AddListener(const FHKFlowListenerSpec& Spec, uint64& OutSourceId, FString& OutError)
 {
+	FHKFlowListenerSpec EffectiveSpec = Spec;
+	if (const int32* Order = SpecialDepOrderBySkillId.Find(EffectiveSpec.Registration.SkillId))
+	{
+		EffectiveSpec.Registration.SpecialDepOrder = *Order;
+	}
 	uint32 Gen = 0U;
-	if (!Registry.TryRegisterSource(Spec.Registration, NextCommitSeq++, OutSourceId, Gen, OutError)) { return false; }
-	ListenersBySourceId.Add(OutSourceId, Spec);
+	if (!Registry.TryRegisterSource(EffectiveSpec.Registration, NextCommitSeq++, OutSourceId, Gen, OutError)) { return false; }
+	ListenersBySourceId.Add(OutSourceId, MoveTemp(EffectiveSpec));
 	return true;
 }
 
@@ -817,5 +881,47 @@ bool FHKBattleFlowKernel::TestOnly_SetSeatSpecialDeathTransfer(int32 DyingSeat, 
 	if (!Players.IsValidIndex(DyingSeat) || !Players.IsValidIndex(ReceiverSeat)) { OutError = TEXT("座位越界"); return false; }
 	SpecialDeathTransferTargetBySeat.Add(DyingSeat, ReceiverSeat);
 	return true;
+}
+
+bool FHKBattleFlowKernel::TestOnly_PushFaultProbeFrame(bool bEmptyWaitingInput, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
+	{
+		OutError = TEXT("对局未处于进行中，无法注入推进探针");
+		return false;
+	}
+	if (!BeginFreshRootScope(bEmptyWaitingInput ? TEXT("ProbeEmptyWait") : TEXT("ProbeStall"), {}, false, OutError, false))
+	{
+		return false;
+	}
+	int32 PoolIdx = INDEX_NONE;
+	uint32 PoolGen = 0U;
+	WindowPool.Acquire(PoolIdx, PoolGen);
+	uint64 EvId = 0ULL;
+	if (!PushFrame(EHKFlowFrameKind::PostEventWindow, 0ULL, PoolIdx, PoolGen, true, EvId, OutError, false, true))
+	{
+		return false;
+	}
+	FrameStack.Last().FaultProbeMode = bEmptyWaitingInput ? 2U : 1U;
+	return true;
+}
+
+bool FHKBattleFlowKernel::TestOnly_IsPoolSlotValid(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 Generation) const
+{
+	switch (Kind)
+	{
+	case EHKFlowFrameKind::StrikeAttack: return StrikePool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DamageApply: return DamagePool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DyingRescue: return DyingPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DeathFinalize: return DeathPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::JudgmentFourStep: return JudgmentPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DelayedSettle: return DelayedPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::TrickResolve: return TrickPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::NullifyChain: return NullifyPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::SequentialDiscard: return SeqDiscardPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::PostEventWindow: return WindowPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::SpecialInteraction: return SpecialInterPool.Find(PoolIdx, Generation) != nullptr;
+	default: return false;
+	}
 }
 #endif
