@@ -206,6 +206,8 @@ struct HEROKILLCORE_API FHKCardEffectParamOverride
 	int32 DrawCount = 0;    // >0 覆盖摸牌锦囊摸牌张数
 	int32 Heal = -1;        // >=0 覆盖药牌回复量（0 表示非法回复定义，>0 表示合法回复量）
 	int32 DiscardCount = 0; // 非 0 时必须为 1（弃取锦囊非法数量定义写前拒绝）
+	bool bIsDelayedTrick = false;   // 显式声明为合法延时锦囊牌定义
+	bool bIsDelayedThunder = false; // 延时锦囊是否为手捧雷类型
 };
 
 /**
@@ -386,6 +388,9 @@ struct HEROKILLCORE_API FHKSpecialInteractionInput
 	TArray<int32> AssignTargetSeats;
 	int32 DrawCount = 2;
 	int32 GongxinHeldEntityId = FHeroKillEntityCard::InvalidEntityCardId;
+	FString SourceKey;
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 0U;
 };
 
 /**
@@ -422,9 +427,19 @@ struct HEROKILLCORE_API FHKSeatCombatProfile
 	bool bImmuneToThunder = false; // 传雷时跳过免疫席，绕回自身也须检查。
 	bool bStrikeForbidden = false; // 当前规则禁止出杀，供公开资格检查。
 	int32 MaxStrikeTargets = 1;          // 合法主动杀目标上限（默认 1，狼牙棒末手/特殊授权可扩）
-	TArray<FString> AuthorizedZeroBackingSources; // 合法零底牌授权来源白名单
-	TArray<FString> AuthorizedConvertSources;     // 合法转化来源白名单（未在角色表细化时兼容）
-	TMap<FString, TArray<EHKCardRole>> AuthorizedConvertRolesBySource; // 按来源限定的允许转化目标角色表
+	bool bStrikeIgnoreDistance = false;  // 规则能力：出杀无视攻击距离
+	bool bStrikeIgnoreArmor = false;     // 规则能力：出杀无视防具（如鱼肠剑）
+	bool bStrikeForceHitByCard = false;  // 规则能力：按张强命（如刺秦红）
+	int32 StrikeRequiredDodgeCount = 1;  // 规则能力：出杀所需闪数（默认 1）
+	bool bStrikeThreeAxe = false;        // 规则能力：三板斧（需 2 闪，0/1/2 闪对应 2/1/0 伤）
+	bool bStrikeEnablePreventReplace = false; // 规则能力：命中时提供 B437 防伤替换双弃机会
+	int32 StrikePreventReplaceMaxDiscard = 2; // 规则能力：防伤替换最多弃牌数
+	bool bStrikeAllowFollowupOnFullDodge = false; // 规则能力：完全闪避后允许追杀（如盘龙棍）
+	bool bStrikeAllowForceHitOnFullDodge = false; // 规则能力：完全闪避后允许强行命中
+	int32 StrikeForceHitExtraDamage = 0; // 规则能力：闪避后强行命中额外加伤
+	bool bImmuneToTricks = false;        // 规则能力：免疫锦囊目标结算
+	int32 TrickRewriteTargetSeat = INDEX_NONE; // 规则能力：被锦囊指定时自动改写目标至该存活席
+	bool bHasHarvestPriority = false;    // 规则能力：五谷丰登优先选牌
 	bool bHasBaoTouSnapshot = false;     // 豹头：目标手牌 <= 指定阈值时指定即强命
 	int32 BaoTouHandThreshold = 2;
 	bool bHasPrecision = false;          // 精准：判定是否强命

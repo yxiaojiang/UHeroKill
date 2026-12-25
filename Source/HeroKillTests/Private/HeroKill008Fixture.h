@@ -44,6 +44,19 @@ namespace HK008
 		L.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat; L.Registration.EffectTargetRule = Rule;
 		L.Registration.bMandatory = true; L.Registration.ListenMoment = M; L.Action = A; L.IntParam = Int; return L;
 	}
+	inline bool FindAuth(const FHKBattleFlowKernel& K, int32 Seat, const FString& SkillId, uint64& OutId, uint32& OutGen)
+	{
+		OutId = 0ULL; OutGen = 0U;
+		for (const auto& Inst : K.GetRegistry().GetAllInstances())
+		{
+			if (Inst.bActive && Inst.Spec.OwnerSeat == Seat && Inst.Spec.SkillId == SkillId)
+			{
+				OutId = Inst.SourceInstanceId; OutGen = Inst.SourceGeneration;
+				return true;
+			}
+		}
+		return false;
+	}
 	// 比较拒绝前后各区顺序、来源、限次、随机流、预算、请求和事件编号。
 	inline TArray<uint64> Snapshot(const FHKBattleFlowKernel& K)
 	{

@@ -145,37 +145,6 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 			return false;
 		}
 	}
-	for (const TPair<int32, FHKSeatCombatProfile>& Pair : Config.SeatProfiles)
-	{
-		for (const TPair<FString, TArray<EHKCardRole>>& RolePair : Pair.Value.AuthorizedConvertRolesBySource)
-		{
-			if (RolePair.Key.IsEmpty() || RolePair.Value.IsEmpty()) continue;
-			FHKSourceRegistrationSpec ConvSpec;
-			ConvSpec.OwnerSeat = Pair.Key;
-			ConvSpec.SkillId = RolePair.Key;
-			ConvSpec.HandlerId = TEXT("AUTH_CONVERT_ROLE");
-			ConvSpec.Category = EHKSourceCategory::Innate;
-			ConvSpec.Channel = EHKSourceChannel::Active;
-			ConvSpec.SameNamePolicy = EHKSourceMergePolicy::Independent;
-			ConvSpec.bAllowVirtualConvert = true;
-			ConvSpec.AllowedAuthRoles = RolePair.Value;
-			for (EHKCardRole R : RolePair.Value)
-			{
-				if (R == EHKCardRole::Strike)
-				{
-					ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::StrikeActive);
-					ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::StrikeCollateral);
-					ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::StrikeResponse);
-				}
-				else if (R == EHKCardRole::Dodge) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::DodgeResponse); }
-				else if (R == EHKCardRole::Trick) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::TrickUse); }
-				else if (R == EHKCardRole::Peach) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::DyingRescue); }
-				else if (R == EHKCardRole::Nullify) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::NullifyResponse); }
-			}
-			uint64 SrcId = 0ULL; uint32 Gen = 0U; FString IgnErr;
-			LocalRegistry.TryRegisterSource(ConvSpec, 1ULL, SrcId, Gen, IgnErr);
-		}
-	}
 
 	uint64 LocalNextFactId = 1ULL;
 	if (Config.OpeningCardsPerSeat > 0)

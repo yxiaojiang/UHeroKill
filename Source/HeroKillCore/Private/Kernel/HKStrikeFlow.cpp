@@ -52,7 +52,15 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 	return BeginStrikeInternal(Input, false, OutRootEventId, OutError);
 }
 
-bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError, FTrickContext* PendingCollateral)
+#if WITH_DEV_AUTOMATION_TESTS
+bool FHKBattleFlowKernel::TestOnly_BeginStrikeWithWhitelist(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError)
+{
+	return BeginStrikeInternal(Input, true, OutRootEventId, OutError);
+}
+#endif
+
+bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError,
+	FTrickContext* PendingCollateral, uint64 TrustedOpportunitySeq, bool bSkipAuthQuotaCheck)
 {
 	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
@@ -87,10 +95,17 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		OutError = TEXT("外部出杀入口仅允许出牌阶段主动杀，反击/借刀/追杀/补刀须由内部规则机会发起");
 		return false;
 	}
-	if (!bInternalCall && Input.BaseDamage != 1)
+	if (!bInternalCall)
 	{
-		OutError = TEXT("外部出杀禁止自报基础伤害，伤害数值必须由牌定义或规则能力推导");
-		return false;
+		if (Input.BaseDamage != 1 || Input.RequiredDodgeCount != 1
+			|| Input.bIgnoreDistance || Input.bIgnoreArmor || Input.bForceHitByCard
+			|| Input.bIsThreeAxe || Input.bEnablePreventReplace || Input.PreventReplaceMaxDiscard != 2
+			|| Input.bAllowFollowupOnFullDodge || Input.bAllowForceHitOnFullDodge
+			|| Input.ForceHitExtraDamage != 0 || Input.AllowedResponseCardIds.Num() > 0)
+		{
+			OutError = TEXT("外部出杀禁止自报伤害、距离、强命、欠闪、防伤、追杀或响应白名单等规则参数，必须由规则能力推导");
+			return false;
+		}
 	}
 
 	// R1-02：主动出杀必须校验当前处于出牌阶段且发起者为回合归属席。
@@ -143,7 +158,9 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	else if (Input.UsageKind == EHKStrikeUsageKind::CounterStrike) AuthPurpose = EHKSourceAuthPurpose::StrikeCounter;
 	else if (Input.UsageKind == EHKStrikeUsageKind::FollowupSlash || Input.UsageKind == EHKStrikeUsageKind::FinishOffSlash) AuthPurpose = EHKSourceAuthPurpose::StrikeFollowup;
 
-	const uint64 CurrentOppSeq = OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL;
+	const uint64 CurrentOppSeq = bInternalCall
+		? ((TrustedOpportunitySeq != 0ULL) ? TrustedOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL))
+		: 0ULL;
 	uint64 MatchedAuthSourceId = 0ULL;
 	bool bZeroBackingAuthOk = false;
 	const int32 AllowedMaxTargets = bIsRestrictedExtra ? 1 : FMath::Max(1, AttProfile.MaxStrikeTargets);
@@ -154,8 +171,8 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	}
 	if (Input.BackingCardIds.Num() == 0)
 	{
-		// 内部监听触发的反击/补刀在派发前已由监听窗核验并消耗限次，此处不再重复扣查限次。
-		const bool bCheckAuthQuota = !(bInternalCall && Input.SourceInstanceId != 0ULL);
+		// 仅监听窗已扣查限次的内部派发跳过限次复查，追杀/借刀等仍执行完整限次核验。
+		const bool bCheckAuthQuota = !bSkipAuthQuotaCheck;
 		bZeroBackingAuthOk = ValidateSourceAuthorization(
 			Input.AttackerSeat, Input.SourceKey, Input.SourceInstanceId, Input.SourceGeneration,
 			AuthPurpose, EHKCardRole::Strike, Input.EffectiveCardId, true, CurrentOppSeq, &MatchedAuthSourceId, bCheckAuthQuota);
@@ -173,7 +190,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			OutError = TEXT("攻击底牌不存在");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId))
+		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq))
 		{
 			OutError = TEXT("单底牌非杀牌且未获合法转化来源授权");
 			return false;
@@ -189,19 +206,38 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	}
 	else if (Input.BackingCardIds.Num() >= 2)
 	{
-		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId))
+		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq))
 		{
 			OutError = TEXT("多底牌合杀必须提供已授权转化为杀的能力来源");
 			return false;
 		}
 	}
 
+	// 由规则能力推导攻击参数（内部受限路径可叠加反击无视距离/红杀强命等规则标记，外部玩家输入绝不越权生效）。
+	const bool bEffIgnoreDistance = (bInternalCall && Input.bIgnoreDistance) || AttProfile.bStrikeIgnoreDistance;
+	const bool bEffIgnoreArmor = (bInternalCall && Input.bIgnoreArmor) || AttProfile.bStrikeIgnoreArmor;
+	const bool bEffForceHitByCard = (bInternalCall && Input.bForceHitByCard) || AttProfile.bStrikeForceHitByCard;
+	const bool bEffIsThreeAxe = (bInternalCall && Input.bIsThreeAxe) || AttProfile.bStrikeThreeAxe;
+	const int32 EffRequiredDodgeCount = bEffIsThreeAxe
+		? 2
+		: FMath::Max(1, (bInternalCall && Input.RequiredDodgeCount > 1) ? Input.RequiredDodgeCount : AttProfile.StrikeRequiredDodgeCount);
+	const bool bEffEnablePreventReplace = (bInternalCall && Input.bEnablePreventReplace) || AttProfile.bStrikeEnablePreventReplace;
+	const int32 EffPreventReplaceMaxDiscard = (bInternalCall && Input.bEnablePreventReplace)
+		? FMath::Max(1, Input.PreventReplaceMaxDiscard)
+		: FMath::Max(1, AttProfile.StrikePreventReplaceMaxDiscard);
+	const bool bEffAllowFollowup = (bInternalCall && Input.bAllowFollowupOnFullDodge) || AttProfile.bStrikeAllowFollowupOnFullDodge;
+	const bool bEffAllowForceHit = (bInternalCall && Input.bAllowForceHitOnFullDodge) || AttProfile.bStrikeAllowForceHitOnFullDodge;
+	const int32 EffForceHitExtraDamage = (bInternalCall && Input.bAllowForceHitOnFullDodge)
+		? Input.ForceHitExtraDamage
+		: AttProfile.StrikeForceHitExtraDamage;
+	const TArray<FString> EffAllowedResponses = bInternalCall ? Input.AllowedResponseCardIds : TArray<FString>{};
+
 	// 执行支付前只读预检（C01/A01/M01）：模拟移出虎符/武器/进攻马后重验额度与距离。
 	FHKPaymentPrecheckInput PreIn;
 	PreIn.ActorSeat = Input.AttackerSeat;
 	PreIn.bIsPlayPhase = (CurrentPhase == EHeroKillTurnPhase::Play);
 	PreIn.bIsStrikeIntent = (Input.UsageKind == EHKStrikeUsageKind::ActivePlay);
-	PreIn.bRequireAttackRange = !Input.bIgnoreDistance;
+	PreIn.bRequireAttackRange = !bEffIgnoreDistance;
 	PreIn.StrikesUsedThisTurn = StrikesUsedThisTurn;
 	PreIn.BaseStrikeLimit = 1;
 	PreIn.MinTargets = 1;
@@ -224,7 +260,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 
-	const bool bIsNewRoot = !bInternalCall;
+	const bool bIsNewRoot = !bInternalCall || (FrameStack.Num() == 0);
 	const uint64 ParentEv = bIsNewRoot ? 0ULL : (FrameStack.Num() > 0 ? FrameStack.Last().EventId : CurrentRootEventId);
 
 	// 写前构造逻辑牌批次并预演：在改状态、压帧、扣杀额度前先校验逻辑牌元数据与完整监听窗预算。
@@ -275,7 +311,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 
 	if (bIsNewRoot)
 	{
-		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Responses="), Input.AllowedResponseCardIds);
+		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Responses="), EffAllowedResponses);
 		const FString Cmd = FString::Printf(TEXT("BeginStrike(Attacker=%d,Card=%s,%s)"),
 			Input.AttackerSeat, *Input.EffectiveCardId, *WlStr);
 		if (!BeginFreshRootScope(Cmd, { WlStr }, false, OutError, false))
@@ -302,6 +338,17 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	uint32 PoolGen = 0U;
 	FStrikeContext& Ctx = StrikePool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
+	Ctx.Input.bIgnoreDistance = bEffIgnoreDistance;
+	Ctx.Input.bIgnoreArmor = bEffIgnoreArmor;
+	Ctx.Input.bForceHitByCard = bEffForceHitByCard;
+	Ctx.Input.bIsThreeAxe = bEffIsThreeAxe;
+	Ctx.Input.RequiredDodgeCount = EffRequiredDodgeCount;
+	Ctx.Input.bEnablePreventReplace = bEffEnablePreventReplace;
+	Ctx.Input.PreventReplaceMaxDiscard = EffPreventReplaceMaxDiscard;
+	Ctx.Input.bAllowFollowupOnFullDodge = bEffAllowFollowup;
+	Ctx.Input.bAllowForceHitOnFullDodge = bEffAllowForceHit;
+	Ctx.Input.ForceHitExtraDamage = EffForceHitExtraDamage;
+	Ctx.Input.AllowedResponseCardIds = EffAllowedResponses;
 	const FString StrikeDefKey = (Input.BackingCardIds.Num() == 1 && Zones.FindEntityCard(Input.BackingCardIds[0]))
 		? Zones.FindEntityCard(Input.BackingCardIds[0])->CardId : Input.EffectiveCardId;
 	if (const FHKCardEffectParamOverride* Param = CardEffectParamsByCardId.Find(StrikeDefKey))
@@ -311,7 +358,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			Ctx.Input.BaseDamage = Param->Damage;
 		}
 	}
-	const bool bAllowColorOverride = IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId);
+	const bool bAllowColorOverride = IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, nullptr, CurrentOppSeq);
 	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input, bAllowColorOverride);
 	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthSourceId);
 

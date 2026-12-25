@@ -36,7 +36,7 @@ bool FHK008DeathClose::RunTest(const FString&)
 			const int32 Older = K.GetZones().GetHandCards(1)[0];
 			TestTrue(TEXT("先置画地"), K.TestOnly_PlaceDelayedTrickSetup(1, Older, TEXT("CARD_IMPRISON"), false, Err));
 		}
-		TestTrue(TEXT("后置雷"), K.TryPlaceDelayedTrick(0, Owner, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
+		TestTrue(TEXT("后置雷"), K.TestOnly_PlaceDelayedTrickSetup(Owner, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
 		if (bTerminal)
 		{
 			uint64 Event = 0;
@@ -124,7 +124,7 @@ bool FHK008SkipReason::RunTest(const FString&)
 		}
 		if (bImprison)
 		{
-			TestTrue(TEXT("画地"), K.TryPlaceDelayedTrick(0, 1, K.GetZones().GetHandCards(0)[0], TEXT("CARD_IMPRISON"), false, Err));
+			TestTrue(TEXT("画地"), K.TestOnly_PlaceDelayedTrickSetup(1, K.GetZones().GetHandCards(0)[0], TEXT("CARD_IMPRISON"), false, Err));
 		}
 		if (Mode == 3) TestTrue(TEXT("预约弃牌"), K.ScheduleSkipPhase(1, Phase::Discard, Err));
 		TestTrue(TEXT("自然推进"), K.TryEndPlay(0, Err) && K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err)

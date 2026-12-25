@@ -97,14 +97,16 @@ bool FHeroKillM4ReviewR6GroupSubsetTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("席 2 体力 4 -> 3"), K.FindPlayer(2)->CurrentHp, 3);
 	}
 
-	// B：合法全集配合 ImmuneSeats={2} 正确跳过席 2、仅席 1 受伤
+	// B：合法全集配合规则免疫（席 2 免疫锦囊）正确跳过席 2、仅席 1 受伤
 	{
+		FHKBattleFlowStartConfig ImmCfg = HeroKillM4ReviewR6Tests::MakeConfig(99404ULL,
+			{ TEXT("CARD_SAVAGE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 3, 1);
+		ImmCfg.SeatProfiles.FindOrAdd(2).bImmuneToTricks = true;
 		FHKBattleFlowKernel KImm;
-		TestTrue(TEXT("群攻免疫局开局"), KImm.TryStart(HeroKillM4ReviewR6Tests::MakeConfig(99404ULL,
-			{ TEXT("CARD_SAVAGE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 3, 1), Err));
+		TestTrue(TEXT("群攻免疫局开局"), KImm.TryStart(ImmCfg, Err));
 		FHKTrickActionInput ImmIn;
 		ImmIn.ActorSeat = 0; ImmIn.Kind = EHKTrickKind::GroupSavage; ImmIn.EffectiveCardId = TEXT("CARD_SAVAGE");
-		ImmIn.BackingCardIds = { KImm.GetZones().GetHandCards(0)[0] }; ImmIn.TargetSeats = { 1, 2 }; ImmIn.ImmuneSeats = { 2 }; ImmIn.Amount = 1;
+		ImmIn.BackingCardIds = { KImm.GetZones().GetHandCards(0)[0] }; ImmIn.TargetSeats = { 1, 2 }; ImmIn.Amount = 1;
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("全集带免疫席 2 受理"), KImm.TryBeginTrick(ImmIn, Ev, Err));
 		FHKFlowDecisionSubmission Pass1; Pass1.BattleId = 99404ULL; Pass1.RequestSeq = KImm.GetOpenRequest().RequestSeq; Pass1.ResponderSeat = 1; Pass1.Kind = KImm.GetOpenFlowRequestKind(); Pass1.bAccept = false;

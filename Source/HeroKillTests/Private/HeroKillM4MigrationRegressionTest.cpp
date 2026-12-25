@@ -83,10 +83,15 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			FHKBattleFlowKernel K; FString Err;
 			TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
 			uint64 Ev = 0ULL;
+			uint64 AuthId = 0ULL; uint32 AuthGen = 0U;
+			for (const auto& Inst : K.GetRegistry().GetAllInstances())
+			{
+				if (Inst.bActive && Inst.Spec.SkillId == TEXT("S19A_TEST")) { AuthId = Inst.SourceInstanceId; AuthGen = Inst.SourceGeneration; break; }
+			}
 			if (bTrick)
 			{
-				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.AllowedNullifyCardIds = Wl;
-				TestTrue(Label + TEXT("开锦囊"), K.TryBeginTrick(TIn, Ev, Err));
+				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
+				TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
 				// 席 0 先放弃无懈，轮到持 CARD_DEMO_NULLIFY 的席 1
 				FHKFlowDecisionSubmission S0; S0.BattleId = 40099ULL; S0.RequestSeq = K.GetOpenRequest().RequestSeq; S0.ResponderSeat = K.GetOpenRequest().ResponderSeat; S0.Kind = K.GetOpenFlowRequestKind(); S0.bAccept = false;
 				TestTrue(Label + TEXT("席0放弃无懈"), K.SubmitDecision(S0, Err));
@@ -102,8 +107,8 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			}
 			else
 			{
-				FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.TargetSeats = { 1 }; SIn.SourceKey = TEXT("S19A_TEST"); SIn.AllowedResponseCardIds = Wl;
-				TestTrue(Label + TEXT("开杀"), K.TryBeginStrike(SIn, Ev, Err));
+				FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.TargetSeats = { 1 }; SIn.SourceKey = TEXT("S19A_TEST"); SIn.SourceInstanceId = AuthId; SIn.SourceGeneration = AuthGen; SIn.AllowedResponseCardIds = Wl;
+				TestTrue(Label + TEXT("开杀"), K.TestOnly_BeginStrikeWithWhitelist(SIn, Ev, Err));
 				const uint64 Seq1 = K.GetOpenRequest().RequestSeq;
 				if (!bExpectRespAccepted)
 				{
@@ -165,15 +170,20 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			FHKBattleFlowKernel K; FString Err;
 			TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
 			uint64 Ev = 0ULL;
+			uint64 AuthId = 0ULL; uint32 AuthGen = 0U;
+			for (const auto& Inst : K.GetRegistry().GetAllInstances())
+			{
+				if (Inst.bActive && Inst.Spec.SkillId == TEXT("S19A_TEST")) { AuthId = Inst.SourceInstanceId; AuthGen = Inst.SourceGeneration; break; }
+			}
 			if (bTrick)
 			{
-				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.AllowedNullifyCardIds = Wl;
-				TestTrue(Label + TEXT("开锦囊"), K.TryBeginTrick(TIn, Ev, Err));
+				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
+				TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
 			}
 			else
 			{
-				FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.TargetSeats = { 1 }; SIn.SourceKey = TEXT("S19A_TEST"); SIn.AllowedResponseCardIds = Wl;
-				TestTrue(Label + TEXT("开杀"), K.TryBeginStrike(SIn, Ev, Err));
+				FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.TargetSeats = { 1 }; SIn.SourceKey = TEXT("S19A_TEST"); SIn.SourceInstanceId = AuthId; SIn.SourceGeneration = AuthGen; SIn.AllowedResponseCardIds = Wl;
+				TestTrue(Label + TEXT("开杀"), K.TestOnly_BeginStrikeWithWhitelist(SIn, Ev, Err));
 			}
 
 			if (bTrick && K.GetOpenRequest().ResponderSeat == 0)
@@ -322,10 +332,13 @@ bool FHeroKillM4DeferredM2D03Test::RunTest(const FString& Parameters)
 
 	// Part B：同种请求（SequentialDiscardSelect）配当前新序号 + 旧不透明令牌严格拒绝并保留当前请求
 	{
+		FHKBattleFlowStartConfig Cfg = HeroKillM4MigrationTests::MakeStdBattle(40302ULL, 2, 2,
+			{ TEXT("CARD_STRIKE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") });
+		FHKSeatCombatProfile& P0 = Cfg.SeatProfiles.FindOrAdd(0);
+		P0.bStrikeForceHitByCard = true; P0.bStrikeEnablePreventReplace = true; P0.StrikePreventReplaceMaxDiscard = 2;
 		FHKBattleFlowKernel K; FString Err;
-		TestTrue(TEXT("同种请求令牌隔离局开局"), K.TryStart(HeroKillM4MigrationTests::MakeStdBattle(40302ULL, 2, 2,
-			{ TEXT("CARD_STRIKE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }), Err));
-		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 }; SIn.bForceHitByCard = true; SIn.bEnablePreventReplace = true; SIn.PreventReplaceMaxDiscard = 2;
+		TestTrue(TEXT("同种请求令牌隔离局开局"), K.TryStart(Cfg, Err));
+		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 };
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("出杀命中问防伤"), K.TryBeginStrike(SIn, Ev, Err));
 		FHKFlowDecisionSubmission Acc; Acc.BattleId = 40302ULL; Acc.RequestSeq = K.GetOpenRequest().RequestSeq; Acc.ResponderSeat = 0; Acc.Kind = EHKFlowRequestKind::DamagePreventConfirm; Acc.bAccept = true;
@@ -417,6 +430,7 @@ bool FHeroKillM4SevenSeatMigrationTest::RunTest(const FString& Parameters)
 	}
 	FHKSeatCombatProfile P2; P2.EffectiveSuitOverride = EHeroKillCardSuit::Heart;
 	Cfg.SeatProfiles.Add(2, P2);
+	Cfg.SeatProfiles.FindOrAdd(6).bStrikeIgnoreDistance = true;
 
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("7席非零先手(6)开局"), K.TryStart(Cfg, Err));
@@ -428,7 +442,7 @@ bool FHeroKillM4SevenSeatMigrationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("7席环跨环距离 6->2 等于 3"), FHKPrecheckService::ComputeBaseAliveRingDistance(PlayerSnap, 6, 2), 3);
 
 	// 席 6 发起无视距离杀向席 2，席 2 正常收到响应请求
-	FHKStrikeActionInput In; In.AttackerSeat = 6; In.BackingCardIds = { K.GetZones().GetHandCards(6)[0] }; In.TargetSeats = { 2 }; In.bIgnoreDistance = true;
+	FHKStrikeActionInput In; In.AttackerSeat = 6; In.BackingCardIds = { K.GetZones().GetHandCards(6)[0] }; In.TargetSeats = { 2 };
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("席 6 发起杀席 2"), K.TryBeginStrike(In, Ev, Err));
 	TestTrue(TEXT("席 2 收到出闪请求"), K.HasOpenRequest() && K.GetOpenRequest().ResponderSeat == 2);

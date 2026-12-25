@@ -65,20 +65,47 @@ namespace HKTrickFlowInternal
 
 bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
+	return BeginTrickInternal(Input, false, OutRootEventId, OutError);
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool FHKBattleFlowKernel::TestOnly_BeginTrickWithWhitelist(const FHKTrickActionInput& Input, uint64& OutRootEventId, FString& OutError)
+{
+	return BeginTrickInternal(Input, true, OutRootEventId, OutError);
+}
+#endif
+
+bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
+{
 	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
 		OutError = TEXT("对局未开始或已结束，无法发起锦囊");
 		return false;
 	}
-	if (IsExternalMutationBlocked(OutError))
+	if (!bInternalCall && IsExternalMutationBlocked(OutError))
 	{
+		return false;
+	}
+	if (OpenRequest.bOpen)
+	{
+		OutError = TEXT("存在未结清开放请求，禁止并发发起新锦囊");
 		return false;
 	}
 	if (!IsSeatAlive(Input.ActorSeat))
 	{
 		OutError = TEXT("锦囊发起席非法或已阵亡");
 		return false;
+	}
+	if (!bInternalCall)
+	{
+		if (Input.RewriteTargetFromSeat != INDEX_NONE || Input.RewriteTargetToSeat != INDEX_NONE
+			|| Input.ImmuneSeats.Num() > 0 || Input.PriorityHarvestSeat != INDEX_NONE
+			|| Input.AllowedNullifyCardIds.Num() > 0)
+		{
+			OutError = TEXT("外部锦囊禁止自报目标改写、免疫、五谷优先或无懈白名单，必须由规则能力推导");
+			return false;
+		}
 	}
 
 	const bool bIsNewRoot = true;
@@ -314,22 +341,24 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		return false;
 	}
 
-	// B108/B173：写前先应用改写与完全免疫排除，若最终无合法目标则原子拒绝、底牌留手且零预算变动。
+	// B108/B173：写前按受信规则能力应用改写与完全免疫排除，若最终无合法目标则原子拒绝、底牌留手且零预算变动。
 	TArray<int32> PreResolvedTargets;
 	TArray<FString> TargetResolveLogs;
 	for (int32 RawTarget : EffectiveTargetSeats)
 	{
 		int32 FinalTarget = RawTarget;
-		if (Input.RewriteTargetFromSeat != INDEX_NONE && RawTarget == Input.RewriteTargetFromSeat && IsSeatAlive(Input.RewriteTargetToSeat))
+		const int32 RuleRewriteTo = GetProfile(RawTarget).TrickRewriteTargetSeat;
+		if (RuleRewriteTo != INDEX_NONE && IsSeatAlive(RuleRewriteTo))
 		{
-			FinalTarget = Input.RewriteTargetToSeat;
+			FinalTarget = RuleRewriteTo;
 			TargetResolveLogs.Add(FString::Printf(TEXT("TrickTargetRewritten:From=%d:To=%d"), RawTarget, FinalTarget));
 		}
-		if (IsSeatAlive(FinalTarget) && !Input.ImmuneSeats.Contains(FinalTarget))
+		const bool bRuleImmune = GetProfile(FinalTarget).bImmuneToTricks;
+		if (IsSeatAlive(FinalTarget) && !bRuleImmune)
 		{
 			PreResolvedTargets.Add(FinalTarget);
 		}
-		else if (Input.ImmuneSeats.Contains(FinalTarget))
+		else if (bRuleImmune)
 		{
 			TargetResolveLogs.Add(FString::Printf(TEXT("TrickTargetImmuneSkipped:Seat=%d"), FinalTarget));
 		}
@@ -408,9 +437,10 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		return false;
 	}
 
+	const TArray<FString> EffAllowedNullify = bInternalCall ? Input.AllowedNullifyCardIds : TArray<FString>{};
 	if (bIsNewRoot)
 	{
-		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Nullify="), Input.AllowedNullifyCardIds);
+		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Nullify="), EffAllowedNullify);
 		const FString Cmd = FString::Printf(TEXT("BeginTrick(Actor=%d,Card=%s,%s)"),
 			Input.ActorSeat, *ResolvedCardId, *WlStr);
 		if (!BeginFreshRootScope(Cmd, { WlStr }, false, OutError, false))
@@ -429,6 +459,7 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	uint32 PoolGen = 0U;
 	FTrickContext& Ctx = TrickPool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
+	Ctx.Input.AllowedNullifyCardIds = EffAllowedNullify;
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
 	Ctx.DerivedAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : 1;
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
@@ -502,9 +533,12 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 			TC->HarvestPoolCardIds = DrawRes.DrawnEntityIds;
 			ActiveHarvestPool = TC->HarvestPoolCardIds;
 
-			if (Input.PriorityHarvestSeat != INDEX_NONE && TC->ResolvedTargets.Contains(Input.PriorityHarvestSeat))
+			for (int32 S : TC->ResolvedTargets)
 			{
-				TC->HarvestOrderSeats.Add(Input.PriorityHarvestSeat);
+				if (GetProfile(S).bHasHarvestPriority && !TC->HarvestOrderSeats.Contains(S))
+				{
+					TC->HarvestOrderSeats.Add(S);
+				}
 			}
 			for (int32 S : TC->ResolvedTargets)
 			{

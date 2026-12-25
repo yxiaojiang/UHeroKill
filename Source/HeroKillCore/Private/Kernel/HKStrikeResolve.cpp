@@ -546,6 +546,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 		}
 		if (Sub.ChosenActionKey == TEXT("FollowupSlash") && Ctx->Input.bAllowFollowupOnFullDodge)
 		{
+			const uint64 FollowupOppSeq = OpenRequest.RequestSeq;
 			FHKStrikeActionInput FollowIn;
 			FollowIn.AttackerSeat = Ctx->Input.AttackerSeat;
 			FollowIn.UsageKind = EHKStrikeUsageKind::FollowupSlash;
@@ -555,7 +556,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			{
 				const FHeroKillEntityCard* FCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 				if (!FCard || FCard->Location.Zone != EHeroKillCardZone::Hand || FCard->Location.OwnerSeat != Ctx->Input.AttackerSeat
-					|| !IsCardAuthorizedForRole(Ctx->Input.AttackerSeat, *FCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeFollowup, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE")))
+					|| !IsCardAuthorizedForRole(Ctx->Input.AttackerSeat, *FCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeFollowup, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE"), nullptr, FollowupOppSeq))
 				{
 					OutError = TEXT("追杀所选牌不在手牌或非合法杀牌，保留原请求");
 					return false;
@@ -571,7 +572,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			else
 			{
 				if (!ValidateSourceAuthorization(Ctx->Input.AttackerSeat, TEXT("FollowupSlash"), Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
-					EHKSourceAuthPurpose::StrikeFollowup, EHKCardRole::Strike, TEXT("CARD_STRIKE"), true, OpenRequest.RequestSeq))
+					EHKSourceAuthPurpose::StrikeFollowup, EHKCardRole::Strike, TEXT("CARD_STRIKE"), true, FollowupOppSeq))
 				{
 					OutError = TEXT("追杀未提供实体杀牌且无授权零底牌来源，保留原请求");
 					return false;
@@ -588,7 +589,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			Ctx->bWaitingDecision = false;
 
 			uint64 NewEv = 0ULL;
-			if (!BeginStrikeInternal(FollowIn, true, NewEv, OutError))
+			if (!BeginStrikeInternal(FollowIn, true, NewEv, OutError, nullptr, FollowupOppSeq, false))
 			{
 				if (Outcome == EHKBattleOutcome::InProgress)
 				{

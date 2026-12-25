@@ -34,7 +34,7 @@ bool FHK008Judge::RunTest(const FString&)
 			if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 			const int32 Thunder = K.GetZones().GetHandCards(0)[0];
 			const int32 Flip = K.GetZones().GetDrawPile()[0];
-			if (!TestTrue(TEXT("布置同名雷"), K.TryPlaceDelayedTrick(0, 0, Thunder, TEXT("CARD_LIGHTNING"), true, Err)
+			if (!TestTrue(TEXT("布置同名雷"), K.TestOnly_PlaceDelayedTrickSetup(0, Thunder, TEXT("CARD_LIGHTNING"), true, Err)
 				&& K.TestOnly_PlaceDelayedTrickSetup(1, K.GetZones().GetHandCards(1)[0], TEXT("CARD_LIGHTNING"), true, Err))) return false;
 			if (!TestTrue(TEXT("判定"), K.TryBeginDelayedJudgmentPhase(0, Event, Err))) return false;
 			if (bCancel)
@@ -76,7 +76,7 @@ bool FHK008Pass::RunTest(const FString&)
 		FHKBattleFlowKernel K;
 		if (!TestTrue(TEXT("三席开局"), K.TryStart(Make(6100 + Mode, 3, 1, Cards), Err))) return false;
 		const int32 Thunder = K.GetZones().GetHandCards(0)[0];
-		if (!TestTrue(TEXT("放雷"), K.TryPlaceDelayedTrick(0, 0, Thunder, TEXT("CARD_LIGHTNING"), true, Err))) return false;
+		if (!TestTrue(TEXT("放雷"), K.TestOnly_PlaceDelayedTrickSetup(0, Thunder, TEXT("CARD_LIGHTNING"), true, Err))) return false;
 		if (!TestTrue(TEXT("开判"), K.TryBeginDelayedJudgmentPhase(0, Event, Err))) return false;
 		if (Mode == 1)
 		{
@@ -109,6 +109,11 @@ bool FHK008Pindian::RunTest(const FString&)
 		uint64 Event = 0;
 		FHKBattleFlowKernel K;
 		auto Cfg = Make(6030 + Mode, 3, 1, {{TEXT("CARD_X"),S},{TEXT("CARD_X"),H},{TEXT("CARD_X"),S},{TEXT("CARD_X"),S}});
+		FHKSourceRegistrationSpec PindianAuth;
+		PindianAuth.OwnerSeat = 0; PindianAuth.SkillId = TEXT("SK_PINDIAN_008"); PindianAuth.HandlerId = TEXT("AUTH_PINDIAN_008");
+		PindianAuth.Category = EHKSourceCategory::Innate; PindianAuth.Channel = EHKSourceChannel::Active;
+		PindianAuth.bAllowZeroBacking = true; PindianAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialPindian };
+		Cfg.AuthSources.Add(PindianAuth);
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		if (Mode < 2)
 		{
@@ -118,6 +123,8 @@ bool FHK008Pindian::RunTest(const FString&)
 		FHKSpecialInteractionInput In;
 		In.ActorSeat = 0;
 		In.TargetSeat = Mode == 3 ? 0 : Mode == 4 ? 3 : 1;
+		In.SourceKey = TEXT("SK_PINDIAN_008");
+		FindAuth(K, 0, TEXT("SK_PINDIAN_008"), In.SourceInstanceId, In.SourceGeneration);
 		if (Mode != 5)
 		{
 			const auto Before = Snapshot(K);
@@ -251,14 +258,15 @@ bool FHK008Strike::RunTest(const FString&)
 			Profile.bHasMenShenTakeover = true;
 			Profile.MenShenProtectedSeat = 1;
 		}
+		auto& AttProf = Cfg.SeatProfiles.FindOrAdd(0);
+		AttProf.bStrikeForceHitByCard = true;
+		AttProf.bStrikeEnablePreventReplace = Mode < 2;
 		FHKBattleFlowKernel K;
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		FHKStrikeActionInput In;
 		In.AttackerSeat = 0;
 		In.TargetSeats = {1, 2};
 		In.BackingCardIds = {K.GetZones().GetHandCards(0)[0]};
-		In.bForceHitByCard = true;
-		In.bEnablePreventReplace = Mode < 2;
 		if (!TestTrue(TEXT("双目标"), K.TryBeginStrike(In, Event, Err))) return false;
 		int32 Asked = 0;
 		for (int32 Step = 0; K.HasOpenRequest() && Step < 20; ++Step)
@@ -317,8 +325,14 @@ bool FHK008Collateral::RunTest(const FString&)
 		HorseRule.Slot = Slot::OffensiveHorse;
 		HorseRule.OffensiveDistanceDelta = -1;
 		auto& Profile = Cfg.SeatProfiles.Add(1);
-		Profile.AuthorizedConvertRolesBySource.Add(TEXT("HORSE_SLASH"), TArray<EHKCardRole>{EHKCardRole::Strike});
 		if (Mode == 8) Profile.bStrikeForbidden = true;
+		FHKSourceRegistrationSpec HorseSlashAuth;
+		HorseSlashAuth.OwnerSeat = 1; HorseSlashAuth.SkillId = TEXT("HORSE_SLASH"); HorseSlashAuth.HandlerId = TEXT("AUTH_HORSE_SLASH");
+		HorseSlashAuth.Category = EHKSourceCategory::Innate; HorseSlashAuth.Channel = EHKSourceChannel::Active;
+		HorseSlashAuth.bAllowVirtualConvert = true;
+		HorseSlashAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeCollateral };
+		HorseSlashAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+		Cfg.AuthSources.Add(HorseSlashAuth);
 		if (Mode == 4)
 		{
 			auto L = Listener(0, M::A02, EHKFlowListenerAction::SuspendConfirmOnly, 1, EHKEffectTargetRule::Self, TEXT("SK_LOCK"));
@@ -382,6 +396,7 @@ bool FHK008Collateral::RunTest(const FString&)
 			{
 				R.bUseVirtualConvert = true;
 				R.ChosenActionKey = TEXT("HORSE_SLASH");
+				FindAuth(K, 1, TEXT("HORSE_SLASH"), R.ChosenSourceInstanceId, R.ChosenSourceGeneration);
 				R.ChosenEntityCardId = Horse;
 				if (Mode != 10)
 				{
@@ -476,7 +491,7 @@ bool FHK008Delayed::RunTest(const FString&)
 		FHKBattleFlowKernel K;
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		const int32 Delay = K.GetZones().GetHandCards(0)[0];
-		TestTrue(TEXT("画地"), K.TryPlaceDelayedTrick(0, 1, Delay, Mode == 6 ? TEXT("DELAY_OTHER") : TEXT("CARD_IMPRISON"), false, Err));
+		TestTrue(TEXT("画地"), K.TestOnly_PlaceDelayedTrickSetup(1, Delay, Mode == 6 ? TEXT("DELAY_OTHER") : TEXT("CARD_IMPRISON"), false, Err));
 		TestTrue(TEXT("轮转"), K.TryEndPlay(0, Err) && K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
 		TestTrue(TEXT("判定阶段"), K.TryAdvancePhase(Err));
 		if (Mode == 2 || Mode == 4 || Mode == 5)
@@ -513,7 +528,7 @@ bool FHK008Delayed::RunTest(const FString&)
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		const int32 Thunder = K.GetZones().GetHandCards(0)[0];
 		const int32 Flip = K.GetZones().GetDrawPile()[0];
-		TestTrue(TEXT("放雷"), K.TryPlaceDelayedTrick(0, 0, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
+		TestTrue(TEXT("放雷"), K.TestOnly_PlaceDelayedTrickSetup(0, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("判雷"), K.TryBeginDelayedJudgmentPhase(0, Event, Err));
 		TestTrue(TEXT("濒死等待"), K.HasOpenRequest());
 		TestTrue(TEXT("雷独立暂驻"), K.GetZones().GetSettlementPile().Contains(Thunder));
@@ -557,6 +572,7 @@ bool FHK008Nested::RunTest(const FString&)
 		uint64 Event = 0;
 		auto Cfg = Make(6700 + Mode, 2, 1, {{TEXT("CARD_STRIKE"),S},{TEXT("CARD_X"),H},
 			{TEXT("CARD_J"),H},{TEXT("CARD_J"),S},{TEXT("CARD_X"),H}});
+		Cfg.SeatProfiles.Add(0).StrikeRequiredDodgeCount = 2;
 		Cfg.SeatProfiles.Add(1).bHasArmorDodgeJudge = true;
 		auto L = Listener(1, M::J07, Mode == 0 ? EHKFlowListenerAction::DrawCards : EHKFlowListenerAction::SuspendConfirmOnly,
 			1, EHKEffectTargetRule::Self, TEXT("SK_ARMOR"));
@@ -568,7 +584,6 @@ bool FHK008Nested::RunTest(const FString&)
 		FHKStrikeActionInput In;
 		In.AttackerSeat = 0;
 		In.TargetSeats = {1};
-		In.RequiredDodgeCount = 2;
 		In.BackingCardIds = {K.GetZones().GetHandCards(0)[0]};
 		TestTrue(TEXT("双闪"), K.TryBeginStrike(In, Event, Err));
 		auto Armor = Reply(K, true);
@@ -681,8 +696,8 @@ bool FHK008Edges::RunTest(const FString&)
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		const int32 Other = K.GetZones().GetHandCards(0)[0];
 		const int32 Thunder = K.GetZones().GetHandCards(0)[1];
-		TestTrue(TEXT("先画地再雷"), K.TryPlaceDelayedTrick(0, 0, Other, TEXT("CARD_IMPRISON"), false, Err)
-			&& K.TryPlaceDelayedTrick(0, 0, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
+		TestTrue(TEXT("先画地再雷"), K.TestOnly_PlaceDelayedTrickSetup(0, Other, TEXT("CARD_IMPRISON"), false, Err)
+			&& K.TestOnly_PlaceDelayedTrickSetup(0, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("判定"), K.TryBeginDelayedJudgmentPhase(0, Event, Err));
 		TestEqual(TEXT("雷留回或弃置"), K.GetZones().GetJudgmentCards(0).Contains(Thunder), Mode == 0);
 		TestEqual(TEXT("自身免疫弃置"), K.GetZones().GetDiscardPile().Contains(Thunder), Mode == 1);
@@ -714,13 +729,12 @@ bool FHK008Edges::RunTest(const FString&)
 		Cfg.Seats[0].MaxHp = 5;
 		Cfg.Seats[0].InitialHp = 5;
 		Cfg.SeatProfiles.Add(0).bHasArmorDodgeJudge = true;
-		Cfg.SeatProfiles.Add(1).AuthorizedZeroBackingSources.Add(TEXT("SK_COUNTER"));
 		auto L = Listener(1, M::J07, EHKFlowListenerAction::CounterStrikeBack, 1, EHKEffectTargetRule::FactAffected, TEXT("SK_COUNTER"));
 		L.Registration.LimitPerTurn = 1;
 		Cfg.Listeners.Add(L);
 		FHKBattleFlowKernel K;
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
-		TestTrue(TEXT("外层雷"), K.TryPlaceDelayedTrick(0, 0, K.GetZones().GetHandCards(0)[0], TEXT("CARD_LIGHTNING"), true, Err));
+		TestTrue(TEXT("外层雷"), K.TestOnly_PlaceDelayedTrickSetup(0, K.GetZones().GetHandCards(0)[0], TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("外层判定"), K.TryBeginDelayedJudgmentPhase(0, Event, Err));
 		TestEqual(TEXT("反击问闪"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
 		auto R = Reply(K, true);

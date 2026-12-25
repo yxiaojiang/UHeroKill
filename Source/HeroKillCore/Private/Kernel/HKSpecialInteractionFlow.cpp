@@ -13,14 +13,31 @@ bool FHKBattleFlowKernel::CanStartPindian(const FHKSpecialInteractionInput& Inpu
 
 bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteractionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
+	return BeginSpecialInteractionInternal(Input, false, OutRootEventId, OutError);
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool FHKBattleFlowKernel::TestOnly_BeginGongxinWithHeldCard(const FHKSpecialInteractionInput& Input, uint64& OutRootEventId, FString& OutError)
+{
+	return BeginSpecialInteractionInternal(Input, true, OutRootEventId, OutError);
+}
+#endif
+
+bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialInteractionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
+{
 	OutRootEventId = 0ULL;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !IsSeatAlive(Input.ActorSeat))
 	{
 		OutError = TEXT("无法启动特殊交互");
 		return false;
 	}
-	if (IsExternalMutationBlocked(OutError))
+	if (!bInternalCall && IsExternalMutationBlocked(OutError))
 	{
+		return false;
+	}
+	if (OpenRequest.bOpen)
+	{
+		OutError = TEXT("存在未结清开放请求，禁止并发发起特殊交互");
 		return false;
 	}
 	if (CurrentPhase != EHeroKillTurnPhase::Play || Input.ActorSeat != TurnOwnerSeat)
@@ -29,11 +46,26 @@ bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteraction
 		return false;
 	}
 
+	EHKSourceAuthPurpose RequiredPurpose = EHKSourceAuthPurpose::None;
+	if (Input.Kind == EHKSpecialInteractionKind::Pindian) RequiredPurpose = EHKSourceAuthPurpose::SpecialPindian;
+	else if (Input.Kind == EHKSpecialInteractionKind::Gongxin) RequiredPurpose = EHKSourceAuthPurpose::SpecialGongxin;
+	else if (Input.Kind == EHKSpecialInteractionKind::DirectAssignDraw) RequiredPurpose = EHKSourceAuthPurpose::SpecialDirectAssign;
+
+	uint64 MatchedAuthId = 0ULL;
+	if (!ValidateSourceAuthorization(Input.ActorSeat, Input.SourceKey, Input.SourceInstanceId, Input.SourceGeneration,
+		RequiredPurpose, EHKCardRole::None, TEXT(""), true, 0ULL, &MatchedAuthId))
+	{
+		OutError = TEXT("特殊交互缺少合法发动机会或来源实例与世代校验未通过");
+		return false;
+	}
+
 	if (Input.Kind == EHKSpecialInteractionKind::Pindian && !CanStartPindian(Input))
 	{
 		OutError = TEXT("拼点须由两名不同的存活持牌者参与");
 		return false;
 	}
+
+	int32 DerivedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	if (Input.Kind == EHKSpecialInteractionKind::Gongxin)
 	{
 		if (Input.TargetSeat == Input.ActorSeat || !IsSeatAlive(Input.TargetSeat))
@@ -41,11 +73,34 @@ bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteraction
 			OutError = TEXT("攻心须指定其他存活席位");
 			return false;
 		}
-		const FHeroKillEntityCard* Held = Zones.FindEntityCard(Input.GongxinHeldEntityId);
-		if (!Held || Held->Location.Zone != EHeroKillCardZone::Hand || Held->Location.OwnerSeat != Input.TargetSeat)
+		const TArray<int32>& TargetHand = Zones.GetHandCards(Input.TargetSeat);
+		if (TargetHand.IsEmpty())
 		{
-			OutError = TEXT("攻心暂存牌必须位于目标席实时手牌区，禁止自报他人非手牌或非法牌号");
+			OutError = TEXT("目标席无手牌，无法发起攻心");
 			return false;
+		}
+		if (!bInternalCall)
+		{
+			if (Input.GongxinHeldEntityId != FHeroKillEntityCard::InvalidEntityCardId)
+			{
+				OutError = TEXT("玩家路径攻心禁止自报目标暗手牌 ID，必须由受信规则封存");
+				return false;
+			}
+			DerivedGongxinCardId = TargetHand[0];
+		}
+		else if (Input.GongxinHeldEntityId != FHeroKillEntityCard::InvalidEntityCardId)
+		{
+			const FHeroKillEntityCard* Held = Zones.FindEntityCard(Input.GongxinHeldEntityId);
+			if (!Held || Held->Location.Zone != EHeroKillCardZone::Hand || Held->Location.OwnerSeat != Input.TargetSeat)
+			{
+				OutError = TEXT("攻心暂存牌必须位于目标席实时手牌区，禁止自报他人非手牌或非法牌号");
+				return false;
+			}
+			DerivedGongxinCardId = Input.GongxinHeldEntityId;
+		}
+		else
+		{
+			DerivedGongxinCardId = TargetHand[0];
 		}
 	}
 	if (Input.Kind == EHKSpecialInteractionKind::DirectAssignDraw)
@@ -53,6 +108,13 @@ bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteraction
 		if (Input.AssignTargetSeats.IsEmpty())
 		{
 			OutError = TEXT("直接分配摸牌目标列表不能为空");
+			return false;
+		}
+		const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthId);
+		const int32 MaxAssign = AuthInst ? AuthInst->Spec.MaxAssignDrawCount : 0;
+		if (MaxAssign <= 0 || Input.AssignTargetSeats.Num() > MaxAssign)
+		{
+			OutError = FString::Printf(TEXT("直接分配摸牌数量 %d 超过规则授权上限 %d"), Input.AssignTargetSeats.Num(), MaxAssign);
 			return false;
 		}
 		for (int32 RecvSeat : Input.AssignTargetSeats)
@@ -74,12 +136,13 @@ bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteraction
 	uint32 PoolGen = 0U;
 	FSpecialInterContext& Ctx = SpecialInterPool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
-	Ctx.GongxinHeldCardId = Input.GongxinHeldEntityId;
+	Ctx.GongxinHeldCardId = DerivedGongxinCardId;
 	uint64 EvId = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::SpecialInteraction, 0ULL, PoolIdx, PoolGen, true, EvId, OutError, false, true))
 	{
 		return false;
 	}
+	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthId);
 	OutRootEventId = EvId;
 
 	const EHKStepOutcome Adv = Advance();

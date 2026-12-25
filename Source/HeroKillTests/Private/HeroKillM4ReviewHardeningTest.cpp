@@ -104,10 +104,11 @@ bool FHeroKillM4ReviewThreeProbesTest::RunTest(const FString& Parameters)
 		FollowAuth.Category = EHKSourceCategory::Innate; FollowAuth.Channel = EHKSourceChannel::Active;
 		FollowAuth.bAllowZeroBacking = true; FollowAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeFollowup }; FollowAuth.AllowedAuthRoles = { EHKCardRole::Strike };
 		Cfg.AuthSources.Add(FollowAuth);
+		Cfg.SeatProfiles.FindOrAdd(0).bStrikeAllowFollowupOnFullDodge = true;
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局3"), K.TryStart(Cfg, Err));
 		FHKStrikeActionInput In;
-		In.AttackerSeat = 0; In.TargetSeats = { 1 }; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.bAllowFollowupOnFullDodge = true;
+		In.AttackerSeat = 0; In.TargetSeats = { 1 }; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] };
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("席 0 出杀"), K.TryBeginStrike(In, Ev, Err));
 		FHKFlowDecisionSubmission Dodge; Dodge.BattleId = 99125ULL; Dodge.RequestSeq = K.GetOpenRequest().RequestSeq; Dodge.ResponderSeat = 1; Dodge.Kind = EHKFlowRequestKind::StrikeDodge; Dodge.bAccept = true; Dodge.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
@@ -139,7 +140,7 @@ bool FHeroKillM4SixPhaseUnifiedFlowTest::RunTest(const FString& Parameters)
 	Cfg.Deck.Entries.Reset();
 	Cfg.Deck.ExpectedTotalCount = 0;
 	const TArray<FString> Cards = {
-		TEXT("CARD_STRIKE"), TEXT("CARD_DODGE"), TEXT("CARD_DELAY"), TEXT("CARD_STRIKE"),
+		TEXT("CARD_STRIKE"), TEXT("CARD_DODGE"), TEXT("DELAY_SKIP"), TEXT("CARD_STRIKE"),
 		TEXT("CARD_OTHER"), TEXT("CARD_STRIKE"), TEXT("CARD_OTHER"), TEXT("CARD_OTHER")
 	};
 	for (const FString& CId : Cards)
@@ -208,9 +209,12 @@ bool FHeroKillM4TokenBudgetB76AndChainTest::RunTest(const FString& Parameters)
 
 	// B. R1-03 暗牌严禁裸实体 ID 绕过令牌
 	{
+		FHKBattleFlowStartConfig CfgB = HeroKillM4HardeningTests::MakeReviewProbeConfig(99302ULL);
+		CfgB.SeatProfiles.FindOrAdd(0).bStrikeForceHitByCard = true;
+		CfgB.SeatProfiles.FindOrAdd(0).bStrikeEnablePreventReplace = true;
 		FHKBattleFlowKernel K; FString Err;
-		TestTrue(TEXT("开局B"), K.TryStart(HeroKillM4HardeningTests::MakeReviewProbeConfig(99302ULL), Err));
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 }; In.bForceHitByCard = true; In.bEnablePreventReplace = true;
+		TestTrue(TEXT("开局B"), K.TryStart(CfgB, Err));
+		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("出杀命中问防伤"), K.TryBeginStrike(In, Ev, Err));
 		FHKFlowDecisionSubmission Acc; Acc.BattleId = 99302ULL; Acc.RequestSeq = K.GetOpenRequest().RequestSeq; Acc.ResponderSeat = 0; Acc.Kind = EHKFlowRequestKind::DamagePreventConfirm; Acc.bAccept = true;
@@ -255,6 +259,10 @@ bool FHeroKillM4TokenBudgetB76AndChainTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("4席群攻B76开局"), K.TryStart(Cfg, Err));
 		const int32 TrickCard = K.GetZones().GetHandCards(1)[0];
 		FHKTrickActionInput Grp; Grp.ActorSeat = 1; Grp.Kind = EHKTrickKind::GroupSavage; Grp.BackingCardIds = { TrickCard }; Grp.SourceKey = TEXT("SAVAGE_CONV"); Grp.TargetSeats = { 2, 3, 0 }; Grp.bCanBeNullified = false;
+		for (const auto& Inst : K.GetRegistry().GetAllInstances())
+		{
+			if (Inst.bActive && Inst.Spec.SkillId == TEXT("SAVAGE_CONV")) { Grp.SourceInstanceId = Inst.SourceInstanceId; Grp.SourceGeneration = Inst.SourceGeneration; break; }
+		}
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起烽火双目标"), K.TryBeginTrick(Grp, Ev, Err));
 		// 席 2 放弃出杀受伤 -> 反杀席 1 -> 席 0/1 放弃求药 -> 席 1 非终局死亡
@@ -284,9 +292,10 @@ bool FHeroKillM4TokenBudgetB76AndChainTest::RunTest(const FString& Parameters)
 		// 席 2 绑定门神保护席 1 且拥有沉鱼转移 -> 杀席 1 时先强制由席 2 接管，再询问席 2 沉鱼转给席 3
 		FHKSeatCombatProfile P2; P2.MenShenProtectedSeat = 1; P2.bHasChenYuTransfer = true;
 		Cfg.SeatProfiles.Add(2, P2);
+		Cfg.SeatProfiles.FindOrAdd(0).bStrikeIgnoreDistance = true;
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("4席门神+沉鱼开局"), K.TryStart(Cfg, Err));
-		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 }; SIn.bIgnoreDistance = true;
+		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 };
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("杀席 1 触发门神强制接管后再问席 2 沉鱼"), K.TryBeginStrike(SIn, Ev, Err));
 		TestTrue(TEXT("门神接管后自动进入席 2 沉鱼转移窗"), K.HasOpenRequest() && K.GetOpenRequest().ResponderSeat == 2 && K.GetOpenRequest().PromptKey == TEXT("ChenYuTransfer"));
@@ -567,11 +576,12 @@ bool FHeroKillM4ReviewR3FourProbesTest::RunTest(const FString& Parameters)
 		}
 		FHKSeatCombatProfile P1; P1.bHasChenYuTransfer = true; // bChenYuRequiresCard 默认 true
 		Cfg.SeatProfiles.Add(1, P1);
+		Cfg.SeatProfiles.FindOrAdd(0).bStrikeIgnoreDistance = true;
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("4席沉鱼射程局开局"), K.TryStart(Cfg, Err));
 		TestFalse(TEXT("未具备门神能力的席 2 绑定门神被拒绝"), K.TryBindMenShenProtection(2, 1, 0, Err));
 
-		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 }; SIn.bIgnoreDistance = true;
+		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 };
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("无视距离杀席 1 触发沉鱼"), K.TryBeginStrike(SIn, Ev, Err));
 		const uint64 CySeq = K.GetOpenRequest().RequestSeq;

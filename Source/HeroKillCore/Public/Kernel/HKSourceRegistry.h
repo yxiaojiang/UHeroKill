@@ -64,7 +64,10 @@ enum class EHKSourceAuthPurpose : uint8
 	TrickUse,            // 使用普通/群体/特殊锦囊
 	DelayedPlace,        // 放置延时锦囊（转化延时）
 	DyingRescue,         // 濒死救援（普通/回春/零底牌救援）
-	NullifyResponse      // 无懈可击转化
+	NullifyResponse,     // 无懈可击转化
+	SpecialPindian,      // 暗拼点发动机会
+	SpecialGongxin,      // 攻心发动机会
+	SpecialDirectAssign  // 舍身直接分配发动机会
 };
 
 /** 来源注册规格描述。 */
@@ -105,6 +108,7 @@ struct HEROKILLCORE_API FHKSourceRegistrationSpec
 	TArray<FString> AllowedEffectiveCardIds;
 	uint64 BoundOpportunitySeq = 0ULL;
 	bool bSingleUseOpportunity = false;
+	int32 MaxAssignDrawCount = 0; // 直接分配摸牌上限，>0 时限制单次分配总张数
 };
 
 /** 运行期来源实例状态（稳定 SourceInstanceId + SourceGeneration + 离场/死亡锚定快照）。 */

@@ -158,8 +158,6 @@ bool FHeroKillS28C09_02_Test::RunTest(const FString& Parameters)
 	// 7. 真实复仇判定 + 二选一（子案 B 整批弃 2 手触发空手且零独立伤/零流失；子案 C 真实反击出红杀强命）
 	{
 		FHKBattleFlowStartConfig CfgRev = HeroKillS28C09Tests::MakeConfig(9022ULL, 3, 2, 16);
-		FHKSeatCombatProfile P2; P2.AuthorizedZeroBackingSources.Add(TEXT("SK_COUNTER_RED"));
-		CfgRev.SeatProfiles.Add(2, P2);
 		FHKFlowListenerSpec RevSpec;
 		RevSpec.Registration.Category = EHKSourceCategory::Innate;
 		RevSpec.Registration.OwnerSeat = 2;
@@ -278,6 +276,11 @@ bool FHeroKillS28C09_05_Test::RunTest(const FString& Parameters)
 	{
 		TestTrue(TEXT("仍在求药"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::DyingRescue);
 		FHKFlowDecisionSubmission Rescue; Rescue.BattleId = 905ULL; Rescue.RequestSeq = K.GetOpenRequest().RequestSeq; Rescue.ResponderSeat = K.GetOpenRequest().ResponderSeat; Rescue.Kind = EHKFlowRequestKind::DyingRescue; Rescue.bAccept = true; Rescue.ChosenActionKey = TEXT("RESCUE_TEST");
+		for (const auto& Inst : K.GetRegistry().GetAllInstances())
+		{
+			if (Inst.bActive && Inst.Spec.OwnerSeat == Rescue.ResponderSeat && Inst.Spec.SkillId == TEXT("RESCUE_TEST"))
+			{ Rescue.ChosenSourceInstanceId = Inst.SourceInstanceId; Rescue.ChosenSourceGeneration = Inst.SourceGeneration; break; }
+		}
 		TestTrue(TEXT("回 1 血"), K.SubmitDecision(Rescue, Err));
 		if (step < 3)
 		{
@@ -431,12 +434,12 @@ bool FHeroKillS28C09_09_Test::RunTest(const FString& Parameters)
 	FHKBattleFlowStartConfig Cfg = HeroKillS28C09Tests::MakeConfig(909ULL, 3, 1);
 	Cfg.FirstActiveSeat = 1;
 	Cfg.Seats[1].InitialHp = 1;
-	FHKSeatCombatProfile P1; P1.bHasB289SingleTargetExempt = true;
+	FHKSeatCombatProfile P1; P1.bHasB289SingleTargetExempt = true; P1.bStrikeForceHitByCard = true; P1.bStrikeIgnoreDistance = true;
 	Cfg.SeatProfiles.Add(1, P1);
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("3席开局"), K.TryStart(Cfg, Err));
 	// 席 1 手牌为索引 1（CARD_STRIKE）
-	FHKStrikeActionInput In; In.AttackerSeat = 1; In.BackingCardIds = { K.GetZones().GetHandCards(1)[0] }; In.TargetSeats = { 2 }; In.bForceHitByCard = true; In.bIgnoreDistance = true; In.bB289SingleTargetExempt = true;
+	FHKStrikeActionInput In; In.AttackerSeat = 1; In.BackingCardIds = { K.GetZones().GetHandCards(1)[0] }; In.TargetSeats = { 2 }; In.bB289SingleTargetExempt = true;
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("B289 单项特例"), K.TryBeginStrike(In, Ev, Err));
 	TestEqual(TEXT("B289 目标扣血"), K.FindPlayer(2)->CurrentHp, 3);
@@ -513,11 +516,13 @@ bool FHeroKillS28C09_12_Test::RunTest(const FString& Parameters)
 	Bystander.IntParam = 1;
 	Bystander.bAskConfirm = true;
 	Cfg.Listeners.Add(Bystander);
+	Cfg.SeatProfiles.FindOrAdd(1).bStrikeForceHitByCard = true;
+	Cfg.SeatProfiles.FindOrAdd(1).bStrikeIgnoreDistance = true;
 
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("3席开局"), K.TryStart(Cfg, Err));
 	const int32 S0HandBefore = K.GetZones().GetHandCards(0).Num();
-	FHKStrikeActionInput In; In.AttackerSeat = 1; In.BackingCardIds = { K.GetZones().GetHandCards(1)[0] }; In.TargetSeats = { 2 }; In.bForceHitByCard = true; In.bIgnoreDistance = true;
+	FHKStrikeActionInput In; In.AttackerSeat = 1; In.BackingCardIds = { K.GetZones().GetHandCards(1)[0] }; In.TargetSeats = { 2 };
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("席 1 杀席 2 触发旁观者席 0 挂起"), K.TryBeginStrike(In, Ev, Err));
 	TestTrue(TEXT("挂起于旁观者席 0"), K.HasOpenRequest() && K.GetOpenRequest().ResponderSeat == 0);

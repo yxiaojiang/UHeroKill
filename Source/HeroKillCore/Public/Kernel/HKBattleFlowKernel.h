@@ -131,6 +131,12 @@ public:
 	bool TestOnly_DeactivateSource(uint64 SourceInstanceId, uint32 ExpectedGeneration, FString& OutError);
 	/** 测试专用内部反击机会触发入口：经内部反击路径发起受限反击杀，验证距离豁免与主动额度不变。 */
 	bool TestOnly_TriggerCounterStrikeOpportunity(int32 AttackerSeat, int32 TargetSeat, const FString& SourceKey, uint64 SourceInstanceId, uint32 SourceGeneration, uint64& OutRootEventId, FString& OutError);
+	/** 测试专用受控白名单出杀入口：仅用于隔离验证响应白名单编码与诊断保真，不开放给正式玩家路径。 */
+	bool TestOnly_BeginStrikeWithWhitelist(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError);
+	/** 测试专用受控白名单锦囊入口：仅用于隔离验证无懈白名单编码与诊断保真，不开放给正式玩家路径。 */
+	bool TestOnly_BeginTrickWithWhitelist(const FHKTrickActionInput& Input, uint64& OutRootEventId, FString& OutError);
+	/** 测试专用受控攻心入口：仅用于测试构造固定目标手牌验证结算区清理与死后退回。 */
+	bool TestOnly_BeginGongxinWithHeldCard(const FHKSpecialInteractionInput& Input, uint64& OutRootEventId, FString& OutError);
 
 	/** 仅测试读取事件、事实、批次、提交、请求、伤害、目标项与令牌的下一编号。 */
 	TArray<uint64> TestOnly_GetNextIds() const
@@ -460,7 +466,11 @@ private:
 			|| PeachResumeStep != EFlowPeachResumeStep::None
 			|| JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None;
 	}
-	bool BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError, FTrickContext* PendingCollateral = nullptr);
+	bool BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError,
+		FTrickContext* PendingCollateral = nullptr, uint64 TrustedOpportunitySeq = 0ULL, bool bSkipAuthQuotaCheck = false);
+	bool BeginTrickInternal(const FHKTrickActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool BeginSpecialInteractionInternal(const FHKSpecialInteractionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const;
 	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);
 	bool BeginJudgmentInternal(const FHKJudgmentInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
@@ -517,8 +527,8 @@ private:
 		uint64* OutMatchedInstanceId = nullptr,
 		bool bCheckQuota = true) const;
 	void ConsumeSingleUseAuthorizationIfNeeded(uint64 SourceInstanceId);
-	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr) const;
-	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr) const;
+	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr, uint64 ExplicitOpportunitySeq = 0ULL) const;
+	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr, uint64 ExplicitOpportunitySeq = 0ULL) const;
 	static bool IsSupportedListenerAction(EHKFlowListenerAction Action, bool bAllowTestConfirmOnly, FString& OutError);
 	int32 ComputeDuelRequiredSlash(int32 OpponentSeat) const;
 	bool CanSeatLvZhiPoisonKill(int32 ResponderSeat, int32 DyingSeat) const;

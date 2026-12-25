@@ -5,6 +5,40 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+bool FHKBattleFlowKernel::TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const
+{
+	bOutIsThunder = false;
+	if (CardId.IsEmpty())
+	{
+		return false;
+	}
+	if (const FHKCardEffectParamOverride* Override = CardEffectParamsByCardId.Find(CardId))
+	{
+		if (!Override->bEnabled)
+		{
+			return false;
+		}
+		if (Override->bIsDelayedTrick)
+		{
+			bOutIsThunder = Override->bIsDelayedThunder;
+			return true;
+		}
+	}
+	if (CardId == TEXT("CARD_LIGHTNING") || CardId == TEXT("CARD_THUNDER") || CardId == TEXT("CARD_SHOUPENGLEI")
+		|| CardId == TEXT("DELAY_THUNDER") || CardId == TEXT("CARD_DEMO_DELAY_THUNDER"))
+	{
+		bOutIsThunder = true;
+		return true;
+	}
+	if (CardId == TEXT("CARD_IMPRISON") || CardId == TEXT("CARD_HUADI")
+		|| CardId == TEXT("CARD_DEMO_DELAY_SKIP") || CardId == TEXT("DELAY_SKIP"))
+	{
+		bOutIsThunder = false;
+		return true;
+	}
+	return false;
+}
+
 bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError,
 	const FString& SourceKey, uint64 SourceInstanceId, uint32 SourceGeneration)
 {
@@ -51,14 +85,43 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 		OutError = TEXT("延时实体牌不属于发起席，禁止使用他人手牌或牌区牌放置延时锦囊");
 		return false;
 	}
-	const bool bHasExplicitConvert = !SourceKey.IsEmpty() || SourceInstanceId != 0ULL;
+	const bool bHasExplicitConvert = !SourceKey.IsEmpty() || SourceInstanceId != 0ULL || SourceGeneration != 0U;
 	uint64 MatchedAuthId = 0ULL;
+	bool bDerivedIsThunder = false;
 	if (bHasExplicitConvert)
 	{
 		if (!ValidateSourceAuthorization(ActorSeat, SourceKey, SourceInstanceId, SourceGeneration,
 			EHKSourceAuthPurpose::DelayedPlace, EHKCardRole::Trick, EffectiveCardId, false, 0ULL, &MatchedAuthId))
 		{
-			OutError = TEXT("延时转化来源未获 DelayedPlace 授权或已失效");
+			OutError = TEXT("延时转化来源未获 DelayedPlace 授权或实例/世代不匹配");
+			return false;
+		}
+		if (!TryResolveDelayedCardDefinition(EffectiveCardId, bDerivedIsThunder))
+		{
+			OutError = TEXT("转化目标生效牌不是合法延时锦囊定义，写前零副作用拒绝");
+			return false;
+		}
+		if (bIsThunder != bDerivedIsThunder)
+		{
+			OutError = TEXT("转化延时锦囊类型与目标生效牌定义矛盾，写前零副作用拒绝");
+			return false;
+		}
+	}
+	else
+	{
+		if (!TryResolveDelayedCardDefinition(Card->CardId, bDerivedIsThunder))
+		{
+			OutError = TEXT("实体牌不是原生延时锦囊且未提供合法转化来源，禁止冒充延时牌");
+			return false;
+		}
+		if (!Card->CardId.Equals(EffectiveCardId, ESearchCase::CaseSensitive))
+		{
+			OutError = TEXT("原生延时锦囊生效牌名必须与实体牌定义一致，禁止冒充他牌");
+			return false;
+		}
+		if (bIsThunder != bDerivedIsThunder)
+		{
+			OutError = TEXT("原生延时锦囊类型与实体牌定义矛盾，写前零副作用拒绝");
 			return false;
 		}
 	}
@@ -94,7 +157,7 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 	Binding.EntityCardId = EntityCardId;
 	Binding.OwnerSeat = TargetSeat;
 	Binding.EffectiveCardId = EffectiveCardId;
-	Binding.bIsThunder = bIsThunder;
+	Binding.bIsThunder = bDerivedIsThunder;
 	MoveIn.NewDelayedBinding = Binding;
 
 	FHKCardMoveWriteResult Res;

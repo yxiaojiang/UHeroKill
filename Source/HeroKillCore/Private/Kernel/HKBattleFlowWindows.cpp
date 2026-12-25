@@ -663,7 +663,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			StrikeIn.SourceInstanceId = Cand.SourceInstanceId;
 			StrikeIn.SourceGeneration = Cand.SourceGeneration;
 			uint64 StrikeEv = 0ULL;
-			bActionSucceeded = BeginStrikeInternal(StrikeIn, true, StrikeEv, IgnoredErr);
+			bActionSucceeded = BeginStrikeInternal(StrikeIn, true, StrikeEv, IgnoredErr, nullptr, 0ULL, true);
 		}
 	}
 	else if (Spec.Action == EHKFlowListenerAction::ReplaceNormalDraw)

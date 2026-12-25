@@ -206,77 +206,54 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	{
 		return false;
 	}
-	if (SourceInstanceId == 0ULL && SourceKey.IsEmpty())
+	if (SourceInstanceId == 0ULL || SourceGeneration == 0U)
 	{
 		return false;
 	}
 
-	auto MatchesInstance = [&](const FHKSourceInstance& Inst) -> bool
+	const FHKSourceInstance* Found = Registry.FindInstance(SourceInstanceId);
+	if (!Found || !Found->bActive || !Found->bOwnerAlive || Found->DisableTokens.Num() > 0)
 	{
-		if (!Inst.bActive || !Inst.bOwnerAlive || Inst.DisableTokens.Num() > 0)
-		{
-			return false;
-		}
-		if (Inst.Spec.OwnerSeat != Seat)
-		{
-			return false;
-		}
-		if (SourceGeneration != 0U && Inst.SourceGeneration != SourceGeneration)
-		{
-			return false;
-		}
-		if (!SourceKey.IsEmpty() && !Inst.Spec.SkillId.Equals(SourceKey, ESearchCase::CaseSensitive))
-		{
-			return false;
-		}
-		if (bIsZeroBacking ? !Inst.Spec.bAllowZeroBacking : !Inst.Spec.bAllowVirtualConvert)
-		{
-			return false;
-		}
-		if (!Inst.Spec.AllowedAuthPurposes.Contains(Purpose))
-		{
-			return false;
-		}
-		if (RequiredRole != EHKCardRole::None && !Inst.Spec.AllowedAuthRoles.Contains(RequiredRole))
-		{
-			return false;
-		}
-		if (!Inst.Spec.AllowedEffectiveCardIds.IsEmpty() && !EffectiveCardId.IsEmpty()
-			&& !Inst.Spec.AllowedEffectiveCardIds.Contains(EffectiveCardId))
-		{
-			return false;
-		}
-		if (Inst.Spec.BoundOpportunitySeq != 0ULL && Inst.Spec.BoundOpportunitySeq != CurrentOpportunitySeq)
-		{
-			return false;
-		}
-		if (bCheckQuota && !Registry.HasAvailableQuota(Inst.SourceInstanceId))
-		{
-			return false;
-		}
-		return true;
-	};
-
-	if (SourceInstanceId != 0ULL)
-	{
-		const FHKSourceInstance* Found = Registry.FindInstance(SourceInstanceId);
-		if (Found && MatchesInstance(*Found))
-		{
-			if (OutMatchedInstanceId) *OutMatchedInstanceId = Found->SourceInstanceId;
-			return true;
-		}
 		return false;
 	}
-
-	for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+	if (Found->Spec.OwnerSeat != Seat || Found->SourceGeneration != SourceGeneration)
 	{
-		if (MatchesInstance(Inst))
-		{
-			if (OutMatchedInstanceId) *OutMatchedInstanceId = Inst.SourceInstanceId;
-			return true;
-		}
+		return false;
 	}
-	return false;
+	if (!SourceKey.IsEmpty() && !Found->Spec.SkillId.Equals(SourceKey, ESearchCase::CaseSensitive))
+	{
+		return false;
+	}
+	if (bIsZeroBacking ? !Found->Spec.bAllowZeroBacking : !Found->Spec.bAllowVirtualConvert)
+	{
+		return false;
+	}
+	if (!Found->Spec.AllowedAuthPurposes.Contains(Purpose))
+	{
+		return false;
+	}
+	if (RequiredRole != EHKCardRole::None && !Found->Spec.AllowedAuthRoles.Contains(RequiredRole))
+	{
+		return false;
+	}
+	if (!Found->Spec.AllowedEffectiveCardIds.IsEmpty()
+		&& (EffectiveCardId.IsEmpty() || !Found->Spec.AllowedEffectiveCardIds.Contains(EffectiveCardId)))
+	{
+		return false;
+	}
+	if (Found->Spec.BoundOpportunitySeq != 0ULL && Found->Spec.BoundOpportunitySeq != CurrentOpportunitySeq)
+	{
+		return false;
+	}
+	if (bCheckQuota && !Registry.HasAvailableQuota(Found->SourceInstanceId))
+	{
+		return false;
+	}
+	if (OutMatchedInstanceId)
+	{
+		*OutMatchedInstanceId = Found->SourceInstanceId;
+	}
+	return true;
 }
 
 void FHKBattleFlowKernel::ConsumeSingleUseAuthorizationIfNeeded(uint64 SourceInstanceId)
@@ -301,7 +278,8 @@ bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(
 	uint64 SourceInstanceId,
 	uint32 SourceGeneration,
 	const FString& EffectiveCardId,
-	uint64* OutMatchedInstanceId) const
+	uint64* OutMatchedInstanceId,
+	uint64 ExplicitOpportunitySeq) const
 {
 	if (RequiredRole == EHKCardRole::None)
 	{
@@ -320,7 +298,7 @@ bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(
 		default: return false;
 		}
 	}
-	const uint64 OppSeq = OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL;
+	const uint64 OppSeq = (ExplicitOpportunitySeq != 0ULL) ? ExplicitOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL);
 	return ValidateSourceAuthorization(Seat, SourceKey, SourceInstanceId, SourceGeneration, ResolvedPurpose, RequiredRole, EffectiveCardId, false, OppSeq, OutMatchedInstanceId);
 }
 
@@ -334,7 +312,8 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
 	uint64 SourceInstanceId,
 	uint32 SourceGeneration,
 	const FString& EffectiveCardId,
-	uint64* OutMatchedInstanceId) const
+	uint64* OutMatchedInstanceId,
+	uint64 ExplicitOpportunitySeq) const
 {
 	if (RequiredRole == EHKCardRole::None)
 	{
@@ -342,7 +321,7 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
 	}
 	if (bUseVirtualConvert)
 	{
-		return IsConvertSourceAuthorizedForRole(Seat, SourceKey, RequiredRole, Purpose, SourceInstanceId, SourceGeneration, EffectiveCardId, OutMatchedInstanceId);
+		return IsConvertSourceAuthorizedForRole(Seat, SourceKey, RequiredRole, Purpose, SourceInstanceId, SourceGeneration, EffectiveCardId, OutMatchedInstanceId, ExplicitOpportunitySeq);
 	}
 	return ResolveNativeCardRole(Card.CardId) == RequiredRole;
 }

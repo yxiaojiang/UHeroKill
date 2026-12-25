@@ -57,8 +57,10 @@ bool FHeroKillM4ReviewR7AllImmuneTest::RunTest(const FString& Parameters)
 {
 	FHKBattleFlowKernel K;
 	FString Err;
-	TestTrue(TEXT("AllImmune 开局"), K.TryStart(HeroKillM4ReviewR7Tests::MakeConfig(99502ULL,
-		{ TEXT("CARD_SAVAGE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 1), Err));
+	FHKBattleFlowStartConfig Cfg = HeroKillM4ReviewR7Tests::MakeConfig(99502ULL,
+		{ TEXT("CARD_SAVAGE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 1);
+	Cfg.SeatProfiles.FindOrAdd(1).bImmuneToTricks = true;
+	TestTrue(TEXT("AllImmune 开局"), K.TryStart(Cfg, Err));
 	const int32 SavageId = K.GetZones().GetHandCards(0)[0];
 	const int32 HandBefore = K.GetZones().GetHandCards(0).Num();
 
@@ -68,7 +70,6 @@ bool FHeroKillM4ReviewR7AllImmuneTest::RunTest(const FString& Parameters)
 	In.EffectiveCardId = TEXT("CARD_SAVAGE");
 	In.BackingCardIds = { SavageId };
 	In.TargetSeats = { 1 };
-	In.ImmuneSeats = { 1 };
 	In.Amount = 1;
 	uint64 Ev = 0ULL;
 	TestFalse(TEXT("唯一目标完全免疫排除后无合法目标，写前拒绝"), K.TryBeginTrick(In, Ev, Err));

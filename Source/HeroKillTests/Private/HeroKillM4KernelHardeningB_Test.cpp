@@ -125,17 +125,31 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillKernelHardeningBTests::MakeConfig(880502ULL,
 			{ TEXT("CARD_DUEL"), TEXT("CARD_SHAN"), TEXT("CARD_COLLATERAL"), TEXT("CARD_WEAPON"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2") }, 2, 3);
-		FHKSeatCombatProfile Prof0;
-		Prof0.AuthorizedConvertRolesBySource.Add(TEXT("SK_CONV_DODGE_ONLY"), { EHKCardRole::Dodge });
-		Prof0.AuthorizedConvertRolesBySource.Add(TEXT("SK_CONV_STRIKE_ONLY"), { EHKCardRole::Strike });
-		Cfg.SeatProfiles.Add(0, Prof0);
-		FHKSeatCombatProfile Prof1;
-		Prof1.AuthorizedConvertRolesBySource.Add(TEXT("SK_CONV_DODGE_ONLY"), { EHKCardRole::Dodge });
-		Prof1.AuthorizedConvertRolesBySource.Add(TEXT("SK_CONV_STRIKE_ONLY"), { EHKCardRole::Strike });
-		Cfg.SeatProfiles.Add(1, Prof1);
+		auto AddConv = [&](int32 Seat, const FString& SkillId, EHKSourceAuthPurpose Purpose, EHKCardRole Role)
+		{
+			FHKSourceRegistrationSpec S;
+			S.OwnerSeat = Seat; S.SkillId = SkillId; S.HandlerId = TEXT("AUTH_") + SkillId;
+			S.Category = EHKSourceCategory::Innate; S.Channel = EHKSourceChannel::Active;
+			S.SameNamePolicy = EHKSourceMergePolicy::Independent; S.bAllowVirtualConvert = true;
+			S.AllowedAuthPurposes = { Purpose }; S.AllowedAuthRoles = { Role };
+			Cfg.AuthSources.Add(S);
+		};
+		AddConv(0, TEXT("SK_CONV_DODGE_ONLY"), EHKSourceAuthPurpose::DodgeResponse, EHKCardRole::Dodge);
+		AddConv(0, TEXT("SK_CONV_STRIKE_ONLY"), EHKSourceAuthPurpose::StrikeActive, EHKCardRole::Strike);
+		AddConv(1, TEXT("SK_CONV_DODGE_ONLY"), EHKSourceAuthPurpose::DodgeResponse, EHKCardRole::Dodge);
+		AddConv(1, TEXT("SK_CONV_STRIKE_ONLY"), EHKSourceAuthPurpose::StrikeResponse, EHKCardRole::Strike);
 
 		FHKBattleFlowKernel K;
 		TestTrue(TEXT("转化角色局开局"), K.TryStart(Cfg, Err));
+		auto FindInst = [&](int32 Seat, const FString& SkillId, uint64& OutId, uint32& OutGen)
+		{
+			OutId = 0ULL; OutGen = 0U;
+			for (const auto& Inst : K.GetRegistry().GetAllInstances())
+			{
+				if (Inst.bActive && Inst.Spec.OwnerSeat == Seat && Inst.Spec.SkillId == SkillId)
+				{ OutId = Inst.SourceInstanceId; OutGen = Inst.SourceGeneration; break; }
+			}
+		};
 		const int32 DuelId = K.GetZones().GetHandCards(0)[0];
 		const int32 Seat1Shan = K.GetZones().GetHandCards(1)[0];
 
@@ -146,6 +160,7 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		WrongRoleConv.BackingCardIds = { K.GetZones().GetHandCards(0)[2] };
 		WrongRoleConv.TargetSeats = { 1 };
 		WrongRoleConv.SourceKey = TEXT("SK_CONV_DODGE_ONLY");
+		FindInst(0, TEXT("SK_CONV_DODGE_ONLY"), WrongRoleConv.SourceInstanceId, WrongRoleConv.SourceGeneration);
 		TestFalse(TEXT("仅限转闪的来源禁止转化为杀"), K.TryBeginStrike(WrongRoleConv, Ev, Err));
 		TestEqual(TEXT("错误角色转化拒绝后席 0 手牌仍为 3"), K.GetZones().GetHandCards(0).Num(), 3);
 
@@ -165,6 +180,7 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		WrongConv.ChosenEntityCardId = Seat1Shan;
 		WrongConv.bUseVirtualConvert = true;
 		WrongConv.ChosenActionKey = TEXT("SK_CONV_DODGE_ONLY");
+		FindInst(1, TEXT("SK_CONV_DODGE_ONLY"), WrongConv.ChosenSourceInstanceId, WrongConv.ChosenSourceGeneration);
 		TestFalse(TEXT("决斗禁止用仅限转闪的来源转杀"), K.SubmitDecision(WrongConv, Err));
 		TestTrue(TEXT("错误角色转化拒绝后原请求保留且零支付"), K.HasOpenRequest() && K.GetZones().GetHandCards(1).Contains(Seat1Shan));
 
@@ -172,28 +188,42 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		RightConv.ChosenEntityCardId = Seat1Shan;
 		RightConv.bUseVirtualConvert = true;
 		RightConv.ChosenActionKey = TEXT("SK_CONV_STRIKE_ONLY");
+		FindInst(1, TEXT("SK_CONV_STRIKE_ONLY"), RightConv.ChosenSourceInstanceId, RightConv.ChosenSourceGeneration);
 		TestTrue(TEXT("匹配来源与目标角色的转化出杀成功"), K.SubmitDecision(RightConv, Err));
 		TestFalse(TEXT("成功转化后底牌已支付"), K.GetZones().GetHandCards(1).Contains(Seat1Shan));
 	}
 
 	// 3. Mode 7 & Mode 8 反例：仅授权 Dodge 的来源禁止转化锦囊（如 CARD_SHAN->CARD_DUEL）；
-	//    同时登记旧集合与显式 Dodge 角色限制时，多底牌合杀须以显式角色限制优先拒绝；并补合法转化对照
+	//    显式仅 Dodge 角色限制下多底牌合杀拒绝；并补合法转化对照
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillKernelHardeningBTests::MakeConfig(880503ULL,
 			{ TEXT("CARD_SHAN"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3"),
 			  TEXT("CARD_OTHER_4"), TEXT("CARD_OTHER_5") }, 2, 3);
-		FHKSeatCombatProfile Prof0;
-		Prof0.AuthorizedConvertRolesBySource.Add(TEXT("SK_DODGE_ONLY"), { EHKCardRole::Dodge });
-		// Mode 8：同一来源同时写入旧版通用集合与显式仅 Dodge 角色表，显式限制必须优先
-		Prof0.AuthorizedConvertSources.Add(TEXT("SK_MIX_DODGE_RESTRICTED"));
-		Prof0.AuthorizedConvertRolesBySource.Add(TEXT("SK_MIX_DODGE_RESTRICTED"), { EHKCardRole::Dodge });
-		// 合法对照：显式授权 Trick 与显式授权 Strike
-		Prof0.AuthorizedConvertRolesBySource.Add(TEXT("SK_TRICK_OK"), { EHKCardRole::Trick });
-		Prof0.AuthorizedConvertRolesBySource.Add(TEXT("SK_STRIKE_OK"), { EHKCardRole::Strike });
-		Cfg.SeatProfiles.Add(0, Prof0);
+		auto AddConv = [&](const FString& SkillId, EHKSourceAuthPurpose Purpose, EHKCardRole Role)
+		{
+			FHKSourceRegistrationSpec S;
+			S.OwnerSeat = 0; S.SkillId = SkillId; S.HandlerId = TEXT("AUTH_") + SkillId;
+			S.Category = EHKSourceCategory::Innate; S.Channel = EHKSourceChannel::Active;
+			S.SameNamePolicy = EHKSourceMergePolicy::Independent; S.bAllowVirtualConvert = true;
+			S.AllowedAuthPurposes = { Purpose }; S.AllowedAuthRoles = { Role };
+			Cfg.AuthSources.Add(S);
+		};
+		AddConv(TEXT("SK_DODGE_ONLY"), EHKSourceAuthPurpose::DodgeResponse, EHKCardRole::Dodge);
+		AddConv(TEXT("SK_MIX_DODGE_RESTRICTED"), EHKSourceAuthPurpose::DodgeResponse, EHKCardRole::Dodge);
+		AddConv(TEXT("SK_TRICK_OK"), EHKSourceAuthPurpose::TrickUse, EHKCardRole::Trick);
+		AddConv(TEXT("SK_STRIKE_OK"), EHKSourceAuthPurpose::StrikeActive, EHKCardRole::Strike);
 
 		FHKBattleFlowKernel K;
 		TestTrue(TEXT("Mode 7/8 转化边界局开局"), K.TryStart(Cfg, Err));
+		auto FindInst = [&](const FString& SkillId, uint64& OutId, uint32& OutGen)
+		{
+			OutId = 0ULL; OutGen = 0U;
+			for (const auto& Inst : K.GetRegistry().GetAllInstances())
+			{
+				if (Inst.bActive && Inst.Spec.OwnerSeat == 0 && Inst.Spec.SkillId == SkillId)
+				{ OutId = Inst.SourceInstanceId; OutGen = Inst.SourceGeneration; break; }
+			}
+		};
 		const TArray<int32> Hand0 = K.GetZones().GetHandCards(0);
 		uint64 Ev = 0ULL;
 
@@ -205,18 +235,20 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		BadTrickConv.BackingCardIds = { Hand0[0] };
 		BadTrickConv.TargetSeats = { 1 };
 		BadTrickConv.SourceKey = TEXT("SK_DODGE_ONLY");
+		FindInst(TEXT("SK_DODGE_ONLY"), BadTrickConv.SourceInstanceId, BadTrickConv.SourceGeneration);
 		TestFalse(TEXT("Mode 7：仅授权 Dodge 来源禁止转化锦囊决斗"), K.TryBeginTrick(BadTrickConv, Ev, Err));
 		TestEqual(TEXT("Mode 7 拒绝后零支付，手牌仍为 3"), K.GetZones().GetHandCards(0).Num(), 3);
 		TestEqual(TEXT("Mode 7 拒绝后零新帧"), K.GetFrameStackDepth(), 0);
 		TestEqual(TEXT("Mode 7 拒绝后零事实"), K.GetPublishedFacts().Num(), 0);
 		TestEqual(TEXT("Mode 7 拒绝后零预算"), K.GetBudget().UsedCount, 0);
 
-		// Mode 8：同一来源同时登记旧集合与显式仅 Dodge 限制，试图两牌合杀 -> 拒绝，零支付、零新帧、零预算
+		// Mode 8：显式仅 Dodge 限制，试图两牌合杀 -> 拒绝，零支付、零新帧、零预算
 		FHKStrikeActionInput BadDualStrike;
 		BadDualStrike.AttackerSeat = 0;
 		BadDualStrike.BackingCardIds = { Hand0[0], Hand0[1] };
 		BadDualStrike.TargetSeats = { 1 };
 		BadDualStrike.SourceKey = TEXT("SK_MIX_DODGE_RESTRICTED");
+		FindInst(TEXT("SK_MIX_DODGE_RESTRICTED"), BadDualStrike.SourceInstanceId, BadDualStrike.SourceGeneration);
 		TestFalse(TEXT("Mode 8：显式仅 Dodge 限制优先于旧集合，多底牌合杀必须拒绝"), K.TryBeginStrike(BadDualStrike, Ev, Err));
 		TestEqual(TEXT("Mode 8 拒绝后零支付，手牌仍为 3"), K.GetZones().GetHandCards(0).Num(), 3);
 		TestEqual(TEXT("Mode 8 拒绝后零新帧"), K.GetFrameStackDepth(), 0);
@@ -226,6 +258,7 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		// 合法对照 1：授权 Trick 角色来源可将 CARD_SHAN 合法转化为 CARD_DUEL
 		FHKTrickActionInput GoodTrickConv = BadTrickConv;
 		GoodTrickConv.SourceKey = TEXT("SK_TRICK_OK");
+		FindInst(TEXT("SK_TRICK_OK"), GoodTrickConv.SourceInstanceId, GoodTrickConv.SourceGeneration);
 		TestTrue(TEXT("合法对照：授权 Trick 来源转化决斗成功"), K.TryBeginTrick(GoodTrickConv, Ev, Err));
 		TestEqual(TEXT("转化决斗后席 0 手牌 3->2"), K.GetZones().GetHandCards(0).Num(), 2);
 		TestTrue(TEXT("决斗结束清理"), K.SubmitDecision(HeroKillKernelHardeningBTests::MakeSub(K, false), Err));
@@ -238,6 +271,7 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		GoodDualStrike.BackingCardIds = { RemHand0[0], RemHand0[1] };
 		GoodDualStrike.TargetSeats = { 1 };
 		GoodDualStrike.SourceKey = TEXT("SK_STRIKE_OK");
+		FindInst(TEXT("SK_STRIKE_OK"), GoodDualStrike.SourceInstanceId, GoodDualStrike.SourceGeneration);
 		TestTrue(TEXT("合法对照：授权 Strike 来源多底牌合杀成功"), K.TryBeginStrike(GoodDualStrike, Ev, Err));
 		TestEqual(TEXT("合杀后席 0 手牌 2->0"), K.GetZones().GetHandCards(0).Num(), 0);
 	}
@@ -414,11 +448,12 @@ bool FHeroKillKA07AdvanceContractTest::RunTest(const FString& Parameters)
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillKernelHardeningBTests::MakeConfig(880703ULL,
 			{ TEXT("CARD_STRIKE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 2, 2);
+		FHKSeatCombatProfile& P0 = Cfg.SeatProfiles.FindOrAdd(0);
+		P0.bStrikeEnablePreventReplace = true; P0.StrikePreventReplaceMaxDiscard = 2;
 		FHKBattleFlowKernel K;
 		TestTrue(TEXT("M4 脚本消费局开局"), K.TryStart(Cfg, Err));
 		FHKStrikeActionInput In;
 		In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
-		In.bEnablePreventReplace = true; In.PreventReplaceMaxDiscard = 2;
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("出杀启动脚本"), K.TryBeginStrike(In, Ev, Err));
 
@@ -846,10 +881,19 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		// 4d. 攻心特殊交互（暂存结算区与结算后回收）
 		FHKBattleFlowStartConfig GxCfg = HeroKillKernelHardeningBTests::MakeConfig(92116ULL,
 			{ TEXT("CARD_1"), TEXT("CARD_2"), TEXT("CARD_3"), TEXT("CARD_4") }, 2, 1);
+		FHKSourceRegistrationSpec GxAuth;
+		GxAuth.OwnerSeat = 0; GxAuth.SkillId = TEXT("SK_GONGXIN_TREE"); GxAuth.HandlerId = TEXT("AUTH_GONGXIN");
+		GxAuth.Category = EHKSourceCategory::Innate; GxAuth.Channel = EHKSourceChannel::Active;
+		GxAuth.bAllowZeroBacking = true; GxAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialGongxin };
+		GxCfg.AuthSources.Add(GxAuth);
 		FHKBattleFlowKernel KG;
 		TestTrue(TEXT("攻心事件树局开局"), KG.TryStart(GxCfg, Err));
 		FHKSpecialInteractionInput GxIn; GxIn.Kind = EHKSpecialInteractionKind::Gongxin; GxIn.ActorSeat = 0; GxIn.TargetSeat = 1;
-		GxIn.GongxinHeldEntityId = KG.GetZones().GetHandCards(1)[0];
+		GxIn.SourceKey = TEXT("SK_GONGXIN_TREE");
+		for (const auto& Inst : KG.GetRegistry().GetAllInstances())
+		{
+			if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_GONGXIN_TREE")) { GxIn.SourceInstanceId = Inst.SourceInstanceId; GxIn.SourceGeneration = Inst.SourceGeneration; break; }
+		}
 		uint64 GxEv = 0ULL;
 		TestTrue(TEXT("发起攻心挂起猜花色"), KG.TryBeginSpecialInteraction(GxIn, GxEv, Err));
 		FHKFlowDecisionSubmission Guess = HeroKillKernelHardeningBTests::MakeSub(KG, true);

@@ -442,8 +442,9 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			}
 			const EHKCardRole RequiredRole = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKCardRole::Strike : EHKCardRole::Dodge;
 			const EHKSourceAuthPurpose GroupPurpose = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKSourceAuthPurpose::StrikeResponse : EHKSourceAuthPurpose::DodgeResponse;
+			const FString RequiredEffectiveCardId = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
 			uint64 MatchedGroupAuthId = 0ULL;
-			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, GroupPurpose, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT(""), &MatchedGroupAuthId))
+			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, GroupPurpose, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, RequiredEffectiveCardId, &MatchedGroupAuthId))
 			{
 				OutError = TEXT("群攻响应牌种不匹配（烽火须出杀、万箭须出闪），保留原请求");
 				return false;

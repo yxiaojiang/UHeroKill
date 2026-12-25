@@ -56,7 +56,7 @@ bool FHeroKillS28C10_01_Test::RunTest(const FString& Parameters)
 	// 分支 A：天香翻前取消 -> 无改判，延时牌原位留置
 	{
 		TArray<TPair<FString, EHeroKillCardSuit>> Deck = {
-			{ TEXT("CARD_DELAY"), EHeroKillCardSuit::Spade },
+			{ TEXT("DELAY_SKIP"), EHeroKillCardSuit::Spade },
 			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Heart },
 			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Club },
 			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
@@ -217,28 +217,35 @@ bool FHeroKillS28C10_04_Test::RunTest(const FString& Parameters)
 	DelayConv.AllowedAuthRoles = { EHKCardRole::Trick };
 	DelayConv.AllowedEffectiveCardIds = { TEXT("DELAY_A"), TEXT("DELAY_B") };
 	Cfg.AuthSources.Add(DelayConv);
+	FHKCardEffectParamOverride DefA; DefA.bIsDelayedTrick = true; DefA.bIsDelayedThunder = false;
+	Cfg.CardEffectParamsByCardId.Add(TEXT("DELAY_A"), DefA);
+	Cfg.CardEffectParamsByCardId.Add(TEXT("DELAY_B"), DefA);
 
 	// 空区对照：先证席 0 第二张牌经合法来源可作为 DELAY_A 放置
 	{
 		FHKBattleFlowKernel KEmpty; FString EmptyErr;
 		TestTrue(TEXT("空区对照开局"), KEmpty.TryStart(Cfg, EmptyErr));
+		uint64 CId = 0ULL; uint32 CGen = 0U;
+		for (const auto& Inst : KEmpty.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_DELAY_CONVERT")) { CId = Inst.SourceInstanceId; CGen = Inst.SourceGeneration; break; } }
 		const TArray<int32> H0Empty = KEmpty.GetZones().GetHandCards(0);
-		TestTrue(TEXT("空区对照：第二张牌经合法来源可作 DELAY_A"), KEmpty.TryPlaceDelayedTrick(0, 1, H0Empty[1], TEXT("DELAY_A"), false, EmptyErr, TEXT("SK_DELAY_CONVERT")));
+		TestTrue(TEXT("空区对照：第二张牌经合法来源可作 DELAY_A"), KEmpty.TryPlaceDelayedTrick(0, 1, H0Empty[1], TEXT("DELAY_A"), false, EmptyErr, TEXT("SK_DELAY_CONVERT"), CId, CGen));
 	}
 
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
+	uint64 ConvId = 0ULL; uint32 ConvGen = 0U;
+	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_DELAY_CONVERT")) { ConvId = Inst.SourceInstanceId; ConvGen = Inst.SourceGeneration; break; } }
 	const TArray<int32> H0 = K.GetZones().GetHandCards(0);
 	const int32 H1 = K.GetZones().GetHandCards(1)[0];
 
 	// 玩家路径反例：即使目标判定区为空，席 0 使用席 1 的手牌 H1 放延时仍必须拒绝
-	TestFalse(TEXT("越权反例：席 0 用席 1 的牌放延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H1, TEXT("DELAY_B"), false, Err, TEXT("SK_DELAY_CONVERT")));
+	TestFalse(TEXT("越权反例：席 0 用席 1 的牌放延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H1, TEXT("DELAY_B"), false, Err, TEXT("SK_DELAY_CONVERT"), ConvId, ConvGen));
 	TestEqual(TEXT("越权拒绝后席 1 手牌未移动"), K.GetZones().GetHandCards(1).Num(), 2);
 	TestEqual(TEXT("越权拒绝后目标判定区仍空"), K.GetZones().GetJudgmentCards(1).Num(), 0);
 
-	TestTrue(TEXT("先放 DELAY_A"), K.TryPlaceDelayedTrick(0, 1, H0[0], TEXT("DELAY_A"), false, Err, TEXT("SK_DELAY_CONVERT")));
-	TestFalse(TEXT("同名转化延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_A"), false, Err, TEXT("SK_DELAY_CONVERT")));
-	TestTrue(TEXT("后放异名 DELAY_B"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_B"), false, Err, TEXT("SK_DELAY_CONVERT")));
+	TestTrue(TEXT("先放 DELAY_A"), K.TryPlaceDelayedTrick(0, 1, H0[0], TEXT("DELAY_A"), false, Err, TEXT("SK_DELAY_CONVERT"), ConvId, ConvGen));
+	TestFalse(TEXT("同名转化延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_A"), false, Err, TEXT("SK_DELAY_CONVERT"), ConvId, ConvGen));
+	TestTrue(TEXT("后放异名 DELAY_B"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_B"), false, Err, TEXT("SK_DELAY_CONVERT"), ConvId, ConvGen));
 
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("结算判定区"), K.TryBeginDelayedJudgmentPhase(1, Ev, Err));
@@ -306,6 +313,7 @@ bool FHeroKillS28C10_06_Test::RunTest(const FString& Parameters)
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
 		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
+		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_TRICK")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起伤害锦囊"), K.TryBeginTrick(In, Ev, Err));
 
@@ -352,6 +360,7 @@ bool FHeroKillS28C10_07_Test::RunTest(const FString& Parameters)
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
 	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
+	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_TRICK")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("发起锦囊"), K.TryBeginTrick(In, Ev, Err));
 
@@ -387,6 +396,7 @@ bool FHeroKillS28C10_08_Test::RunTest(const FString& Parameters)
 	FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(1008ULL, 3, 1, Deck);
 	FHKSeatCombatProfile P0; P0.bHasUnnullifiableDuel = true;
 	Cfg.SeatProfiles.Add(0, P0);
+	Cfg.SeatProfiles.FindOrAdd(1).TrickRewriteTargetSeat = 2;
 	FHKSourceRegistrationSpec DuelAuth;
 	DuelAuth.OwnerSeat = 0; DuelAuth.SkillId = TEXT("S28C10_DUEL"); DuelAuth.HandlerId = TEXT("AUTH_DUEL");
 	DuelAuth.Category = EHKSourceCategory::Innate; DuelAuth.Channel = EHKSourceChannel::Active;
@@ -395,11 +405,11 @@ bool FHeroKillS28C10_08_Test::RunTest(const FString& Parameters)
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("3席开局"), K.TryStart(Cfg, Err));
 
-	// 红颜不可无懈决斗 + 鲁莽改写（原目标 1 改写至 2）
+	// 红颜不可无懈决斗 + 鲁莽改写（原目标 1 按规则能力改写至 2）
 	FHKTrickActionInput In;
 	In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.TargetSeats = { 1 }; In.SourceKey = TEXT("S28C10_DUEL");
+	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_DUEL")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 	In.bCanBeNullified = false;
-	In.RewriteTargetFromSeat = 1; In.RewriteTargetToSeat = 2;
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("发起红颜改写决斗"), K.TryBeginTrick(In, Ev, Err));
 	// 跳过无懈，直接进入席 2 出杀请求
@@ -445,6 +455,7 @@ bool FHeroKillS28C10_09_Test::RunTest(const FString& Parameters)
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局A"), K.TryStart(Cfg, Err));
 		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.EffectiveCardId = TEXT("CARD_DUEL"); In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_DUEL");
+		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_DUEL")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起双杀决斗"), K.TryBeginTrick(In, Ev, Err));
 		FHKFlowDecisionSubmission S1; S1.BattleId = 10091ULL; S1.RequestSeq = K.GetOpenRequest().RequestSeq; S1.ResponderSeat = 1; S1.Kind = EHKFlowRequestKind::DuelResponseSlash; S1.bAccept = true; S1.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
@@ -494,10 +505,12 @@ bool FHeroKillS28C10_10_Test::RunTest(const FString& Parameters)
 		{ TEXT("CARD_POOL_2"), EHeroKillCardSuit::Club },
 		{ TEXT("CARD_POOL_3"), EHeroKillCardSuit::Heart }
 	};
+	FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(1010ULL, 2, 1, Deck);
+	Cfg.SeatProfiles.FindOrAdd(1).bHasHarvestPriority = true;
 	FHKBattleFlowKernel K; FString Err;
-	TestTrue(TEXT("2席开局"), K.TryStart(HeroKillS28C10Tests::MakeConfig(1010ULL, 2, 1, Deck), Err));
+	TestTrue(TEXT("2席开局"), K.TryStart(Cfg, Err));
 	const int32 HCard = K.GetZones().GetHandCards(0)[0];
-	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Harvest; In.BackingCardIds = { HCard }; In.TargetSeats = { 0, 1 }; In.PriorityHarvestSeat = 1; In.bCanBeNullified = false;
+	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Harvest; In.BackingCardIds = { HCard }; In.TargetSeats = { 0, 1 }; In.bCanBeNullified = false;
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("发起五谷"), K.TryBeginTrick(In, Ev, Err));
 
@@ -530,9 +543,15 @@ bool FHeroKillS28C10_11_Test::RunTest(const FString& Parameters)
 		// 两张牌点数均设为 7 -> 平局
 		FHeroKillCardRank::TryCreatePhysical(7, Cfg.Deck.Entries[0].Rank);
 		FHeroKillCardRank::TryCreatePhysical(7, Cfg.Deck.Entries[1].Rank);
+		FHKSourceRegistrationSpec PindianAuth;
+		PindianAuth.OwnerSeat = 0; PindianAuth.SkillId = TEXT("SK_PINDIAN_1011"); PindianAuth.HandlerId = TEXT("AUTH_PINDIAN");
+		PindianAuth.Category = EHKSourceCategory::Innate; PindianAuth.Channel = EHKSourceChannel::Active;
+		PindianAuth.bAllowZeroBacking = true; PindianAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialPindian };
+		Cfg.AuthSources.Add(PindianAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局A"), K.TryStart(Cfg, Err));
-		FHKSpecialInteractionInput PIn; PIn.Kind = EHKSpecialInteractionKind::Pindian; PIn.ActorSeat = 0; PIn.TargetSeat = 1;
+		FHKSpecialInteractionInput PIn; PIn.Kind = EHKSpecialInteractionKind::Pindian; PIn.ActorSeat = 0; PIn.TargetSeat = 1; PIn.SourceKey = TEXT("SK_PINDIAN_1011");
+		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_PINDIAN_1011")) { PIn.SourceInstanceId = Inst.SourceInstanceId; PIn.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("开暗拼"), K.TryBeginSpecialInteraction(PIn, Ev, Err));
 		// 席 1 观察者视图看不到席 0 请求详情
@@ -554,11 +573,17 @@ bool FHeroKillS28C10_11_Test::RunTest(const FString& Parameters)
 		});
 		Cfg.Seats[1].Faction = EHeroKillBattleFaction::Enemy;
 		Cfg.Seats[2].Faction = EHeroKillBattleFaction::Enemy;
+		FHKSourceRegistrationSpec GxAuth;
+		GxAuth.OwnerSeat = 0; GxAuth.SkillId = TEXT("SK_GONGXIN_1011"); GxAuth.HandlerId = TEXT("AUTH_GONGXIN");
+		GxAuth.Category = EHKSourceCategory::Innate; GxAuth.Channel = EHKSourceChannel::Active;
+		GxAuth.bAllowZeroBacking = true; GxAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialGongxin };
+		Cfg.AuthSources.Add(GxAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("3席开局B"), K.TryStart(Cfg, Err));
 		TestTrue(TEXT("席 1 设 1 血"), K.TestOnly_SetSeatHp(1, 1, Err));
 		const int32 HeldCard = K.GetZones().GetHandCards(1)[0];
-		FHKSpecialInteractionInput GIn; GIn.Kind = EHKSpecialInteractionKind::Gongxin; GIn.ActorSeat = 0; GIn.TargetSeat = 1; GIn.GongxinHeldEntityId = HeldCard;
+		FHKSpecialInteractionInput GIn; GIn.Kind = EHKSpecialInteractionKind::Gongxin; GIn.ActorSeat = 0; GIn.TargetSeat = 1; GIn.SourceKey = TEXT("SK_GONGXIN_1011");
+		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_GONGXIN_1011")) { GIn.SourceInstanceId = Inst.SourceInstanceId; GIn.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("开攻心"), K.TryBeginSpecialInteraction(GIn, Ev, Err));
 		TestEqual(TEXT("猜色期间暂存结算区"), K.GetZones().FindEntityCard(HeldCard)->Location.Zone, EHeroKillCardZone::Settlement);
@@ -587,10 +612,18 @@ bool FHeroKillS28C10_12_Test::RunTest(const FString& Parameters)
 		{ TEXT("CARD_3"), EHeroKillCardSuit::Club },
 		{ TEXT("CARD_4"), EHeroKillCardSuit::Diamond }
 	};
+	FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(1012ULL, 3, 0, Deck);
+	FHKSourceRegistrationSpec AssignAuth;
+	AssignAuth.OwnerSeat = 0; AssignAuth.SkillId = TEXT("SK_ASSIGN_1012"); AssignAuth.HandlerId = TEXT("AUTH_ASSIGN");
+	AssignAuth.Category = EHKSourceCategory::Innate; AssignAuth.Channel = EHKSourceChannel::Active;
+	AssignAuth.bAllowZeroBacking = true; AssignAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialDirectAssign };
+	AssignAuth.MaxAssignDrawCount = 2;
+	Cfg.AuthSources.Add(AssignAuth);
 	FHKBattleFlowKernel K; FString Err;
-	TestTrue(TEXT("3席开局（起手0张）"), K.TryStart(HeroKillS28C10Tests::MakeConfig(1012ULL, 3, 0, Deck), Err));
+	TestTrue(TEXT("3席开局（起手0张）"), K.TryStart(Cfg, Err));
 
-	FHKSpecialInteractionInput In; In.Kind = EHKSpecialInteractionKind::DirectAssignDraw; In.ActorSeat = 0; In.AssignTargetSeats = { 1, 2 };
+	FHKSpecialInteractionInput In; In.Kind = EHKSpecialInteractionKind::DirectAssignDraw; In.ActorSeat = 0; In.AssignTargetSeats = { 1, 2 }; In.SourceKey = TEXT("SK_ASSIGN_1012");
+	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_ASSIGN_1012")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("直接分配给席 1 与席 2"), K.TryBeginSpecialInteraction(In, Ev, Err));
 	TestEqual(TEXT("发动者席 0 零中转手牌"), K.GetZones().GetHandCards(0).Num(), 0);
