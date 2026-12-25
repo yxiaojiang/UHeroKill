@@ -103,6 +103,15 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 		}
 	}
 
+	if (!Ctx->bGroupProbEvaluated && (Ctx->Input.Kind == EHKTrickKind::GroupSavage || Ctx->Input.Kind == EHKTrickKind::GroupArrows))
+	{
+		Ctx->bGroupProbEvaluated = true;
+		if (!EvaluateCombatGroupTrickProb(*Ctx, FrameEventId))
+		{
+			return EHKStepOutcome::Faulted;
+		}
+	}
+
 	while (Ctx->CurrentTargetIdx < Ctx->ResolvedTargets.Num())
 	{
 		if (!IsSeatAlive(Ctx->Input.ActorSeat))
@@ -346,26 +355,17 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 		{
 			return false;
 		}
-		ConsumeSourceAuthorization(MatchedDuelAuthId);
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx->bWaitingDecision = false;
-		++Ctx->DuelProvidedSlash;
-		if (Ctx->DuelProvidedSlash >= Ctx->DuelRequiredSlash)
-		{
-			Swap(Ctx->DuelTurnSeat, Ctx->DuelOtherSeat);
-			Ctx->DuelProvidedSlash = 0;
-			Ctx->DuelRequiredSlash = ComputeDuelRequiredSlash(Ctx->DuelOtherSeat);
-		}
 
+		// 先构建并预演移牌与预算，确认移牌原子成功后再扣授权、清问并推进决斗计数（防失败半提交）。
 		FHKCardMoveWriteInput MoveIn;
-		MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-		MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
+		MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId;
+		MoveIn.BusinessBatchId = NextBatchId; MoveIn.CommitSeq = NextCommitSeq;
 		MoveIn.ActorSeat = Sub.ResponderSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 		MoveIn.Reason = EHKCardMoveReason::RespondCard; MoveIn.ReasonTag = TEXT("DuelSlash");
 		FHKLogicalCardMeta SlashMeta;
 		SlashMeta.LogicalCardId = MoveIn.EventId;
 		SlashMeta.EffectiveCardId = TEXT("CARD_STRIKE");
+		SlashMeta.SourceKey = Sub.ChosenActionKey;
 		SlashMeta.bIsConversion = Sub.bUseVirtualConvert || (BackingCards.Num() > 1);
 		for (const FHeroKillEntityCard* BCard : BackingCards)
 		{
@@ -374,8 +374,39 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			MoveIn.BatchRequest.Items.Add(It);
 		}
 		MoveIn.LogicalCard = SlashMeta;
+		bool bDuelWinNeeded = false;
+		if (!PreviewCardMoveNeedsWindow(MoveIn, true, bDuelWinNeeded, OutError))
+		{
+			return false;
+		}
+		if (bDuelWinNeeded && !TryReserveBudgetSlots(1, TEXT("DuelSlashWindow"), OutError))
+		{
+			return false;
+		}
+		MoveIn.EventId = NextEventId++;
+		MoveIn.BusinessBatchId = NextBatchId++;
+		MoveIn.CommitSeq = NextCommitSeq++;
+		MoveIn.LogicalCard->LogicalCardId = MoveIn.EventId;
+
 		FHKCardMoveWriteResult Res;
-		return CommitCardMove(MoveTemp(MoveIn), true, Res, OutError);
+		if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError, bDuelWinNeeded))
+		{
+			return false;
+		}
+		ConsumeSourceAuthorization(MatchedDuelAuthId);
+		OpenRequest.Reset();
+		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		Ctx = TrickPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return false;
+		Ctx->bWaitingDecision = false;
+		++Ctx->DuelProvidedSlash;
+		if (Ctx->DuelProvidedSlash >= Ctx->DuelRequiredSlash)
+		{
+			Swap(Ctx->DuelTurnSeat, Ctx->DuelOtherSeat);
+			Ctx->DuelProvidedSlash = 0;
+			Ctx->DuelRequiredSlash = ComputeDuelRequiredSlash(Ctx->DuelOtherSeat);
+		}
+		return true;
 	}
 
 	if (Sub.Kind == EHKFlowRequestKind::CollateralStrikeOrYield)
@@ -393,16 +424,28 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			StrikeIn.UsageKind = EHKStrikeUsageKind::CollateralEmbed;
 			StrikeIn.TargetSeats = { Ctx->CollateralVictimSeat };
 			StrikeIn.bIgnoreDistance = false;
-			if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
+			const bool bHasBackingCards = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId) || (Sub.ChosenEntityCardIds.Num() > 0);
+			if (bHasBackingCards)
 			{
-				const FHeroKillEntityCard* SCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-				if (!SCard || (SCard->Location.Zone != EHeroKillCardZone::Hand && !(Sub.bUseVirtualConvert && SCard->Location.Zone == EHeroKillCardZone::Equipment)) || SCard->Location.OwnerSeat != Ctx->CollateralTargetSeat
-					|| !IsCardAuthorizedForRole(Ctx->CollateralTargetSeat, *SCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeCollateral, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE")))
+				TArray<const FHeroKillEntityCard*> BackingCards;
+				uint64 IgnMatchedAuth = 0ULL;
+				if (!TryCollectAuthorizedResponseBackingCards(
+					Ctx->CollateralTargetSeat, Sub, EHKCardRole::Strike, EHKSourceAuthPurpose::StrikeCollateral,
+					TEXT("CARD_STRIKE"), true, BackingCards, IgnMatchedAuth, OutError, OpenRequest.RequestSeq))
 				{
-					OutError = TEXT("借刀内嵌出杀必须交出合法手牌杀，保留原请求");
 					return false;
 				}
-				StrikeIn.BackingCardIds = { Sub.ChosenEntityCardId };
+				TSet<int32> SimExcluded;
+				for (const FHeroKillEntityCard* BCard : BackingCards)
+				{
+					StrikeIn.BackingCardIds.Add(BCard->EntityCardId);
+					SimExcluded.Add(BCard->EntityCardId);
+				}
+				if (!IsInAttackRange(Ctx->CollateralTargetSeat, Ctx->CollateralVictimSeat, SimExcluded))
+				{
+					OutError = TEXT("支付底牌后目标超出借刀攻击范围，保留原请求");
+					return false;
+				}
 				if (Sub.bUseVirtualConvert)
 				{
 					StrikeIn.SourceKey = Sub.ChosenActionKey;
@@ -434,43 +477,64 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 	{
 		if (Sub.bAccept)
 		{
-			const FHeroKillEntityCard* C = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-			if (!C || C->Location.Zone != EHeroKillCardZone::Hand || C->Location.OwnerSeat != Sub.ResponderSeat)
-			{
-				OutError = TEXT("群攻响应牌不在应答席手牌中，保留原请求");
-				return false;
-			}
-			const EHKCardRole RequiredRole = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKCardRole::Strike : EHKCardRole::Dodge;
-			const EHKSourceAuthPurpose GroupPurpose = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKSourceAuthPurpose::StrikeResponse : EHKSourceAuthPurpose::DodgeResponse;
-			const FString RequiredEffectiveCardId = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
-			uint64 MatchedGroupAuthId = 0ULL;
-			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, GroupPurpose, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, RequiredEffectiveCardId, &MatchedGroupAuthId))
-			{
-				OutError = TEXT("群攻响应牌种不匹配（烽火须出杀、万箭须出闪），保留原请求");
-				return false;
-			}
-			ConsumeSourceAuthorization(MatchedGroupAuthId);
 			const bool bIsSavage = (Ctx->Input.Kind == EHKTrickKind::GroupSavage);
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx->bWaitingDecision = false;
-			++Ctx->CurrentTargetIdx;
-			FrameStack[FrameIdx].Step = 0U;
+			const EHKCardRole RequiredRole = bIsSavage ? EHKCardRole::Strike : EHKCardRole::Dodge;
+			const EHKSourceAuthPurpose GroupPurpose = bIsSavage ? EHKSourceAuthPurpose::StrikeResponse : EHKSourceAuthPurpose::DodgeResponse;
+			const FString RequiredEffectiveCardId = bIsSavage ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
+			TArray<const FHeroKillEntityCard*> BackingCards;
+			uint64 MatchedGroupAuthId = 0ULL;
+			if (!TryCollectAuthorizedResponseBackingCards(
+				Sub.ResponderSeat, Sub, RequiredRole, GroupPurpose,
+				RequiredEffectiveCardId, false, BackingCards, MatchedGroupAuthId, OutError))
+			{
+				return false;
+			}
 
 			FHKCardMoveWriteInput MoveIn;
-			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-			MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
+			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId;
+			MoveIn.BusinessBatchId = NextBatchId; MoveIn.CommitSeq = NextCommitSeq;
 			MoveIn.ActorSeat = Sub.ResponderSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 			MoveIn.Reason = EHKCardMoveReason::RespondCard; MoveIn.ReasonTag = TEXT("GroupTrickRespond");
 			FHKLogicalCardMeta RespMeta;
 			RespMeta.LogicalCardId = MoveIn.EventId;
-			RespMeta.EffectiveCardId = bIsSavage ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
-			RespMeta.OrderedBackingCardIds = { C->EntityCardId };
+			RespMeta.EffectiveCardId = RequiredEffectiveCardId;
+			RespMeta.SourceKey = Sub.ChosenActionKey;
+			RespMeta.bIsConversion = Sub.bUseVirtualConvert || (BackingCards.Num() > 1);
+			for (const FHeroKillEntityCard* BCard : BackingCards)
+			{
+				RespMeta.OrderedBackingCardIds.Add(BCard->EntityCardId);
+				FHeroKillCardMoveItem It; It.EntityCardId = BCard->EntityCardId; It.FromLocation = BCard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+				MoveIn.BatchRequest.Items.Add(It);
+			}
 			MoveIn.LogicalCard = RespMeta;
-			FHeroKillCardMoveItem It; It.EntityCardId = C->EntityCardId; It.FromLocation = C->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			MoveIn.BatchRequest.Items.Add(It);
+			bool bGrpWinNeeded = false;
+			if (!PreviewCardMoveNeedsWindow(MoveIn, true, bGrpWinNeeded, OutError))
+			{
+				return false;
+			}
+			if (bGrpWinNeeded && !TryReserveBudgetSlots(1, TEXT("GroupRespondWindow"), OutError))
+			{
+				return false;
+			}
+			MoveIn.EventId = NextEventId++;
+			MoveIn.BusinessBatchId = NextBatchId++;
+			MoveIn.CommitSeq = NextCommitSeq++;
+			MoveIn.LogicalCard->LogicalCardId = MoveIn.EventId;
+
 			FHKCardMoveWriteResult Res;
-			return CommitCardMove(MoveTemp(MoveIn), true, Res, OutError);
+			if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError, bGrpWinNeeded))
+			{
+				return false;
+			}
+			ConsumeSourceAuthorization(MatchedGroupAuthId);
+			OpenRequest.Reset();
+			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			Ctx = TrickPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return false;
+			Ctx->bWaitingDecision = false;
+			++Ctx->CurrentTargetIdx;
+			FrameStack[FrameIdx].Step = 0U;
+			return true;
 		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
@@ -479,7 +543,7 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 		FHKDamageInput Dmg;
 		Dmg.SourceSeat = Ctx->Input.ActorSeat; Dmg.TargetSeat = Sub.ResponderSeat;
 		Dmg.Category = EHKDamageCategory::GroupTrick;
-		Dmg.BaseAmount = FMath::Max(1, Ctx->Input.Amount);
+		Dmg.BaseAmount = FMath::Max(1, Ctx->DerivedAmount);
 		Dmg.BackingCardIds = Ctx->Input.BackingCardIds;
 		Dmg.ParentEventId = FrameEventId;
 		uint64 DmgEv = 0ULL;

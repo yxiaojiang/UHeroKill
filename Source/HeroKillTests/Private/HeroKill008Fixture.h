@@ -2,6 +2,7 @@
 
 // 008 第一段隔离回归使用固定牌序与内核运行态，夹具随单局销毁。
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 

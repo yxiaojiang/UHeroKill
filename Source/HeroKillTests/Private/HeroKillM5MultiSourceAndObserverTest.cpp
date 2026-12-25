@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/AutomationTest.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -267,6 +268,7 @@ bool FHeroKillM5B7ToB10Test::RunTest(const FString& Parameters)
 		const int32 HandBefore = K.GetZones().GetHandCards(0).Num();
 		FHKDamageInput Dmg; Dmg.SourceSeat = 1; Dmg.TargetSeat = 0; Dmg.BaseAmount = 1;
 		TestTrue(TEXT("受伤触发嵌套锦囊摸 2"), K.TryBeginDamage(Dmg, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("嵌套锦囊子帧成功摸 2 牌"), K.GetZones().GetHandCards(0).Num(), HandBefore + 2);
 	}
 
@@ -293,6 +295,7 @@ bool FHeroKillM5B7ToB10Test::RunTest(const FString& Parameters)
 		FHKTrickActionInput Duel; Duel.ActorSeat = 0; Duel.Kind = EHKTrickKind::Duel; Duel.EffectiveCardId = TEXT("CARD_DUEL");
 		Duel.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Duel.TargetSeats = { 1 }; Duel.Amount = 1;
 		TestTrue(TEXT("发动决斗"), K.TryBeginTrick(Duel, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		const TArray<int32> S1Hand = K.GetZones().GetHandCards(1);
 
 		auto DupBad = Reply(K, true); DupBad.bUseVirtualConvert = true; DupBad.ChosenActionKey = TEXT("SK_TWO_AS_SLASH");
@@ -400,7 +403,7 @@ bool FHeroKillM5SealLinkageTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("确认期锁定主印等级 3"), SnapBefore.EffectiveLevel, 3);
 	TestEqual(TEXT("数值象限距离+1"), SnapBefore.EffectiveExtraDistance, 1);
 	TestEqual(TEXT("额度象限回合限次变为 2"), SnapBefore.EffectiveLimitPerTurn, 2);
-	TestEqual(TEXT("强制技能成本隔离（外部不强加弃牌费）"), SnapBefore.EffectiveCostDiscardCount, 0);
+	TestEqual(TEXT("强制技能被加费后如实给出有效费用 1，由触发入口拒绝"), SnapBefore.EffectiveCostDiscardCount, 1);
 	TestEqual(TEXT("追加子效果按优先级有序"), SnapBefore.OrderedAppendedEffectIds.Num(), 2);
 
 	// 交换等价辅印槽位 3 与 4：快照完全不变

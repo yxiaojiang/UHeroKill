@@ -106,6 +106,10 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 			OutError = TEXT("转化延时锦囊类型与目标生效牌定义矛盾，写前零副作用拒绝");
 			return false;
 		}
+		if (!ValidateAuthorizedBackingCardConstraints(ActorSeat, MatchedAuthId, { Card }, OutError))
+		{
+			return false;
+		}
 	}
 	else
 	{
@@ -161,11 +165,29 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 	MoveIn.NewDelayedBinding = Binding;
 
 	FHKCardMoveWriteResult Res;
-	if (!CommitCardMove(MoveTemp(MoveIn), false, Res, OutError))
+	bool bPlaceWinNeeded = false;
+	if (!PreviewCardMoveNeedsWindow(MoveIn, true, bPlaceWinNeeded, OutError))
+	{
+		return false;
+	}
+	if (bPlaceWinNeeded && !TryReserveBudgetSlots(1, TEXT("PlaceDelayedWindow"), OutError))
+	{
+		return false;
+	}
+	if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError, bPlaceWinNeeded))
 	{
 		return false;
 	}
 	ConsumeSourceAuthorization(MatchedAuthId);
+	if (FrameStack.Num() > 0)
+	{
+		const EHKStepOutcome Adv = Advance();
+		if (Adv == EHKStepOutcome::Faulted)
+		{
+			OutError = Diagnostic.Reason;
+			return false;
+		}
+	}
 
 	return true;
 }
@@ -312,12 +334,13 @@ bool FHKBattleFlowKernel::PassThunder(FDelayedSettleContext& Ctx, uint64 EventId
 	Move.BatchRequest.Items.Add(Item);
 	FHKCardMoveWriteResult Result;
 	FString Error;
-	if (!CommitCardMove(MoveTemp(Move), false, Result, Error))
+	// 先记录已处理，避免派发 M 族移牌窗挂起恢复后重复传递同一张手捧雷。
+	Ctx.ProcessedEntityIds.Add(CardId);
+	if (!CommitCardMove(MoveTemp(Move), true, Result, Error))
 	{
 		SealFault(EHKFaultCode::InternalWriteFailure, TEXT("ThunderPass"), Error);
 		return false;
 	}
-	Ctx.ProcessedEntityIds.Add(CardId);
 	return true;
 }
 
@@ -454,7 +477,9 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 			else if (Ctx->CurrentBinding.bIsThunder)
 			{
 				if (!PassThunder(*Ctx, FrameEventId)) return EHKStepOutcome::Faulted;
-
+				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 			}
 			else
 			{

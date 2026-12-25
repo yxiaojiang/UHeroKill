@@ -26,7 +26,8 @@ enum class EHKProbHookKind : uint8
 	OverlordBow,       // 霸王弓（需目标有马，杀之卸先拆末马后跳过）
 	DamageRevenge,     // 伤之仇（仅杀伤，非自伤或按 B274 区分攻受）
 	DamageDisarm,      // 伤之卸（伤之仇反死来源后跳过，仅杀伤且来源有装备）
-	GroupCardTrigger   // 群攻按张触发（烽火/万箭原牌各判一次，仿用独立新判）
+	GroupCardTrigger,  // 群攻按张触发（烽火/万箭原牌各判一次，仿用独立新判）
+	LoadoutSkill       // 配装技能自身的发动判定（资格由装配层在抽样前核验）
 };
 
 /** 触发统计单位粒度。 */
@@ -51,6 +52,7 @@ struct HEROKILLCORE_API FHKProbSourceSpec
 	int32 HandlerIndex = 0;
 	EHKProbHookKind HookKind = EHKProbHookKind::None;
 	EHKProbUnitGranularity UnitKind = EHKProbUnitGranularity::PerCard;
+	FString RequiredEffectiveCardId; // 可选群攻牌种过滤（如 CARD_BEACON_FIRE 与 CARD_ARROW_BARRAGE 严格区分）
 	int32 BasePermyriad = 0;
 	TArray<FHeroKillProbModifier> Modifiers;
 	bool bIsIndependentSupportSeal = false;
@@ -87,6 +89,7 @@ struct HEROKILLCORE_API FHKProbJudgmentRecord
 {
 	FString JudgmentKey;
 	FString SourceId;
+	uint64 SourceInstanceId = 0ULL;
 	int32 Level = 1;
 	FString UnitLabel;
 	int32 FinalThreshold = 0;
@@ -95,6 +98,7 @@ struct HEROKILLCORE_API FHKProbJudgmentRecord
 	bool bSuccess = false;
 	bool bEffectFinalized = false;
 	bool bEffectApplied = false;
+	TArray<FString> LockedModifierLog; // 判定时锁定的修正流水，换槽或卸印后不再改写
 	uint64 SkillDrawsBefore = 0ULL;
 	uint64 SkillDrawsAfter = 0ULL;
 	EHeroKillFunnelPath FunnelPath = EHeroKillFunnelPath::ConditionSkipped;
@@ -135,6 +139,19 @@ public:
 		FString& OutError);
 
 	/**
+	 * 带共享额度锁定的批量判定：每条来源通过去重、资格与放弃检查后，在抽样前逐条锁定额度。
+	 * 参数：TryLockQuota - 核验并立即扣减该来源额度；返回 false 时该来源不抽样、不入分母、不产生记录。
+	 *       其余参数与返回值同上一重载。
+	 */
+	bool EvaluateHookBatch(
+		const TArray<FHKProbSourceSpec>& Sources,
+		const FHKProbOpportunityContext& Ctx,
+		FHeroKillBattleRng& Rng,
+		TFunctionRef<bool(const FHKProbSourceSpec&)> TryLockQuota,
+		TArray<FHKProbJudgmentRecord>& OutNewRecords,
+		FString& OutError);
+
+	/**
 	 * 挂起恢复后最终确认延迟生效记录（仅允许结清一次；目标仍有效记 NaturalSuccessApplied，失效记 NaturalSuccessTargetLost）。
 	 */
 	bool FinalizeDeferredEffect(const FString& JudgmentKey, bool bTargetStillValid, FString& OutError);
@@ -155,4 +172,5 @@ private:
 	FHeroKillFunnel Funnel;
 	TArray<FHKProbJudgmentRecord> Records;
 	TMap<FString, int32> RecordIndexByKey;
+	TSet<FString> RecordedSkipOrDeclineKeys;
 };

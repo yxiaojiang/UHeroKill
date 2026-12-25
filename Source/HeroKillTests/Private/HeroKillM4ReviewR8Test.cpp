@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头回归，零修改 HeroKillBattle.h 与既有 174 项旧测试。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -416,6 +417,7 @@ bool FHeroKillM4ReviewR8SelectBoundariesTest::RunTest(const FString& Parameters)
 		In.TargetSeats = { 1 }; In.Amount = 1;
 		uint64 RootEv = 0ULL;
 		TestTrue(TEXT("打出过拆打开选牌请求"), K.TryBeginTrick(In, RootEv, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestTrue(TEXT("应挂起于 SequentialDiscardSelect"), K.HasOpenRequest()
 			&& K.GetOpenFlowRequestKind() == EHKFlowRequestKind::SequentialDiscardSelect
 			&& K.GetOpenRequest().ResponderSeat == 0);

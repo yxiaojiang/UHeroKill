@@ -10,7 +10,10 @@
 #include "Kernel/HKAtomicEventModel.h"
 #include "Kernel/HKCardMoveWritePoint.h"
 #include "Kernel/HKEventFrame.h"
+#include "Kernel/HKLoadoutAssembly.h"
 #include "Kernel/HKPrecheckService.h"
+#include "Kernel/HKProbabilityRuntime.h"
+#include "Kernel/HKSealLinkage.h"
 #include "Kernel/HKSourceRegistry.h"
 #include "Kernel/HKWindowScheduler.h"
 #include "Turns/HeroKillTurnPhase.h"
@@ -187,7 +190,8 @@ enum class EHKFlowListenerAction : uint8
 	ReplaceNormalDraw,       // D01 替代正常摸牌（全局互斥）
 	ModifyNormalDrawDelta,   // D03 修正正常摸牌张数（+N/-N）
 	BeginTrick,              // 监听嵌套发起锦囊子帧（继承根预算，不外部插队）
-	BeginSpecialInteraction  // 监听嵌套发起特殊交互子帧（拼点/攻心/分配，继承根预算）
+	BeginSpecialInteraction, // 监听嵌套发起特殊交互子帧（拼点/攻心/分配，继承根预算）
+	LoadoutSkill             // 配装技能：触发时按实际配装解析有效定义并结算（仅由配装装配层生成）
 };
 
 /**
@@ -255,6 +259,7 @@ struct HEROKILLCORE_API FHKActiveSkillSpec
 	int32 CostDiscardCount = 1;
 	int32 DrawCount = 2;
 	bool bSelfTargetOnly = true;
+	bool bMandatory = false;
 };
 
 /**
@@ -288,7 +293,10 @@ struct HEROKILLCORE_API FHKStrikeTargetItem
 	bool bAfterDodgeAsked = false;
 	bool bPreventAsked = false;
 	bool bHitDispatched = false;
+	bool bEmpowerProbEvaluated = false;
 	bool bDamagePreventedLocked = false;
+	bool bFullDodgeLocked = false;     // 完全闪避已最终确定，不会再改判命中
+	bool bFullDodgeDispatched = false; // 本目标项的完全闪避事实已发布
 	bool bB289SurviveSourceDeath = false; // B289 单项绝击特例（仅非终局允许继续）
 	EHKStrikeTargetOutcome Outcome = EHKStrikeTargetOutcome::Pending;
 };
@@ -502,4 +510,8 @@ struct HEROKILLCORE_API FHKBattleFlowStartConfig
 	TMap<FString, TArray<FHKFlowListenerSpec>> EquipListenersByCardId; // 装备牌入槽自动绑定的监听规则（装入即生效、卸换失活、重装新世代）
 	TArray<FHKEffectiveSuitRule> EffectiveSuitRules; // 席位/全局有效花色纯派生规则（不改实体牌原牌面）
 	TArray<FHKSpecialDepEdge> SpecialDependencies;
+	FHKLoadoutCatalog LoadoutCatalog;                   // 配装静态定义（牌、技能、主印、辅印），开局后只读
+	TMap<int32, FHKSeatLoadoutConfig> SeatLoadouts;     // 按席英雄与印槽选择，由装配层生成技能来源与监听；同席不得再填 SeatSealLoadouts
+	TMap<int32, TArray<FHKSealSlotBinding>> SeatSealLoadouts; // 开局按席原子装载的主辅印四象限配装（任一失败整局开局零副作用拒绝）
+	TArray<FHKProbSourceSpec> ProbSources; // 开局登记的战斗概率来源（精准/盾/强化/杀之贪/吸血/杀之卸/霸王弓/伤之仇/伤之卸/群攻等）
 };

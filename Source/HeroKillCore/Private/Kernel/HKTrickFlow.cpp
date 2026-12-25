@@ -27,8 +27,8 @@ namespace HKTrickFlowInternal
 		if (CardId == TEXT("CARD_DEMO_STEAL_ONE") || CardId == TEXT("CARD_TANNANG")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bIsSteal = true; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.MaxDistance = 1; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_DUEL") || CardId == TEXT("CARD_JUEDOU")) { OutRule.Kind = EHKTrickKind::Duel; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; return true; }
 		if (CardId == TEXT("CARD_COLLATERAL") || CardId == TEXT("CARD_COLL") || CardId == TEXT("CARD_JIEDAO")) { OutRule.Kind = EHKTrickKind::Collateral; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true; }
-		if (CardId == TEXT("CARD_SAVAGE") || CardId == TEXT("CARD_FENGHUO")) { OutRule.Kind = EHKTrickKind::GroupSavage; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
-		if (CardId == TEXT("CARD_ARROWS") || CardId == TEXT("CARD_WANJIAN")) { OutRule.Kind = EHKTrickKind::GroupArrows; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
+		if (CardId == TEXT("CARD_SAVAGE") || CardId == TEXT("CARD_FENGHUO") || CardId == TEXT("CARD_BEACON_FIRE")) { OutRule.Kind = EHKTrickKind::GroupSavage; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
+		if (CardId == TEXT("CARD_ARROWS") || CardId == TEXT("CARD_WANJIAN") || CardId == TEXT("CARD_ARROW_BARRAGE")) { OutRule.Kind = EHKTrickKind::GroupArrows; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_HARVEST") || CardId == TEXT("CARD_WUGU")) { OutRule.Kind = EHKTrickKind::Harvest; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_PEACH_GARDEN") || CardId == TEXT("CARD_XIUYANG")) { OutRule.Kind = EHKTrickKind::PeachGarden; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_DEMO_TRICK_DAMAGE")) { OutRule.Kind = EHKTrickKind::NormalDamage; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
@@ -172,6 +172,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			OutError = TEXT("多底牌转化锦囊必须提供已授权的转化能力来源");
 			return false;
 		}
+		TArray<const FHeroKillEntityCard*> BackingCards;
 		TSet<int32> SeenBacking;
 		for (int32 CId : Input.BackingCardIds)
 		{
@@ -193,6 +194,12 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 				OutError = TEXT("锦囊底牌不属于发起席手牌或装备区，禁止跨座位使用");
 				return false;
 			}
+			BackingCards.Add(C);
+		}
+		if (bHasConvertAuth && MatchedAuthSourceId != 0ULL
+			&& !ValidateAuthorizedBackingCardConstraints(Input.ActorSeat, MatchedAuthSourceId, BackingCards, OutError))
+		{
+			return false;
 		}
 		if (Input.BackingCardIds.Num() == 1 && !bHasConvertAuth)
 		{

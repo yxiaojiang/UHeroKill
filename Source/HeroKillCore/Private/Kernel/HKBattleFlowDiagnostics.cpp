@@ -109,7 +109,8 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 			{
 				const auto& Item = C->Targets[C->CurrentTargetIdx];
 				Mix((Item.bHitDispatched ? 1ULL : 0ULL) | (Item.bMenShenChecked ? 2ULL : 0ULL)
-					| (Item.bChenYuChecked ? 4ULL : 0ULL) | (Item.bAfterDodgeAsked ? 8ULL : 0ULL) | (Item.bPreventAsked ? 16ULL : 0ULL));
+					| (Item.bChenYuChecked ? 4ULL : 0ULL) | (Item.bAfterDodgeAsked ? 8ULL : 0ULL) | (Item.bPreventAsked ? 16ULL : 0ULL)
+					| (Item.bFullDodgeLocked ? 32ULL : 0ULL) | (Item.bFullDodgeDispatched ? 64ULL : 0ULL));
 			}
 		}
 		break;
@@ -117,8 +118,12 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		if (const FDamageContext* C = DamagePool.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CurrentTargetSeat + 2));
+			Mix(static_cast<uint64>(C->PostDamageProbStage));
+			Mix(static_cast<uint64>(C->PostDamageStageCursor));
 			Mix((C->bPrevented ? 1ULL : 0ULL) | (C->bSourceBonusApplied ? 2ULL : 0ULL) | (C->bTransferAsked ? 4ULL : 0ULL)
-				| (C->bHpCommitted ? 8ULL : 0ULL) | (C->bWaitingDying ? 16ULL : 0ULL) | (C->bPostDamageDispatched ? 32ULL : 0ULL));
+				| (C->bHpCommitted ? 8ULL : 0ULL) | (C->bWaitingDying ? 16ULL : 0ULL) | (C->bPostDamageDispatched ? 32ULL : 0ULL)
+				| (C->bModifyDispatched ? 64ULL : 0ULL));
+			Mix(static_cast<uint64>(C->FinalAmount));
 		}
 		break;
 	case EHKFlowFrameKind::DyingRescue:
@@ -168,7 +173,8 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		if (const FWindowContext* C = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->ProjIdx));
-			Mix((C->bSchedulerInit ? 1ULL : 0ULL) | (C->bPendingExecuteAfterCost ? 2ULL : 0ULL));
+			Mix((C->bSchedulerInit ? 1ULL : 0ULL) | (C->bPendingExecuteAfterCost ? 2ULL : 0ULL) | (C->bPendingActiveLoadout ? 4ULL : 0ULL));
+			Mix(static_cast<uint64>(C->LoadoutCursor)); Mix(static_cast<uint64>(C->LoadoutQueue.Num()));
 		}
 		break;
 	case EHKFlowFrameKind::SpecialInteraction:
@@ -231,7 +237,10 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	// 公开脱敏战报：过滤任何含内部暗牌标识或未揭示私密请求的日志。
 	for (const FString& Line : ExecutionLog)
 	{
-		if (Line.Contains(TEXT("PrivateCard")) || Line.Contains(TEXT("SealedCardId")))
+		if (Line.Contains(TEXT("PrivateCard"))
+			|| Line.Contains(TEXT("SealedCardId"))
+			|| Line.Contains(TEXT("PindianActorSeal"))
+			|| Line.Contains(TEXT("PindianTargetSeal")))
 		{
 			continue;
 		}
@@ -239,3 +248,103 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	}
 	return View;
 }
+
+int32 FHKBattleFlowKernel::GetEffectiveTurnLimitForInstance(const FHKSourceInstance& Inst) const
+{
+	if (Inst.Spec.SkillId.IsEmpty())
+	{
+		return Inst.Spec.LimitPerTurn;
+	}
+	return FMath::Max(0, SealLinkage.ResolveEffectiveSnapshot(
+		Inst.Spec.OwnerSeat, Inst.Spec.SkillId, Inst.Spec.LimitPerTurn, 0, Inst.Spec.bMandatory, Registry).EffectiveLimitPerTurn);
+}
+
+bool FHKBattleFlowKernel::HasAvailableQuotaWithSeals(const FHKSourceInstance& Inst) const
+{
+	if (Inst.Spec.LimitPerMatch > 0 && Inst.UsedThisMatch >= Inst.Spec.LimitPerMatch)
+	{
+		return false;
+	}
+	const int32 EffTurnLimit = GetEffectiveTurnLimitForInstance(Inst);
+	// 基础有限次却被减至 0 属于额度耗尽；只有基础本就为 0 才表示不限次。
+	if (Inst.Spec.LimitPerTurn > 0 && EffTurnLimit <= 0)
+	{
+		return false;
+	}
+	if (EffTurnLimit > 0 && Inst.UsedThisTurn >= EffTurnLimit)
+	{
+		return false;
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::TryConsumeSourceQuota(uint64 SourceInstanceId, uint32 SourceGeneration)
+{
+	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
+	if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != SourceGeneration
+		|| !Inst->DisableTokens.IsEmpty() || !HasAvailableQuotaWithSeals(*Inst))
+	{
+		return false;
+	}
+	FString IgnoredError;
+	return Registry.TryConsumeQuotaWithLimit(SourceInstanceId, GetEffectiveTurnLimitForInstance(*Inst), IgnoredError);
+}
+
+bool FHKBattleFlowKernel::HasAnyNullifyAuthSource(int32 Seat) const
+{
+	for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+	{
+		if (!Inst.bActive || !Inst.bOwnerAlive || !Inst.DisableTokens.IsEmpty())
+		{
+			continue;
+		}
+		if (Inst.Spec.OwnerSeat == Seat
+			&& Inst.Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::NullifyResponse)
+			&& HasAvailableQuotaWithSeals(Inst))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool FHKBattleFlowKernel::IsSecretHandRequestKind(EHKFlowRequestKind Kind) const
+{
+	return Kind == EHKFlowRequestKind::NullifyRespond
+		|| Kind == EHKFlowRequestKind::CollateralStrikeOrYield
+		|| Kind == EHKFlowRequestKind::PindianSubmitCard
+		|| Kind == EHKFlowRequestKind::GongxinGuessSuit
+		|| Kind == EHKFlowRequestKind::DirectAssignSelect;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool FHKBattleFlowKernel::TestOnly_PushDeathFinalizeForTerminalProbe(int32 DyingSeat, int32 KillerSeat, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress) { OutError = TEXT("对局未处于进行中"); return false; }
+	int32 DIdx = INDEX_NONE; uint32 DGen = 0U;
+	FDeathContext& DCtx = DeathPool.Acquire(DIdx, DGen);
+	DCtx.DyingSeat = DyingSeat; DCtx.KillerSeat = KillerSeat;
+	uint64 Ev = 0ULL;
+	return PushFrame(EHKFlowFrameKind::DeathFinalize, CurrentRootEventId, DIdx, DGen, true, Ev, OutError);
+}
+
+bool FHKBattleFlowKernel::TestOnly_PushLoseHpForTerminalProbe(int32 TargetSeat, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress) { OutError = TEXT("对局未处于进行中"); return false; }
+	int32 LIdx = INDEX_NONE; uint32 LGen = 0U;
+	FDamageContext& LCtx = DamagePool.Acquire(LIdx, LGen);
+	LCtx.CurrentTargetSeat = TargetSeat;
+	uint64 Ev = 0ULL;
+	return PushFrame(EHKFlowFrameKind::VitalityLoseHp, CurrentRootEventId, LIdx, LGen, true, Ev, OutError);
+}
+
+bool FHKBattleFlowKernel::TestOnly_PushDelayedSettleForTerminalProbe(int32 OwnerSeat, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress) { OutError = TEXT("对局未处于进行中"); return false; }
+	int32 DIdx = INDEX_NONE; uint32 DGen = 0U;
+	FDelayedSettleContext& DCtx = DelayedPool.Acquire(DIdx, DGen);
+	DCtx.OwnerSeat = OwnerSeat;
+	uint64 Ev = 0ULL;
+	return PushFrame(EHKFlowFrameKind::DelayedSettle, CurrentRootEventId, DIdx, DGen, true, Ev, OutError);
+}
+#endif

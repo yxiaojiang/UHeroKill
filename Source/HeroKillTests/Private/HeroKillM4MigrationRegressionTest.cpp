@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头回归，不修改既有 174 项旧测试与 HeroKillBattle.h。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -299,6 +300,7 @@ bool FHeroKillM4DeferredM2D03Test::RunTest(const FString& Parameters)
 		FHKTrickActionInput Coll; Coll.ActorSeat = 0; Coll.Kind = EHKTrickKind::Collateral; Coll.BackingCardIds = { CollCard }; Coll.TargetSeats = { 1 }; Coll.CollateralVictimSeat = 0;
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("开借刀"), K.TryBeginTrick(Coll, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		const uint64 TrickReqSeq = K.GetOpenRequest().RequestSeq;
 
 		FHKFlowDecisionSubmission AccColl; AccColl.BattleId = 40301ULL; AccColl.RequestSeq = TrickReqSeq; AccColl.ResponderSeat = 1; AccColl.Kind = EHKFlowRequestKind::CollateralStrikeOrYield; AccColl.bAccept = true; AccColl.ChosenEntityCardId = S1Slash;
@@ -362,8 +364,18 @@ bool FHeroKillM4DeferredM2D03Test::RunTest(const FString& Parameters)
 		const int32 Trick1 = K.GetZones().GetHandCards(0)[0];
 		const int32 Trick2 = K.GetZones().GetHandCards(0)[1];
 		uint64 Ev1 = 0ULL, Ev2 = 0ULL;
+		auto DrainNullify = [&](FHKBattleFlowKernel& Kernel, uint64 BId)
+		{
+			while (Kernel.HasOpenRequest() && Kernel.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond)
+			{
+				FHKFlowDecisionSubmission Decl; Decl.BattleId = BId; Decl.RequestSeq = Kernel.GetOpenRequest().RequestSeq;
+				Decl.ResponderSeat = Kernel.GetOpenRequest().ResponderSeat; Decl.Kind = EHKFlowRequestKind::NullifyRespond; Decl.bAccept = false;
+				FString DErr; Kernel.SubmitDecision(Decl, DErr);
+			}
+		};
 		FHKTrickActionInput T1; T1.ActorSeat = 0; T1.Kind = EHKTrickKind::NormalDiscardOrSteal; T1.EffectiveCardId = TEXT("CARD_DEMO_DISCARD_ONE"); T1.BackingCardIds = { Trick1 }; T1.TargetSeats = { 1 }; T1.bCanBeNullified = false;
 		TestTrue(TEXT("业务帧1：第一张釜底抽薪"), K.TryBeginTrick(T1, Ev1, Err));
+		DrainNullify(K, 40303ULL);
 		const uint64 Frame1OwnerEv = K.GetOpenRequestOwnerEventId();
 		const uint64 Frame1Token = K.GetOpenRequest().Options[0].OpaqueToken;
 		FHKFlowDecisionSubmission P1; P1.BattleId = 40303ULL; P1.RequestSeq = K.GetOpenRequest().RequestSeq; P1.ResponderSeat = 0; P1.Kind = EHKFlowRequestKind::SequentialDiscardSelect; P1.bAccept = true; P1.ChosenToken = Frame1Token;
@@ -371,6 +383,7 @@ bool FHeroKillM4DeferredM2D03Test::RunTest(const FString& Parameters)
 
 		FHKTrickActionInput T2 = T1; T2.BackingCardIds = { Trick2 };
 		TestTrue(TEXT("业务帧2：第二张釜底抽薪"), K.TryBeginTrick(T2, Ev2, Err));
+		DrainNullify(K, 40303ULL);
 		const uint64 Frame2OwnerEv = K.GetOpenRequestOwnerEventId();
 		const uint64 Frame2Seq = K.GetOpenRequest().RequestSeq;
 		TestNotEqual(TEXT("确属两个不同真实业务帧"), Frame1OwnerEv, Frame2OwnerEv);
@@ -402,6 +415,7 @@ bool FHeroKillM4CoreBusinessMigrationTest::RunTest(const FString& Parameters)
 	const int32 S0Before = K.GetZones().GetHandCards(0).Num();
 	FHKTrickActionInput Draw2; Draw2.ActorSeat = 0; Draw2.Kind = EHKTrickKind::NormalDraw; Draw2.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Draw2.TargetSeats = { 0 }; Draw2.Amount = 2; Draw2.bCanBeNullified = false;
 	TestTrue(TEXT("无中生有摸 2"), K.TryBeginTrick(Draw2, Ev, Err));
+	HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 	TestEqual(TEXT("出 1 摸 2 净增 1 张"), K.GetZones().GetHandCards(0).Num(), S0Before + 1);
 
 	// S13: 扣血与回复上限截断

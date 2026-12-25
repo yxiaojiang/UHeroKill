@@ -546,6 +546,36 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 		}
 	}
 
+	// Step 0.5: 伤害修正时刻 H02，每笔伤害只发布一次；修正直接作用于本笔伤害，不另发一笔。
+	if (!Ctx->bModifyDispatched)
+	{
+		Ctx->bModifyDispatched = true;
+		FHKFactParticipants ModP;
+		ModP.ActorSeat = Ctx->Input.bExplicitSourceless ? INDEX_NONE : Ctx->Input.SourceSeat;
+		ModP.OriginalSourceSeat = ModP.ActorSeat;
+		ModP.AffectedSeat = Ctx->Input.TargetSeat;
+		ModP.FinalDamagedSeat = Ctx->CurrentTargetSeat;
+		ModP.bExplicitSourceless = Ctx->Input.bExplicitSourceless;
+		FString ModErr;
+		if (!PublishSingleFact(EHKAtomicMoment::H02, EHKUnitKind::PerDamageEvent, Ctx->DamageId, ModP, Ctx->FinalAmount,
+			HKVitalityFlowInternal::CategoryToTag(Ctx->Input.Category), FrameParentId, FrameEventId, Ctx->DamageId, true, true, ModErr))
+		{
+			if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DamageModifyH02"), ModErr);
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
+		{
+			return EHKStepOutcome::PushedChild;
+		}
+		Ctx = DamagePool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+	if (!Ctx->bHpCommitted && Ctx->FinalAmount <= 0)
+	{
+		return EHKStepOutcome::Completed;
+	}
+
 	// Step 1: 正数伤害允许按 B87 连续转移（含转回），最终对象不重开闪
 	if (!Ctx->bTransferAsked && Ctx->Input.AllowedTransferTargets.Num() > 0 && IsSeatAlive(Ctx->CurrentTargetSeat))
 	{
@@ -689,9 +719,53 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
+		Ctx = DamagePool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+
+	// Step 4: 伤后统一概率运行期结算（杀之贪、吸血、杀之卸、霸王弓、伤之仇、伤之卸逐阶实时重查）。
+	if (!Ctx->bPostDamageProbEvaluated)
+	{
+		bool bProbPushed = false;
+		if (!EvaluateCombatPostDamageProb(FrameIdx, PoolIdx, PoolGen, FrameEventId, bProbPushed))
+		{
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (bProbPushed || HasPushedChildAbove(FrameIdx, FrameEventId))
+		{
+			return EHKStepOutcome::PushedChild;
+		}
 	}
 
 	return EHKStepOutcome::Completed;
+}
+
+bool FHKBattleFlowKernel::ApplyPendingDamageDelta(const FHKAtomicFactRecord& Fact, int32 Delta, const FString& SkillId)
+{
+	if (Fact.Moment != EHKAtomicMoment::H02)
+	{
+		return false;
+	}
+	for (int32 Idx = FrameStack.Num() - 1; Idx >= 0; --Idx)
+	{
+		const FFlowFrame& Frame = FrameStack[Idx];
+		if (Frame.Kind != EHKFlowFrameKind::DamageApply || Frame.EventId != Fact.EventId)
+		{
+			continue;
+		}
+		FDamageContext* Damage = DamagePool.Find(Frame.PoolIndex, Frame.PoolGeneration);
+		if (!Damage || Damage->DamageId != Fact.DamageId || Damage->bHpCommitted)
+		{
+			return false;
+		}
+		Damage->FinalAmount = static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Damage->FinalAmount) + Delta, 0, MAX_int32));
+		ExecutionLog.Add(FString::Printf(TEXT("DamageModified:DmgId=%llu:Skill=%s:Delta=%d:Amt=%d"),
+			Damage->DamageId, *SkillId, Delta, Damage->FinalAmount));
+		return true;
+	}
+	return false;
 }
 
 bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)

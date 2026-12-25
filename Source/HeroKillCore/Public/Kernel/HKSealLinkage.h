@@ -45,6 +45,16 @@ struct HEROKILLCORE_API FHKSealSlotBinding
 	EHKProbHookKind IndependentHookKind = EHKProbHookKind::None;
 	EHKProbUnitGranularity IndependentUnitKind = EHKProbUnitGranularity::PerCard;
 	int32 IndependentBasePermyriad = 0;
+	FString IndependentRequiredEffectiveCardId;
+
+	// 主印单独授技配置（仅 bIsMainSeal && bGrantsActiveSkill 时由主印直接授予主动技能）
+	bool bGrantsActiveSkill = false;
+	int32 GrantedActiveLimitPerTurn = 1;
+	int32 GrantedActiveCostDiscardCount = 0;
+	int32 GrantedActiveDrawCount = 1;
+	bool bScaleDrawByMainSealLevel = false;
+	bool bGrantedActiveSelfTargetOnly = true;
+	bool bGrantedActiveMandatory = false;
 };
 
 /** 一次宿主技能确认期快照（确认时锁定主印等级与四象限有效修正，不随槽位重排变化）。 */
@@ -116,12 +126,38 @@ public:
 	/** 只读获取指定席位当前绑定列表。 */
 	const TArray<FHKSealSlotBinding>* FindSeatBindings(int32 OwnerSeat) const;
 
+	/** 只读获取指定席位的孤儿辅印诊断（目标宿主技能/主印缺失时记录 InactiveOrphan）。 */
+	TArray<FString> GetSeatOrphanDiagnostics(int32 OwnerSeat, const FHKSourceRegistry& Registry) const;
+
+	/** 判断两组概率钩子是否属于同一冲突组键（群攻钩子按不同显式牌种独立区分）。 */
+	static bool AreProbHooksConflicting(
+		EHKProbHookKind HookA,
+		const FString& CardA,
+		EHKProbHookKind HookB,
+		const FString& CardB);
+
+	/** 查找指定席位由活跃且未封锁主印直接授予的主动技能绑定及注册表实例号。 */
+	bool TryFindGrantedMainSealActiveSkill(
+		int32 OwnerSeat,
+		const FString& SkillId,
+		const FHKSourceRegistry& Registry,
+		FHKSealSlotBinding& OutBinding,
+		uint64& OutSourceInstanceId) const;
+
+	/** 收集指定席位全部活跃且未被封锁的独立辅印概率来源（供战斗实时接入 FHKProbabilityRuntime）。 */
+	void CollectActiveIndependentProbSources(
+		int32 OwnerSeat,
+		const FHKSourceRegistry& Registry,
+		TArray<FHKProbSourceSpec>& OutSources) const;
+
 private:
 	struct FSeatSlotRecord
 	{
 		FHKSealSlotBinding Binding;
 		uint64 SourceInstanceId = 0ULL;
 		uint32 SourceGeneration = 0U;
+		FString ContributorId;
+		bool bMergedIntoExisting = false;
 	};
 
 	TMap<int32, TArray<FHKSealSlotBinding>> BindingsBySeat;

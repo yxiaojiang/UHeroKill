@@ -150,6 +150,7 @@ bool FHeroKill008P2R3ExplicitSourceNativeRespTest::RunTest(const FString& Parame
 		FHKTrickActionInput Sav; Sav.ActorSeat = 0; Sav.Kind = EHKTrickKind::GroupSavage; Sav.EffectiveCardId = TEXT("CARD_SAVAGE");
 		Sav.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Sav.TargetSeats = { 1 }; Sav.Amount = 1;
 		TestTrue(TEXT("发动烽火"), K.TryBeginTrick(Sav, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		const auto SnapAsk = Snapshot(K);
 		const int32 S1Slash = K.GetZones().GetHandCards(1)[0];
 
@@ -178,6 +179,7 @@ bool FHeroKill008P2R3ExplicitSourceNativeRespTest::RunTest(const FString& Parame
 		FHKTrickActionInput Duel; Duel.ActorSeat = 0; Duel.Kind = EHKTrickKind::Duel; Duel.EffectiveCardId = TEXT("CARD_DUEL");
 		Duel.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Duel.TargetSeats = { 1 }; Duel.Amount = 1;
 		TestTrue(TEXT("发动决斗"), K.TryBeginTrick(Duel, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		const auto SnapAsk = Snapshot(K);
 		const int32 S1Slash = K.GetZones().GetHandCards(1)[0];
 
@@ -244,6 +246,7 @@ bool FHeroKill008P2R3ExplicitSourceNativeRespTest::RunTest(const FString& Parame
 		FHKTrickActionInput Coll; Coll.ActorSeat = 0; Coll.Kind = EHKTrickKind::Collateral; Coll.EffectiveCardId = TEXT("CARD_COLLATERAL");
 		Coll.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Coll.TargetSeats = { 1 }; Coll.CollateralVictimSeat = 0; Coll.Amount = 1;
 		TestTrue(TEXT("发起借刀"), K.TryBeginTrick(Coll, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		const auto SnapColl = Snapshot(K);
 		const int32 S1CollSlash = K.GetZones().GetHandCards(1)[0];
 
@@ -427,6 +430,7 @@ bool FHeroKill008P2R3GenericTrickRejectTest::RunTest(const FString& Parameters)
 		In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.EffectiveCardId = TEXT("CARD_TRICK");
 		In.BackingCardIds = { NativeDmgTrickId }; In.TargetSeats = { 1 }; In.Amount = 1;
 		TestTrue(TEXT("原生实体锦囊按实体定义解析成功"), K.TryBeginTrick(In, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("席 1 扣 1 血"), K.FindPlayer(1)->CurrentHp, 3);
 	}
 
@@ -437,6 +441,7 @@ bool FHeroKill008P2R3GenericTrickRejectTest::RunTest(const FString& Parameters)
 		In.BackingCardIds = { StrikeId }; In.TargetSeats = { 1 }; In.Amount = 1;
 		In.SourceKey = TEXT("SK_CONCRETE_DUEL"); In.SourceInstanceId = DuelId; In.SourceGeneration = DuelGen;
 		TestTrue(TEXT("明确具体牌名 CARD_DUEL 转化成功"), K.TryBeginTrick(In, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("进入决斗响应"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DuelResponseSlash);
 	}
 	return true;
@@ -581,7 +586,12 @@ bool FHeroKill008P2R4UnifiedDecisionSourcePolicyTest::RunTest(const FString& Par
 		FHKTrickActionInput Harv; Harv.ActorSeat = 0; Harv.Kind = EHKTrickKind::Harvest; Harv.EffectiveCardId = TEXT("CARD_HARVEST");
 		Harv.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Harv.TargetSeats = { 0, 1 }; Harv.Amount = 1;
 		TestTrue(TEXT("发动五谷丰登"), K.TryBeginTrick(Harv, Ev, Err));
-		TestEqual(TEXT("进入五谷选牌"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::HarvestPickCard);
+		while (K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond)
+		{
+			auto Decl = Reply(K, false);
+			if (!TestTrue(TEXT("B4统一无懈轮询放弃"), K.SubmitDecision(Decl, Err))) return false;
+		}
+		if (!TestEqual(TEXT("进入五谷选牌"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::HarvestPickCard)) return false;
 		const auto SnapHarv = Snapshot(K);
 		const int32 PoolCardId = K.GetOpenRequest().Options[0].PublicEntityCardId;
 

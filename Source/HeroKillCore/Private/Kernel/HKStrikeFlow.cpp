@@ -166,9 +166,21 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	const uint64 CurrentOppSeq = bInternalCall
 		? ((TrustedOpportunitySeq != 0ULL) ? TrustedOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL))
 		: 0ULL;
+	// 汇总攻击席在出杀时的主辅印四象限快照（确认期锁定等级、射程、目标数、回合杀限次与追加子效果）。
+	const FString StrikeSealSkillKey = Input.SourceKey.IsEmpty() ? StrikeDefKey : Input.SourceKey;
+	FHKSealEffectiveSnapshot StrikeSealSnap = SealLinkage.ResolveEffectiveSnapshot(
+		Input.AttackerSeat, StrikeSealSkillKey, 1, 0, false, Registry);
+	if (StrikeSealSnap.SortedModifierKeys.IsEmpty() && StrikeSealSkillKey != TEXT("CARD_STRIKE"))
+	{
+		StrikeSealSnap = SealLinkage.ResolveEffectiveSnapshot(
+			Input.AttackerSeat, TEXT("CARD_STRIKE"), 1, 0, false, Registry);
+	}
+
 	uint64 MatchedAuthSourceId = 0ULL;
 	bool bZeroBackingAuthOk = false;
-	const int32 AllowedMaxTargets = bIsRestrictedExtra ? 1 : FMath::Max(1, AttProfile.MaxStrikeTargets);
+	const int32 AllowedMaxTargets = bIsRestrictedExtra
+		? 1
+		: FMath::Max(1, AttProfile.MaxStrikeTargets + StrikeSealSnap.EffectiveExtraMaxTargets);
 	if (Input.TargetSeats.Num() > AllowedMaxTargets)
 	{
 		OutError = FString::Printf(TEXT("目标数量 %d 超过当前允许上限 %d"), Input.TargetSeats.Num(), AllowedMaxTargets);
@@ -218,6 +230,28 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			return false;
 		}
 	}
+	// 主动转化与响应共用底牌数量、装备区与有效花色/颜色约束预检，失败零副作用返回。
+	if (Input.BackingCardIds.Num() > 0 && MatchedAuthSourceId != 0ULL)
+	{
+		TArray<const FHeroKillEntityCard*> BackingCards;
+		TSet<int32> SeenBacking;
+		for (int32 CardId : Input.BackingCardIds)
+		{
+			const FHeroKillEntityCard* Card = Zones.FindEntityCard(CardId);
+			if (!Card || SeenBacking.Contains(CardId) || Card->Location.OwnerSeat != Input.AttackerSeat
+				|| (Card->Location.Zone != EHeroKillCardZone::Hand && Card->Location.Zone != EHeroKillCardZone::Equipment))
+			{
+				OutError = TEXT("转化攻击底牌不存在、重复或不在攻击席合法牌区，零副作用拒绝");
+				return false;
+			}
+			SeenBacking.Add(CardId);
+			BackingCards.Add(Card);
+		}
+		if (!ValidateAuthorizedBackingCardConstraints(Input.AttackerSeat, MatchedAuthSourceId, BackingCards, OutError))
+		{
+			return false;
+		}
+	}
 
 	const FHKCardEffectParamOverride* StrikeDef = CardEffectParamsByCardId.Find(StrikeDefKey);
 	if (StrikeDef && !StrikeDef->bEnabled)
@@ -252,7 +286,8 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	PreIn.bIsStrikeIntent = (Input.UsageKind == EHKStrikeUsageKind::ActivePlay);
 	PreIn.bRequireAttackRange = !bEffIgnoreDistance;
 	PreIn.StrikesUsedThisTurn = StrikesUsedThisTurn;
-	PreIn.BaseStrikeLimit = 1;
+	PreIn.BaseStrikeLimit = FMath::Max(1, StrikeSealSnap.EffectiveLimitPerTurn);
+	PreIn.ExtraAttackRange = StrikeSealSnap.EffectiveExtraDistance;
 	PreIn.MinTargets = 1;
 	PreIn.MaxTargets = AllowedMaxTargets;
 	PreIn.TargetSeats = Input.TargetSeats;
@@ -367,6 +402,12 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	{
 		Ctx.Input.BaseDamage = StrikeDef->Damage;
 	}
+	if (StrikeSealSnap.TotalNumericDelta != 0)
+	{
+		Ctx.Input.BaseDamage = FMath::Max(1, Ctx.Input.BaseDamage + StrikeSealSnap.TotalNumericDelta);
+	}
+	Ctx.ConfirmedSealSnapshot = MoveTemp(StrikeSealSnap);
+	Ctx.AppendedEffectCursor = 0;
 	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input);
 	uint64 StrikeEvId = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::StrikeAttack, ParentEv, PoolIdx, PoolGen, true, StrikeEvId, OutError, true, bIsNewRoot))

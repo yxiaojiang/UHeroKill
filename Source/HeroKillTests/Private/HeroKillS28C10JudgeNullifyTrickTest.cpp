@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头测试，不修改既有 174 项旧测试与 HeroKillBattle.h。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -72,6 +73,7 @@ bool FHeroKillS28C10_01_Test::RunTest(const FString& Parameters)
 		TestTrue(TEXT("放置延时"), K.TryPlaceDelayedTrick(0, 0, DelayCard, TEXT("DELAY_SKIP"), false, Err));
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("进入判定阶段"), K.TryBeginDelayedJudgmentPhase(0, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("先问天香翻前取消"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::JudgeBeforeCancel);
 		FHKFlowDecisionSubmission CancelNoCost; CancelNoCost.BattleId = 10011ULL; CancelNoCost.RequestSeq = K.GetOpenRequest().RequestSeq; CancelNoCost.ResponderSeat = 0; CancelNoCost.Kind = EHKFlowRequestKind::JudgeBeforeCancel; CancelNoCost.bAccept = true;
 		TestFalse(TEXT("未付费用被拒绝且保留原请求"), K.SubmitDecision(CancelNoCost, Err));
@@ -249,6 +251,7 @@ bool FHeroKillS28C10_04_Test::RunTest(const FString& Parameters)
 
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("结算判定区"), K.TryBeginDelayedJudgmentPhase(1, Ev, Err));
+	HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 	int32 IdxB = INDEX_NONE;
 	int32 IdxA = INDEX_NONE;
 	for (int32 i = 0; i < K.GetExecutionLog().Num(); ++i)
@@ -458,6 +461,7 @@ bool FHeroKillS28C10_09_Test::RunTest(const FString& Parameters)
 		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_DUEL")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起双杀决斗"), K.TryBeginTrick(In, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		FHKFlowDecisionSubmission S1; S1.BattleId = 10091ULL; S1.RequestSeq = K.GetOpenRequest().RequestSeq; S1.ResponderSeat = 1; S1.Kind = EHKFlowRequestKind::DuelResponseSlash; S1.bAccept = true; S1.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席 1 交第一杀后仍需第二杀"), K.SubmitDecision(S1, Err));
 		TestEqual(TEXT("仍由席 1 应答第二杀"), K.GetOpenRequest().ResponderSeat, 1);
@@ -485,6 +489,7 @@ bool FHeroKillS28C10_09_Test::RunTest(const FString& Parameters)
 		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Collateral; In.BackingCardIds = { CollCard }; In.TargetSeats = { 1 }; In.CollateralVictimSeat = 2; In.bCanBeNullified = false;
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起借刀"), K.TryBeginTrick(In, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		FHKFlowDecisionSubmission DoStrike; DoStrike.BattleId = 10092ULL; DoStrike.RequestSeq = K.GetOpenRequest().RequestSeq; DoStrike.ResponderSeat = 1; DoStrike.Kind = EHKFlowRequestKind::CollateralStrikeOrYield; DoStrike.bAccept = true; DoStrike.ChosenEntityCardId = S1Slash;
 		TestTrue(TEXT("席 1 交实体杀挂起于席 2 闪"), K.SubmitDecision(DoStrike, Err));
 		TestEqual(TEXT("挂起于席 2 出闪"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
@@ -513,6 +518,7 @@ bool FHeroKillS28C10_10_Test::RunTest(const FString& Parameters)
 	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Harvest; In.BackingCardIds = { HCard }; In.TargetSeats = { 0, 1 }; In.bCanBeNullified = false;
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("发起五谷"), K.TryBeginTrick(In, Ev, Err));
+	HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 
 	// 威强席 1 优先选牌，且开局亮牌未报 M11_CardsAcquired
 	TestEqual(TEXT("亮牌池有 2 张"), K.GetActiveHarvestPool().Num(), 2);
@@ -522,6 +528,7 @@ bool FHeroKillS28C10_10_Test::RunTest(const FString& Parameters)
 	const int32 Pick1 = K.GetActiveHarvestPool()[0];
 	FHKFlowDecisionSubmission P1; P1.BattleId = 1010ULL; P1.RequestSeq = K.GetOpenRequest().RequestSeq; P1.ResponderSeat = 1; P1.Kind = EHKFlowRequestKind::HarvestPickCard; P1.bAccept = true; P1.ChosenEntityCardId = Pick1;
 	TestTrue(TEXT("席 1 选牌"), K.SubmitDecision(P1, Err));
+	HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 	const int32 Pick2 = K.GetActiveHarvestPool()[0];
 	FHKFlowDecisionSubmission P2; P2.BattleId = 1010ULL; P2.RequestSeq = K.GetOpenRequest().RequestSeq; P2.ResponderSeat = 0; P2.Kind = EHKFlowRequestKind::HarvestPickCard; P2.bAccept = true; P2.ChosenEntityCardId = Pick2;
 	TestTrue(TEXT("席 0 选牌"), K.SubmitDecision(P2, Err));

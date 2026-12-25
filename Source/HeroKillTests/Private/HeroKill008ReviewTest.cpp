@@ -41,11 +41,13 @@ bool FHK008DeathClose::RunTest(const FString&)
 		{
 			uint64 Event = 0;
 			TestTrue(TEXT("真人判雷"), K.TryBeginDelayedJudgmentPhase(Owner, Event, Err));
+			HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		}
 		else
 		{
 			TestTrue(TEXT("自然轮转至判定"), K.TryEndPlay(0, Err) && K.TryAdvancePhase(Err)
 				&& K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
+			HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		}
 		for (int32 i = 0; i < 8 && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::DyingRescue; ++i)
 		{
@@ -128,7 +130,9 @@ bool FHK008SkipReason::RunTest(const FString&)
 		}
 		if (Mode == 3) TestTrue(TEXT("预约弃牌"), K.ScheduleSkipPhase(1, Phase::Discard, Err));
 		TestTrue(TEXT("自然推进"), K.TryEndPlay(0, Err) && K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err)
-			&& K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
+			&& K.TryAdvancePhase(Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
+		TestTrue(TEXT("判定后继续推进"), K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
 		TestEqual(TEXT("确认挂起"), K.HasOpenRequest(), Mode >= 2);
 		if (K.HasOpenRequest())
 		{

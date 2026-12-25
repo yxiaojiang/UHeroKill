@@ -1,4 +1,49 @@
 # 独立审核记录（REVIEW）
 
-> 当前活动区为空闲（`IDLE`），等待 **Step M5**（Review Tier: `L2`）实施完成并送审。
-> 上一任务 `HK-CORE-008` 第二段第 3～5 轮终审记录（第 5 轮独立 L2 `APPROVED`，`9000a89`，405/405）已完整归档至 [`archive/2026-12-25_HK-CORE-008_第二段第3至5轮整改与终审通过审核/INDEX.md`](archive/2026-12-25_HK-CORE-008_第二段第3至5轮整改与终审通过审核/INDEX.md)。
+## 第 6 轮｜Step M5 · 2026-12-25 · Reviewer · L2 · REJECTED
+
+独立复核 codex/architecture-eval 的 8db7ee1 加第 6 轮工作树，含 8 个未跟踪源码与夹具文件。P0 0 项，P1 2 项 OPEN，P2 0 项。依据[正式计划](../.claude/Plan.md#L127)、[007 迁入要求](../PlanDocs/HK-CORE-007/PROPOSAL.md#L68)、[迁移台账](../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md#L122)、[006 时点映射](../PlanDocs/HK-CORE-006/TRACE.md#L29)及[延期清单](DEFERRED.md)。
+
+### P1｜仍待整改
+
+1. **M5-R1-01 · OPEN**　台账 130 的新旧实杀结果相反，正式配装与台账 120 仍缺实际来源结算证据。**M2-D04 运行期继续延期**。
+   - **130、123 强制加费**　[批准用例 130](../Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp#L710)要求已提交杀响应后隔离跳过强制加费技，记录跳过原因，零计次、零技能流、仅消耗杀，未闪扣 1 血、出闪无伤，能继续推进。[123](../Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp#L296)要求直接触发时拒绝。[R6.02](../Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp#L350)用 A07 另发技能伤害、M06 移牌触发摸牌，实测通过的断言是未闪扣 2 血、出闪额外摸 1。按[时点映射](../Source/HeroKillCore/Private/Kernel/HKAtomicCatalog.cpp#L458)，伤前修正应走 H02，完全闪避走 A14。当前[快照](../Source/HeroKillCore/Private/Kernel/HKSealLinkage.cpp#L331)丢弃强制正费用增量，仅记诊断，[窗口](../Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp#L43)只拦基础必付配置。统一确认与恢复的费用资格，按[原战斗分支](../Source/HeroKillCore/Private/Skills/HeroKillSkillCombatHooks.cpp#L99)区分直接拒绝与栈内跳过。补真实时点、无加费正常生效、部分闪与免杀负例，核对日志、额度、随机流及后续推进。
+   - **142、M2-D04**　[原 S27](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp#L84)在同一次自带技监听确认中核对实际阈值 4900、锁定日志和摸 2 张。[原定义](../Source/HeroKillTests/Private/HeroKillS27TestFixture.h#L151)为五星辅印、基础修正 100。[R6.01](../Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp#L183)只断言 OffVal，直接写入 3900，单独检查 PipeCheck.Log，再用手填 NumericDelta=1 的主动技摸牌及另一个 SKILL_INNATE_A_PROB 杀之贪强制成功测阈值。[判定记录](../Source/HeroKillCore/Public/Kernel/HKProbabilityRuntime.h#L87)缺锁定修正日志。[演示分支](../Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp#L254)另造绑定，未消费数值时用空技能 ID 查询。请复用原定义和单将校验结果，经同一配装入口生成开局来源，按实际星级、等级和作用域派生修正，在同一监听确认核对阈值、锁定日志与收益。补卸印、换级、双人/三人、演示同印双槽及真实宿主未消费参数对照。保留 [M2 注册证据](../Source/HeroKillTests/Private/HeroKillM2MigrationRegressionTest.cpp#L321)。
+   - **120**　[原例](../Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp#L441)从主槽和两个不同等级同名辅槽收集 6 项，S24_PROB 对应 4500/5500，S24_CLAMP 为 1000、S24_ADD 为 250，排除 BonusBp=9000 误回退。[R6.02](../Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp#L303)手造数组，覆盖值改为 3500/4500、限幅改为 10000，直接传给 ProbSources，两个局号只改变数组顺序。请按原定义从实际槽位收集，比较逐项取值、稳定键、换槽前后结算日志及最终阈值 4500。
+   - **其余迁入核对**　[执行台账](IMPLEMENTATION.md#L64)中 115/116 有[原子装载与冲突](../Source/HeroKillTests/Private/HeroKillM5R2IntegrationAndCounterexamplesTest.cpp#L195)，117/118 有[确认锁级与卸印](../Source/HeroKillTests/Private/HeroKillM5R4VerificationTest.cpp#L199)，119 有[孤儿恢复](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L198)。仍须核对[同名自带与指定主槽隔离](../Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp#L331)、[121 目标作用域预览与结算](../Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp#L275)。125/127 有[实杀扩距、目标数、追加与死亡截断](../Source/HeroKillTests/Private/HeroKillM5R2IntegrationAndCounterexamplesTest.cpp#L122)，124 有[换槽对照](../Source/HeroKillTests/Private/HeroKillM5R4VerificationTest.cpp#L365)，129 有[费用重试](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L88)。补[124 条件替换及追加顺序](../Source/HeroKillTests/Private/HeroKillS25CrossSourceAndSwapTest.cpp#L489)、[122/126 真实追加预算缺一与嵌套父事件归属](../Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp#L810)、[128 确认前换入非法追加及转化预检](../Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp#L157)的逐项证据。155 已有[攻心与五谷](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L246)及[舍身逐席直分](../Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp#L423)对照。保留已通过分支，按原断言标明剩余适用分支及新内核位置。
+
+2. **M5-R1-03 · OPEN**　上轮同回合连续两杀已修复，独立 ProbabilityQuota 通过，[R6.03](../Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp#L490)覆盖回合重置、整局上限、条件跳过及挂起保许可。**实测** [SharedBatchQuota](../Temps/M5R2AuditProbe/Source/HeroKillTests/Private/HeroKillM5R2IntegrationAndCounterexamplesTest.cpp#L1100)将同一实例、世代、技能的两个处理器分别登记为杀之贪和吸血，回合与整局上限均为 1，席 0 初始 3/4 血，出杀命中。两个登记均成功，整局计次为 1，贪摸 1 张，但吸血也生效至 4/4。阈值 9999 时判定记录、技能流、自然分母均为 2，预期均为 1。首次 10000 对照同样出现双判定和回血，满阈值技能流为 0，按此差异改用 9999 复测。
+   - [登记](../Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp#L32)按钩子组检查冲突，[收集](../Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp#L369)按批前余额放行两个处理器。[伤后首批](../Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp#L696)合并贪与吸血，[统一入口](../Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp#L415)先整批判定，再逐项扣次并忽略失败返回值，第二项已入账且获得执行许可。请在四处共用入口按稳定顺序逐机会核验并锁定额度，保证判定、扣次和许可一致。若业务禁止同实例多处理器，应在登记时原子拒绝并明确契约。补共享额度、独立实例、自然失败、跳过、挂起及去重对照，核对技能流、漏斗与效果。
+
+### 独立证据与交接
+
+- [第 3 轮归档](archive/2026-12-25_StepM5_第3轮整改与独立复审审核/INDEX.md)及[根索引](archive/INDEX.md)已核对，执行、审核、编号、结论及相对链接齐全。活动区第 4～6 轮共 3 轮。02、04、05、06、07、08 及 M2-D03 维持核销。
+- UE 5.4.3 Build.bat HeroKillEditor Win64 Development 原工程与副本检查均退出 0，目标已是最新。原工程无头 Automation RunTests StartsWith:HeroKill;Quit 完成码及进程均为 0，**449/449 Success**，0 错 0 警，含 S19B.Fuzz。逐名核对 405 基线及上轮 446 项均缺 0，新增 3 项。[报告](../AutomationReports/M5R6Audit/index.json) · [日志](../AutomationReports/M5R6Audit.log)
+- 副本 Source/HeroKillCore 与原工程逐文件一致。[原始 11 项](../AutomationReports/M5R6AuditProbe/index.json)中 R5 一项、R4 两项、R3 六项、R2.Counterexamples 通过。R2.Lifecycle 仅余第 746 行双精准开局成功旧断言，按[同组拒绝](../PlanDocs/HK-CORE-006/MAPPING.md#L76)应拒绝，保留原例。仅在副本追加 SharedBatchQuota，两次增量编译均退出 0。[满阈值对照](../AutomationReports/M5R6AuditCases/index.json) · [9999 对照](../AutomationReports/M5R6AuditShared/index.json) · [日志](../AutomationReports/M5R6AuditShared.log)。副本原始组与两次新对照均为 UE 完成码 -1、进程 255。
+- StaticGuard.bat 退出 0，314 文件最长 997 行，ERROR 0 / WARN 0 / INFO 44。工作树、未跟踪文件及两项 Git 差异检查已核对，Git 提示全局 ignore 读取权限和换行转换。证据限本机无头与内存夹具。
+
+**交接**　执行者按 01、03 统一整改，复跑 HeroKill.AuditR6.SharedBatchQuota、HeroKill.AuditR5.ProbabilityQuota 及既有回归。第 7 轮写入前先完整归档第 4 轮并更新根索引。持久化与切流归 M6，M2-D05 归 Step 39。
+
+## 第 5 轮｜Step M5 · 2026-12-25 · Reviewer · L2 · REJECTED
+
+复核 `codex/architecture-eval` 的 `8db7ee1` 加第 5 轮工作树，含 7 个未跟踪源码与夹具文件。P0 0 项，P1 2 项 `OPEN`，P2 0 项。依据[正式计划](../.claude/Plan.md#L127)、[007 采纳决定](../PlanDocs/HK-CORE-007/PROPOSAL.md#L87)、[迁移台账](../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md)及[延期清单](DEFERRED.md)。
+
+### P1｜仍待整改
+
+1. **M5-R1-01 · OPEN**　双牌费用与错误重试已修复。[提交策略](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L400)允许监听费用数组，[费用预检](../Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp#L571)先验牌再递增序号。独立 ListenerCost 通过，[R5.01](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L90)覆盖张数、重复、他人牌、零费用与合法重试。剩余阻断为运行期配装联验及迁入断言。
+   - [R5.02](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L155)直接构造 `FHKSealSlotBinding`，比较 2 席与 3 席，预填精准阈值 9999。批准的 [S27 正式模式](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp#L63)要求同一五星十级无主印夹具实际应用 1000 + 3900 = 4900、锁定修正日志及额外摸牌，[演示模式](../Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp#L188)要求同印双槽、孤儿和未消费参数诊断。[M2 迁入](../Source/HeroKillTests/Private/HeroKillM2MigrationRegressionTest.cpp#L321)已验单将预检与注册。请让正式/演示配装结果驱动新内核真实结算，保留双人/三人对照，核对实际阈值、修正日志、收益及诊断。**M2-D04 运行期仍待核销**。
+   - [执行记录台账](IMPLEMENTATION.md)已列出编号，但部分引用未覆盖原断言。120 的[原例](../Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp#L469)要求不同等级同名辅印保留 6 项修正、覆盖与限幅、最终阈值 4500 和换槽日志一致。R4.01 只比快照键序，R4.02 比独立来源的摸牌、血量和判定次数。130 的[原例](../Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp#L576)要求实杀伤前增伤与被闪后摸牌的强制费用隔离，[R3.01](../Source/HeroKillTests/Private/HeroKillM5R3VerificationTest.cpp#L103)只验主动技和 H07 监听。按原例补新内核断言，逐项定位并核对 115～130、155 的适用分支。R5.02 已补攻心、五谷和舍身直分，舍身旁观断言受 `HasOpenRequest()` 条件保护，须按实际交互验证逐席可见结果。
+
+2. **M5-R1-03 · OPEN**　上轮挂起封锁反例已修复。[批内重验](../Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp#L713)核对实例、世代、封锁和额度，独立 ProbLock 通过，[R5.03](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L297)覆盖卸印、重装和满血失效。**实测** [ProbabilityQuota](../Temps/M5R2AuditProbe/Source/HeroKillTests/Private/HeroKillM5R2IntegrationAndCounterexamplesTest.cpp#L1049)复用 R5.03 的限次 1 精准来源，以辅印放行同回合第二次出杀。两次出杀均成功，每次结算后 `UsedThisTurn` 均为 0，技能流累计消耗 2 次，自然分母未保持 1。
+   - [收集](../Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp#L400)只读额度，四处概率判定均未为该来源消费额度。[R5.03 第 419 行](../Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp#L419)用 `const_cast` 手动耗尽额度，验证了过滤，绕过了真实扣次。统一判定与来源限次提交，定义有效机会的扣次时点，区分已锁定的本次许可与下一次机会。验自然成败、跳过、挂起恢复不重扣、按回合重置与整局上限，复跑同回合两次出杀并对账随机流与漏斗。
+
+### 独立证据与交接
+
+- [第 2 轮归档](archive/2026-12-25_StepM5_第2轮整改与独立复审审核/INDEX.md)与[根索引](archive/INDEX.md)已核对，审核、实施、问题编号与相对链接齐全。活动区保留第 3～5 轮。此前核销的 02、04、05、06、07、08 及 M2-D03 维持结论。
+- UE 5.4.3 `Build.bat HeroKillEditor Win64 Development` 检查退出 0，目标已是最新。原工程无头 `Automation RunTests StartsWith:HeroKill;Quit` 完成码及进程均为 0。**446/446 Success**，0 错 0 警，含 S19B.Fuzz，逐名核对 405 基线及上轮 443 项均缺 0，新增 3 项。[报告](../AutomationReports/M5R5Audit/index.json) · [日志](../AutomationReports/M5R5Audit.log)
+- 隔离副本与原工程 `Source/HeroKillCore` 逐文件一致。[原始 10 项复跑](../AutomationReports/M5R5AuditProbe/index.json)中 R4 两项、R3 六项、R2.Counterexamples 通过。R2.Lifecycle 仅余第 746 行双精准开局成功断言，按[同组重复拒绝](../PlanDocs/HK-CORE-006/MAPPING.md#L76)应拒绝，保留原始断言。仅在副本追加 ProbabilityQuota，增量编译退出 0，[独立新对照](../AutomationReports/M5R5AuditCases/index.json) 4 条失败断言，UE 完成码 -1，进程 255。
+- `StaticGuard.bat` 退出 0，313 文件最长 997 行，ERROR 0 / WARN 0 / INFO 44。核对工作树、未跟踪文件及 `git diff --check`、`git diff --cached --check`，差异检查通过。Git 有全局 ignore 权限提示。证据限本机无头和内存夹具。
+
+**交接**　执行者按 01、03 统一整改，复跑 `HeroKill.AuditR5.ProbabilityQuota` 和既有回归。第 6 轮写入前先完整归档第 3 轮并更新索引。持久化与切流归 M6，M2-D05 归 Step 39。
+
+> Step M5 第 4 轮完整审核记录已归档至 [`2026-12-25_StepM5_第4轮整改与独立复审审核/REVIEW.md`](archive/2026-12-25_StepM5_第4轮整改与独立复审审核/REVIEW.md)；第 3 轮已归档至 [`2026-12-25_StepM5_第3轮整改与独立复审审核/REVIEW.md`](archive/2026-12-25_StepM5_第3轮整改与独立复审审核/REVIEW.md)；第 2 轮已归档至 [`2026-12-25_StepM5_第2轮整改与独立复审审核/REVIEW.md`](archive/2026-12-25_StepM5_第2轮整改与独立复审审核/REVIEW.md)；第 1 轮已归档至 [`2026-12-25_StepM5_第1轮多来源技能主辅印与概率统计初审/REVIEW.md`](archive/2026-12-25_StepM5_第1轮多来源技能主辅印与概率统计初审/REVIEW.md)。

@@ -193,6 +193,7 @@ bool FHeroKill008DuelDynamicSlashTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("结清出牌M02窗"), K.SubmitDecision(Reply(K, false), Err));
 		}
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 
 		// 席 1 第 1 轮：欠 2 杀 -> 交 1 杀后不换边，挂起恢复后仍问席 1
 		TestEqual(TEXT("第1轮先问席1"), K.GetOpenRequest().ResponderSeat, 1);
@@ -256,6 +257,7 @@ bool FHeroKill008DuelDynamicSlashTest::RunTest(const FString& Parameters)
 		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.EffectiveCardId = TEXT("CARD_DUEL");
 		In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 }; In.Amount = 1;
 		TestTrue(TEXT("发起双方双杀决斗"), K.TryBeginTrick(In, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 
 		auto S1A = Reply(K, true); S1A.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席1第1杀"), K.SubmitDecision(S1A, Err));

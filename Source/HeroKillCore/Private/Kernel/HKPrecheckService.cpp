@@ -307,6 +307,7 @@ FHKPaymentPrecheckResult FHKPrecheckService::CheckUseEligibility(
 		Res.EffectiveAttackRange,
 		Res.bHasUnlimitedStrikeAfterPay,
 		Res.RemainingStrikeQuota);
+	Res.EffectiveAttackRange = FMath::Max(1, Res.EffectiveAttackRange + Input.ExtraAttackRange);
 
 	if (Input.bIsStrikeIntent && Input.bIsPlayPhase && Res.RemainingStrikeQuota <= 0)
 	{
@@ -339,7 +340,7 @@ FHKPaymentPrecheckResult FHKPrecheckService::CheckUseEligibility(
 			Res.RejectReason = TEXT("支付移出装备后目标超出剩余攻击范围，拒绝提交。");
 			return Res;
 		}
-		if (Input.bRequireDistance && (TargetSeat == Input.ActorSeat || Dist > Input.MaxAllowedDistance))
+		if (Input.bRequireDistance && (TargetSeat == Input.ActorSeat || Dist > FMath::Max(1, Input.MaxAllowedDistance + Input.ExtraDistanceAllowance)))
 		{
 			Res.RejectReason = TEXT("支付移出装备后目标超出有效距离限制，拒绝提交。");
 			return Res;

@@ -251,21 +251,18 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		const FHKSeatCombatProfile RespProf = GetProfile(Sub.ResponderSeat);
 		int32 DerivedHeal = 1;
 		uint64 MatchedRescueAuthId = 0ULL;
-		if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
+		const bool bHasRescueCards = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId) || (Sub.ChosenEntityCardIds.Num() > 0);
+		if (bHasRescueCards)
 		{
-			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-			if (!Card || Card->Location.Zone != EHeroKillCardZone::Hand || Card->Location.OwnerSeat != Sub.ResponderSeat)
+			TArray<const FHeroKillEntityCard*> RescueCards;
+			if (!TryCollectAuthorizedResponseBackingCards(
+				Sub.ResponderSeat, Sub, EHKCardRole::Peach, EHKSourceAuthPurpose::DyingRescue,
+				TEXT("CARD_PEACH"), false, RescueCards, MatchedRescueAuthId, OutError))
 			{
-				OutError = TEXT("救援用药不在应答席手牌中，保留原请求");
-				return false;
-			}
-			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Card, EHKCardRole::Peach, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::DyingRescue, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_PEACH"), &MatchedRescueAuthId))
-			{
-				OutError = TEXT("救援所选牌非合法药牌且未获转化授权，保留原请求");
 				return false;
 			}
 			// 原生药按实体牌定义、转化药按生效药（CARD_PEACH）定义统一预检，禁用或 Heal<=0 在支付与扣次前零副作用拒绝。
-			const FString& EffectivePeachId = Sub.bUseVirtualConvert ? FString(TEXT("CARD_PEACH")) : Card->CardId;
+			const FString& EffectivePeachId = Sub.bUseVirtualConvert ? FString(TEXT("CARD_PEACH")) : RescueCards[0]->CardId;
 			if (const FHKCardEffectParamOverride* HealParam = CardEffectParamsByCardId.Find(EffectivePeachId))
 			{
 				if (!HealParam->bEnabled || HealParam->Heal == 0)
@@ -289,11 +286,14 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 			MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 			MoveIn.Reason = EHKCardMoveReason::UseCard;
 			MoveIn.ReasonTag = TEXT("DyingRescuePeach");
-			FHeroKillCardMoveItem Item;
-			Item.EntityCardId = Card->EntityCardId;
-			Item.FromLocation = Card->Location;
-			Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			MoveIn.BatchRequest.Items.Add(Item);
+			for (const FHeroKillEntityCard* RCard : RescueCards)
+			{
+				FHeroKillCardMoveItem Item;
+				Item.EntityCardId = RCard->EntityCardId;
+				Item.FromLocation = RCard->Location;
+				Item.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+				MoveIn.BatchRequest.Items.Add(Item);
+			}
 			FHKCardMoveWriteResult Res;
 			if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError))
 			{

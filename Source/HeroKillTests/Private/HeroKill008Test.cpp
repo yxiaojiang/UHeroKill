@@ -80,17 +80,23 @@ bool FHK008Pass::RunTest(const FString&)
 		if (!TestTrue(TEXT("开判"), K.TryBeginDelayedJudgmentPhase(0, Event, Err))) return false;
 		if (Mode == 1)
 		{
+			while (K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond && K.GetOpenRequest().ResponderSeat != 1)
+			{
+				TestTrue(TEXT("非持无懈席放弃"), K.SubmitDecision(Reply(K, false), Err));
+			}
 			TestEqual(TEXT("无懈"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::NullifyRespond);
 			auto R = Reply(K, true);
 			R.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 			TestTrue(TEXT("抵消"), K.SubmitDecision(R, Err));
 		}
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestFalse(TEXT("结清"), K.HasOpenRequest());
 		TestTrue(TEXT("离开原主"), K.GetZones().GetJudgmentCards(0).IsEmpty());
 		TestTrue(TEXT("下家持雷"), K.GetZones().GetJudgmentCards(1).Contains(Thunder));
 		TestEqual(TEXT("未受伤"), K.FindPlayer(0)->CurrentHp, 4);
 		TestFalse(TEXT("同名禁重"), K.TryPlaceDelayedTrick(0, 1, K.GetZones().GetHandCards(2)[0], TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("下家再判"), K.TryBeginDelayedJudgmentPhase(1, Event, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("判定次数"), K.CountFactsByMoment(EHKAtomicMoment::J07), Mode == 1 ? 1 : 2);
 		TestEqual(TEXT("下家再判类型"), K.GetLastJudgmentOutcome(), Mode == 2 ? EHKJudgmentOutcome::NoCardB112 : EHKJudgmentOutcome::Unmatched);
 		TestTrue(TEXT("继续传给第三席"), K.GetZones().GetJudgmentCards(2).Contains(Thunder));
@@ -367,6 +373,10 @@ bool FHK008Collateral::RunTest(const FString&)
 		if (!TestTrue(TEXT("借刀"), K.TryBeginTrick(In, Event, Err))) return false;
 		if (Mode == 1 || Mode == 5 || Mode == 6 || Mode == 7)
 		{
+			while (K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond && K.GetOpenRequest().ResponderSeat != 2)
+			{
+				TestTrue(TEXT("非席2无懈放弃"), K.SubmitDecision(Reply(K, false), Err));
+			}
 			TestEqual(TEXT("无懈链"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::NullifyRespond);
 			if (Mode == 1) TestTrue(TEXT("失马"), K.TestOnly_MoveCardDirect(Horse, FHeroKillCardLocation::MakeDiscardPile(), Err));
 			if (Mode == 5) TestTrue(TEXT("受击者死亡"), K.TestOnly_SetSeatAliveTransition(3, false, Err));
@@ -379,6 +389,7 @@ bool FHK008Collateral::RunTest(const FString&)
 			if (R.bAccept) R.ChosenEntityCardId = Z.GetHandCards(2)[0];
 			TestTrue(TEXT("结清无懈"), K.SubmitDecision(R, Err));
 		}
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		const bool bAsked = Mode != 1 && Mode != 5 && Mode != 6 && Mode != 7 && Mode != 8;
 		if (!TestEqual(TEXT("是否签问"), K.HasOpenRequest(), bAsked)) continue;
 		if (bAsked)
@@ -495,11 +506,23 @@ bool FHK008Delayed::RunTest(const FString&)
 		TestTrue(TEXT("画地"), K.TestOnly_PlaceDelayedTrickSetup(1, Delay, Mode == 6 ? TEXT("DELAY_OTHER") : TEXT("CARD_IMPRISON"), false, Err));
 		TestTrue(TEXT("轮转"), K.TryEndPlay(0, Err) && K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
 		TestTrue(TEXT("判定阶段"), K.TryAdvancePhase(Err));
+		if (Mode == 5)
+		{
+			while (K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond && K.GetOpenRequest().ResponderSeat != 1)
+			{
+				TestTrue(TEXT("非席1无懈放弃"), K.SubmitDecision(Reply(K, false), Err));
+			}
+		}
+		else
+		{
+			HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
+		}
 		if (Mode == 2 || Mode == 4 || Mode == 5)
 		{
 			auto R = Reply(K, true);
 			if (Mode != 4) R.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 			TestTrue(TEXT("改判、取消或抵消"), K.SubmitDecision(R, Err));
+			HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		}
 		TestEqual(TEXT("J09"), K.CountFactsByMoment(M::J09), 1);
 		TestEqual(TEXT("J10"), K.CountFactsByMoment(M::J10), 1);
@@ -531,6 +554,7 @@ bool FHK008Delayed::RunTest(const FString&)
 		const int32 Flip = K.GetZones().GetDrawPile()[0];
 		TestTrue(TEXT("放雷"), K.TestOnly_PlaceDelayedTrickSetup(0, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("判雷"), K.TryBeginDelayedJudgmentPhase(0, Event, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestTrue(TEXT("濒死等待"), K.HasOpenRequest());
 		TestTrue(TEXT("雷独立暂驻"), K.GetZones().GetSettlementPile().Contains(Thunder));
 		if (K.HasOpenRequest())
@@ -700,6 +724,7 @@ bool FHK008Edges::RunTest(const FString&)
 		TestTrue(TEXT("先画地再雷"), K.TestOnly_PlaceDelayedTrickSetup(0, Other, TEXT("CARD_IMPRISON"), false, Err)
 			&& K.TestOnly_PlaceDelayedTrickSetup(0, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("判定"), K.TryBeginDelayedJudgmentPhase(0, Event, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("雷留回或弃置"), K.GetZones().GetJudgmentCards(0).Contains(Thunder), Mode == 0);
 		TestEqual(TEXT("自身免疫弃置"), K.GetZones().GetDiscardPile().Contains(Thunder), Mode == 1);
 		TestTrue(TEXT("其余延时继续"), K.GetZones().GetDiscardPile().Contains(Other));
@@ -737,6 +762,7 @@ bool FHK008Edges::RunTest(const FString&)
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		TestTrue(TEXT("外层雷"), K.TestOnly_PlaceDelayedTrickSetup(0, K.GetZones().GetHandCards(0)[0], TEXT("CARD_LIGHTNING"), true, Err));
 		TestTrue(TEXT("外层判定"), K.TryBeginDelayedJudgmentPhase(0, Event, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("反击问闪"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
 		auto R = Reply(K, true);
 		R.bUseArmorZeroBacking = true;

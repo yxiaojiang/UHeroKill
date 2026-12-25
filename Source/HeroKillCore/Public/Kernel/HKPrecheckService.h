@@ -60,6 +60,12 @@ struct HEROKILLCORE_API FHKPaymentPrecheckInput
 	/** 若本次意图由某件装备自身触发（如博浪锤），记录该装备实体 ID 以校验禁弃自身。 */
 	int32 TriggeringEquipEntityId = FHeroKillEntityCard::InvalidEntityCardId;
 
+	/** 附加攻击范围修正（来自主辅印/光环等数值象限修正，默认 0）。 */
+	int32 ExtraAttackRange = 0;
+
+	/** 附加有效距离放宽量（来自主辅印/光环等数值象限修正，默认 0）。 */
+	int32 ExtraDistanceAllowance = 0;
+
 	/** 内核填入的当前行动席合法零底牌来源键；零底牌且来源不在此列则拒绝。 */
 	TArray<FString> AllowedZeroBackingSourceKeys;
 };

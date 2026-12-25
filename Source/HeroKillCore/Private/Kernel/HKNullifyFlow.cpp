@@ -36,7 +36,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 		FrameStack[FrameIdx].bHasChildResult = false;
 	}
 
-	// 每层自回合归属席起逆时针询问全部存活席（前层放弃者在新层可再入）。
+	// B4 零泄密轮询：仅依据公开状态（存活、手牌数 > 0 或存在公开无懈转化授权/测试白名单）决定是否询问，绝不窥探暗手牌内容跳过无牌席。
 	while (Ctx->CursorOffset < SeatCount)
 	{
 		const int32 CandSeat = GetSeatOffsetOrder(TurnOwnerSeat, Ctx->CursorOffset);
@@ -45,30 +45,36 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 		{
 			continue;
 		}
-		bool bHasNullifyOrTestWl = (Ctx->AllowedNullifyCardIds.Num() > 0);
-		if (!bHasNullifyOrTestWl)
-		{
-			for (int32 CId : Zones.GetHandCards(CandSeat))
-			{
-				if (const FHeroKillEntityCard* C = Zones.FindEntityCard(CId))
-				{
-					if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(C->CardId)))
-					{
-						bHasNullifyOrTestWl = true;
-						break;
-					}
-				}
-			}
-		}
-		if (!bHasNullifyOrTestWl)
+		const bool bPublicCanPotentiallyRespond = (Zones.GetHandCards(CandSeat).Num() > 0)
+			|| HasAnyNullifyAuthSource(CandSeat)
+			|| (Ctx->AllowedNullifyCardIds.Num() > 0);
+		if (!bPublicCanPotentiallyRespond)
 		{
 			continue;
+		}
+
+		// 私密选项仅下发给当前应答席自身（旁观者视图脱敏清空），不暴露给其他席位。
+		TArray<FHKRequestOption> PrivateOpts;
+		for (int32 CId : Zones.GetHandCards(CandSeat))
+		{
+			if (const FHeroKillEntityCard* C = Zones.FindEntityCard(CId))
+			{
+				if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(C->CardId)))
+				{
+					FHKRequestOption Opt;
+					Opt.OpaqueToken = NextPrivateOpaqueToken++;
+					Opt.bPublicCard = false;
+					Opt.PublicEntityCardId = CId;
+					Opt.PublicLabel = C->CardId;
+					PrivateOpts.Add(MoveTemp(Opt));
+				}
+			}
 		}
 
 		Ctx->bWaitingDecision = true;
 		Ctx->WaitingResponderSeat = CandSeat;
 		OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::NullifyRespond, true,
-			FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount), {});
+			FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount), MoveTemp(PrivateOpts));
 		return EHKStepOutcome::WaitingInput;
 	}
 
@@ -97,54 +103,65 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 		return true;
 	}
 
-	const FHeroKillEntityCard* Card = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-	if (!Card || Card->Location.Zone != EHeroKillCardZone::Hand || Card->Location.OwnerSeat != Sub.ResponderSeat)
-	{
-		OutError = TEXT("所选无懈牌不在应答席手牌中");
-		return false;
-	}
-	if (!HKNullifyFlowInternal::IsNullifyCardAllowed(Card->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(Card->CardId)))
-	{
-		OutError = TEXT("所选牌不满足本次无懈白名单，保持请求挂起");
-		return false;
-	}
-
-	// 先预算检查再移牌，核销 M2-D02 预算为 1 时交牌超限断言
-	if (!TryReserveAndConsumeBudget(1, TEXT("NullifyPlayCard"), OutError))
+	TArray<const FHeroKillEntityCard*> NullifyCards;
+	uint64 MatchedNullifyAuthId = 0ULL;
+	const TArray<FString>* NullifyWl = (Ctx->AllowedNullifyCardIds.Num() > 0) ? &Ctx->AllowedNullifyCardIds : nullptr;
+	if (!TryCollectAuthorizedResponseBackingCards(
+		Sub.ResponderSeat, Sub, EHKCardRole::Nullify, EHKSourceAuthPurpose::NullifyResponse,
+		TEXT("CARD_NULLIFY"), true, NullifyCards, MatchedNullifyAuthId, OutError, 0ULL, NullifyWl))
 	{
 		return false;
 	}
 
-	OpenRequest.Reset();
-	OpenFlowRequestKind = EHKFlowRequestKind::None;
-	Ctx->bWaitingDecision = false;
-	++Ctx->LayerCount;
-	Ctx->CursorOffset = 0;
-	Ctx->DeclinedCurrentLayer.Reset();
-	const int32 NewLayer = Ctx->LayerCount;
-
+	// 先构建移牌并联合预留预算，移牌原子成功后再扣授权、清问并推进无懈层数。
 	FHKCardMoveWriteInput MoveIn;
 	MoveIn.BattleId = BattleId;
 	MoveIn.RootEventId = CurrentRootEventId;
 	MoveIn.ParentEventId = FrameEventId;
-	MoveIn.EventId = NextEventId++;
-	MoveIn.BusinessBatchId = NextBatchId++;
-	MoveIn.CommitSeq = NextCommitSeq++;
+	MoveIn.EventId = NextEventId;
+	MoveIn.BusinessBatchId = NextBatchId;
+	MoveIn.CommitSeq = NextCommitSeq;
 	MoveIn.ActorSeat = Sub.ResponderSeat;
 	MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 	MoveIn.Reason = EHKCardMoveReason::UseCard;
 	MoveIn.ReasonTag = TEXT("NullifyPlay");
-	FHeroKillCardMoveItem It;
-	It.EntityCardId = Card->EntityCardId;
-	It.FromLocation = Card->Location;
-	It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-	MoveIn.BatchRequest.Items.Add(It);
-	FHKCardMoveWriteResult Res;
-	if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError))
+	for (const FHeroKillEntityCard* NCard : NullifyCards)
+	{
+		FHeroKillCardMoveItem It;
+		It.EntityCardId = NCard->EntityCardId;
+		It.FromLocation = NCard->Location;
+		It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+		MoveIn.BatchRequest.Items.Add(It);
+	}
+	bool bNullifyWinNeeded = false;
+	if (!PreviewCardMoveNeedsWindow(MoveIn, true, bNullifyWinNeeded, OutError))
 	{
 		return false;
 	}
+	if (!TryReserveBudgetSlots(1 + (bNullifyWinNeeded ? 1 : 0), TEXT("NullifyPlayCard"), OutError))
+	{
+		return false;
+	}
+	ConsumeReservedBudgetSlots(1);
+	MoveIn.EventId = NextEventId++;
+	MoveIn.BusinessBatchId = NextBatchId++;
+	MoveIn.CommitSeq = NextCommitSeq++;
 
-	ExecutionLog.Add(FString::Printf(TEXT("NullifyLayerPushed:Seat=%d:Layer=%d"), Sub.ResponderSeat, NewLayer));
+	FHKCardMoveWriteResult Res;
+	if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError, bNullifyWinNeeded))
+	{
+		return false;
+	}
+	ConsumeSourceAuthorization(MatchedNullifyAuthId);
+	OpenRequest.Reset();
+	OpenFlowRequestKind = EHKFlowRequestKind::None;
+	Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+	if (!Ctx) return false;
+	Ctx->bWaitingDecision = false;
+	++Ctx->LayerCount;
+	Ctx->CursorOffset = 0;
+	Ctx->DeclinedCurrentLayer.Reset();
+
+	ExecutionLog.Add(FString::Printf(TEXT("NullifyLayerPushed:Seat=%d:Layer=%d"), Sub.ResponderSeat, Ctx->LayerCount));
 	return true;
 }

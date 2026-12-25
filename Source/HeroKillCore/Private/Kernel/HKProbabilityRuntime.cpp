@@ -11,6 +11,7 @@ void FHKProbabilityRuntime::Reset()
 	Funnel = FHeroKillFunnel();
 	Records.Reset();
 	RecordIndexByKey.Reset();
+	RecordedSkipOrDeclineKeys.Reset();
 }
 
 FString FHKProbabilityRuntime::FormatUnitLabel(EHKProbUnitGranularity UnitKind)
@@ -29,7 +30,9 @@ FString FHKProbabilityRuntime::FormatUnitLabel(EHKProbUnitGranularity UnitKind)
 
 FString FHKProbabilityRuntime::MakeJudgmentKey(const FHKProbSourceSpec& Spec, const FHKProbOpportunityContext& Ctx)
 {
-	return FString::Printf(TEXT("%s#%d#%s#%s#%llu"),
+	// 判定键绑定席位、来源实例号与世代、技能/处理器与业务机会单位，防止跨席同名冲突与重装误去重。
+	return FString::Printf(TEXT("S%d#%llu#%u#%s#%d#%s#%s#%llu"),
+		Spec.OwnerSeat, Spec.SourceInstanceId, Spec.SourceGeneration,
 		*Spec.SkillId, Spec.HandlerIndex, *FormatUnitLabel(Spec.UnitKind), *Ctx.OpportunityKey, Ctx.UnitId);
 }
 
@@ -50,9 +53,9 @@ bool FHKProbabilityRuntime::CheckEligibility(const FHKProbSourceSpec& Spec, cons
 	switch (Spec.HookKind)
 	{
 	case EHKProbHookKind::Precision:
-		if (Ctx.bAlreadyForceHit)
+		if (Ctx.bAlreadyForceHit || Ctx.bPrecisionSucceeded)
 		{
-			OutSkipReason = TEXT("已有强命屏蔽精准判定");
+			OutSkipReason = TEXT("已有强命或精准已成功，屏蔽精准判定");
 			return false;
 		}
 		return true;
@@ -149,6 +152,7 @@ bool FHKProbabilityRuntime::CheckEligibility(const FHKProbSourceSpec& Spec, cons
 		return true;
 
 	case EHKProbHookKind::GroupCardTrigger:
+	case EHKProbHookKind::LoadoutSkill:
 		return true;
 
 	default:
@@ -164,25 +168,42 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 	TArray<FHKProbJudgmentRecord>& OutNewRecords,
 	FString& OutError)
 {
+	return EvaluateHookBatch(Sources, Ctx, Rng, [](const FHKProbSourceSpec&) { return true; }, OutNewRecords, OutError);
+}
+
+bool FHKProbabilityRuntime::EvaluateHookBatch(
+	const TArray<FHKProbSourceSpec>& Sources,
+	const FHKProbOpportunityContext& Ctx,
+	FHeroKillBattleRng& Rng,
+	TFunctionRef<bool(const FHKProbSourceSpec&)> TryLockQuota,
+	TArray<FHKProbJudgmentRecord>& OutNewRecords,
+	FString& OutError)
+{
 	OutNewRecords.Reset();
 	OutError.Reset();
 
-	// 严格按稳定业务键排序（严禁按注册顺序或辅印槽位排序，确保交换等价槽时序列 100% 一致）。
+	// 严格按因果钩子阶次与稳定业务键排序（严禁按注册顺序、实例号或辅印槽位排序，确保精准恒先于盾、换槽序列 100% 一致）。
 	TArray<FHKProbSourceSpec> Sorted = Sources;
 	Sorted.Sort([](const FHKProbSourceSpec& A, const FHKProbSourceSpec& B)
 	{
-		if (A.OwnerSeat != B.OwnerSeat) return A.OwnerSeat < B.OwnerSeat;
 		if (A.HookKind != B.HookKind) return static_cast<uint8>(A.HookKind) < static_cast<uint8>(B.HookKind);
+		if (A.OwnerSeat != B.OwnerSeat) return A.OwnerSeat < B.OwnerSeat;
 		if (A.SkillId != B.SkillId) return A.SkillId < B.SkillId;
 		return A.HandlerIndex < B.HandlerIndex;
 	});
 
+	FHKProbOpportunityContext LiveCtx = Ctx;
+
 	for (const FHKProbSourceSpec& Spec : Sorted)
 	{
-		const FString JKey = MakeJudgmentKey(Spec, Ctx);
-		// 挂起恢复防重掷：同一机会单位已存在记录时直接复用，绝不重抽或重复入账。
-		if (RecordIndexByKey.Contains(JKey))
+		const FString JKey = MakeJudgmentKey(Spec, LiveCtx);
+		// 挂起恢复防重掷：同一来源实例在同一机会单位已存在记录时直接复用，并同步已成立的精准状态。
+		if (const int32* ExistingIdx = RecordIndexByKey.Find(JKey))
 		{
+			if (Records.IsValidIndex(*ExistingIdx) && Spec.HookKind == EHKProbHookKind::Precision && Records[*ExistingIdx].bSuccess)
+			{
+				LiveCtx.bPrecisionSucceeded = true;
+			}
 			continue;
 		}
 
@@ -201,19 +222,33 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 		FunnelKey.FinalThreshold = PipeRes.Final;
 
 		FString SkipReason;
-		if (!CheckEligibility(Spec, Ctx, SkipReason))
+		if (!CheckEligibility(Spec, LiveCtx, SkipReason))
 		{
-			// 预览、失效或无关印均不进自然分母、不消耗技能随机流。
-			if (!Ctx.bIsPreviewOnly && Spec.bActive && !Spec.bDisabled && Spec.HookKind != EHKProbHookKind::None)
+			// 预览、失效或无关印均不进自然分母、不消耗技能随机流；条件跳过按判定键去重防重入双计。
+			if (!LiveCtx.bIsPreviewOnly && Spec.bActive && !Spec.bDisabled && Spec.HookKind != EHKProbHookKind::None)
 			{
-				Funnel.Record(FunnelKey, EHeroKillFunnelPath::ConditionSkipped);
+				if (!RecordedSkipOrDeclineKeys.Contains(JKey))
+				{
+					RecordedSkipOrDeclineKeys.Add(JKey);
+					Funnel.Record(FunnelKey, EHeroKillFunnelPath::ConditionSkipped);
+				}
 			}
 			continue;
 		}
 
-		if (Ctx.bPlayerDeclined)
+		if (LiveCtx.bPlayerDeclined)
 		{
-			Funnel.Record(FunnelKey, EHeroKillFunnelPath::PlayerDeclined);
+			if (!RecordedSkipOrDeclineKeys.Contains(JKey))
+			{
+				RecordedSkipOrDeclineKeys.Add(JKey);
+				Funnel.Record(FunnelKey, EHeroKillFunnelPath::PlayerDeclined);
+			}
+			continue;
+		}
+
+		// 同批多条处理器可能共享一个来源实例的限次，必须在抽样前逐条锁定，不能整批判完再扣。
+		if (!TryLockQuota(Spec))
+		{
 			continue;
 		}
 
@@ -238,9 +273,11 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 		FHKProbJudgmentRecord Rec;
 		Rec.JudgmentKey = JKey;
 		Rec.SourceId = Spec.SkillId;
+		Rec.SourceInstanceId = Spec.SourceInstanceId;
 		Rec.Level = Spec.Level;
 		Rec.UnitLabel = UnitLabel;
 		Rec.FinalThreshold = Res.Threshold;
+		Rec.LockedModifierLog = PipeRes.Log;
 		Rec.bForced = (Spec.Force != EHeroKillPermyriadForce::None);
 		Rec.bNatural = !Rec.bForced;
 		Rec.bSuccess = Res.bSuccess;
@@ -261,7 +298,7 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 			Rec.FunnelPath = EHeroKillFunnelPath::NaturalFail;
 			Funnel.Record(FunnelKey, EHeroKillFunnelPath::NaturalFail);
 		}
-		else if (Ctx.bDeferEffectFinalize)
+		else if (LiveCtx.bDeferEffectFinalize)
 		{
 			// 判后挂起时暂不提前记最终生效，留待恢复阶段 FinalizeDeferredEffect 唯一结清一次。
 			Rec.bEffectFinalized = false;
@@ -274,6 +311,12 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 			Rec.bEffectApplied = true;
 			Rec.FunnelPath = EHeroKillFunnelPath::NaturalSuccessApplied;
 			Funnel.Record(FunnelKey, EHeroKillFunnelPath::NaturalSuccessApplied);
+		}
+
+		// 批内条件推进：精准成功后立即屏蔽后续红/黑杀盾判定。
+		if (Spec.HookKind == EHKProbHookKind::Precision && Rec.bSuccess)
+		{
+			LiveCtx.bPrecisionSucceeded = true;
 		}
 
 		const int32 NewIdx = Records.Add(Rec);

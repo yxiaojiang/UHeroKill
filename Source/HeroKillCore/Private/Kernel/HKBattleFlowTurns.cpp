@@ -101,141 +101,6 @@ bool FHKBattleFlowKernel::TryBindMenShenProtection(int32 ProtectorSeat, int32 Pr
 	return true;
 }
 
-bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString& SkillId, const TArray<int32>& CostCardIds, int32 TargetSeat, FString& OutError)
-{
-	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
-	{
-		OutError = TEXT("对局未开始或已结束，无法发动主动技能");
-		return false;
-	}
-	if (IsExternalMutationBlocked(OutError))
-	{
-		return false;
-	}
-	if (CurrentPhase != EHeroKillTurnPhase::Play || ActorSeat != TurnOwnerSeat || !IsSeatAlive(ActorSeat))
-	{
-		OutError = TEXT("仅当前存活回合归属席在出牌阶段可发动主动技能");
-		return false;
-	}
-	const FString Key = FString::Printf(TEXT("%d:%s"), ActorSeat, *SkillId);
-	const FHKActiveSkillSpec* Spec = ActiveSkillsByKey.Find(Key);
-	const uint64* SrcIdPtr = ActiveSkillSourceIdsByKey.Find(Key);
-	const FHKSourceInstance* Inst = SrcIdPtr ? Registry.FindInstance(*SrcIdPtr) : nullptr;
-	if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->DisableTokens.Num() > 0)
-	{
-		OutError = TEXT("主动技能未注册、已失效或被封锁");
-		return false;
-	}
-	if (!Registry.HasAvailableQuota(*SrcIdPtr))
-	{
-		OutError = TEXT("主动技能次数额度已用尽");
-		return false;
-	}
-	if (!IsSeatAlive(TargetSeat) || (Spec->bSelfTargetOnly && TargetSeat != ActorSeat))
-	{
-		OutError = TEXT("主动技能目标非法，零副作用拒绝");
-		return false;
-	}
-	if (CostCardIds.Num() != Spec->CostDiscardCount)
-	{
-		OutError = TEXT("主动技能费用张数不匹配，零副作用拒绝");
-		return false;
-	}
-	TSet<int32> SeenCost;
-	for (int32 CId : CostCardIds)
-	{
-		if (SeenCost.Contains(CId))
-		{
-			OutError = TEXT("主动技能费用包含重复牌");
-			return false;
-		}
-		SeenCost.Add(CId);
-		const FHeroKillEntityCard* Card = Zones.FindEntityCard(CId);
-		if (!Card || Card->Location.OwnerSeat != ActorSeat
-			|| (Card->Location.Zone != EHeroKillCardZone::Hand && Card->Location.Zone != EHeroKillCardZone::Equipment))
-		{
-			OutError = TEXT("主动技能费用牌不属于行动席手牌或装备区，零副作用拒绝");
-			return false;
-		}
-	}
-
-	// 写前只读预演费用移牌并探测是否会触发费用监听窗，再与根槽联合预留预算，防止超限时提前消耗限次或进展标记。
-	const uint64 PreviewRootEv = NextEventId;
-	bool bCostNeedsWin = false;
-	FHKCardMoveWriteInput CostIn;
-	if (CostCardIds.Num() > 0)
-	{
-		CostIn.BattleId = BattleId;
-		CostIn.RootEventId = PreviewRootEv;
-		CostIn.ParentEventId = PreviewRootEv;
-		CostIn.EventId = PreviewRootEv + 1ULL;
-		CostIn.BusinessBatchId = NextBatchId;
-		CostIn.CommitSeq = NextCommitSeq;
-		CostIn.ActorSeat = ActorSeat;
-		CostIn.TurnOwnerSeat = TurnOwnerSeat;
-		CostIn.Reason = EHKCardMoveReason::CostPayment;
-		CostIn.ReasonTag = SkillId;
-		for (int32 CId : CostCardIds)
-		{
-			const FHeroKillEntityCard* Card = Zones.FindEntityCard(CId);
-			FHeroKillCardMoveItem It;
-			It.EntityCardId = CId;
-			It.FromLocation = Card->Location;
-			It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			CostIn.BatchRequest.Items.Add(It);
-		}
-		if (!PreviewCardMoveNeedsWindow(CostIn, true, bCostNeedsWin, OutError))
-		{
-			return false;
-		}
-	}
-
-	if (!BeginFreshRootScope(FString::Printf(TEXT("ActiveSkill(Seat=%d,Skill=%s)"), ActorSeat, *SkillId), {}, false, OutError, false))
-	{
-		return false;
-	}
-	const int32 TotalNeededSlots = 1 + (bCostNeedsWin ? 1 : 0);
-	if (!TryReserveBudgetSlots(TotalNeededSlots, TEXT("ActiveSkillRootAndCostWindow"), OutError))
-	{
-		return false;
-	}
-	ConsumeReservedBudgetSlots(1);
-	if (!Registry.TryConsumeQuota(*SrcIdPtr, OutError))
-	{
-		if (bCostNeedsWin)
-		{
-			ReleaseReservedBudgetSlots(1);
-		}
-		return false;
-	}
-	bAnyProgressThisRound = true;
-	if (CostCardIds.Num() > 0)
-	{
-		CostIn.RootEventId = CurrentRootEventId;
-		CostIn.ParentEventId = CurrentRootEventId;
-		CostIn.EventId = NextEventId++;
-		CostIn.BusinessBatchId = NextBatchId++;
-		CostIn.CommitSeq = NextCommitSeq++;
-		FHKCardMoveWriteResult CostRes;
-		if (!CommitCardMove(MoveTemp(CostIn), true, CostRes, OutError, bCostNeedsWin))
-		{
-			return false;
-		}
-	}
-	bPendingActiveSkillDraw = true;
-	PendingActiveSkillActor = ActorSeat;
-	PendingActiveSkillTarget = TargetSeat;
-	PendingActiveSkillDrawCount = Spec->DrawCount;
-	PendingActiveSkillId = SkillId;
-	const EHKStepOutcome Adv = Advance();
-	if (Adv == EHKStepOutcome::Faulted)
-	{
-		OutError = Diagnostic.Reason;
-		return false;
-	}
-	return true;
-}
-
 void FHKBattleFlowKernel::ClearMenShenBindingsForSeat(int32 Seat)
 {
 	for (auto& Pair : SeatProfiles)
@@ -854,7 +719,7 @@ bool FHKBattleFlowKernel::TestOnly_SetSeatProfile(int32 Seat, const FHKSeatComba
 
 bool FHKBattleFlowKernel::TestOnly_AddListener(const FHKFlowListenerSpec& Spec, uint64& OutSourceId, FString& OutError)
 {
-	if (!IsSupportedListenerAction(Spec.Action, true, OutError))
+	if (!ValidateListenerSpec(Spec, true, OutError))
 	{
 		return false;
 	}
@@ -944,7 +809,8 @@ bool FHKBattleFlowKernel::TestOnly_IsPoolSlotValid(EHKFlowFrameKind Kind, int32 
 	switch (Kind)
 	{
 	case EHKFlowFrameKind::StrikeAttack: return StrikePool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::DamageApply: return DamagePool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DamageApply:
+	case EHKFlowFrameKind::VitalityLoseHp: return DamagePool.Find(PoolIdx, Generation) != nullptr;
 	case EHKFlowFrameKind::DyingRescue: return DyingPool.Find(PoolIdx, Generation) != nullptr;
 	case EHKFlowFrameKind::DeathFinalize: return DeathPool.Find(PoolIdx, Generation) != nullptr;
 	case EHKFlowFrameKind::JudgmentFourStep: return JudgmentPool.Find(PoolIdx, Generation) != nullptr;

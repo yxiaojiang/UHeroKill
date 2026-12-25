@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头回归，零修改 HeroKillBattle.h 与既有 174 项旧测试。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -82,6 +83,7 @@ bool FHeroKillM4ReviewR6GroupSubsetTest::RunTest(const FString& Parameters)
 		// 合法逆时针全集 {1, 2}（或空列表由规则自动生成全集）按序结算席 1 -> 席 2，两人均掉血至 3
 		SubIn.TargetSeats = {};
 		TestTrue(TEXT("空目标列表由规则自动派生逆时针全集 {1,2}"), K.TryBeginTrick(SubIn, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("先问席 1"), K.GetOpenRequest().ResponderSeat, 1);
 		while (K.HasOpenRequest())
 		{
@@ -109,6 +111,7 @@ bool FHeroKillM4ReviewR6GroupSubsetTest::RunTest(const FString& Parameters)
 		ImmIn.BackingCardIds = { KImm.GetZones().GetHandCards(0)[0] }; ImmIn.TargetSeats = { 1, 2 }; ImmIn.Amount = 1;
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("全集带免疫席 2 受理"), KImm.TryBeginTrick(ImmIn, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(KImm);
 		FHKFlowDecisionSubmission Pass1; Pass1.BattleId = 99404ULL; Pass1.RequestSeq = KImm.GetOpenRequest().RequestSeq; Pass1.ResponderSeat = 1; Pass1.Kind = KImm.GetOpenFlowRequestKind(); Pass1.bAccept = false;
 		TestTrue(TEXT("席 1 放弃后直接收尾跳过免疫席 2"), KImm.SubmitDecision(Pass1, Err));
 		TestEqual(TEXT("席 1 掉血至 3"), KImm.FindPlayer(1)->CurrentHp, 3);
@@ -264,6 +267,7 @@ bool FHeroKillM4ReviewR6DataDrivenParamsTest::RunTest(const FString& Parameters)
 		DIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; DIn.TargetSeats = { 0 }; DIn.Amount = ClaimCount;
 		uint64 Ev = 0ULL;
 		const bool bOk = K.TryBeginTrick(DIn, Ev, Err);
+		if (bOk) HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("DrawCount 受理结果符合局内定义"), bOk, bExpectOk);
 		return K.GetZones().GetHandCards(0).Num();
 	};

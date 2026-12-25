@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头自动化测试，零修改旧战斗代码与既有 174 项测试。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -169,6 +170,7 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		DuelIn.ActorSeat = 0; DuelIn.Kind = EHKTrickKind::Duel; DuelIn.EffectiveCardId = TEXT("CARD_DUEL");
 		DuelIn.BackingCardIds = { DuelId }; DuelIn.TargetSeats = { 1 }; DuelIn.Amount = 1;
 		TestTrue(TEXT("打出决斗挂起于席 1 响应杀"), K.TryBeginTrick(DuelIn, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("挂起于 DuelResponseSlash"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DuelResponseSlash);
 
 		FHKFlowDecisionSubmission NativeShan = HeroKillKernelHardeningBTests::MakeSub(K, true);
@@ -260,6 +262,7 @@ bool FHeroKillKA05StrongTypedCardRolesTest::RunTest(const FString& Parameters)
 		GoodTrickConv.SourceKey = TEXT("SK_TRICK_OK");
 		FindInst(TEXT("SK_TRICK_OK"), GoodTrickConv.SourceInstanceId, GoodTrickConv.SourceGeneration);
 		TestTrue(TEXT("合法对照：授权 Trick 来源转化决斗成功"), K.TryBeginTrick(GoodTrickConv, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("转化决斗后席 0 手牌 3->2"), K.GetZones().GetHandCards(0).Num(), 2);
 		TestTrue(TEXT("决斗结束清理"), K.SubmitDecision(HeroKillKernelHardeningBTests::MakeSub(K, false), Err));
 		TestEqual(TEXT("决斗结清栈深为 0"), K.GetFrameStackDepth(), 0);
@@ -759,6 +762,7 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		CollIn.BackingCardIds = { CollCardId }; CollIn.TargetSeats = { 1 }; CollIn.CollateralVictimSeat = 2; CollIn.Amount = 1;
 		uint64 TrickEv = 0ULL;
 		TestTrue(TEXT("席 0 对席 1 发动借刀杀席 2"), K.TryBeginTrick(CollIn, TrickEv, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("挂起于借刀出杀窗口"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::CollateralStrikeOrYield);
 
 		FHKFlowDecisionSubmission EmbedSlash = HeroKillKernelHardeningBTests::MakeSub(K, true);
@@ -846,6 +850,7 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("打出五谷挂起选牌"), KH.TryBeginTrick(HIn, HEv, Err));
 		for (int32 Step = 0; Step < 2; ++Step)
 		{
+			HKFlowTestHelpers::DrainUniformNullifyDeclines(KH);
 			FHKFlowDecisionSubmission Pick = HeroKillKernelHardeningBTests::MakeSub(KH, true);
 			Pick.ChosenEntityCardId = KH.GetActiveHarvestPool()[0];
 			TestTrue(TEXT("五谷选牌"), KH.SubmitDecision(Pick, Err));

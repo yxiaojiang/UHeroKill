@@ -1,0 +1,483 @@
+// 版权与工程归属：HeroKill
+// 职责：实现 FHKBattleFlowKernel 的配装技能接入：开局装配、换槽、触发资格、确认后判定、效果队列与转化张数校验。
+// 依赖：HKBattleFlowKernel.h 与 HKLoadoutAssembly.h。
+// 生命周期边界：纯 C++ 隔离战斗内核编译单元，零 UObject、零浮点、零 I/O；子树挂起后从效果游标继续，不重复判定。
+
+#include "Kernel/HKBattleFlowKernel.h"
+
+namespace HKLoadoutFlowInternal
+{
+	/** 事件目标：伤害类取最终受伤者，受伤后取原始来源，攻击与回复取受影响者，阶段类没有目标。 */
+	int32 GetEventTarget(const FHKAtomicFactRecord& Fact)
+	{
+		switch (Fact.Moment)
+		{
+		case EHKAtomicMoment::H02:
+		case EHKAtomicMoment::H08:
+			return Fact.Participants.FinalDamagedSeat;
+		case EHKAtomicMoment::H09:
+			return Fact.Participants.OriginalSourceSeat;
+		default:
+			break;
+		}
+		const bool bHasTarget = Fact.Family == EHKAtomicFamily::A || Fact.Family == EHKAtomicFamily::H || Fact.Family == EHKAtomicFamily::L;
+		return bHasTarget ? Fact.Participants.AffectedSeat : INDEX_NONE;
+	}
+
+	bool HasQuota(const FHKSourceInstance& Inst, const FHKEffectiveSkill& Effective)
+	{
+		const FHeroKillSkillDefinition& Def = Effective.Definition;
+		// 重置时点为整局的技能不随回合清零，用整局计次对照上限。
+		const int32 UsedInWindow = Def.ResetTiming == EHeroKillSkillResetTiming::Match ? Inst.UsedThisMatch : Inst.UsedThisTurn;
+		return !Effective.bTurnLimitZeroed && !Effective.bMatchLimitZeroed
+			&& (Def.LimitPerTurn <= 0 || UsedInWindow < Def.LimitPerTurn)
+			&& (Def.LimitPerMatch <= 0 || Inst.UsedThisMatch < Def.LimitPerMatch);
+	}
+
+	int32 GetIntParam(const FHeroKillEffectSpec& Effect, const TCHAR* Name, int32 DefaultValue)
+	{
+		const FHeroKillEffectParamValue* Param = Effect.Params.Find(Name);
+		int32 Value = DefaultValue;
+		return (Param && Param->TryGetInt(Value)) ? Value : DefaultValue;
+	}
+}
+
+bool FHKBattleFlowKernel::InitializeStartLoadouts(
+	const FHKBattleFlowStartConfig& Config,
+	FHKSourceRegistry& LocalRegistry,
+	uint64& InOutLocalCommitSeq,
+	TMap<uint64, FHKFlowListenerSpec>& InOutListeners,
+	FHKLoadoutRuntime& OutRuntime,
+	FString& OutError) const
+{
+	OutRuntime.Reset();
+	if (Config.SeatLoadouts.IsEmpty())
+	{
+		return true;
+	}
+	for (const TPair<int32, FHKSeatLoadoutConfig>& Pair : Config.SeatLoadouts)
+	{
+		if (Config.SeatSealLoadouts.Contains(Pair.Key))
+		{
+			OutError = FString::Printf(TEXT("开局失败：座位 %d 同时提供了配装选择与手工主辅印绑定"), Pair.Key);
+			return false;
+		}
+	}
+	return OutRuntime.TryInitialize(Config.LoadoutCatalog, Config.SeatLoadouts, Config.Seats.Num(), LocalRegistry, InOutLocalCommitSeq, OutError)
+		&& SyncLoadoutListeners(OutRuntime, LocalRegistry, InOutListeners, OutError);
+}
+
+bool FHKBattleFlowKernel::SyncLoadoutListeners(
+	const FHKLoadoutRuntime& Runtime,
+	const FHKSourceRegistry& SourceRegistry,
+	TMap<uint64, FHKFlowListenerSpec>& InOutListeners,
+	FString& OutError)
+{
+	for (auto It = InOutListeners.CreateIterator(); It; ++It)
+	{
+		if (It.Value().Action == EHKFlowListenerAction::LoadoutSkill && !Runtime.FindSkill(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
+	for (const FHKLoadoutSkillInstance& Skill : Runtime.GetSkills())
+	{
+		const FHKSourceInstance* Inst = SourceRegistry.FindInstance(Skill.SourceInstanceId);
+		const FHeroKillSkillDefinition* Def = Runtime.FindSkillDefinition(Skill.SkillId);
+		if (!Inst || !Def)
+		{
+			OutError = FString::Printf(TEXT("配装技能 %s 缺少来源实例或定义"), *Skill.SkillId);
+			return false;
+		}
+		if (Inst->Spec.Channel != EHKSourceChannel::EventListener || InOutListeners.Contains(Skill.SourceInstanceId))
+		{
+			continue;
+		}
+		FHKFlowListenerSpec Listener;
+		Listener.Registration = Inst->Spec;
+		Listener.Action = EHKFlowListenerAction::LoadoutSkill;
+		Listener.bAskConfirm = Def->bAskBeforeRoll;
+		InOutListeners.Add(Skill.SourceInstanceId, MoveTemp(Listener));
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroKillSealSlot>& Slots, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
+	{
+		OutError = TEXT("对局未开始或已结束，无法修改印槽");
+		return false;
+	}
+	FHKLoadoutRuntime NextRuntime = LoadoutRuntime;
+	FHKSourceRegistry NextRegistry = Registry;
+	TMap<uint64, FHKFlowListenerSpec> NextListeners = ListenersBySourceId;
+	uint64 CommitSeq = NextCommitSeq;
+	if (!NextRuntime.TrySetSlots(Seat, Slots, NextRegistry, CommitSeq, OutError)
+		|| !SyncLoadoutListeners(NextRuntime, NextRegistry, NextListeners, OutError))
+	{
+		return false;
+	}
+	LoadoutRuntime = MoveTemp(NextRuntime);
+	Registry = MoveTemp(NextRegistry);
+	ListenersBySourceId = MoveTemp(NextListeners);
+	NextCommitSeq = CommitSeq;
+	return true;
+}
+
+bool FHKBattleFlowKernel::TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealSlot& Slot, FString& OutError)
+{
+	const FHKSeatLoadoutConfig* Config = LoadoutRuntime.FindSeat(Seat);
+	if (!Config)
+	{
+		OutError = FString::Printf(TEXT("座位 %d 没有配装，无法修改印槽"), Seat);
+		return false;
+	}
+	TArray<FHeroKillSealSlot> Slots = Config->Slots;
+	Slots.RemoveAll([&Slot](const FHeroKillSealSlot& Item) { return Item.Category == Slot.Category && Item.SlotIndex == Slot.SlotIndex; });
+	// 卸空槽也交给校验器检查类别与槽位范围。
+	Slots.Add(Slot);
+	return TrySetSeatLoadoutSlots(Seat, Slots, OutError);
+}
+
+TArray<FHeroKillSealBindingDiagnostic> FHKBattleFlowKernel::GetSeatLoadoutDiagnostics(int32 Seat, int32 TargetSeat) const
+{
+	return LoadoutRuntime.GetBindingDiagnostics(Seat, TargetSeat, Registry);
+}
+
+bool FHKBattleFlowKernel::EvaluateLoadoutSkill(const FHKSourceInstance& Inst, int32 TargetSeat, FHKEffectiveSkill& OutEffective, FString& OutReason) const
+{
+	const auto IsAlive = [this](int32 Seat) { return IsSeatAlive(Seat); };
+	if (!LoadoutRuntime.ResolveEffectiveSkill(Inst.SourceInstanceId, TargetSeat, Registry, IsAlive, OutEffective))
+	{
+		OutReason = TEXT("配装技能来源不存在、已失活或被封锁");
+		return false;
+	}
+	const FHeroKillSkillDefinition& Def = OutEffective.Definition;
+	const bool bTargetMismatch = TargetSeat == INDEX_NONE
+		// 转化技能的对象由随后的用牌入口校验，这里还没有目标。
+		? (Def.TargetRule == TEXT("Other") && !Inst.Spec.bAllowVirtualConvert)
+		: ((Def.TargetRule == TEXT("Self") && TargetSeat != Inst.Spec.OwnerSeat) || (Def.TargetRule == TEXT("Other") && TargetSeat == Inst.Spec.OwnerSeat));
+	if (bTargetMismatch || (TargetSeat != INDEX_NONE && Def.TargetRule != TEXT("None") && !IsSeatAlive(TargetSeat)))
+	{
+		OutReason = FString::Printf(TEXT("技能 %s 的目标不满足目标规则"), *Def.SkillId);
+		return false;
+	}
+	for (const FString& ConditionId : Def.ConditionIds)
+	{
+		if (!LoadoutRuntime.EvaluateCondition(OutEffective, ConditionId, Registry, IsAlive))
+		{
+			OutReason = FString::Printf(TEXT("技能 %s 的发动条件 %s 不成立"), *Def.SkillId, *ConditionId);
+			return false;
+		}
+	}
+	if (!FHKLoadoutRuntime::ValidateEffects(OutEffective, Inst.Spec.ListenMoment, OutReason))
+	{
+		return false;
+	}
+	if (Inst.Spec.bMandatory && OutEffective.GetTotalCostCount() > 0)
+	{
+		OutReason = FString::Printf(TEXT("强制触发技能 %s 不支持需要玩家选牌的费用配置"), *Def.SkillId);
+		return false;
+	}
+	if (!HKLoadoutFlowInternal::HasQuota(Inst, OutEffective))
+	{
+		OutReason = FString::Printf(TEXT("技能 %s 的次数额度已用尽"), *Def.SkillId);
+		return false;
+	}
+	if (Def.ReentryPolicy == EHeroKillSkillReentryPolicy::Deny)
+	{
+		for (const FFlowFrame& Frame : FrameStack)
+		{
+			const FWindowContext* Window = Frame.Kind == EHKFlowFrameKind::PostEventWindow ? WindowPool.Find(Frame.PoolIndex, Frame.PoolGeneration) : nullptr;
+			if (Window && Window->RunningLoadoutSourceId == Inst.SourceInstanceId)
+			{
+				OutReason = FString::Printf(TEXT("技能 %s 正在结算，禁止重入"), *Def.SkillId);
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::EvaluateLoadoutTrigger(const FHKSourceInstance& Inst, const FHKAtomicFactRecord& Fact, FHKEffectiveSkill& OutEffective, FString& OutReason) const
+{
+	const int32 Target = HKLoadoutFlowInternal::GetEventTarget(Fact);
+	if (EvaluateLoadoutSkill(Inst, Target, OutEffective, OutReason))
+	{
+		return true;
+	}
+	// 目标不符与次数用尽是正常不触发，不写隔离日志；定义或配置问题才保留原因。
+	const FString& Rule = OutEffective.Definition.TargetRule;
+	const bool bTargetMismatch = Target == INDEX_NONE ? Rule == TEXT("Other")
+		: ((Rule == TEXT("Self") && Target != Inst.Spec.OwnerSeat) || (Rule == TEXT("Other") && Target == Inst.Spec.OwnerSeat));
+	if (bTargetMismatch || !HKLoadoutFlowInternal::HasQuota(Inst, OutEffective))
+	{
+		OutReason.Reset();
+	}
+	return false;
+}
+
+bool FHKBattleFlowKernel::ValidateLoadoutCostCards(int32 Seat, const FHeroKillSkillDefinition& Def, const TArray<int32>& CardIds, FString& OutError) const
+{
+	TSet<int32> Seen;
+	for (int32 CardId : CardIds)
+	{
+		const FHeroKillEntityCard* Card = Zones.FindEntityCard(CardId);
+		if (Seen.Contains(CardId) || !Card || Card->Location.OwnerSeat != Seat
+			|| (Card->Location.Zone != EHeroKillCardZone::Hand && Card->Location.Zone != EHeroKillCardZone::Equipment))
+		{
+			OutError = TEXT("技能费用牌重复，或不属于本人手牌与装备区，零副作用拒绝");
+			return false;
+		}
+		Seen.Add(CardId);
+		if (Def.Cost.bHasRequiredColor
+			&& FHeroKillCardAttributeRules::DeriveColorFromSuit(QueryEffectiveSuit(Seat, *Card)) != Def.Cost.RequiredColor)
+		{
+			OutError = TEXT("技能费用牌的有效颜色不满足要求，零副作用拒绝");
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::ValidateLoadoutConvert(const FHKSourceInstance& Inst, int32 BackingCount, FString& OutError) const
+{
+	if (!LoadoutRuntime.FindSkill(Inst.SourceInstanceId))
+	{
+		return true;
+	}
+	FHKEffectiveSkill Effective;
+	if (!EvaluateLoadoutSkill(Inst, INDEX_NONE, Effective, OutError))
+	{
+		return false;
+	}
+	const FHeroKillSkillDefinition& Def = Effective.Definition;
+	if (Def.BaseProbBp < 10000 || !Effective.ProbModifiers.IsEmpty() || Def.Cost.DiscardCount > 0
+		|| Def.SealAttackRangeDelta != 0 || Def.SealTargetCountDelta != 0)
+	{
+		OutError = FString::Printf(TEXT("转化技能 %s 带有概率、弃牌费用、距离或目标数修正，当前不支持，拒绝发动"), *Def.SkillId);
+		return false;
+	}
+	if (BackingCount != Def.Cost.CardCount)
+	{
+		OutError = FString::Printf(TEXT("转化底牌张数不匹配（需 %d 张，实际 %d 张）"), Def.Cost.CardCount, BackingCount);
+		return false;
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::BeginLoadoutTrigger(const FHKCandidateEntry& Cand, const FHKAtomicFactRecord& Fact, uint64 WindowEventId)
+{
+	FWindowContext* Ctx = FrameStack.Num() > 0 && FrameStack.Last().EventId == WindowEventId
+		? WindowPool.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration) : nullptr;
+	const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
+	if (!Ctx || !Inst)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("BeginLoadoutTrigger"), TEXT("配装技能所在监听窗或来源实例已失效"));
+		return false;
+	}
+	if (!Ctx->LockedLoadout.IsSet())
+	{
+		FHKEffectiveSkill Effective;
+		FString Reason;
+		if (!EvaluateLoadoutTrigger(*Inst, Fact, Effective, Reason))
+		{
+			LogIsolatedListener(*Inst, Fact, Reason);
+			return true;
+		}
+		Ctx->LockedLoadout = MoveTemp(Effective);
+	}
+	Ctx->LoadoutFact = Fact;
+	return ExecuteLockedLoadoutSkill(WindowEventId);
+}
+
+bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
+{
+	FWindowContext* Ctx = FrameStack.Num() > 0 && FrameStack.Last().EventId == WindowEventId
+		? WindowPool.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration) : nullptr;
+	if (!Ctx || !Ctx->LockedLoadout.IsSet())
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ExecuteLockedLoadoutSkill"), TEXT("缺少已锁定的配装技能定义"));
+		return false;
+	}
+	const FHKEffectiveSkill Locked = MoveTemp(Ctx->LockedLoadout.GetValue());
+	Ctx->LockedLoadout.Reset();
+	const FHeroKillSkillDefinition& Def = Locked.Definition;
+	const FHKSourceInstance* Inst = Registry.FindInstance(Locked.SourceInstanceId);
+	// 费用子树可能让来源离场、被封锁或用掉额度；已付费用不退，但不再判定。
+	if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Locked.SourceGeneration
+		|| !Inst->DisableTokens.IsEmpty() || !HKLoadoutFlowInternal::HasQuota(*Inst, Locked))
+	{
+		ExecutionLog.Add(FString::Printf(TEXT("LoadoutSkillCancelled:%s:Seat=%d"), *Def.SkillId, Locked.OwnerSeat));
+		return true;
+	}
+
+	FString Error;
+	if (Def.CountPolicy == EHeroKillSkillCountPolicy::OnActivate && !Registry.TryConsumeQuota(Locked.SourceInstanceId, Error))
+	{
+		SealFault(EHKFaultCode::InternalWriteFailure, TEXT("LoadoutSkillQuota"), Error);
+		return false;
+	}
+	ExecutionLog.Add(FString::Printf(TEXT("WindowExec:%s:Seat=%d:Fact=%llu"), *Def.SkillId, Locked.OwnerSeat, Ctx->LoadoutFact.FactId));
+
+	FHKProbSourceSpec Roll;
+	Roll.SourceInstanceId = Locked.SourceInstanceId;
+	Roll.SourceGeneration = Locked.SourceGeneration;
+	Roll.OwnerSeat = Locked.OwnerSeat;
+	Roll.SkillId = Def.SkillId;
+	Roll.Level = FMath::Max(1, Locked.SkillLevel);
+	Roll.HookKind = EHKProbHookKind::LoadoutSkill;
+	Roll.UnitKind = Def.JudgmentUnit == EHeroKillSkillJudgmentUnit::PerTarget ? EHKProbUnitGranularity::PerTargetItem
+		: (Def.JudgmentUnit == EHeroKillSkillJudgmentUnit::PerDamageEvent ? EHKProbUnitGranularity::PerDamageEvent
+			: (Def.JudgmentUnit == EHeroKillSkillJudgmentUnit::PerDamagePoint ? EHKProbUnitGranularity::PerPointOrder : EHKProbUnitGranularity::PerCard));
+	Roll.BasePermyriad = Def.BaseProbBp;
+	Roll.Modifiers = Locked.ProbModifiers;
+	Roll.Force = NextLoadoutRollForce;
+	NextLoadoutRollForce = EHeroKillPermyriadForce::None;
+
+	FHKProbOpportunityContext Chance;
+	Chance.OpportunityKey = FString::Printf(TEXT("Loadout:%llu:%d"), WindowEventId, ++Ctx->LoadoutRollCount);
+	Chance.UnitId = Ctx->LoadoutFact.FactId;
+	Chance.AttackerSeat = Locked.OwnerSeat;
+	Chance.DefenderSeat = Locked.TargetSeat;
+	TArray<FHKProbJudgmentRecord> Records;
+	if (!ProbRuntime.EvaluateHookBatch({ Roll }, Chance, Rng, Records, Error) || Records.Num() != 1)
+	{
+		SealFault(EHKFaultCode::InternalWriteFailure, TEXT("LoadoutSkillRoll"), Error.IsEmpty() ? FString(TEXT("配装技能判定没有产生记录")) : Error);
+		return false;
+	}
+	for (const FString& Line : Records[0].LockedModifierLog)
+	{
+		ExecutionLog.Add(FString::Printf(TEXT("LoadoutRoll:%s:%s"), *Def.SkillId, *Line));
+	}
+	if (!Records[0].bSuccess)
+	{
+		return true;
+	}
+	if (Def.CountPolicy == EHeroKillSkillCountPolicy::OnSuccess && !Registry.TryConsumeQuota(Locked.SourceInstanceId, Error))
+	{
+		SealFault(EHKFaultCode::InternalWriteFailure, TEXT("LoadoutSkillQuota"), Error);
+		return false;
+	}
+
+	Ctx->LoadoutQueue.Reset();
+	Ctx->LoadoutCursor = 0;
+	Ctx->RunningLoadoutSourceId = Locked.SourceInstanceId;
+	const auto Enqueue = [&](const FHeroKillEffectSpec& Effect, bool bAppended, const FString& SourceKey, const FString& ModifierId)
+	{
+		FHKLoadoutEffectItem& Item = Ctx->LoadoutQueue.AddDefaulted_GetRef();
+		Item.Effect = Effect;
+		Item.OwnerSeat = Locked.OwnerSeat;
+		Item.EffectSeat = Locked.GetEffectSeat();
+		Item.SkillId = Def.SkillId;
+		Item.bAppended = bAppended;
+		Item.SourceKey = SourceKey;
+		Item.ModifierId = ModifierId;
+	};
+	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	{
+		Enqueue(Effect, false, FString(), FString());
+	}
+	for (const FHeroKillSealAppendedRuntimeEffect& Appended : Def.AppendedSealEffects)
+	{
+		Enqueue(Appended.Effect, true, Appended.SourceKey, Appended.ModifierId);
+	}
+	return RunLoadoutEffects(WindowEventId);
+}
+
+bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
+{
+	const int32 FrameIdx = FrameStack.Num() - 1;
+	if (FrameIdx < 0 || FrameStack[FrameIdx].EventId != WindowEventId)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("RunLoadoutEffects"), TEXT("配装技能效果队列不在栈顶监听窗"));
+		return false;
+	}
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	while (FWindowContext* Ctx = WindowPool.Find(PoolIdx, PoolGen))
+	{
+		if (Ctx->LoadoutCursor >= Ctx->LoadoutQueue.Num() || !IsSeatAlive(Ctx->LoadoutQueue[Ctx->LoadoutCursor].OwnerSeat))
+		{
+			Ctx->LoadoutQueue.Reset();
+			Ctx->LoadoutCursor = 0;
+			Ctx->RunningLoadoutSourceId = 0ULL;
+			return true;
+		}
+		// 先推进游标再执行：子树挂起后恢复时不会重复这一条。
+		const FHKLoadoutEffectItem Item = Ctx->LoadoutQueue[Ctx->LoadoutCursor++];
+		const FHKAtomicFactRecord Fact = Ctx->LoadoutFact;
+		if (!IsSeatAlive(Item.EffectSeat))
+		{
+			continue;
+		}
+		FString Error;
+		// 每条追加效果单独计一格预算，超限时该条零提交并封口。
+		if (Item.bAppended)
+		{
+			if (Budget.UsedCount + Budget.ReservedCount + 1 > Budget.MaxBudget)
+			{
+				SealFault(EHKFaultCode::BudgetExceeded, TEXT("LoadoutAppendedEffect"),
+					FString::Printf(TEXT("根预算超限，追加效果 %s（%s）未执行"), *Item.ModifierId, *Item.SourceKey));
+				return false;
+			}
+			if (!TryReserveAndConsumeBudget(1, TEXT("LoadoutAppendedEffect"), Error))
+			{
+				return false;
+			}
+		}
+		if (Item.Effect.HandlerId == TEXT("EFF_DRAW_CARDS"))
+		{
+			const int32 Count = HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("DrawCount"), 1);
+			if (Count > 0)
+			{
+				FHKDrawWriteInput Draw;
+				Draw.BattleId = BattleId;
+				Draw.RootEventId = CurrentRootEventId;
+				Draw.ParentEventId = WindowEventId;
+				Draw.EventId = NextEventId++;
+				Draw.BusinessBatchId = NextBatchId++;
+				Draw.CommitSeq = NextCommitSeq++;
+				Draw.ActorSeat = Item.OwnerSeat;
+				Draw.BeneficiarySeat = Item.EffectSeat;
+				if (Item.EffectSeat != Item.OwnerSeat)
+				{
+					Draw.DestinationKind = EHKDrawDestinationKind::DirectAssignHand;
+				}
+				Draw.TurnOwnerSeat = TurnOwnerSeat;
+				Draw.RequestedCount = Count;
+				Draw.Reason = EHKCardMoveReason::ExtraDraw;
+				Draw.ReasonTag = Item.SkillId;
+				FHKCardMoveWriteResult Result;
+				CommitDrawCards(MoveTemp(Draw), true, Result, Error);
+			}
+		}
+		else if (Item.Effect.HandlerId == TEXT("EFF_HEAL_HP"))
+		{
+			const int32 Heal = HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("Heal"), 1);
+			int32 Actual = 0;
+			// 满血或 0 点回复属于正常无收益，不中断后续效果。
+			if (Heal > 0)
+			{
+				ExecuteRecoverHpInCurrentRoot(Item.EffectSeat, Heal, Item.SkillId, WindowEventId, Actual, Error);
+			}
+		}
+		else if (Item.Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE"))
+		{
+			ApplyPendingDamageDelta(Fact, HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("DamageDelta"), 0), Item.SkillId);
+		}
+		if (Outcome == EHKBattleOutcome::Faulted)
+		{
+			return false;
+		}
+		ExecutionLog.Add(FString::Printf(TEXT("LoadoutEffect:%s:%s%s%s"), *Item.SkillId, *Item.Effect.HandlerId,
+			Item.bAppended ? TEXT(":Appended=") : TEXT(""), *Item.ModifierId));
+		if (Outcome != EHKBattleOutcome::InProgress || FrameStack.Num() > FrameIdx + 1)
+		{
+			return true;
+		}
+	}
+	SealFault(EHKFaultCode::InvalidFrameState, TEXT("RunLoadoutEffects"), TEXT("监听窗在效果结算中失效"));
+	return false;
+}

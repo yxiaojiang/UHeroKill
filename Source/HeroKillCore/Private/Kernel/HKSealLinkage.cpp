@@ -6,6 +6,25 @@
 #include "Kernel/HKSealLinkage.h"
 #include "Skills/HeroKillSkillCapabilityQuery.h"
 
+bool FHKSealLinkageRuntime::AreProbHooksConflicting(
+	EHKProbHookKind HookA,
+	const FString& CardA,
+	EHKProbHookKind HookB,
+	const FString& CardB)
+{
+	if (HookA == EHKProbHookKind::None || HookB == EHKProbHookKind::None || HookA != HookB)
+	{
+		return false;
+	}
+	if (HookA == EHKProbHookKind::GroupCardTrigger
+		&& !CardA.IsEmpty() && !CardB.IsEmpty()
+		&& !CardA.Equals(CardB, ESearchCase::CaseSensitive))
+	{
+		return false;
+	}
+	return true;
+}
+
 void FHKSealLinkageRuntime::Reset()
 {
 	BindingsBySeat.Reset();
@@ -26,15 +45,15 @@ bool FHKSealLinkageRuntime::TryBindSeatLoadoutAtomic(
 		return false;
 	}
 
-	// 1. 整批原子预检：唯一主印、槽位不重、等级 >= 1、Reject 策略不冲突。
+	// 1. 整批基础预检：席位合法、唯一主印、槽位非负且不重、等级 >= 1、独立辅印同组禁止重复。
 	int32 MainSealCount = 0;
 	TSet<int32> SeenSlots;
-	TMap<FString, EHKSourceMergePolicy> SeenPolicyByKey;
+	TArray<TPair<EHKProbHookKind, FString>> SeenIndependentHooks;
 	for (const FHKSealSlotBinding& B : Bindings)
 	{
-		if (B.SealId.IsEmpty() || B.SealLevel <= 0)
+		if (B.SealId.IsEmpty() || B.SealLevel <= 0 || B.SlotIndex < 0)
 		{
-			OutError = TEXT("印记 ID 为空或等级非法（须 >= 1），整批原子拒绝");
+			OutError = TEXT("印记 ID 为空、槽位非法或等级非法（须 >= 1），整批原子拒绝");
 			return false;
 		}
 		if (SeenSlots.Contains(B.SlotIndex))
@@ -52,31 +71,46 @@ bool FHKSealLinkageRuntime::TryBindSeatLoadoutAtomic(
 				return false;
 			}
 		}
-		const FString DupKey = FString::Printf(TEXT("%s::%s::%d"),
-			*B.TargetSkillId, *B.SealId, static_cast<int32>(B.Quadrant));
-		if (const EHKSourceMergePolicy* Prev = SeenPolicyByKey.Find(DupKey))
+		if (B.Quadrant == EHKSealQuadrant::IndependentSupportSeal && B.IndependentHookKind != EHKProbHookKind::None)
 		{
-			if (*Prev == EHKSourceMergePolicy::Reject || B.SameNamePolicy == EHKSourceMergePolicy::Reject)
+			if (B.IndependentBasePermyriad < 0 || B.IndependentBasePermyriad > 10000)
 			{
-				OutError = FString::Printf(TEXT("同主同名印记 %s 违反 Reject 策略，整批原子拒绝"), *B.SealId);
+				OutError = TEXT("独立辅印基础万分比非法，整批原子拒绝");
 				return false;
 			}
-		}
-		else
-		{
-			SeenPolicyByKey.Add(DupKey, B.SameNamePolicy);
+			for (const TPair<EHKProbHookKind, FString>& Seen : SeenIndependentHooks)
+			{
+				if (AreProbHooksConflicting(Seen.Key, Seen.Value, B.IndependentHookKind, B.IndependentRequiredEffectiveCardId))
+				{
+					OutError = FString::Printf(TEXT("座位 %d 禁止在配装中重复绑定同组独立辅印（Hook=%d，Seal=%s）"),
+						OwnerSeat, static_cast<int32>(B.IndependentHookKind), *B.SealId);
+					return false;
+				}
+			}
+			SeenIndependentHooks.Emplace(B.IndependentHookKind, B.IndependentRequiredEffectiveCardId);
 		}
 	}
 
-	// 2. 先注销该席位旧绑定，再按新配置统一登记到 FHKSourceRegistry。
+	// 2. 在影子注册表上执行完整卸载旧绑定 + 登记新批次（沿用 FHKSourceRegistry 统一同名策略与锚点规则），任一失败零副作用回退。
+	FHKSourceRegistry ScratchRegistry = Registry;
+	uint64 ScratchCommitSeq = InOutCommitSeq;
 	if (const TArray<FSeatSlotRecord>* OldRecs = RecordsBySeat.Find(OwnerSeat))
 	{
 		for (const FSeatSlotRecord& OldRec : *OldRecs)
 		{
-			if (OldRec.SourceInstanceId != 0ULL)
+			if (OldRec.SourceInstanceId == 0ULL)
 			{
-				FString IgnErr;
-				Registry.TryDeactivateSource(OldRec.SourceInstanceId, OldRec.SourceGeneration, InOutCommitSeq++, IgnErr);
+				continue;
+			}
+			FString IgnErr;
+			if (OldRec.bMergedIntoExisting)
+			{
+				bool bDeactivated = false;
+				ScratchRegistry.TryRemoveContributor(OldRec.SourceInstanceId, OldRec.ContributorId, ScratchCommitSeq++, bDeactivated, IgnErr);
+			}
+			else
+			{
+				ScratchRegistry.TryDeactivateSource(OldRec.SourceInstanceId, OldRec.SourceGeneration, ScratchCommitSeq++, IgnErr);
 			}
 		}
 	}
@@ -87,14 +121,22 @@ bool FHKSealLinkageRuntime::TryBindSeatLoadoutAtomic(
 	{
 		FHKSourceRegistrationSpec Spec;
 		Spec.OwnerSeat = OwnerSeat;
-		Spec.SkillId = B.TargetSkillId.IsEmpty() ? B.SealId : B.TargetSkillId;
+		// 主印与独立辅印以宿主/目标技能名入表（便于与同席原生 Reject 来源统一冲突校验）；附着辅印以自身 SealId 入表避免误撞宿主。
+		const bool bUseTargetSkillIdentity = B.bIsMainSeal || (B.Quadrant == EHKSealQuadrant::IndependentSupportSeal);
+		Spec.SkillId = (bUseTargetSkillIdentity && !B.TargetSkillId.IsEmpty()) ? B.TargetSkillId : B.SealId;
 		Spec.HandlerId = FString::Printf(TEXT("%s_Slot%d"), *B.SealId, B.SlotIndex);
 		Spec.Category = B.bIsMainSeal
 			? EHKSourceCategory::MainSeal
 			: (B.Quadrant == EHKSealQuadrant::IndependentSupportSeal
 				? EHKSourceCategory::IndependentSupportSeal
 				: EHKSourceCategory::MainSeal);
-		if (B.Quadrant == EHKSealQuadrant::AppendedSubEffect)
+		if (B.bIsMainSeal && B.bGrantsActiveSkill)
+		{
+			Spec.Channel = EHKSourceChannel::Active;
+			Spec.LimitPerTurn = FMath::Max(0, B.GrantedActiveLimitPerTurn);
+			Spec.bMandatory = B.bGrantedActiveMandatory;
+		}
+		else if (B.Quadrant == EHKSealQuadrant::AppendedSubEffect)
 		{
 			Spec.Channel = EHKSourceChannel::AppendedSubEffect;
 		}
@@ -106,21 +148,19 @@ bool FHKSealLinkageRuntime::TryBindSeatLoadoutAtomic(
 		{
 			Spec.Channel = EHKSourceChannel::Aura;
 		}
-		Spec.SameNamePolicy = EHKSourceMergePolicy::Independent;
-		Spec.ContributorId = B.StableModifierKey.IsEmpty() ? B.SealId : B.StableModifierKey;
+		Spec.SameNamePolicy = B.SameNamePolicy;
+		Spec.ContributorId = B.StableModifierKey.IsEmpty()
+			? FString::Printf(TEXT("%s_Slot%d"), *B.SealId, B.SlotIndex)
+			: B.StableModifierKey;
 		Spec.AnchorKey = FString::Printf(TEXT("SealSlot:%d:%s"), B.SlotIndex, *B.SealId);
 		Spec.LogicalSlotIndex = B.SlotIndex;
 
+		const int32 PrevInstCount = ScratchRegistry.GetAllInstances().Num();
 		uint64 SrcId = 0ULL;
 		uint32 SrcGen = 0U;
-		if (!Registry.TryRegisterSource(Spec, InOutCommitSeq++, SrcId, SrcGen, OutError))
+		if (!ScratchRegistry.TryRegisterSource(Spec, ScratchCommitSeq++, SrcId, SrcGen, OutError))
 		{
-			// 失败时回滚本次已注册实例，保持原子性。
-			for (const FSeatSlotRecord& Added : NewRecords)
-			{
-				FString IgnErr;
-				Registry.TryDeactivateSource(Added.SourceInstanceId, Added.SourceGeneration, InOutCommitSeq++, IgnErr);
-			}
+			// 影子注册表直接丢弃，原 Registry、CommitSeq、旧绑定及世代完全不变。
 			return false;
 		}
 
@@ -128,9 +168,14 @@ bool FHKSealLinkageRuntime::TryBindSeatLoadoutAtomic(
 		Rec.Binding = B;
 		Rec.SourceInstanceId = SrcId;
 		Rec.SourceGeneration = SrcGen;
+		Rec.ContributorId = Spec.ContributorId;
+		Rec.bMergedIntoExisting = (ScratchRegistry.GetAllInstances().Num() == PrevInstCount);
 		NewRecords.Add(MoveTemp(Rec));
 	}
 
+	// 3. 整批全部通过后一次性原子提交。
+	Registry = MoveTemp(ScratchRegistry);
+	InOutCommitSeq = ScratchCommitSeq;
 	BindingsBySeat.Add(OwnerSeat, Bindings);
 	RecordsBySeat.Add(OwnerSeat, MoveTemp(NewRecords));
 	return true;
@@ -192,6 +237,35 @@ FHKSealEffectiveSnapshot FHKSealLinkageRuntime::ResolveEffectiveSnapshot(
 		return Snap;
 	}
 
+	// 检查该席位对某自定义宿主技能是否存在合法宿主（主印或注册表中的其他活跃来源，内置牌名如 CARD_STRIKE 默认视为存在）。
+	auto HasActiveHostForSkill = [&](const FString& HostSkillId) -> bool
+	{
+		if (HostSkillId.IsEmpty() || HostSkillId.StartsWith(TEXT("CARD_")))
+		{
+			return true;
+		}
+		for (const FSeatSlotRecord& R : *Recs)
+		{
+			if (R.Binding.bIsMainSeal && (R.Binding.TargetSkillId == HostSkillId || R.Binding.SealId == HostSkillId))
+			{
+				const FHKSourceInstance* MInst = Registry.FindInstance(R.SourceInstanceId);
+				if (MInst && MInst->bActive && MInst->SourceGeneration == R.SourceGeneration && MInst->DisableTokens.IsEmpty())
+				{
+					return true;
+				}
+			}
+		}
+		for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+		{
+			if (Inst.bActive && Inst.bOwnerAlive && Inst.DisableTokens.IsEmpty()
+				&& Inst.Spec.OwnerSeat == OwnerSeat && Inst.Spec.SkillId == HostSkillId)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
 	// 收集本技能对应的所有活跃且未被封锁的来源，严格按稳定业务键排序（绝不依赖 SlotIndex 或注册序）。
 	TArray<const FSeatSlotRecord*> ActiveMatches;
 	for (const FSeatSlotRecord& Rec : *Recs)
@@ -204,6 +278,13 @@ FHKSealEffectiveSnapshot FHKSealLinkageRuntime::ResolveEffectiveSnapshot(
 		const bool bMatchesSkill = Rec.Binding.TargetSkillId.IsEmpty() || Rec.Binding.TargetSkillId == SkillId;
 		if (!bMatchesSkill)
 		{
+			continue;
+		}
+		const bool bIsAttachedSupport = !Rec.Binding.bIsMainSeal && Rec.Binding.Quadrant != EHKSealQuadrant::IndependentSupportSeal;
+		if (bIsAttachedSupport && !Rec.Binding.TargetSkillId.IsEmpty() && !HasActiveHostForSkill(Rec.Binding.TargetSkillId))
+		{
+			Snap.DiagnosticNotes.Add(FString::Printf(TEXT("InactiveOrphan:Slot=%d:Seal=%s:Target=%s"),
+				Rec.Binding.SlotIndex, *Rec.Binding.SealId, *Rec.Binding.TargetSkillId));
 			continue;
 		}
 		ActiveMatches.Add(&Rec);
@@ -249,12 +330,9 @@ FHKSealEffectiveSnapshot FHKSealLinkageRuntime::ResolveEffectiveSnapshot(
 
 		case EHKSealQuadrant::QuotaCostCondition:
 			Snap.EffectiveLimitPerTurn += B.ExtraLimitPerTurn;
-			// 强制技能禁止外部辅印为其强加选牌费用（隔离实杀强制成本契约）。
-			if (!bIsMandatorySkill || B.CostDiscardDelta <= 0)
-			{
-				Snap.EffectiveCostDiscardCount = FMath::Max(0, Snap.EffectiveCostDiscardCount + B.CostDiscardDelta);
-			}
-			else
+			// 费用按真实增量汇总；强制技能带选牌费用时由受理入口整项拒绝，绝不把加费当作不存在而免费生效。
+			Snap.EffectiveCostDiscardCount = FMath::Max(0, Snap.EffectiveCostDiscardCount + B.CostDiscardDelta);
+			if (bIsMandatorySkill && B.CostDiscardDelta > 0)
 			{
 				Snap.DiagnosticNotes.Add(FString::Printf(TEXT("MandatoryCostIsolated:%s:%s"), *SkillId, *ModKey));
 			}
@@ -280,6 +358,7 @@ FHKSealEffectiveSnapshot FHKSealLinkageRuntime::ResolveEffectiveSnapshot(
 				PSpec.HookKind = B.IndependentHookKind;
 				PSpec.UnitKind = B.IndependentUnitKind;
 				PSpec.BasePermyriad = B.IndependentBasePermyriad;
+				PSpec.RequiredEffectiveCardId = B.IndependentRequiredEffectiveCardId;
 				PSpec.bIsIndependentSupportSeal = true;
 				PSpec.bActive = true;
 				PSpec.bDisabled = false;
@@ -326,4 +405,129 @@ bool FHKSealLinkageRuntime::ExecuteAppendedSubEffects(
 const TArray<FHKSealSlotBinding>* FHKSealLinkageRuntime::FindSeatBindings(int32 OwnerSeat) const
 {
 	return BindingsBySeat.Find(OwnerSeat);
+}
+
+TArray<FString> FHKSealLinkageRuntime::GetSeatOrphanDiagnostics(int32 OwnerSeat, const FHKSourceRegistry& Registry) const
+{
+	TArray<FString> Result;
+	const TArray<FSeatSlotRecord>* Recs = RecordsBySeat.Find(OwnerSeat);
+	if (!Recs)
+	{
+		return Result;
+	}
+	for (const FSeatSlotRecord& Rec : *Recs)
+	{
+		const bool bIsAttachedSupport = !Rec.Binding.bIsMainSeal && Rec.Binding.Quadrant != EHKSealQuadrant::IndependentSupportSeal;
+		if (!bIsAttachedSupport || Rec.Binding.TargetSkillId.IsEmpty() || Rec.Binding.TargetSkillId.StartsWith(TEXT("CARD_")))
+		{
+			continue;
+		}
+		bool bHasHost = false;
+		for (const FSeatSlotRecord& Other : *Recs)
+		{
+			if (Other.Binding.bIsMainSeal && (Other.Binding.TargetSkillId == Rec.Binding.TargetSkillId || Other.Binding.SealId == Rec.Binding.TargetSkillId))
+			{
+				const FHKSourceInstance* MInst = Registry.FindInstance(Other.SourceInstanceId);
+				if (MInst && MInst->bActive && MInst->SourceGeneration == Other.SourceGeneration && MInst->DisableTokens.IsEmpty())
+				{
+					bHasHost = true;
+					break;
+				}
+			}
+		}
+		if (!bHasHost)
+		{
+			for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+			{
+				if (Inst.bActive && Inst.bOwnerAlive && Inst.DisableTokens.IsEmpty()
+					&& Inst.Spec.OwnerSeat == OwnerSeat && Inst.Spec.SkillId == Rec.Binding.TargetSkillId)
+				{
+					bHasHost = true;
+					break;
+				}
+			}
+		}
+		if (!bHasHost)
+		{
+			Result.Add(FString::Printf(TEXT("InactiveOrphan:Slot=%d:Seal=%s:Target=%s"),
+				Rec.Binding.SlotIndex, *Rec.Binding.SealId, *Rec.Binding.TargetSkillId));
+		}
+	}
+	return Result;
+}
+
+bool FHKSealLinkageRuntime::TryFindGrantedMainSealActiveSkill(
+	int32 OwnerSeat,
+	const FString& SkillId,
+	const FHKSourceRegistry& Registry,
+	FHKSealSlotBinding& OutBinding,
+	uint64& OutSourceInstanceId) const
+{
+	OutSourceInstanceId = 0ULL;
+	const TArray<FSeatSlotRecord>* Recs = RecordsBySeat.Find(OwnerSeat);
+	if (!Recs || SkillId.IsEmpty())
+	{
+		return false;
+	}
+	for (const FSeatSlotRecord& Rec : *Recs)
+	{
+		if (!Rec.Binding.bIsMainSeal || !Rec.Binding.bGrantsActiveSkill)
+		{
+			continue;
+		}
+		const FString GrantedId = !Rec.Binding.TargetSkillId.IsEmpty() ? Rec.Binding.TargetSkillId : Rec.Binding.SealId;
+		if (!GrantedId.Equals(SkillId, ESearchCase::CaseSensitive))
+		{
+			continue;
+		}
+		const FHKSourceInstance* Inst = Registry.FindInstance(Rec.SourceInstanceId);
+		if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Rec.SourceGeneration || !Inst->DisableTokens.IsEmpty())
+		{
+			return false;
+		}
+		OutBinding = Rec.Binding;
+		OutSourceInstanceId = Rec.SourceInstanceId;
+		return true;
+	}
+	return false;
+}
+
+void FHKSealLinkageRuntime::CollectActiveIndependentProbSources(
+	int32 OwnerSeat,
+	const FHKSourceRegistry& Registry,
+	TArray<FHKProbSourceSpec>& OutSources) const
+{
+	const TArray<FSeatSlotRecord>* Recs = RecordsBySeat.Find(OwnerSeat);
+	if (!Recs)
+	{
+		return;
+	}
+	for (const FSeatSlotRecord& Rec : *Recs)
+	{
+		if (Rec.Binding.Quadrant != EHKSealQuadrant::IndependentSupportSeal
+			|| Rec.Binding.IndependentHookKind == EHKProbHookKind::None)
+		{
+			continue;
+		}
+		const FHKSourceInstance* Inst = Registry.FindInstance(Rec.SourceInstanceId);
+		if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Rec.SourceGeneration || !Inst->DisableTokens.IsEmpty())
+		{
+			continue;
+		}
+		FHKProbSourceSpec PSpec;
+		PSpec.SourceInstanceId = Rec.SourceInstanceId;
+		PSpec.SourceGeneration = Rec.SourceGeneration;
+		PSpec.OwnerSeat = OwnerSeat;
+		PSpec.SkillId = Rec.Binding.SealId;
+		PSpec.Level = Rec.Binding.SealLevel;
+		PSpec.HandlerIndex = 0;
+		PSpec.HookKind = Rec.Binding.IndependentHookKind;
+		PSpec.UnitKind = Rec.Binding.IndependentUnitKind;
+		PSpec.BasePermyriad = Rec.Binding.IndependentBasePermyriad;
+		PSpec.RequiredEffectiveCardId = Rec.Binding.IndependentRequiredEffectiveCardId;
+		PSpec.bIsIndependentSupportSeal = true;
+		PSpec.bActive = true;
+		PSpec.bDisabled = false;
+		OutSources.Add(MoveTemp(PSpec));
+	}
 }

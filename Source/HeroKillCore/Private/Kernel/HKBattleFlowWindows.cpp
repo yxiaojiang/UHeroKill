@@ -5,12 +5,54 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
-bool FHKBattleFlowKernel::CanSeatPayDiscardCost(int32 Seat) const
+bool FHKBattleFlowKernel::CanSeatPayDiscardCost(int32 Seat, int32 RequiredCount) const
 {
-	return Zones.GetHandCards(Seat).Num() > 0 || Zones.GetAllEquipmentCards(Seat).Num() > 0;
+	if (RequiredCount <= 0)
+	{
+		return true;
+	}
+	return (Zones.GetHandCards(Seat).Num() + Zones.GetAllEquipmentCards(Seat).Num()) >= RequiredCount;
 }
 
-bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandidateEntry& Entry, bool& bOutTransientShortage, FString& OutReason) const
+int32 FHKBattleFlowKernel::GetEffectiveListenerCostCount(const FHKFlowListenerSpec& Spec, const FHKSourceInstance& Inst, const FHKAtomicFactRecord& Fact) const
+{
+	if (Spec.Action == EHKFlowListenerAction::LoadoutSkill)
+	{
+		FHKEffectiveSkill Effective;
+		FString IgnoredReason;
+		return EvaluateLoadoutTrigger(Inst, Fact, Effective, IgnoredReason) ? Effective.GetTotalCostCount() : 0;
+	}
+	const int32 BaseCost = Spec.bRequireDiscardCost ? 1 : 0;
+	if (Inst.Spec.SkillId.IsEmpty())
+	{
+		return BaseCost;
+	}
+	const FHKSealEffectiveSnapshot Snap = SealLinkage.ResolveEffectiveSnapshot(
+		Inst.Spec.OwnerSeat, Inst.Spec.SkillId, Inst.Spec.LimitPerTurn, BaseCost, Spec.Registration.bMandatory, Registry);
+	return FMath::Max(0, Snap.EffectiveCostDiscardCount);
+}
+
+bool FHKBattleFlowKernel::IsMandatoryListenerBlockedByCost(const FHKFlowListenerSpec& Spec, const FHKSourceInstance& Inst, const FHKAtomicFactRecord& Fact, FString& OutReason) const
+{
+	if (!Spec.Registration.bMandatory || Spec.Action == EHKFlowListenerAction::LoadoutSkill || GetEffectiveListenerCostCount(Spec, Inst, Fact) <= 0)
+	{
+		return false;
+	}
+	OutReason = FString::Printf(TEXT("强制触发技能 %s 不支持需要玩家选牌的费用配置"), *Inst.Spec.SkillId);
+	return true;
+}
+
+void FHKBattleFlowKernel::LogIsolatedListener(const FHKSourceInstance& Inst, const FHKAtomicFactRecord& Fact, const FString& Reason)
+{
+	if (Reason.IsEmpty())
+	{
+		return;
+	}
+	ExecutionLog.AddUnique(FString::Printf(TEXT("ListenerSkipped:Fact=%llu:Source=%llu:Skill=%s:Seat=%d:%s"),
+		Fact.FactId, Inst.SourceInstanceId, *Inst.Spec.SkillId, Inst.Spec.OwnerSeat, *Reason));
+}
+
+bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, bool& bOutTransientShortage, FString& OutReason) const
 {
 	bOutTransientShortage = false;
 	const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Entry.SourceInstanceId);
@@ -24,17 +66,25 @@ bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandid
 		OutReason = TEXT("来源已离场/封锁/阵亡");
 		return false;
 	}
-	if (Spec->Registration.bMandatory && Spec->bRequireDiscardCost)
+	if (IsMandatoryListenerBlockedByCost(*Spec, *Inst, Fact, OutReason))
 	{
-		OutReason = TEXT("强制监听禁止带选牌费用");
 		return false;
 	}
-	if (!Registry.HasAvailableQuota(Entry.SourceInstanceId))
+	if (Spec->Action == EHKFlowListenerAction::LoadoutSkill)
+	{
+		FHKEffectiveSkill Effective;
+		if (!EvaluateLoadoutTrigger(*Inst, Fact, Effective, OutReason))
+		{
+			return false;
+		}
+	}
+	if (!HasAvailableQuotaWithSeals(*Inst))
 	{
 		OutReason = TEXT("来源本回合或整局限次已耗尽");
 		return false;
 	}
-	if (Spec->bRequireDiscardCost && !CanSeatPayDiscardCost(Entry.OwnerSeat))
+	const int32 EffCost = GetEffectiveListenerCostCount(*Spec, *Inst, Fact);
+	if (EffCost > 0 && !CanSeatPayDiscardCost(Entry.OwnerSeat, EffCost))
 	{
 		bOutTransientShortage = true;
 		OutReason = TEXT("当前无可用手牌或装备牌支付监听费用");
@@ -43,7 +93,10 @@ bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandid
 	return true;
 }
 
-void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(const FHKAtomicFactRecord& Fact, TArray<FHKCandidateEntry>& OutFiltered) const
+void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(
+	const FHKAtomicFactRecord& Fact,
+	TArray<FHKCandidateEntry>& OutFiltered,
+	TArray<TPair<uint64, FString>>* OutIsolated) const
 {
 	OutFiltered.Reset();
 	TArray<FHKCandidateEntry> RawCands;
@@ -60,12 +113,7 @@ void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(const FHKAtomicFactRe
 		{
 			continue;
 		}
-		if (!Registry.HasAvailableQuota(Cand.SourceInstanceId))
-		{
-			continue;
-		}
-		// 带选牌费用的强制触发定义违反交互契约，受理阶段直接排除（零消耗零计次零收益，战斗继续）。
-		if (Spec->Registration.bMandatory && Spec->bRequireDiscardCost)
+		if (!HasAvailableQuotaWithSeals(*Inst))
 		{
 			continue;
 		}
@@ -94,6 +142,22 @@ void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(const FHKAtomicFactRe
 		{
 			continue;
 		}
+		// 强制技能带选牌费用，或配装技能当前定义不可执行时整项隔离：零消耗、零计次、零抽样，父流程继续。
+		FString IsolateReason;
+		bool bIsolated = IsMandatoryListenerBlockedByCost(*Spec, *Inst, Fact, IsolateReason);
+		if (!bIsolated && Spec->Action == EHKFlowListenerAction::LoadoutSkill)
+		{
+			FHKEffectiveSkill Effective;
+			bIsolated = !EvaluateLoadoutTrigger(*Inst, Fact, Effective, IsolateReason);
+		}
+		if (bIsolated)
+		{
+			if (OutIsolated)
+			{
+				OutIsolated->Emplace(Cand.SourceInstanceId, IsolateReason);
+			}
+			continue;
+		}
 		OutFiltered.Add(Cand);
 	}
 }
@@ -108,7 +172,7 @@ bool FHKBattleFlowKernel::HasAnyExecutableListenerForProjections(const TArray<FH
 		{
 			bool bTransient = false;
 			FString Reason;
-			if (IsListenerCandidateCurrentlyExecutable(Cand, bTransient, Reason))
+			if (IsListenerCandidateCurrentlyExecutable(Cand, Fact, bTransient, Reason))
 			{
 				return true;
 			}
@@ -203,6 +267,16 @@ bool FHKBattleFlowKernel::PublishAndPushWindow(
 	for (const FHKAtomicFactRecord& P : Projections)
 	{
 		PublishedFacts.Add(P);
+		TArray<FHKCandidateEntry> IgnoredCandidates;
+		TArray<TPair<uint64, FString>> Isolated;
+		CollectFilteredCandidatesForFact(P, IgnoredCandidates, &Isolated);
+		for (const TPair<uint64, FString>& Item : Isolated)
+		{
+			if (const FHKSourceInstance* Inst = Registry.FindInstance(Item.Key))
+			{
+				LogIsolatedListener(*Inst, P, Item.Value);
+			}
+		}
 	}
 
 	if (!bHasAnyMatchingListener)
@@ -294,6 +368,20 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
+	// 配装技能的主动结算与未完成效果队列：子树结清后从原游标继续，绝不重掷或重复已提交的效果。
+	if (Ctx->bPendingActiveLoadout || Ctx->LoadoutCursor < Ctx->LoadoutQueue.Num())
+	{
+		const bool bStartActive = Ctx->bPendingActiveLoadout;
+		Ctx->bPendingActiveLoadout = false;
+		if (!(bStartActive ? ExecuteLockedLoadoutSkill(FrameEventId) : RunLoadoutEffects(FrameEventId)) || Outcome == EHKBattleOutcome::Faulted)
+		{
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = WindowPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
 	// B74：技能选牌费用移牌子树结清后，复核来源活跃态与双限额（防子树抢占额度），再执行本体效果。
 	if (Ctx->bPendingExecuteAfterCost)
 	{
@@ -302,7 +390,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
 		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
 		if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Cand.SourceGeneration
-			|| Inst->DisableTokens.Num() > 0 || !Registry.HasAvailableQuota(Cand.SourceInstanceId))
+			|| Inst->DisableTokens.Num() > 0 || !HasAvailableQuotaWithSeals(*Inst)
+			|| (Spec->Registration.bMandatory && GetEffectiveListenerCostCount(*Spec, *Inst, Ctx->Projections[Ctx->ProjIdx]) > 0))
 		{
 			Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Invalidated);
 		}
@@ -323,20 +412,31 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		}
 	}
 
-	auto IsExecPred = [this](const FHKCandidateEntry& Entry) -> bool
+	FHKAtomicFactRecord LiveFact;
+	auto IsExecPred = [this, &LiveFact](const FHKCandidateEntry& Entry) -> bool
 	{
 		bool bTransient = false;
 		FString IgnReason;
-		return IsListenerCandidateCurrentlyExecutable(Entry, bTransient, IgnReason);
+		return IsListenerCandidateCurrentlyExecutable(Entry, LiveFact, bTransient, IgnReason);
 	};
-	auto RecheckFn = [this](const FHKCandidateEntry& Entry, bool& bOutTransient, FString& OutReason) -> bool
+	auto RecheckFn = [this, &LiveFact](const FHKCandidateEntry& Entry, bool& bOutTransient, FString& OutReason) -> bool
 	{
-		return IsListenerCandidateCurrentlyExecutable(Entry, bOutTransient, OutReason);
+		if (IsListenerCandidateCurrentlyExecutable(Entry, LiveFact, bOutTransient, OutReason))
+		{
+			return true;
+		}
+		const FHKSourceInstance* Inst = Registry.FindInstance(Entry.SourceInstanceId);
+		if (Inst && !bOutTransient)
+		{
+			LogIsolatedListener(*Inst, LiveFact, OutReason);
+		}
+		return false;
 	};
 
 	while (Ctx->ProjIdx < Ctx->Projections.Num())
 	{
 		const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
+		LiveFact = FactCopy;
 		if (!Ctx->bSchedulerInit)
 		{
 			TArray<FHKCandidateEntry> Filtered;
@@ -401,13 +501,15 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		}
 
 		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(NextCand.SourceInstanceId);
-		if (!Spec || (Spec->Registration.bMandatory && Spec->bRequireDiscardCost))
+		const FHKSourceInstance* NextInst = Registry.FindInstance(NextCand.SourceInstanceId);
+		if (!Spec || !NextInst)
 		{
 			Ctx->Scheduler.SetOpportunityStatus(NextCand.OpportunityKey, EHKOpportunityStatus::Invalidated);
 			continue;
 		}
+		const int32 EffNextCost = GetEffectiveListenerCostCount(*Spec, *NextInst, FactCopy);
 		// 带选牌费用的可选监听即使配置关闭确认，也必须强制进入支付确认流程，严禁绕过选牌费用。
-		if ((Spec->bAskConfirm || Spec->bRequireDiscardCost) && !NextCand.bMandatory)
+		if ((Spec->bAskConfirm || EffNextCost > 0) && !NextCand.bMandatory)
 		{
 			Ctx->bWaitingConfirm = true;
 			Ctx->WaitingCand = NextCand;
@@ -475,11 +577,12 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			OutError = TEXT("同席同级自选序必须提供当前签发的令牌序列");
 			return false;
 		}
-		auto IsExecPred = [this](const FHKCandidateEntry& Entry) -> bool
+		const FHKAtomicFactRecord OrderFact = Ctx->Projections[Ctx->ProjIdx];
+		auto IsExecPred = [this, &OrderFact](const FHKCandidateEntry& Entry) -> bool
 		{
 			bool bTransient = false;
 			FString IgnReason;
-			return IsListenerCandidateCurrentlyExecutable(Entry, bTransient, IgnReason);
+			return IsListenerCandidateCurrentlyExecutable(Entry, OrderFact, bTransient, IgnReason);
 		};
 		if (!Ctx->Scheduler.TryApplyOwnerOrderChoice(Sub.ResponderSeat, Ordered, IsExecPred, OutError))
 		{
@@ -512,7 +615,7 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
 		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
 		if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Cand.SourceGeneration
-			|| Inst->DisableTokens.Num() > 0 || !Registry.HasAvailableQuota(Cand.SourceInstanceId))
+			|| Inst->DisableTokens.Num() > 0 || !HasAvailableQuotaWithSeals(*Inst))
 		{
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
@@ -522,32 +625,84 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		}
 		const FHKFlowListenerSpec SpecCopy = *Spec;
 		const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
+		// 配装技能在确认这一刻锁定唯一有效定义：费用、阈值、修正流水与收益全部取自同一份结果，之后换槽不再改写。
+		const bool bLoadoutSkill = SpecCopy.Action == EHKFlowListenerAction::LoadoutSkill;
+		FHKEffectiveSkill LockedSkill;
+		if (bLoadoutSkill)
+		{
+			FString SkipReason;
+			if (!EvaluateLoadoutTrigger(*Inst, FactCopy, LockedSkill, SkipReason))
+			{
+				LogIsolatedListener(*Inst, FactCopy, SkipReason);
+				OpenRequest.Reset();
+				OpenFlowRequestKind = EHKFlowRequestKind::None;
+				Ctx->bWaitingConfirm = false;
+				Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Invalidated);
+				return true;
+			}
+		}
+		const int32 EffCostCount = bLoadoutSkill ? LockedSkill.GetTotalCostCount() : GetEffectiveListenerCostCount(SpecCopy, *Inst, FactCopy);
 		const bool bAllowTestConfirm =
 #if WITH_DEV_AUTOMATION_TESTS
 			true;
 #else
 			false;
 #endif
-		if (!IsSupportedListenerAction(SpecCopy.Action, bAllowTestConfirm, OutError))
+		if (!bLoadoutSkill && !IsSupportedListenerAction(SpecCopy.Action, bAllowTestConfirm, OutError))
 		{
 			return false;
 		}
-		if (SpecCopy.bRequireDiscardCost)
+		if (EffCostCount > 0)
 		{
-			const FHeroKillEntityCard* CostCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-			if (!CostCard || CostCard->Location.OwnerSeat != Sub.ResponderSeat
-				|| (CostCard->Location.Zone != EHeroKillCardZone::Hand && CostCard->Location.Zone != EHeroKillCardZone::Equipment))
+			TArray<int32> CostIds;
+			if (Sub.ChosenEntityCardIds.Num() > 0)
 			{
-				OutError = TEXT("技能发动费用必须为应答席本人手牌或装备牌，保留原请求");
+				CostIds = Sub.ChosenEntityCardIds;
+			}
+			else if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
+			{
+				CostIds.Add(Sub.ChosenEntityCardId);
+			}
+			if (CostIds.Num() != EffCostCount)
+			{
+				OutError = FString::Printf(TEXT("技能发动费用张数不匹配（需 %d 张，实际 %d 张），保留原请求"), EffCostCount, CostIds.Num());
 				return false;
+			}
+			if (bLoadoutSkill && !ValidateLoadoutCostCards(Sub.ResponderSeat, LockedSkill.Definition, CostIds, OutError))
+			{
+				return false;
+			}
+			// 写前完成全部张数、去重、归属与区域校验，通过后才递增事件/批次/提交序号，确保拒绝零副作用。
+			TArray<FHeroKillCardMoveItem> CostItems;
+			CostItems.Reserve(CostIds.Num());
+			TSet<int32> SeenCostIds;
+			for (int32 CostId : CostIds)
+			{
+				if (SeenCostIds.Contains(CostId))
+				{
+					OutError = TEXT("技能发动费用包含重复牌，保留原请求");
+					return false;
+				}
+				SeenCostIds.Add(CostId);
+				const FHeroKillEntityCard* CostCard = Zones.FindEntityCard(CostId);
+				if (!CostCard || CostCard->Location.OwnerSeat != Sub.ResponderSeat
+					|| (CostCard->Location.Zone != EHeroKillCardZone::Hand && CostCard->Location.Zone != EHeroKillCardZone::Equipment))
+				{
+					OutError = TEXT("技能发动费用必须为应答席本人手牌或装备牌，保留原请求");
+					return false;
+				}
+				FHeroKillCardMoveItem CostItem;
+				CostItem.EntityCardId = CostCard->EntityCardId;
+				CostItem.FromLocation = CostCard->Location;
+				CostItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+				CostItems.Add(CostItem);
 			}
 			FHKCardMoveWriteInput CostIn;
 			CostIn.BattleId = BattleId; CostIn.RootEventId = CurrentRootEventId; CostIn.ParentEventId = FrameEventId; CostIn.EventId = NextEventId++;
 			CostIn.BusinessBatchId = NextBatchId++; CostIn.CommitSeq = NextCommitSeq++;
 			CostIn.ActorSeat = Sub.ResponderSeat; CostIn.TurnOwnerSeat = TurnOwnerSeat;
 			CostIn.Reason = EHKCardMoveReason::CostPayment; CostIn.ReasonTag = Cand.SkillId;
-			FHeroKillCardMoveItem CostItem; CostItem.EntityCardId = CostCard->EntityCardId; CostItem.FromLocation = CostCard->Location; CostItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			CostIn.BatchRequest.Items.Add(CostItem);
+			CostIn.BatchRequest.Items = MoveTemp(CostItems);
 			FHKCardMoveWriteResult CostRes;
 			if (!CommitCardMove(MoveTemp(CostIn), true, CostRes, OutError))
 			{
@@ -558,9 +713,18 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			Ctx = WindowPool.Find(PoolIdx, PoolGen);
 			if (!Ctx) return false;
 		}
+		else if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId || Sub.ChosenEntityCardIds.Num() > 0)
+		{
+			OutError = TEXT("当前监听发动无需选牌费用，禁止附加费用牌，保留原请求");
+			return false;
+		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingConfirm = false;
+		if (bLoadoutSkill)
+		{
+			Ctx->LockedLoadout = MoveTemp(LockedSkill);
+		}
 		if (HasPushedChildAbove(FrameIdx, FrameEventId))
 		{
 			Ctx->bPendingExecuteAfterCost = true;
@@ -581,6 +745,10 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 
 bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& Cand, const FHKFlowListenerSpec& Spec, const FHKAtomicFactRecord& Fact, uint64 WindowEventId)
 {
+	if (Spec.Action == EHKFlowListenerAction::LoadoutSkill)
+	{
+		return BeginLoadoutTrigger(Cand, Fact, WindowEventId);
+	}
 	int32 TargetSeat = Cand.OwnerSeat;
 	bool bDeferred = false;
 	if (!FHKAtomicFactBuilder::TryResolveEffectTarget(Fact.Participants, Cand.OwnerSeat, Spec.Registration.EffectTargetRule, TargetSeat, bDeferred))
@@ -603,14 +771,16 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	{
 		return true;
 	}
+	const FHKSourceInstance* QuotaInst = Registry.FindInstance(Cand.SourceInstanceId);
+	const int32 EffListenerLimit = QuotaInst ? GetEffectiveTurnLimitForInstance(*QuotaInst) : 0;
 	if (!Spec.bCountOnSuccessOnly)
 	{
-		if (!Registry.TryConsumeQuota(Cand.SourceInstanceId, IgnoredErr))
+		if (!Registry.TryConsumeQuotaWithLimit(Cand.SourceInstanceId, EffListenerLimit, IgnoredErr))
 		{
 			return true;
 		}
 	}
-	else if (!Registry.HasAvailableQuota(Cand.SourceInstanceId))
+	else if (!QuotaInst || !HasAvailableQuotaWithSeals(*QuotaInst))
 	{
 		return true;
 	}
@@ -694,6 +864,10 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			uint64 StrikeEv = 0ULL;
 			bActionSucceeded = BeginStrikeInternal(StrikeIn, true, StrikeEv, IgnoredErr, nullptr, 0ULL, true);
 		}
+	}
+	else if (Spec.Action == EHKFlowListenerAction::ModifyDamageDelta)
+	{
+		bActionSucceeded = ApplyPendingDamageDelta(Fact, Spec.IntParam, Cand.SkillId);
 	}
 	else if (Spec.Action == EHKFlowListenerAction::ReplaceNormalDraw)
 	{
@@ -779,20 +953,56 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 	else if (Spec.Action == EHKFlowListenerAction::BeginSpecialInteraction)
 	{
-		FHKSpecialInteractionInput SIn;
-		SIn.Kind = Spec.NestedSpecialKind;
-		SIn.ActorSeat = Cand.OwnerSeat;
-		SIn.TargetSeat = TargetSeat;
-		if (Spec.NestedSpecialKind == EHKSpecialInteractionKind::DirectAssignDraw)
+		// 由规则签发单次机会授权并传递给嵌套特殊交互子帧，失败时回收未用授权且保持父窗口游标单次推进。
+		EHKSourceAuthPurpose NestedPurpose = EHKSourceAuthPurpose::SpecialPindian;
+		if (Spec.NestedSpecialKind == EHKSpecialInteractionKind::Gongxin) NestedPurpose = EHKSourceAuthPurpose::SpecialGongxin;
+		else if (Spec.NestedSpecialKind == EHKSpecialInteractionKind::DirectAssignDraw) NestedPurpose = EHKSourceAuthPurpose::SpecialDirectAssign;
+
+		const int32 AssignCount = FMath::Max(1, Spec.IntParam);
+		FHKSourceRegistrationSpec OppSpec;
+		OppSpec.OwnerSeat = Cand.OwnerSeat;
+		OppSpec.SkillId = FString::Printf(TEXT("%s_Opp_%llu"), Cand.SkillId.IsEmpty() ? TEXT("NestedSpecial") : *Cand.SkillId, WindowEventId);
+		OppSpec.HandlerId = FString::Printf(TEXT("NestedSpecial_%llu"), WindowEventId);
+		OppSpec.Category = EHKSourceCategory::Status;
+		OppSpec.Channel = EHKSourceChannel::Active;
+		OppSpec.SameNamePolicy = EHKSourceMergePolicy::Independent;
+		OppSpec.AnchorKey = FString::Printf(TEXT("NestedSpecialOpp:%llu:%d"), WindowEventId, Cand.OwnerSeat);
+		OppSpec.bAllowZeroBacking = true;
+		OppSpec.bSingleUseOpportunity = true;
+		OppSpec.BoundTurnNumber = TurnNumber;
+		OppSpec.MaxAssignDrawCount = AssignCount;
+		OppSpec.AllowedAuthPurposes.Add(NestedPurpose);
+
+		uint64 MintedAuthId = 0ULL;
+		uint32 MintedAuthGen = 0U;
+		if (Registry.TryRegisterSource(OppSpec, NextCommitSeq++, MintedAuthId, MintedAuthGen, IgnoredErr))
 		{
-			const int32 AssignCount = FMath::Max(1, Spec.IntParam);
-			for (int32 i = 0; i < AssignCount; ++i)
+			FHKSpecialInteractionInput SIn;
+			SIn.Kind = Spec.NestedSpecialKind;
+			SIn.ActorSeat = Cand.OwnerSeat;
+			SIn.TargetSeat = TargetSeat;
+			SIn.SourceKey = OppSpec.SkillId;
+			SIn.SourceInstanceId = MintedAuthId;
+			SIn.SourceGeneration = MintedAuthGen;
+			if (Spec.NestedSpecialKind == EHKSpecialInteractionKind::DirectAssignDraw)
 			{
-				SIn.AssignTargetSeats.Add(TargetSeat);
+				for (int32 i = 0; i < AssignCount; ++i)
+				{
+					SIn.AssignTargetSeats.Add(TargetSeat);
+				}
+			}
+			uint64 SpecEv = 0ULL;
+			bActionSucceeded = BeginSpecialInteractionInternal(SIn, true, SpecEv, IgnoredErr);
+			if (!bActionSucceeded)
+			{
+				FString DeactErr;
+				Registry.TryDeactivateSource(MintedAuthId, MintedAuthGen, NextCommitSeq++, DeactErr);
 			}
 		}
-		uint64 SpecEv = 0ULL;
-		bActionSucceeded = BeginSpecialInteractionInternal(SIn, true, SpecEv, IgnoredErr);
+		else
+		{
+			bActionSucceeded = false;
+		}
 	}
 	if (Outcome == EHKBattleOutcome::Faulted)
 	{
@@ -800,7 +1010,9 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 	if (Spec.bCountOnSuccessOnly && bActionSucceeded)
 	{
-		Registry.TryConsumeQuota(Cand.SourceInstanceId, IgnoredErr);
+		const FHKSourceInstance* PostQuotaInst = Registry.FindInstance(Cand.SourceInstanceId);
+		const int32 PostEffLimit = PostQuotaInst ? GetEffectiveTurnLimitForInstance(*PostQuotaInst) : 0;
+		Registry.TryConsumeQuotaWithLimit(Cand.SourceInstanceId, PostEffLimit, IgnoredErr);
 	}
 	return true;
 }

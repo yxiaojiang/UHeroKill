@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头回归，零修改 HeroKillBattle.h 与既有 174 项旧测试。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -107,9 +108,16 @@ bool FHeroKillM4MigS12ToS19BTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("过弃牌"), K.TryAdvancePhase(Err));
 		TestTrue(TEXT("过结束轮转席 1"), K.TryAdvancePhase(Err));
 		TestTrue(TEXT("席 1 进判定阶段自动解延时并问无懈"), K.TryAdvancePhase(Err));
+		while (K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond && K.GetOpenRequest().ResponderSeat != 1)
+		{
+			FHKFlowDecisionSubmission Decl; Decl.BattleId = 53002ULL; Decl.RequestSeq = K.GetOpenRequest().RequestSeq;
+			Decl.ResponderSeat = K.GetOpenRequest().ResponderSeat; Decl.Kind = EHKFlowRequestKind::NullifyRespond; Decl.bAccept = false;
+			K.SubmitDecision(Decl, Err);
+		}
 		TestEqual(TEXT("先问无懈"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::NullifyRespond);
 		FHKFlowDecisionSubmission Null1; Null1.BattleId = 53002ULL; Null1.RequestSeq = K.GetOpenRequest().RequestSeq; Null1.ResponderSeat = 1; Null1.Kind = EHKFlowRequestKind::NullifyRespond; Null1.bAccept = true; Null1.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席 1 出无懈抵消延时"), K.SubmitDecision(Null1, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("延时已结算离开判定区"), K.GetZones().GetJudgmentCards(1).Num(), 0);
 	}
 
@@ -124,6 +132,7 @@ bool FHeroKillM4MigS12ToS19BTest::RunTest(const FString& Parameters)
 		FHKTrickActionInput DIn; DIn.ActorSeat = 0; DIn.Kind = EHKTrickKind::NormalDiscardOrSteal; DIn.EffectiveCardId = TEXT("CARD_DEMO_DISCARD_ONE"); DIn.BackingCardIds = { DiscTrick }; DIn.TargetSeats = { 1 }; DIn.bCanBeNullified = false;
 		uint64 EvDS = 0ULL;
 		TestTrue(TEXT("釜底抽薪打开盲选令牌窗"), KDS.TryBeginTrick(DIn, EvDS, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(KDS);
 		TestEqual(TEXT("釜底抽薪进三区选牌"), KDS.GetOpenFlowRequestKind(), EHKFlowRequestKind::SequentialDiscardSelect);
 		FHKFlowDecisionSubmission PickD; PickD.BattleId = 53003ULL; PickD.RequestSeq = KDS.GetOpenRequest().RequestSeq; PickD.ResponderSeat = 0; PickD.Kind = EHKFlowRequestKind::SequentialDiscardSelect; PickD.bAccept = true; PickD.ChosenToken = KDS.GetOpenRequest().Options[0].OpaqueToken;
 		TestTrue(TEXT("釜底抽薪弃置席 1 一张手牌"), KDS.SubmitDecision(PickD, Err));
@@ -132,6 +141,7 @@ bool FHeroKillM4MigS12ToS19BTest::RunTest(const FString& Parameters)
 		const int32 S0BeforeSteal = KDS.GetZones().GetHandCards(0).Num();
 		FHKTrickActionInput SIn; SIn.ActorSeat = 0; SIn.Kind = EHKTrickKind::NormalDiscardOrSteal; SIn.EffectiveCardId = TEXT("CARD_DEMO_STEAL_ONE"); SIn.BackingCardIds = { StealTrick }; SIn.TargetSeats = { 1 }; SIn.bCanBeNullified = false;
 		TestTrue(TEXT("探囊取物打开盲选令牌窗"), KDS.TryBeginTrick(SIn, EvDS, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(KDS);
 		FHKFlowDecisionSubmission PickS; PickS.BattleId = 53003ULL; PickS.RequestSeq = KDS.GetOpenRequest().RequestSeq; PickS.ResponderSeat = 0; PickS.Kind = EHKFlowRequestKind::SequentialDiscardSelect; PickS.bAccept = true; PickS.ChosenToken = KDS.GetOpenRequest().Options[0].OpaqueToken;
 		TestTrue(TEXT("探囊取物偷取席 1 最后一张手牌入席 0 手牌"), KDS.SubmitDecision(PickS, Err));
 		TestEqual(TEXT("席 1 手牌清空"), KDS.GetZones().GetHandCards(1).Num(), 0);
@@ -159,6 +169,7 @@ bool FHeroKillM4MigS12ToS19BTest::RunTest(const FString& Parameters)
 		// 装 -1 进攻马后 0 -> 2 有效距离变为 1，探囊合法放行
 		TestTrue(TEXT("席 0 装备 -1 进攻马"), KDist.TestOnly_MoveCardDirect(HorseId, FHeroKillCardLocation::MakeEquipment(0, EHeroKillEquipmentSlot::OffensiveHorse), Err));
 		TestTrue(TEXT("装进攻马后探囊距离 1 合法放行"), KDist.TryBeginTrick(FarSteal, EvDist, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(KDist);
 		FHKFlowDecisionSubmission PickFar; PickFar.BattleId = 53004ULL; PickFar.RequestSeq = KDist.GetOpenRequest().RequestSeq; PickFar.ResponderSeat = 0; PickFar.Kind = EHKFlowRequestKind::SequentialDiscardSelect; PickFar.bAccept = true; PickFar.ChosenToken = KDist.GetOpenRequest().Options[0].OpaqueToken;
 		TestTrue(TEXT("探囊成功偷取席 2 牌"), KDist.SubmitDecision(PickFar, Err));
 	}

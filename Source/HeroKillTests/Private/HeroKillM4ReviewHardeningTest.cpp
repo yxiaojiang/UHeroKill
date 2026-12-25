@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头回归，不修改既有 174 项旧测试与 HeroKillBattle.h。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -265,6 +266,7 @@ bool FHeroKillM4TokenBudgetB76AndChainTest::RunTest(const FString& Parameters)
 		}
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起烽火双目标"), K.TryBeginTrick(Grp, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		// 席 2 放弃出杀受伤 -> 反杀席 1 -> 席 0/1 放弃求药 -> 席 1 非终局死亡
 		FHKFlowDecisionSubmission Pass2; Pass2.BattleId = 99303ULL; Pass2.RequestSeq = K.GetOpenRequest().RequestSeq; Pass2.ResponderSeat = 2; Pass2.Kind = EHKFlowRequestKind::GroupTrickRespond; Pass2.bAccept = false;
 		TestTrue(TEXT("席 2 受伤反杀席 1"), K.SubmitDecision(Pass2, Err));

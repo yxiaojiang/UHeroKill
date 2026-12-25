@@ -524,6 +524,11 @@ bool FHKSourceRegistry::HasAvailableQuota(uint64 SourceInstanceId) const
 
 bool FHKSourceRegistry::TryConsumeQuota(uint64 SourceInstanceId, FString& OutError)
 {
+	return TryConsumeQuotaWithLimit(SourceInstanceId, 0, OutError);
+}
+
+bool FHKSourceRegistry::TryConsumeQuotaWithLimit(uint64 SourceInstanceId, int32 EffectiveLimitPerTurn, FString& OutError)
+{
 	OutError.Reset();
 	for (FHKSourceInstance& Inst : Instances)
 	{
@@ -531,7 +536,8 @@ bool FHKSourceRegistry::TryConsumeQuota(uint64 SourceInstanceId, FString& OutErr
 		{
 			continue;
 		}
-		if (Inst.Spec.LimitPerTurn > 0 && Inst.UsedThisTurn >= Inst.Spec.LimitPerTurn)
+		const int32 TurnCap = (EffectiveLimitPerTurn > 0) ? EffectiveLimitPerTurn : Inst.Spec.LimitPerTurn;
+		if (TurnCap > 0 && Inst.UsedThisTurn >= TurnCap)
 		{
 			OutError = TEXT("本回合技能额度已耗尽。");
 			return false;

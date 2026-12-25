@@ -107,7 +107,7 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 #endif
 	for (const FHKFlowListenerSpec& ConfigSpec : Config.Listeners)
 	{
-		if (!IsSupportedListenerAction(ConfigSpec.Action, bAllowTestConfirmOnly, OutError))
+		if (!ValidateListenerSpec(ConfigSpec, bAllowTestConfirmOnly, OutError))
 		{
 			return false;
 		}
@@ -154,16 +154,20 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 		}
 	}
 
+	uint64 LocalCommitSeq = 2ULL;
 	uint64 LocalNextFactId = 1ULL;
-	if (Config.OpeningCardsPerSeat > 0)
+	TMap<FString, FHKActiveSkillSpec> LocalActiveSkills;
+	TMap<FString, uint64> LocalActiveSkillSourceIds;
+	FHKSealLinkageRuntime LocalSealLinkage;
+	FHKLoadoutRuntime LocalLoadout;
+	TArray<FHKProbSourceSpec> LocalProbSources;
+	TArray<FHKAtomicFactRecord> LocalOpeningFacts;
+	if (!InitializeStartLoadouts(Config, LocalRegistry, LocalCommitSeq, LocalListeners, LocalLoadout, OutError)
+		|| !InitializeStartSealsAndProb(Config, LocalPlayers.Num(), LocalRegistry, LocalCommitSeq, LocalSealLinkage, LocalProbSources, OutError)
+		|| !PrepareOpeningStateAndFacts(Config, LocalPlayers, LocalZones, LocalRegistry, LocalCommitSeq, LocalNextFactId,
+			LocalActiveSkills, LocalActiveSkillSourceIds, LocalOpeningFacts, OutError))
 	{
-		const FHKCardMoveWriteResult DealRes = FHKCardMoveWritePoint::CommitOpeningDeal(
-			LocalZones, Config.OpeningCardsPerSeat, Config.BattleId, 1ULL, 1ULL, 1ULL, Config.FirstActiveSeat, LocalNextFactId);
-		if (!DealRes.bSuccess)
-		{
-			OutError = DealRes.ErrorReason;
-			return false;
-		}
+		return false;
 	}
 
 	// 所有校验均通过后再一次性提交至内核成员，保证失败零副作用。
@@ -201,11 +205,13 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	NextEventId = 2ULL;
 	NextFactId = LocalNextFactId;
 	NextBatchId = 2ULL;
-	NextCommitSeq = 2ULL;
+	NextCommitSeq = LocalCommitSeq;
 	NextRequestSeq = 1ULL;
+	NextPrivateRequestSeq = 1000001ULL;
 	NextDamageId = 1ULL;
 	NextTargetItemId = 1ULL;
 	NextOpaqueToken = 9001ULL;
+	NextPrivateOpaqueToken = 10000001ULL;
 	CurrentRootEventId = 0ULL;
 	LastAttackEventId = 0ULL;
 	LastJudgmentOutcome = EHKJudgmentOutcome::Unmatched;
@@ -218,8 +224,8 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	Registry = MoveTemp(LocalRegistry);
 	EquipRulesByCardId = Config.EquipRulesByCardId;
 	CardEffectParamsByCardId = Config.CardEffectParamsByCardId;
-	ActiveSkillsByKey.Reset();
-	ActiveSkillSourceIdsByKey.Reset();
+	ActiveSkillsByKey = MoveTemp(LocalActiveSkills);
+	ActiveSkillSourceIdsByKey = MoveTemp(LocalActiveSkillSourceIds);
 	bPendingActiveSkillDraw = false;
 	PendingActiveSkillActor = INDEX_NONE;
 	PendingActiveSkillTarget = INDEX_NONE;
@@ -235,34 +241,20 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	PendingJudgmentDrawCount = 0;
 	PendingJudgmentDrawUseEventId = 0ULL;
 	PendingJudgmentDrawReasonTag.Reset();
-	for (const FHKActiveSkillSpec& ASpec : Config.ActiveSkills)
-	{
-		if (ASpec.SkillId.IsEmpty() || !Players.IsValidIndex(ASpec.OwnerSeat))
-		{
-			continue;
-		}
-		FHKSourceRegistrationSpec RegSpec;
-		RegSpec.Category = EHKSourceCategory::Innate;
-		RegSpec.OwnerSeat = ASpec.OwnerSeat;
-		RegSpec.SkillId = ASpec.SkillId;
-		RegSpec.HandlerId = TEXT("EFF_ACTIVE_SKILL");
-		RegSpec.ListenMoment = EHKAtomicMoment::None;
-		RegSpec.LimitPerTurn = FMath::Max(0, ASpec.LimitPerTurn);
-		uint64 SrcId = 0ULL; uint32 Gen = 0U; FString IgnErr;
-		if (Registry.TryRegisterSource(RegSpec, NextEventId++, SrcId, Gen, IgnErr))
-		{
-			const FString Key = FString::Printf(TEXT("%d:%s"), ASpec.OwnerSeat, *ASpec.SkillId);
-			ActiveSkillsByKey.Add(Key, ASpec);
-			ActiveSkillSourceIdsByKey.Add(Key, SrcId);
-		}
-	}
 	SeatProfiles = Config.SeatProfiles;
 	ListenersBySourceId = MoveTemp(LocalListeners);
 	EquipListenersByCardId = Config.EquipListenersByCardId;
 	EquipBoundSourceIdsByEntityId.Reset();
 	EffectiveSuitRules = Config.EffectiveSuitRules;
 	ProbRuntime.Reset();
-	SealLinkage.Reset();
+	SealLinkage = MoveTemp(LocalSealLinkage);
+	LoadoutRuntime = MoveTemp(LocalLoadout);
+	NextLoadoutRollForce = EHeroKillPermyriadForce::None;
+	RegisteredProbSources = MoveTemp(LocalProbSources);
+	LastAppendedEffectsExecuted.Reset();
+	LastAppendedEffectsStopReason.Reset();
+	PendingActiveSkillSnap = FHKSealEffectiveSnapshot();
+	PendingActiveSkillAppendedCursor = 0;
 	SpecialDependencies = Config.SpecialDependencies;
 	SpecialDepOrderBySkillId = MoveTemp(LocalDepOrders);
 	EquipEntityToSourceId.Reset();
@@ -289,7 +281,7 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	Budget = FHKBudgetState();
 	Budget.MaxBudget = FMath::Max(1, Config.MaxRootBudget);
 	Diagnostic = FHKFlowDiagnostic();
-	PublishedFacts.Reset();
+	PublishedFacts = MoveTemp(LocalOpeningFacts);
 	ExecutionLog.Reset();
 	return true;
 }
@@ -331,12 +323,7 @@ int32 FHKBattleFlowKernel::CountFactsByMoment(EHKAtomicMoment Moment) const
 
 EHeroKillCardSuit FHKBattleFlowKernel::QueryEffectiveSuit(int32 HolderSeat, const FHeroKillEntityCard& Card) const
 {
-	const FHKSeatCombatProfile Profile = GetProfile(HolderSeat);
-	if (Profile.EffectiveSuitOverride != EHeroKillCardSuit::None)
-	{
-		return Profile.EffectiveSuitOverride;
-	}
-	return Card.Suit;
+	return ResolveEffectiveSuitForSeat(Card.Suit, HolderSeat);
 }
 
 void FHKBattleFlowKernel::ResetDiagnosticAndCommand(const FString& CommandStr, const TArray<FString>& Inputs)
@@ -430,6 +417,33 @@ bool FHKBattleFlowKernel::HasAnyListenerForAnyMoment(const TArray<EHKAtomicMomen
 	return false;
 }
 
+void FHKBattleFlowKernel::ClearAllPendingContinuations()
+{
+	TurnResumeStep = EFlowTurnResumeStep::None;
+	bInTurnLifecycleRoot = false;
+	bCurrentTurnInterruptedByDeath = false;
+	bPendingDrawReplaced = false;
+	PendingDrawModifierDelta = 0;
+	PendingPhaseTarget = EHeroKillTurnPhase::Start;
+	PendingRoundStartSeat = INDEX_NONE;
+	bPendingActiveSkillDraw = false;
+	PendingActiveSkillActor = INDEX_NONE;
+	PendingActiveSkillTarget = INDEX_NONE;
+	PendingActiveSkillDrawCount = 0;
+	PendingActiveSkillId.Reset();
+	PendingActiveSkillAppendedCursor = PendingActiveSkillSnap.OrderedAppendedEffectIds.Num();
+	PeachResumeStep = EFlowPeachResumeStep::None;
+	PendingPeachActorSeat = INDEX_NONE;
+	PendingPeachHealAmount = 0;
+	PendingPeachUseEventId = 0ULL;
+	PendingPeachReasonTag.Reset();
+	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
+	PendingJudgmentDrawActorSeat = INDEX_NONE;
+	PendingJudgmentDrawCount = 0;
+	PendingJudgmentDrawUseEventId = 0ULL;
+	PendingJudgmentDrawReasonTag.Reset();
+}
+
 void FHKBattleFlowKernel::SealFault(EHKFaultCode Code, const FString& LastSource, const FString& Reason)
 {
 	Outcome = EHKBattleOutcome::Faulted;
@@ -451,9 +465,7 @@ void FHKBattleFlowKernel::SealFault(EHKFaultCode Code, const FString& LastSource
 	}
 	OpenRequest.Reset();
 	OpenFlowRequestKind = EHKFlowRequestKind::None;
-	bPendingActiveSkillDraw = false;
-	PeachResumeStep = EFlowPeachResumeStep::None;
-	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
+	ClearAllPendingContinuations();
 	for (int32 i = FrameStack.Num() - 1; i >= 0; --i)
 	{
 		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex, FrameStack[i].PoolGeneration);
@@ -503,7 +515,8 @@ void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, 
 	switch (Kind)
 	{
 	case EHKFlowFrameKind::StrikeAttack: StrikePool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::DamageApply: DamagePool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DamageApply:
+	case EHKFlowFrameKind::VitalityLoseHp: DamagePool.Release(PoolIdx, PoolGen); break;
 	case EHKFlowFrameKind::DyingRescue: DyingPool.Release(PoolIdx, PoolGen); break;
 	case EHKFlowFrameKind::DeathFinalize: DeathPool.Release(PoolIdx, PoolGen); break;
 	case EHKFlowFrameKind::JudgmentFourStep: JudgmentPool.Release(PoolIdx, PoolGen); break;
@@ -522,9 +535,7 @@ void FHKBattleFlowKernel::AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome)
 	Outcome = NewOutcome;
 	OpenRequest.Reset();
 	OpenFlowRequestKind = EHKFlowRequestKind::None;
-	bPendingActiveSkillDraw = false;
-	PeachResumeStep = EFlowPeachResumeStep::None;
-	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
+	ClearAllPendingContinuations();
 	// 终局 AbortClean 严禁派生任何新玩法事件或移牌，仅逆序释放内部池槽与栈帧。
 	for (int32 i = FrameStack.Num() - 1; i >= 0; --i)
 	{
@@ -580,7 +591,8 @@ void FHKBattleFlowKernel::OpenFlowRequest(
 	OpenRequest.Reset();
 	OpenRequest.bOpen = true;
 	OpenRequest.BattleId = BattleId;
-	OpenRequest.RequestSeq = NextRequestSeq++;
+	// 涉暗手牌窗口使用独立私密序号流，防止后续公开请求序号暴露此前私密询问次数（B4 零泄密）。
+	OpenRequest.RequestSeq = IsSecretHandRequestKind(FlowKind) ? NextPrivateRequestSeq++ : NextRequestSeq++;
 	OpenRequest.ResponderSeat = ResponderSeat;
 	OpenRequest.SourceEventId = SourceEventId;
 	OpenRequest.Kind = HKBattleFlowInternal::MapToBaseRequestKind(FlowKind);
@@ -760,6 +772,18 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 				}
 			}
 			continue;
+		}
+		if (PendingActiveSkillAppendedCursor < PendingActiveSkillSnap.OrderedAppendedEffectIds.Num())
+		{
+			bool bAppPushed = false;
+			FString StopReason;
+			ExecuteNextAppendedSubEffectInBattle(
+				PendingActiveSkillSnap, PendingActiveSkillAppendedCursor,
+				PendingActiveSkillActor, PendingActiveSkillTarget, CurrentRootEventId, bAppPushed, StopReason);
+			if (bAppPushed || PendingActiveSkillAppendedCursor < PendingActiveSkillSnap.OrderedAppendedEffectIds.Num())
+			{
+				continue;
+			}
 		}
 
 		// 主动实体药同根续点：先等支付子树结清再回复体力，再等回复子树结清后统一回收底牌。

@@ -4,6 +4,7 @@
 // 生命周期边界：纯内存无头自动化测试，零修改旧战斗代码与既有 174 项测试。
 
 #include "CoreMinimal.h"
+#include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -723,6 +724,7 @@ bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 		CollIn.BackingCardIds = { Out.CollCardId }; CollIn.TargetSeats = { 1 }; CollIn.CollateralVictimSeat = 2; CollIn.Amount = 1;
 		uint64 TrickEv = 0ULL;
 		if (!K.TryBeginTrick(CollIn, TrickEv, Err)) return Out;
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 
 		FHKFlowDecisionSubmission EmbedSlash = HeroKillKernelHardeningATests::MakeSub(K, true);
 		EmbedSlash.ChosenEntityCardId = Out.StrikeCardId;

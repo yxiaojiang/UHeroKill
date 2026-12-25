@@ -429,6 +429,7 @@ bool FHeroKill008P2R1TrickTargetForgeryTest::RunTest(const FString& Parameters)
 		CollIn.BackingCardIds = { K2.GetZones().GetHandCards(0)[0] };
 		CollIn.TargetSeats = { 1 }; CollIn.CollateralVictimSeat = 0; CollIn.Amount = 1;
 		TestTrue(TEXT("规则改写后按席 2 武器重新锁定借刀成功"), K2.TryBeginTrick(CollIn, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K2);
 		TestEqual(TEXT("改写后询问新持刀席 2"), K2.GetOpenRequest().ResponderSeat, 2);
 	}
 	return true;
@@ -663,6 +664,7 @@ bool FHeroKill008P2R1SourceStrictnessTest::RunTest(const FString& Parameters)
 		Sav.ActorSeat = 0; Sav.Kind = EHKTrickKind::GroupSavage; Sav.EffectiveCardId = TEXT("CARD_SAVAGE");
 		Sav.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Sav.TargetSeats = { 1 }; Sav.Amount = 1;
 		TestTrue(TEXT("发动烽火"), K.TryBeginTrick(Sav, Ev, Err));
+		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestEqual(TEXT("询问席 1 响应烽火"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::GroupTrickRespond);
 		const auto SnapAsk = Snapshot(K);
 

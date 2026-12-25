@@ -162,6 +162,7 @@ bool FHKBattleFlowKernel::IsSupportedListenerAction(EHKFlowListenerAction Action
 	case EHKFlowListenerAction::ModifyNormalDrawDelta:
 	case EHKFlowListenerAction::BeginTrick:
 	case EHKFlowListenerAction::BeginSpecialInteraction:
+	case EHKFlowListenerAction::ModifyDamageDelta:
 		return true;
 	case EHKFlowListenerAction::SuspendConfirmOnly:
 		if (bAllowTestConfirmOnly)
@@ -176,8 +177,8 @@ bool FHKBattleFlowKernel::IsSupportedListenerAction(EHKFlowListenerAction Action
 	case EHKFlowListenerAction::InheritDiscardedCards:
 		OutError = TEXT("监听动作暂未支持(InheritDiscardedCards)，拒绝注册");
 		return false;
-	case EHKFlowListenerAction::ModifyDamageDelta:
-		OutError = TEXT("监听动作暂未支持(ModifyDamageDelta)，拒绝注册");
+	case EHKFlowListenerAction::LoadoutSkill:
+		OutError = TEXT("监听动作 LoadoutSkill 只能由配装装配层生成，拒绝直接注册");
 		return false;
 	case EHKFlowListenerAction::DisableSourceThisTurn:
 		OutError = TEXT("监听动作暂未支持(DisableSourceThisTurn)，拒绝注册");
@@ -186,6 +187,20 @@ bool FHKBattleFlowKernel::IsSupportedListenerAction(EHKFlowListenerAction Action
 		OutError = FString::Printf(TEXT("监听动作未知(%d)，拒绝注册"), static_cast<int32>(Action));
 		return false;
 	}
+}
+
+bool FHKBattleFlowKernel::ValidateListenerSpec(const FHKFlowListenerSpec& Spec, bool bAllowTestConfirmOnly, FString& OutError)
+{
+	if (!IsSupportedListenerAction(Spec.Action, bAllowTestConfirmOnly, OutError))
+	{
+		return false;
+	}
+	if (Spec.Action == EHKFlowListenerAction::ModifyDamageDelta && Spec.Registration.ListenMoment != EHKAtomicMoment::H02)
+	{
+		OutError = TEXT("伤害修正监听只能订阅伤害修正时刻 H02，拒绝注册");
+		return false;
+	}
+	return true;
 }
 
 bool FHKBattleFlowKernel::ValidateSourceAuthorization(
@@ -248,7 +263,12 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	{
 		return false;
 	}
-	if (bCheckQuota && !Registry.HasAvailableQuota(Found->SourceInstanceId))
+	if (bCheckQuota && !HasAvailableQuotaWithSeals(*Found))
+	{
+		return false;
+	}
+	FString IgnoredReason;
+	if (bIsZeroBacking && !ValidateLoadoutConvert(*Found, 0, IgnoredReason))
 	{
 		return false;
 	}
@@ -268,7 +288,8 @@ void FHKBattleFlowKernel::ConsumeSourceAuthorization(uint64 SourceInstanceId, bo
 	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
 	// 授权预检和提交在同一次推进内完成，限次与单次机会须在子窗执行前同时生效。
 	FString Error;
-	if (!bQuotaHandledByListener && !Registry.TryConsumeQuota(SourceInstanceId, Error))
+	const int32 EffAuthLimit = Inst ? GetEffectiveTurnLimitForInstance(*Inst) : 0;
+	if (!bQuotaHandledByListener && !Registry.TryConsumeQuotaWithLimit(SourceInstanceId, EffAuthLimit, Error))
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), Error);
 		return;
@@ -376,8 +397,34 @@ namespace HKDecisionPolicyInternal
 bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
 	const HKDecisionPolicyInternal::FHKDecisionSourcePolicy Policy = HKDecisionPolicyInternal::ResolvePolicy(Sub.Kind);
-	const bool bHasEntityCard = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId) || (Sub.ChosenEntityCardIds.Num() > 0);
+	const bool bHasSingleCard = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId);
+	const bool bHasCardArray = (Sub.ChosenEntityCardIds.Num() > 0);
+	const bool bHasEntityCard = bHasSingleCard || bHasCardArray;
 	const bool bHasSource = HasExplicitSourceFields(Sub, Policy.bActionKeyIsModeSelector);
+
+	if (bHasSingleCard && bHasCardArray)
+	{
+		OutError = TEXT("禁止同时提交单牌字段与多底牌数组字段，保留原请求");
+		return false;
+	}
+	if (bHasCardArray)
+	{
+		for (int32 CardId : Sub.ChosenEntityCardIds)
+		{
+			if (CardId == FHeroKillEntityCard::InvalidEntityCardId)
+			{
+				OutError = TEXT("多底牌数组包含非法实体牌编号，保留原请求");
+				return false;
+			}
+		}
+		const bool bAllowsNonConvertCostArray = (Sub.Kind == EHKFlowRequestKind::DamageRevengeChoice)
+			|| (Sub.Kind == EHKFlowRequestKind::WindowSkillConfirm);
+		if (!Sub.bUseVirtualConvert && !bAllowsNonConvertCostArray)
+		{
+			OutError = TEXT("非转化响应禁止提交多底牌数组，保留原请求");
+			return false;
+		}
+	}
 
 	if (Sub.OrderedTokens.Num() > 0 && Sub.OrderedInstanceIds.Num() > 0)
 	{
@@ -468,7 +515,21 @@ EHeroKillCardSuit FHKBattleFlowKernel::ResolveEffectiveSuitForSeat(EHeroKillCard
 	{
 		return EHeroKillCardSuit::None;
 	}
-	const EHeroKillCardSuit RuleSuit = FHKEffectiveSuitResolver::ResolveEffectiveSuit(RawSuit, Seat, EffectiveSuitRules);
+	TArray<FHKEffectiveSuitRule> ActiveRules;
+	ActiveRules.Reserve(EffectiveSuitRules.Num());
+	for (const FHKEffectiveSuitRule& Rule : EffectiveSuitRules)
+	{
+		if (Rule.SourceInstanceId != 0ULL)
+		{
+			const FHKSourceInstance* Inst = Registry.FindInstance(Rule.SourceInstanceId);
+			if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->DisableTokens.Num() > 0)
+			{
+				continue;
+			}
+		}
+		ActiveRules.Add(Rule);
+	}
+	const EHeroKillCardSuit RuleSuit = FHKEffectiveSuitResolver::ResolveEffectiveSuit(RawSuit, Seat, ActiveRules);
 	if (RuleSuit != RawSuit)
 	{
 		return RuleSuit;
@@ -524,7 +585,7 @@ void FHKBattleFlowKernel::SyncEquipmentListenersForCardMove(const FHKCardMoveWri
 #else
 						false;
 #endif
-					if (!IsSupportedListenerAction(Tpl.Action, bAllowTestConfirm, IgnErr))
+					if (!ValidateListenerSpec(Tpl, bAllowTestConfirm, IgnErr))
 					{
 						continue;
 					}
@@ -546,6 +607,65 @@ void FHKBattleFlowKernel::SyncEquipmentListenersForCardMove(const FHKCardMoveWri
 	}
 }
 
+bool FHKBattleFlowKernel::ValidateAuthorizedBackingCardConstraints(
+	int32 Seat,
+	uint64 MatchedAuthSourceId,
+	const TArray<const FHeroKillEntityCard*>& BackingCards,
+	FString& OutError) const
+{
+	const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthSourceId);
+	if (!AuthInst)
+	{
+		OutError = TEXT("授权来源实例不存在，整批拒绝并保留原请求");
+		return false;
+	}
+	// 配装转化技的底牌张数由辅印修正后的有效费用决定，不使用静态上下限。
+	if (!ValidateLoadoutConvert(*AuthInst, BackingCards.Num(), OutError))
+	{
+		return false;
+	}
+	// 统一按来源校验底牌数量上下限（未显式设置上限时默认至多 2 张）、装备区许可与有效花色/颜色约束。
+	if (AuthInst->Spec.MinBackingCards > 0 && BackingCards.Num() < AuthInst->Spec.MinBackingCards)
+	{
+		OutError = FString::Printf(TEXT("转化底牌数量不足（需要至少 %d 张，实际 %d 张），保留原请求"),
+			AuthInst->Spec.MinBackingCards, BackingCards.Num());
+		return false;
+	}
+	const int32 EffMaxCards = (AuthInst->Spec.MaxBackingCards > 0) ? AuthInst->Spec.MaxBackingCards : 2;
+	if (BackingCards.Num() > EffMaxCards)
+	{
+		OutError = FString::Printf(TEXT("转化底牌数量超限（至多 %d 张，实际 %d 张），保留原请求"),
+			EffMaxCards, BackingCards.Num());
+		return false;
+	}
+	for (const FHeroKillEntityCard* BCard : BackingCards)
+	{
+		if (!BCard)
+		{
+			OutError = TEXT("转化底牌实体无效，保留原请求");
+			return false;
+		}
+		if (!AuthInst->Spec.bAllowBackingFromEquipment && BCard->Location.Zone == EHeroKillCardZone::Equipment)
+		{
+			OutError = TEXT("该转化来源禁止使用装备区卡牌作为底牌，保留原请求");
+			return false;
+		}
+		const EHeroKillCardSuit EffSuit = ResolveEffectiveSuitForSeat(BCard->Suit, Seat);
+		if (AuthInst->Spec.RequiredBackingSuit != EHeroKillCardSuit::None && EffSuit != AuthInst->Spec.RequiredBackingSuit)
+		{
+			OutError = TEXT("转化底牌有效花色不满足来源要求，保留原请求");
+			return false;
+		}
+		if (AuthInst->Spec.RequiredBackingColor != EHeroKillCardColor::None
+			&& FHeroKillCardAttributeRules::DeriveColorFromSuit(EffSuit) != AuthInst->Spec.RequiredBackingColor)
+		{
+			OutError = TEXT("转化底牌有效颜色不满足来源要求，保留原请求");
+			return false;
+		}
+	}
+	return true;
+}
+
 bool FHKBattleFlowKernel::TryCollectAuthorizedResponseBackingCards(
 	int32 Seat,
 	const FHKFlowDecisionSubmission& Sub,
@@ -556,11 +676,18 @@ bool FHKBattleFlowKernel::TryCollectAuthorizedResponseBackingCards(
 	TArray<const FHeroKillEntityCard*>& OutCards,
 	uint64& OutMatchedAuthId,
 	FString& OutError,
-	uint64 ExplicitOpportunitySeq) const
+	uint64 ExplicitOpportunitySeq,
+	const TArray<FString>* OptionalNativeWhitelist) const
 {
 	OutCards.Reset();
 	OutMatchedAuthId = 0ULL;
 	OutError.Reset();
+
+	if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId && Sub.ChosenEntityCardIds.Num() > 0)
+	{
+		OutError = TEXT("禁止同时声明单牌与多底牌数组，保留原请求");
+		return false;
+	}
 
 	TArray<int32> CandidateIds;
 	if (Sub.ChosenEntityCardIds.Num() > 0)
@@ -585,9 +712,9 @@ bool FHKBattleFlowKernel::TryCollectAuthorizedResponseBackingCards(
 	TSet<int32> SeenIds;
 	for (int32 CardId : CandidateIds)
 	{
-		if (SeenIds.Contains(CardId))
+		if (CardId == FHeroKillEntityCard::InvalidEntityCardId || SeenIds.Contains(CardId))
 		{
-			OutError = TEXT("多底牌响应包含重复实体牌，整批拒绝并保留原请求");
+			OutError = TEXT("多底牌响应包含非法或重复实体牌，整批拒绝并保留原请求");
 			return false;
 		}
 		SeenIds.Add(CardId);
@@ -609,6 +736,27 @@ bool FHKBattleFlowKernel::TryCollectAuthorizedResponseBackingCards(
 			Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, EffectiveCardId, &OutMatchedAuthId, ExplicitOpportunitySeq))
 		{
 			OutError = TEXT("多底牌或转化响应未通过授权来源校验，整批拒绝并保留原请求");
+			return false;
+		}
+		if (!ValidateAuthorizedBackingCardConstraints(Seat, OutMatchedAuthId, OutCards, OutError))
+		{
+			return false;
+		}
+	}
+	else if (OptionalNativeWhitelist && OptionalNativeWhitelist->Num() > 0)
+	{
+		bool bWhitelistMatched = false;
+		for (const FString& Allowed : *OptionalNativeWhitelist)
+		{
+			if (Allowed.Len() == OutCards[0]->CardId.Len() && Allowed.Equals(OutCards[0]->CardId, ESearchCase::CaseSensitive))
+			{
+				bWhitelistMatched = true;
+				break;
+			}
+		}
+		if (!bWhitelistMatched)
+		{
+			OutError = TEXT("原生响应牌不满足本次响应白名单，保留原请求");
 			return false;
 		}
 	}

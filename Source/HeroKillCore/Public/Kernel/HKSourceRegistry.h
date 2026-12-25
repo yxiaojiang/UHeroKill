@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Cards/HeroKillCardAttributes.h"
 #include "Kernel/HKAtomicEventModel.h"
 
 /** 全场注册来源五分类（006 28C-03.02）。 */
@@ -110,6 +111,13 @@ struct HEROKILLCORE_API FHKSourceRegistrationSpec
 	int32 BoundTurnNumber = 0; // 回合窗口绑定号，>0 时仅在对应回合内有效
 	bool bSingleUseOpportunity = false;
 	int32 MaxAssignDrawCount = 0; // 直接分配摸牌上限，>0 时限制单次分配总张数
+
+	// 转化底牌数量与牌面约束（由统一底牌收集器集中校验，杜绝越界多交或非法牌面）
+	int32 MinBackingCards = 0;          // >0 时要求至少提交 N 张底牌
+	int32 MaxBackingCards = 0;          // >0 时要求至多提交 N 张底牌（转化未显式设置时默认至多 2 张）
+	EHeroKillCardSuit RequiredBackingSuit = EHeroKillCardSuit::None;   // 非 None 时每张底牌有效花色须匹配
+	EHeroKillCardColor RequiredBackingColor = EHeroKillCardColor::None; // 非 None 时每张底牌有效颜色须匹配
+	bool bAllowBackingFromEquipment = true; // false 时禁止从装备区取底牌
 };
 
 /** 运行期来源实例状态（稳定 SourceInstanceId + SourceGeneration + 离场/死亡锚定快照）。 */
@@ -264,6 +272,8 @@ public:
 	void MarkHistoricalSnapshotConsumed(uint64 SourceInstanceId, bool bDeathSnapshot);
 	bool HasAvailableQuota(uint64 SourceInstanceId) const;
 	bool TryConsumeQuota(uint64 SourceInstanceId, FString& OutError);
+	/** 按主辅印修正后的有效回合限次消耗额度（EffectiveLimitPerTurn <= 0 时沿用来源自身 LimitPerTurn）。 */
+	bool TryConsumeQuotaWithLimit(uint64 SourceInstanceId, int32 EffectiveLimitPerTurn, FString& OutError);
 	void ResetTurnQuotas();
 
 	/** 主收集入口（支持按点/按实体/按批/按目标项展开机会键）。 */
