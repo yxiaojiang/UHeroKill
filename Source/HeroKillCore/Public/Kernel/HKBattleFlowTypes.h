@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Kernel/HKEffectiveSuit.h"
 #include "Kernel/HKAtomicEventModel.h"
 #include "Kernel/HKCardMoveWritePoint.h"
 #include "Kernel/HKEventFrame.h"
@@ -139,6 +140,34 @@ struct HEROKILLCORE_API FHKFlowDiagnostic
 };
 
 /**
+ * 锦囊类型分类。
+ */
+enum class EHKTrickKind : uint8
+{
+	NormalDraw = 0,     // 无中生有等
+	NormalDamage,       // 单体伤害锦囊
+	NormalDiscardOrSteal, // 釜底/探囊
+	Duel,               // 决斗（交替双响应，非杀伤）
+	Collateral,         // 借刀杀人（内嵌攻击杀或交武器）
+	GroupSavage,        // 烽火狼烟（逐人出杀）
+	GroupArrows,        // 万箭齐发（逐人出闪）
+	Harvest,            // 五谷丰登（公开亮牌池）
+	PeachGarden,        // 休养生息（群体回血）
+	DelayedSkipPlay,    // 画地为牢
+	DelayedThunder      // 手捧雷（黑桃 2..9 炸 3 无源伤，绕场传递）
+};
+
+/**
+ * 特殊交互类型分类（暗拼点、攻心、舍身直接分配）。
+ */
+enum class EHKSpecialInteractionKind : uint8
+{
+	Pindian = 0,       // 暗拼点（双方封存后同时揭示，平局未赢）
+	Gongxin,           // 攻心（猜花色暂存结算区，目标死后退回）
+	DirectAssignDraw   // 舍身直接分配（直入目标手牌，不中转手牌，不触发空手）
+};
+
+/**
  * M4 攻防/伤害/判定/锦囊通用监听触发动作配置（纯值配置，不硬编码正式英雄 ID）。
  */
 enum class EHKFlowListenerAction : uint8
@@ -156,7 +185,9 @@ enum class EHKFlowListenerAction : uint8
 	ModifyDamageDelta,       // 伤害来源增伤/减伤（IntParam）
 	DisableSourceThisTurn,   // 本回合封锁指定来源（如天香封锁技能）
 	ReplaceNormalDraw,       // D01 替代正常摸牌（全局互斥）
-	ModifyNormalDrawDelta    // D03 修正正常摸牌张数（+N/-N）
+	ModifyNormalDrawDelta,   // D03 修正正常摸牌张数（+N/-N）
+	BeginTrick,              // 监听嵌套发起锦囊子帧（继承根预算，不外部插队）
+	BeginSpecialInteraction  // 监听嵌套发起特殊交互子帧（拼点/攻心/分配，继承根预算）
 };
 
 /**
@@ -192,6 +223,9 @@ struct HEROKILLCORE_API FHKFlowListenerSpec
 	bool bRequireDiscardCost = false;    // 确认发动时须支付本人 1 张手牌或装备牌
 	bool bCountOnSuccessOnly = false;    // 仅实际结算成功时消耗限次（区分发动耗次与成功耗次）
 	TOptional<EHeroKillTurnPhase> RequiredPhase; // 仅在指定阶段生效的阶段监听过滤
+	EHKTrickKind NestedTrickKind = EHKTrickKind::NormalDraw; // BeginTrick 嵌套子帧使用的锦囊种类
+	FString NestedEffectiveCardId;                           // BeginTrick 嵌套子帧使用的具体生效牌名
+	EHKSpecialInteractionKind NestedSpecialKind = EHKSpecialInteractionKind::Pindian; // BeginSpecialInteraction 嵌套子帧种类
 	FString Tag;
 };
 
@@ -330,24 +364,6 @@ struct HEROKILLCORE_API FHKJudgmentInput
 };
 
 /**
- * 锦囊类型分类。
- */
-enum class EHKTrickKind : uint8
-{
-	NormalDraw = 0,     // 无中生有等
-	NormalDamage,       // 单体伤害锦囊
-	NormalDiscardOrSteal, // 釜底/探囊
-	Duel,               // 决斗（交替双响应，非杀伤）
-	Collateral,         // 借刀杀人（内嵌攻击杀或交武器）
-	GroupSavage,        // 烽火狼烟（逐人出杀）
-	GroupArrows,        // 万箭齐发（逐人出闪）
-	Harvest,            // 五谷丰登（公开亮牌池）
-	PeachGarden,        // 休养生息（群体回血）
-	DelayedSkipPlay,    // 画地为牢
-	DelayedThunder      // 手捧雷（黑桃 2..9 炸 3 无源伤，绕场传递）
-};
-
-/**
  * 锦囊发起参数。
  */
 struct HEROKILLCORE_API FHKTrickActionInput
@@ -373,13 +389,6 @@ struct HEROKILLCORE_API FHKTrickActionInput
 /**
  * 特殊交互发起参数（暗拼点、攻心、舍身直接分配）。
  */
-enum class EHKSpecialInteractionKind : uint8
-{
-	Pindian = 0,       // 暗拼点（双方封存后同时揭示，平局未赢）
-	Gongxin,           // 攻心（猜花色暂存结算区，目标死后退回）
-	DirectAssignDraw   // 舍身直接分配（直入目标手牌，不中转手牌，不触发空手）
-};
-
 struct HEROKILLCORE_API FHKSpecialInteractionInput
 {
 	EHKSpecialInteractionKind Kind = EHKSpecialInteractionKind::Pindian;
@@ -490,5 +499,7 @@ struct HEROKILLCORE_API FHKBattleFlowStartConfig
 	TMap<int32, FHKSeatCombatProfile> SeatProfiles;
 	TArray<FHKFlowListenerSpec> Listeners;
 	TArray<FHKSourceRegistrationSpec> AuthSources; // 复用 FHKSourceRegistry 登记的零底牌与转化授权来源
+	TMap<FString, TArray<FHKFlowListenerSpec>> EquipListenersByCardId; // 装备牌入槽自动绑定的监听规则（装入即生效、卸换失活、重装新世代）
+	TArray<FHKEffectiveSuitRule> EffectiveSuitRules; // 席位/全局有效花色纯派生规则（不改实体牌原牌面）
 	TArray<FHKSpecialDepEdge> SpecialDependencies;
 };

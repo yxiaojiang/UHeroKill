@@ -74,6 +74,7 @@ bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPush
 		OutError = OutResult.ErrorReason;
 		return false;
 	}
+	SyncEquipmentListenersForCardMove(Input);
 	if (bPushWindow)
 	{
 		return PublishAndPushWindow(OutResult.Projections, Input.EventId, true, OutError, bHasReservedSlot);
@@ -159,6 +160,8 @@ bool FHKBattleFlowKernel::IsSupportedListenerAction(EHKFlowListenerAction Action
 	case EHKFlowListenerAction::ClaimSettlementBaseCard:
 	case EHKFlowListenerAction::ReplaceNormalDraw:
 	case EHKFlowListenerAction::ModifyNormalDrawDelta:
+	case EHKFlowListenerAction::BeginTrick:
+	case EHKFlowListenerAction::BeginSpecialInteraction:
 		return true;
 	case EHKFlowListenerAction::SuspendConfirmOnly:
 		if (bAllowTestConfirmOnly)
@@ -373,7 +376,7 @@ namespace HKDecisionPolicyInternal
 bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
 	const HKDecisionPolicyInternal::FHKDecisionSourcePolicy Policy = HKDecisionPolicyInternal::ResolvePolicy(Sub.Kind);
-	const bool bHasEntityCard = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId);
+	const bool bHasEntityCard = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId) || (Sub.ChosenEntityCardIds.Num() > 0);
 	const bool bHasSource = HasExplicitSourceFields(Sub, Policy.bActionKeyIsModeSelector);
 
 	if (Sub.OrderedTokens.Num() > 0 && Sub.OrderedInstanceIds.Num() > 0)
@@ -441,6 +444,177 @@ bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecision
 	else if (bHasSource && !Policy.bAllowZeroBackingSource)
 	{
 		OutError = TEXT("当前请求无底牌路径不支持显式来源字段，保留原请求");
+		return false;
+	}
+
+	return true;
+}
+
+bool FHKBattleFlowKernel::TryDisableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError)
+{
+	bool bChanged = false;
+	return Registry.TryAddDisableToken(SourceInstanceId, Token, bChanged, OutError);
+}
+
+bool FHKBattleFlowKernel::TryEnableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError)
+{
+	bool bRestored = false;
+	return Registry.TryRemoveDisableToken(SourceInstanceId, Token, bRestored, OutError);
+}
+
+EHeroKillCardSuit FHKBattleFlowKernel::ResolveEffectiveSuitForSeat(EHeroKillCardSuit RawSuit, int32 Seat) const
+{
+	if (RawSuit == EHeroKillCardSuit::None)
+	{
+		return EHeroKillCardSuit::None;
+	}
+	const EHeroKillCardSuit RuleSuit = FHKEffectiveSuitResolver::ResolveEffectiveSuit(RawSuit, Seat, EffectiveSuitRules);
+	if (RuleSuit != RawSuit)
+	{
+		return RuleSuit;
+	}
+	const FHKSeatCombatProfile Prof = GetProfile(Seat);
+	if (Prof.EffectiveSuitOverride != EHeroKillCardSuit::None)
+	{
+		return Prof.EffectiveSuitOverride;
+	}
+	return RawSuit;
+}
+
+void FHKBattleFlowKernel::SyncEquipmentListenersForCardMove(const FHKCardMoveWriteInput& Input)
+{
+	if (EquipListenersByCardId.IsEmpty())
+	{
+		return;
+	}
+	for (const FHeroKillCardMoveItem& Item : Input.BatchRequest.Items)
+	{
+		if (Item.FromLocation.Zone == EHeroKillCardZone::Equipment)
+		{
+			if (TArray<uint64>* OldIds = EquipBoundSourceIdsByEntityId.Find(Item.EntityCardId))
+			{
+				for (uint64 OldId : *OldIds)
+				{
+					FString IgnErr;
+					if (const FHKSourceInstance* OldInst = Registry.FindInstance(OldId))
+					{
+						Registry.TryDeactivateSource(OldId, OldInst->SourceGeneration, NextCommitSeq++, IgnErr);
+					}
+					ListenersBySourceId.Remove(OldId);
+				}
+				EquipBoundSourceIdsByEntityId.Remove(Item.EntityCardId);
+			}
+		}
+		if (Item.ToLocation.Zone == EHeroKillCardZone::Equipment)
+		{
+			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Item.EntityCardId);
+			if (!Card)
+			{
+				continue;
+			}
+			if (const TArray<FHKFlowListenerSpec>* Templates = EquipListenersByCardId.Find(Card->CardId))
+			{
+				TArray<uint64>& BoundIds = EquipBoundSourceIdsByEntityId.FindOrAdd(Item.EntityCardId);
+				for (const FHKFlowListenerSpec& Tpl : *Templates)
+				{
+					FString IgnErr;
+					const bool bAllowTestConfirm =
+#if WITH_DEV_AUTOMATION_TESTS
+						true;
+#else
+						false;
+#endif
+					if (!IsSupportedListenerAction(Tpl.Action, bAllowTestConfirm, IgnErr))
+					{
+						continue;
+					}
+					FHKFlowListenerSpec BoundSpec = Tpl;
+					BoundSpec.Registration.OwnerSeat = Item.ToLocation.OwnerSeat;
+					BoundSpec.Registration.Category = EHKSourceCategory::Equipment;
+					BoundSpec.Registration.SameNamePolicy = EHKSourceMergePolicy::Independent;
+					BoundSpec.Registration.AnchorKey = FString::Printf(TEXT("Equip:%d"), Item.EntityCardId);
+					uint64 NewSrcId = 0ULL;
+					uint32 NewGen = 0U;
+					if (Registry.TryRegisterSource(BoundSpec.Registration, NextCommitSeq++, NewSrcId, NewGen, IgnErr))
+					{
+						ListenersBySourceId.Add(NewSrcId, MoveTemp(BoundSpec));
+						BoundIds.Add(NewSrcId);
+					}
+				}
+			}
+		}
+	}
+}
+
+bool FHKBattleFlowKernel::TryCollectAuthorizedResponseBackingCards(
+	int32 Seat,
+	const FHKFlowDecisionSubmission& Sub,
+	EHKCardRole RequiredRole,
+	EHKSourceAuthPurpose Purpose,
+	const FString& EffectiveCardId,
+	bool bAllowEquipmentOnConvert,
+	TArray<const FHeroKillEntityCard*>& OutCards,
+	uint64& OutMatchedAuthId,
+	FString& OutError,
+	uint64 ExplicitOpportunitySeq) const
+{
+	OutCards.Reset();
+	OutMatchedAuthId = 0ULL;
+	OutError.Reset();
+
+	TArray<int32> CandidateIds;
+	if (Sub.ChosenEntityCardIds.Num() > 0)
+	{
+		if (!Sub.bUseVirtualConvert)
+		{
+			OutError = TEXT("原生单牌响应禁止提交多底牌数组，保留原请求");
+			return false;
+		}
+		CandidateIds = Sub.ChosenEntityCardIds;
+	}
+	else if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
+	{
+		CandidateIds.Add(Sub.ChosenEntityCardId);
+	}
+	else
+	{
+		OutError = TEXT("缺少响应实体底牌，保留原请求");
+		return false;
+	}
+
+	TSet<int32> SeenIds;
+	for (int32 CardId : CandidateIds)
+	{
+		if (SeenIds.Contains(CardId))
+		{
+			OutError = TEXT("多底牌响应包含重复实体牌，整批拒绝并保留原请求");
+			return false;
+		}
+		SeenIds.Add(CardId);
+		const FHeroKillEntityCard* Card = Zones.FindEntityCard(CardId);
+		const bool bValidZone = Card && Card->Location.OwnerSeat == Seat
+			&& (Card->Location.Zone == EHeroKillCardZone::Hand
+				|| (Sub.bUseVirtualConvert && bAllowEquipmentOnConvert && Card->Location.Zone == EHeroKillCardZone::Equipment));
+		if (!bValidZone)
+		{
+			OutError = TEXT("响应底牌不在应答席合法牌区中，整批拒绝并保留原请求");
+			return false;
+		}
+		OutCards.Add(Card);
+	}
+
+	if (Sub.bUseVirtualConvert)
+	{
+		if (!IsConvertSourceAuthorizedForRole(Seat, Sub.ChosenActionKey, RequiredRole, Purpose,
+			Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, EffectiveCardId, &OutMatchedAuthId, ExplicitOpportunitySeq))
+		{
+			OutError = TEXT("多底牌或转化响应未通过授权来源校验，整批拒绝并保留原请求");
+			return false;
+		}
+	}
+	else if (ResolveNativeCardRole(OutCards[0]->CardId) != RequiredRole)
+	{
+		OutError = TEXT("原生响应牌种不匹配，保留原请求");
 		return false;
 	}
 

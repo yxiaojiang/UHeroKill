@@ -15,7 +15,11 @@ bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandid
 	bOutTransientShortage = false;
 	const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Entry.SourceInstanceId);
 	const FHKSourceInstance* Inst = Registry.FindInstance(Entry.SourceInstanceId);
-	if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Entry.SourceGeneration || Inst->DisableTokens.Num() > 0)
+	const bool bDeathExExempt = Entry.bHistoricalDeathException
+		&& Inst && Inst->Spec.bDeathExclusive
+		&& Inst->bDeathSnapshotAvailable && !Inst->bDeathSnapshotConsumed;
+	if (!Spec || !Inst || (!Inst->bActive && !bDeathExExempt) || (!Inst->bOwnerAlive && !bDeathExExempt)
+		|| Inst->SourceGeneration != Entry.SourceGeneration || Inst->DisableTokens.Num() > 0)
 	{
 		OutReason = TEXT("来源已离场/封锁/阵亡");
 		return false;
@@ -49,7 +53,10 @@ void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(const FHKAtomicFactRe
 	{
 		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
 		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
-		if (!Spec || !Inst || !IsSeatAlive(Cand.OwnerSeat))
+		const bool bDeathExExempt = Cand.bHistoricalDeathException
+			&& Inst && Inst->Spec.bDeathExclusive
+			&& Inst->bDeathSnapshotAvailable && !Inst->bDeathSnapshotConsumed;
+		if (!Spec || !Inst || (!IsSeatAlive(Cand.OwnerSeat) && !bDeathExExempt))
 		{
 			continue;
 		}
@@ -341,6 +348,24 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 			{
 				CollectFilteredCandidatesForFact(FactCopy, Filtered);
 			}
+			// 按当前窗口实际可执行候选集合计算有效专项依赖分层，防止缺席依赖把无关后席提级到早席之前。
+			if (!SpecialDependencies.IsEmpty() && Filtered.Num() > 0)
+			{
+				TSet<FString> ActiveSkillIds;
+				for (const FHKCandidateEntry& CandItem : Filtered)
+				{
+					ActiveSkillIds.Add(CandItem.SkillId);
+				}
+				TMap<FString, int32> EffectiveOrders;
+				FString IgnDepErr;
+				if (FHKWindowScheduler::ComputeEffectiveSpecialDependencyOrders(SpecialDependencies, ActiveSkillIds, EffectiveOrders, IgnDepErr))
+				{
+					for (FHKCandidateEntry& CandItem : Filtered)
+					{
+						CandItem.SpecialDepOrder = EffectiveOrders.FindRef(CandItem.SkillId);
+					}
+				}
+			}
 			Ctx->Scheduler.OpenWindow(FactCopy.FactId, TurnOwnerSeat, SeatCount, MoveTemp(Filtered));
 			Ctx->bSchedulerInit = true;
 		}
@@ -620,6 +645,10 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			DrawIn.CommitSeq = NextCommitSeq++;
 			DrawIn.ActorSeat = Cand.OwnerSeat;
 			DrawIn.BeneficiarySeat = TargetSeat;
+			if (TargetSeat != Cand.OwnerSeat)
+			{
+				DrawIn.DestinationKind = EHKDrawDestinationKind::DirectAssignHand;
+			}
 			DrawIn.TurnOwnerSeat = TurnOwnerSeat;
 			DrawIn.RequestedCount = Count;
 			DrawIn.Reason = EHKCardMoveReason::ExtraDraw;
@@ -735,6 +764,35 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			FHKCardMoveWriteResult Res;
 			bActionSucceeded = CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
 		}
+	}
+	else if (Spec.Action == EHKFlowListenerAction::BeginTrick)
+	{
+		FHKTrickActionInput TIn;
+		TIn.ActorSeat = Cand.OwnerSeat;
+		TIn.Kind = Spec.NestedTrickKind;
+		TIn.EffectiveCardId = Spec.NestedEffectiveCardId.IsEmpty() ? TEXT("CARD_DEMO_DRAW_TWO") : Spec.NestedEffectiveCardId;
+		TIn.SourceKey = Cand.SkillId;
+		TIn.TargetSeats = { TargetSeat };
+		TIn.Amount = FMath::Max(1, Spec.IntParam);
+		uint64 TrickEv = 0ULL;
+		bActionSucceeded = BeginTrickInternal(TIn, true, TrickEv, IgnoredErr);
+	}
+	else if (Spec.Action == EHKFlowListenerAction::BeginSpecialInteraction)
+	{
+		FHKSpecialInteractionInput SIn;
+		SIn.Kind = Spec.NestedSpecialKind;
+		SIn.ActorSeat = Cand.OwnerSeat;
+		SIn.TargetSeat = TargetSeat;
+		if (Spec.NestedSpecialKind == EHKSpecialInteractionKind::DirectAssignDraw)
+		{
+			const int32 AssignCount = FMath::Max(1, Spec.IntParam);
+			for (int32 i = 0; i < AssignCount; ++i)
+			{
+				SIn.AssignTargetSeats.Add(TargetSeat);
+			}
+		}
+		uint64 SpecEv = 0ULL;
+		bActionSucceeded = BeginSpecialInteractionInternal(SIn, true, SpecEv, IgnoredErr);
 	}
 	if (Outcome == EHKBattleOutcome::Faulted)
 	{

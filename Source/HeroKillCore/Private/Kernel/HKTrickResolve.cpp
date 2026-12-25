@@ -338,16 +338,12 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			return BeginDamageInternal(Dmg, true, DmgEv, OutError);
 		}
 
-		const FHeroKillEntityCard* Slash = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-		if (!Slash || Slash->Location.Zone != EHeroKillCardZone::Hand || Slash->Location.OwnerSeat != Sub.ResponderSeat)
-		{
-			OutError = TEXT("决斗响应杀不在应答席手牌中，保留原请求");
-			return false;
-		}
+		TArray<const FHeroKillEntityCard*> BackingCards;
 		uint64 MatchedDuelAuthId = 0ULL;
-		if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Slash, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeResponse, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE"), &MatchedDuelAuthId))
+		if (!TryCollectAuthorizedResponseBackingCards(
+			Sub.ResponderSeat, Sub, EHKCardRole::Strike, EHKSourceAuthPurpose::StrikeResponse,
+			TEXT("CARD_STRIKE"), false, BackingCards, MatchedDuelAuthId, OutError))
 		{
-			OutError = TEXT("决斗响应必须交出合法杀牌，普通无关牌拒绝并保留原请求");
 			return false;
 		}
 		ConsumeSourceAuthorization(MatchedDuelAuthId);
@@ -370,10 +366,14 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 		FHKLogicalCardMeta SlashMeta;
 		SlashMeta.LogicalCardId = MoveIn.EventId;
 		SlashMeta.EffectiveCardId = TEXT("CARD_STRIKE");
-		SlashMeta.OrderedBackingCardIds = { Slash->EntityCardId };
+		SlashMeta.bIsConversion = Sub.bUseVirtualConvert || (BackingCards.Num() > 1);
+		for (const FHeroKillEntityCard* BCard : BackingCards)
+		{
+			SlashMeta.OrderedBackingCardIds.Add(BCard->EntityCardId);
+			FHeroKillCardMoveItem It; It.EntityCardId = BCard->EntityCardId; It.FromLocation = BCard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			MoveIn.BatchRequest.Items.Add(It);
+		}
 		MoveIn.LogicalCard = SlashMeta;
-		FHeroKillCardMoveItem It; It.EntityCardId = Slash->EntityCardId; It.FromLocation = Slash->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-		MoveIn.BatchRequest.Items.Add(It);
 		FHKCardMoveWriteResult Res;
 		return CommitCardMove(MoveTemp(MoveIn), true, Res, OutError);
 	}

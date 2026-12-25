@@ -102,8 +102,8 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 	}
 
-	const bool bIsNewRoot = true;
-	const uint64 ParentEv = 0ULL;
+	const bool bIsNewRoot = !bInternalCall || FrameStack.Num() == 0;
+	const uint64 ParentEv = bIsNewRoot ? 0ULL : FrameStack.Last().EventId;
 	const FHKSeatCombatProfile ActorProf = GetProfile(Input.ActorSeat);
 	uint64 MatchedAuthSourceId = 0ULL;
 	const bool bHasZeroBackingAuth = (Input.BackingCardIds.Num() == 0)
@@ -111,7 +111,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			EHKSourceAuthPurpose::TrickUse, EHKCardRole::Trick, Input.EffectiveCardId, true, 0ULL, &MatchedAuthSourceId);
 	const bool bHasConvertAuth = (Input.BackingCardIds.Num() > 0)
 		&& IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick, EHKSourceAuthPurpose::TrickUse, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId);
-	const bool bHasSource = !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U;
+	const bool bHasSource = !bInternalCall && (!Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U);
 	if (bHasSource && !bHasConvertAuth && !bHasZeroBackingAuth)
 	{
 		OutError = TEXT("显式锦囊来源未通过授权，禁止回退为原生用牌");
@@ -141,16 +141,28 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	}
 	if (Input.BackingCardIds.Num() == 0)
 	{
-		if (!bHasZeroBackingAuth)
+		if (bInternalCall)
+		{
+			if (!HKTrickFlowInternal::TryResolveTrickCardRule(Input.EffectiveCardId, RuleSpec) || RuleSpec.Kind != Input.Kind)
+			{
+				OutError = TEXT("内部嵌套锦囊缺少具体锦囊定义，零副作用拒绝");
+				return false;
+			}
+			ResolvedCardId = Input.EffectiveCardId;
+		}
+		else if (!bHasZeroBackingAuth)
 		{
 			OutError = TEXT("零底牌锦囊必须具备当前已授权的能力来源，禁止无来源免费发锦囊");
 			return false;
 		}
-		const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthSourceId);
-		if (!HKTrickFlowInternal::TryResolveAuthorizedConcreteTrick(AuthInst, ResolvedCardId, Input.Kind, ResolvedCardId, RuleSpec))
+		else
 		{
-			OutError = TEXT("授权零底牌锦囊必须唯一确定具体生效牌名且与类别匹配，拒绝通用名 CARD_TRICK 自选效果");
-			return false;
+			const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthSourceId);
+			if (!HKTrickFlowInternal::TryResolveAuthorizedConcreteTrick(AuthInst, ResolvedCardId, Input.Kind, ResolvedCardId, RuleSpec))
+			{
+				OutError = TEXT("授权零底牌锦囊必须唯一确定具体生效牌名且与类别匹配，拒绝通用名 CARD_TRICK 自选效果");
+				return false;
+			}
 		}
 	}
 	else

@@ -258,6 +258,11 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	}
 	SeatProfiles = Config.SeatProfiles;
 	ListenersBySourceId = MoveTemp(LocalListeners);
+	EquipListenersByCardId = Config.EquipListenersByCardId;
+	EquipBoundSourceIdsByEntityId.Reset();
+	EffectiveSuitRules = Config.EffectiveSuitRules;
+	ProbRuntime.Reset();
+	SealLinkage.Reset();
 	SpecialDependencies = Config.SpecialDependencies;
 	SpecialDepOrderBySkillId = MoveTemp(LocalDepOrders);
 	EquipEntityToSourceId.Reset();

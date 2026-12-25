@@ -9,6 +9,8 @@
 #include "Decks/HeroKillCardZoneManager.h"
 #include "Kernel/HKBattleFlowTypes.h"
 #include "Kernel/HKFramePool.h"
+#include "Kernel/HKProbabilityRuntime.h"
+#include "Kernel/HKSealLinkage.h"
 #include "Kernel/HKWindowScheduler.h"
 #include "Players/HeroKillPlayerState.h"
 #include "Probability/HeroKillBattleRng.h"
@@ -157,6 +159,27 @@ public:
 	int32 TestOnly_GetWindowPoolPeakActive() const { return WindowPool.GetPeakActiveCount(); }
 	bool TestOnly_IsPoolSlotValid(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 Generation) const;
 #endif
+
+	/** 统一来源多令牌封锁入口：对该来源附加封锁令牌，跨监听/权限/四象限同步生效。 */
+	bool TryDisableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError);
+
+	/** 统一来源多令牌解封入口：移除指定封锁令牌，全部令牌清空后恢复生效。 */
+	bool TryEnableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError);
+
+	/** 纯值派生指定席位对某原始花色的有效花色（结合 EffectiveSuitRules 与席位光环，不改原牌面）。 */
+	EHeroKillCardSuit ResolveEffectiveSuitForSeat(EHeroKillCardSuit RawSuit, int32 Seat) const;
+
+	/** 只读/可变访问 M5 统一概率与漏斗运行期。 */
+	const FHKProbabilityRuntime& GetProbabilityRuntime() const { return ProbRuntime; }
+	FHKProbabilityRuntime& GetMutableProbabilityRuntime() { return ProbRuntime; }
+
+	/** 只读/可变访问 M5 主辅印四象限联动运行期。 */
+	const FHKSealLinkageRuntime& GetSealLinkage() const { return SealLinkage; }
+	FHKSealLinkageRuntime& GetMutableSealLinkage() { return SealLinkage; }
+
+	/** 只读/可变访问三路隔离随机管理器。 */
+	const FHeroKillBattleRng& GetBattleRng() const { return Rng; }
+	FHeroKillBattleRng& GetMutableBattleRng() { return Rng; }
 
 private:
 	/** 回合阶段显式续点枚举（保证任一阶段/摸牌/轮末窗口挂起后均可无损按序恢复）。 */
@@ -474,6 +497,20 @@ private:
 	static bool HasExplicitSourceFields(const FHKFlowDecisionSubmission& Sub, bool bIgnoreActionKey = false);
 	/** 统一决策提交策略门禁：按请求种类写前校验转化标志、特化标志与来源字段一致性。 */
 	static bool ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	/** 统一装备监听生命周期同步：装备入槽自动绑定监听与新世代，离槽/替换注销旧实例。 */
+	void SyncEquipmentListenersForCardMove(const FHKCardMoveWriteInput& Input);
+	/** 统一响应底牌收集与授权预检：原生仅收单实体牌，授权转化支持单/多底牌整批原子校验。 */
+	bool TryCollectAuthorizedResponseBackingCards(
+		int32 Seat,
+		const FHKFlowDecisionSubmission& Sub,
+		EHKCardRole RequiredRole,
+		EHKSourceAuthPurpose Purpose,
+		const FString& EffectiveCardId,
+		bool bAllowEquipmentOnConvert,
+		TArray<const FHeroKillEntityCard*>& OutCards,
+		uint64& OutMatchedAuthId,
+		FString& OutError,
+		uint64 ExplicitOpportunitySeq = 0ULL) const;
 	bool TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const;
 	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);
@@ -646,6 +683,11 @@ private:
 	FString PendingJudgmentDrawReasonTag;
 	TMap<int32, FHKSeatCombatProfile> SeatProfiles;
 	TMap<uint64, FHKFlowListenerSpec> ListenersBySourceId;
+	TMap<FString, TArray<FHKFlowListenerSpec>> EquipListenersByCardId;
+	TMap<int32, TArray<uint64>> EquipBoundSourceIdsByEntityId;
+	TArray<FHKEffectiveSuitRule> EffectiveSuitRules;
+	FHKProbabilityRuntime ProbRuntime;
+	FHKSealLinkageRuntime SealLinkage;
 	TArray<FHKSpecialDepEdge> SpecialDependencies;
 	TMap<FString, int32> SpecialDepOrderBySkillId;
 	TMap<int32, uint64> EquipEntityToSourceId;

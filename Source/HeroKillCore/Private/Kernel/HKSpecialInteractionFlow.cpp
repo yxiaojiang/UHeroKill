@@ -258,7 +258,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			OpenFlowRequest(FrameEventId, Ctx->Input.TargetSeat, EHKFlowRequestKind::PindianSubmitCard, false, TEXT("PindianTargetSeal"), {});
 			return EHKStepOutcome::WaitingInput;
 		}
-		if (!Ctx->bRevealed)
+		if (FrameStack[FrameIdx].Step == 0U)
 		{
 			const FHeroKillEntityCard* ACard = Zones.FindEntityCard(Ctx->ActorSealedCardId);
 			const FHeroKillEntityCard* TCard = Zones.FindEntityCard(Ctx->TargetSealedCardId);
@@ -268,29 +268,72 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 				ExecutionLog.Add(TEXT("PindianSealInvalidated"));
 				return EHKStepOutcome::Completed;
 			}
-			const auto ActorRank = ACard->Rank;
-			const auto TargetRank = TCard->Rank;
-			FString IgnoredErr;
+			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
+			const int32 TargetSeatVal = Ctx->Input.TargetSeat;
+			const int32 ACardId = ACard->EntityCardId;
+			const int32 TCardId = TCard->EntityCardId;
+			FString Err;
+
+			// S12：双方暗付完成，单批原子移入本拼点结算区，按席各记一次 M06 与空手 M07。
+			FHKFactParticipants P12;
+			P12.ActorSeat = ActorSeatVal;
+			P12.AffectedSeat = TargetSeatVal;
+			PublishSingleFact(EHKAtomicMoment::S12, EHKUnitKind::PerOpportunity, 0ULL, P12, 2, TEXT("PindianBothSealed"), FrameParentId, FrameEventId, 0ULL, false, false, Err);
+
 			FHKCardMoveWriteInput MoveIn;
 			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 			MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-			MoveIn.ActorSeat = Ctx->Input.ActorSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-			MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("PindianDiscard");
-			if (ACard) { FHeroKillCardMoveItem It; It.EntityCardId = ACard->EntityCardId; It.FromLocation = ACard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile(); MoveIn.BatchRequest.Items.Add(It); }
-			if (TCard) { FHeroKillCardMoveItem It; It.EntityCardId = TCard->EntityCardId; It.FromLocation = TCard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile(); MoveIn.BatchRequest.Items.Add(It); }
+			MoveIn.ActorSeat = ActorSeatVal; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+			MoveIn.Reason = EHKCardMoveReason::ProvideCard; MoveIn.ReasonTag = TEXT("PindianJointRevealMove");
+			FHeroKillCardMoveItem ItA; ItA.EntityCardId = ACardId; ItA.FromLocation = ACard->Location; ItA.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
+			FHeroKillCardMoveItem ItT; ItT.EntityCardId = TCardId; ItT.FromLocation = TCard->Location; ItT.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
+			MoveIn.BatchRequest.Items.Add(ItA);
+			MoveIn.BatchRequest.Items.Add(ItT);
 			FHKCardMoveWriteResult Res;
-			if (!CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr))
+			FrameStack[FrameIdx].Step = 1U;
+			if (!CommitCardMove(MoveTemp(MoveIn), true, Res, Err))
 			{
-				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PindianDiscard"), IgnoredErr);
+				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PindianJointMove"), Err);
 				return EHKStepOutcome::Faulted;
 			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+		if (FrameStack[FrameIdx].Step == 1U)
+		{
+			const FHeroKillEntityCard* ACard = Zones.FindEntityCard(Ctx->ActorSealedCardId);
+			const FHeroKillEntityCard* TCard = Zones.FindEntityCard(Ctx->TargetSealedCardId);
+			int32 ARank = 0; int32 TRank = 0;
+			if (ACard) ACard->Rank.TryGetValue(ARank);
+			if (TCard) TCard->Rank.TryGetValue(TRank);
 			Ctx->bRevealed = true;
-			int32 ARank = 0;
-			ActorRank.TryGetValue(ARank);
-			int32 TRank = 0;
-			TargetRank.TryGetValue(TRank);
 			LastPindianWinnerSeat = (ARank > TRank) ? Ctx->Input.ActorSeat : ((TRank > ARank) ? Ctx->Input.TargetSeat : INDEX_NONE);
 			ExecutionLog.Add(FString::Printf(TEXT("PindianRevealed:ActorRank=%d:TargetRank=%d:Winner=%d"), ARank, TRank, LastPindianWinnerSeat));
+
+			// S13：共同揭示并给出结果，开启后置窗以支持挂起或取走结算区拼点牌。
+			FHKFactParticipants P13;
+			P13.ActorSeat = Ctx->Input.ActorSeat;
+			P13.AffectedSeat = Ctx->Input.TargetSeat;
+			FString Err;
+			FrameStack[FrameIdx].Step = 2U;
+			if (!PublishSingleFact(EHKAtomicMoment::S13, EHKUnitKind::PerOpportunity, 0ULL, P13, LastPindianWinnerSeat, TEXT("PindianJointReveal"), FrameParentId, FrameEventId, FrameEventId, true, true, Err))
+			{
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+		if (FrameStack[FrameIdx].Step == 2U)
+		{
+			// 仅清理仍留在结算区的拼点牌，已被监听取走的牌绝不重复移动或再记失手。
+			FString IgnErr;
+			RecycleSettlementCardsForEvent(FrameEventId, Ctx->Input.ActorSeat, IgnErr, false);
 		}
 		return EHKStepOutcome::Completed;
 	}
@@ -391,7 +434,7 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
-		const bool bHit = (C != nullptr && C->Suit == Sub.ChosenSuit);
+		const bool bHit = (C != nullptr && ResolveEffectiveSuitForSeat(C->Suit, Ctx->Input.TargetSeat) == Sub.ChosenSuit);
 		if (bHit)
 		{
 			Ctx->bWaitingGongxinDamage = true;

@@ -189,21 +189,53 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	View.ViewerSeat = ViewerSeat;
 	View.Outcome = Outcome;
 	View.bHasOpenRequest = OpenRequest.bOpen;
-	View.OpenRequestResponderSeat = OpenRequest.ResponderSeat;
-	View.OpenRequestKind = OpenRequest.Kind;
-	View.OpenRequestSeq = OpenRequest.RequestSeq;
+
+	// B4 零泄密保护：涉及暗手牌持有的响应窗（无懈/借刀出杀/暗拼点/攻心/舍身），对非应答旁观者脱敏隐藏应答席、种类与序号。
+	const bool bIsSecretHandWindow = OpenRequest.bOpen && (
+		OpenFlowRequestKind == EHKFlowRequestKind::NullifyRespond
+		|| OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield
+		|| OpenFlowRequestKind == EHKFlowRequestKind::PindianSubmitCard
+		|| OpenFlowRequestKind == EHKFlowRequestKind::GongxinGuessSuit
+		|| OpenFlowRequestKind == EHKFlowRequestKind::DirectAssignSelect);
+	const bool bCanSeeRequestIdentity = !bIsSecretHandWindow || (OpenRequest.ResponderSeat == ViewerSeat);
+
+	if (bCanSeeRequestIdentity)
+	{
+		View.OpenRequestResponderSeat = OpenRequest.ResponderSeat;
+		View.OpenRequestKind = OpenRequest.Kind;
+		View.OpenRequestSeq = OpenRequest.RequestSeq;
+	}
+	else
+	{
+		View.OpenRequestResponderSeat = INDEX_NONE;
+		View.OpenRequestKind = EHKRequestKind::None;
+		View.OpenRequestSeq = 0ULL;
+	}
 	if (OpenRequest.bOpen && OpenRequest.ResponderSeat == ViewerSeat)
 	{
 		View.VisibleRequest = OpenRequest;
 	}
 	View.HandCountsBySeat.SetNum(SeatCount);
+	View.PublicEquipIdsBySeat.SetNum(SeatCount);
+	View.PublicJudgmentIdsBySeat.SetNum(SeatCount);
 	for (int32 s = 0; s < SeatCount; ++s)
 	{
 		View.HandCountsBySeat[s] = Zones.GetHandCards(s).Num();
+		View.PublicEquipIdsBySeat[s] = Zones.GetAllEquipmentCards(s);
+		View.PublicJudgmentIdsBySeat[s] = Zones.GetJudgmentCards(s);
 	}
 	if (Players.IsValidIndex(ViewerSeat))
 	{
 		View.ViewerHandEntityIds = Zones.GetHandCards(ViewerSeat);
+	}
+	// 公开脱敏战报：过滤任何含内部暗牌标识或未揭示私密请求的日志。
+	for (const FString& Line : ExecutionLog)
+	{
+		if (Line.Contains(TEXT("PrivateCard")) || Line.Contains(TEXT("SealedCardId")))
+		{
+			continue;
+		}
+		View.VisibleLogs.Add(Line);
 	}
 	return View;
 }

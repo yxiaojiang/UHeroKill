@@ -388,18 +388,31 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 		P.FinalDamagedSeat = Ctx->DyingSeat;
 		P.bExplicitSourceless = (Ctx->KillerSeat == INDEX_NONE);
 		FString IgnoredErr;
-		PublishSingleFact(EHKAtomicMoment::L09, EHKUnitKind::PerOpportunity, 0ULL, P, 0, TEXT("DeathConfirmed"), FrameParentId, FrameEventId, 0ULL, false, false, IgnoredErr);
-
-		// 死亡确认先判终局（B83）：真人死亡或阵营全灭立即 AbortClean 截断一切（不专属交接、不清余牌）。
+		// 死亡确认先判终局（B83）：真人死亡或阵营全灭立即 AbortClean 截断一切（不派 L09 业务窗、不专属交接、不清余牌）。
 		if (CheckAndTriggerImmediateTerminal())
 		{
+			PublishSingleFact(EHKAtomicMoment::L09, EHKUnitKind::PerOpportunity, 0ULL, P, 0, TEXT("DeathConfirmed"), FrameParentId, FrameEventId, 0ULL, false, false, IgnoredErr);
 			return EHKStepOutcome::Terminal;
 		}
 		if (Ctx->DyingSeat == TurnOwnerSeat)
 		{
 			bCurrentTurnInterruptedByDeath = true;
 		}
+		// 非终局：先标记该席来源离世以生成与 L09 同提交序号的死亡专属快照，再派发 L09 监听窗（仅死亡专属来源豁免存活过滤，普通第三方仍须存活）。
+		Registry.MarkOwnerDead(Ctx->DyingSeat, NextCommitSeq);
 		FrameStack[FrameIdx].Step = 1U;
+		if (!PublishSingleFact(EHKAtomicMoment::L09, EHKUnitKind::PerOpportunity, 0ULL, P, 0, TEXT("DeathConfirmed"), FrameParentId, FrameEventId, 0ULL, true, true, IgnoredErr))
+		{
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
+		{
+			return EHKStepOutcome::PushedChild;
+		}
+		Ctx = DeathPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
 	// Step 1: 非终局先执行专属交接并等待其子树完整结清，绝不在专属子树未结时提前清余牌。
@@ -496,7 +509,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 				return EHKStepOutcome::Faulted;
 			}
 		}
-		Registry.MarkOwnerDead(DyingSeatVal, NextCommitSeq++);
 		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId))

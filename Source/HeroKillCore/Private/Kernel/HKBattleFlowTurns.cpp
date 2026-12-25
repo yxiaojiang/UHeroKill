@@ -893,6 +893,9 @@ bool FHKBattleFlowKernel::TestOnly_MoveCardDirect(int32 EntityCardId, const FHer
 	Req.Items.Add(Item);
 	const FHeroKillCardMoveResult Res = Zones.MoveCards(Req);
 	if (!Res.bSuccess) { OutError = Res.ErrorReason; return false; }
+	FHKCardMoveWriteInput SyncIn;
+	SyncIn.BatchRequest = Req;
+	SyncEquipmentListenersForCardMove(SyncIn);
 	return true;
 }
 

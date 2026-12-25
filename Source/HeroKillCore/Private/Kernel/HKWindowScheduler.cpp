@@ -125,6 +125,33 @@ bool FHKWindowScheduler::ComputeSpecialDependencyOrders(
 	return true;
 }
 
+bool FHKWindowScheduler::ComputeEffectiveSpecialDependencyOrders(
+	const TArray<FHKSpecialDepEdge>& Edges,
+	const TSet<FString>& ActiveSkillIds,
+	TMap<FString, int32>& OutOrderBySkillId,
+	FString& OutError)
+{
+	OutOrderBySkillId.Reset();
+	OutError.Reset();
+	if (Edges.IsEmpty())
+	{
+		return true;
+	}
+	if (!ValidateSpecialDependencies(Edges, OutError))
+	{
+		return false;
+	}
+	TArray<FHKSpecialDepEdge> EffectiveEdges;
+	for (const FHKSpecialDepEdge& Edge : Edges)
+	{
+		if (ActiveSkillIds.Contains(Edge.BeforeSkillId) && ActiveSkillIds.Contains(Edge.AfterSkillId))
+		{
+			EffectiveEdges.Add(Edge);
+		}
+	}
+	return ComputeSpecialDependencyOrders(EffectiveEdges, OutOrderBySkillId, OutError);
+}
+
 void FHKWindowScheduler::SortCandidatesB68(
 	TArray<FHKCandidateEntry>& InOutCandidates,
 	int32 StartSeat,

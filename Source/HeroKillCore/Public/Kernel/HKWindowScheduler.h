@@ -59,6 +59,17 @@ public:
 		FString& OutError);
 
 	/**
+	 * 基于当前窗口实际可执行候选集合计算有效专项依赖分层：
+	 * 仅当边的 BeforeSkillId 与 AfterSkillId 均在 ActiveSkillIds 内时才产生提级约束，
+	 * 避免缺席依赖把无关后席错误提级到早席之前（同时仍对整张依赖图执行成环校验）。
+	 */
+	static bool ComputeEffectiveSpecialDependencyOrders(
+		const TArray<FHKSpecialDepEdge>& Edges,
+		const TSet<FString>& ActiveSkillIds,
+		TMap<FString, int32>& OutOrderBySkillId,
+		FString& OutError);
+
+	/**
 	 * 按 B68 契约对候选数组执行确定性排序（不依赖注册顺序与槽位号）。
 	 */
 	static void SortCandidatesB68(
