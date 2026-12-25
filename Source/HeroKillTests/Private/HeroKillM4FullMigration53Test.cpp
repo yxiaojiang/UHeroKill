@@ -220,10 +220,16 @@ bool FHeroKillM4MigS20ToS21Test::RunTest(const FString& Parameters)
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillM4Full53Tests::MakeDeckBattle(53012ULL, 2, 2,
 			{ TEXT("CARD_OTHER_1"), TEXT("CARD_DODGE"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") });
-		FHKSeatCombatProfile P0;
-		P0.AuthorizedConvertSources.Add(TEXT("SK_DUAL_SPEAR"));
-		P0.AuthorizedZeroBackingSources.Add(TEXT("SK_ZERO_SLASH"));
-		Cfg.SeatProfiles.Add(0, P0);
+		FHKSourceRegistrationSpec SpearAuth;
+		SpearAuth.OwnerSeat = 0; SpearAuth.SkillId = TEXT("SK_DUAL_SPEAR"); SpearAuth.HandlerId = TEXT("AUTH_SPEAR");
+		SpearAuth.Category = EHKSourceCategory::Equipment; SpearAuth.AnchorKey = TEXT("EQ_WEAPON_SPEAR"); SpearAuth.Channel = EHKSourceChannel::Active;
+		SpearAuth.bAllowVirtualConvert = true; SpearAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeActive }; SpearAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+		Cfg.AuthSources.Add(SpearAuth);
+		FHKSourceRegistrationSpec ZeroSlashAuth;
+		ZeroSlashAuth.OwnerSeat = 0; ZeroSlashAuth.SkillId = TEXT("SK_ZERO_SLASH"); ZeroSlashAuth.HandlerId = TEXT("AUTH_ZERO_SLASH");
+		ZeroSlashAuth.Category = EHKSourceCategory::Innate; ZeroSlashAuth.Channel = EHKSourceChannel::Active;
+		ZeroSlashAuth.bAllowZeroBacking = true; ZeroSlashAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeCounter }; ZeroSlashAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+		Cfg.AuthSources.Add(ZeroSlashAuth);
 
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("S21转化开局"), K.TryStart(Cfg, Err));
@@ -240,10 +246,16 @@ bool FHeroKillM4MigS20ToS21Test::RunTest(const FString& Parameters)
 		FHKFlowDecisionSubmission Dg; Dg.BattleId = 53012ULL; Dg.RequestSeq = K.GetOpenRequest().RequestSeq; Dg.ResponderSeat = 1; Dg.Kind = EHKFlowRequestKind::StrikeDodge; Dg.bAccept = true; Dg.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席 1 出闪抵消"), K.SubmitDecision(Dg, Err));
 
-		// 授权零底牌杀也产出 C03（额外受限杀不耗主动额度）
-		FHKStrikeActionInput ZeroIn; ZeroIn.AttackerSeat = 0; ZeroIn.UsageKind = EHKStrikeUsageKind::CounterStrike; ZeroIn.TargetSeats = { 1 }; ZeroIn.SourceKey = TEXT("SK_ZERO_SLASH"); ZeroIn.bIgnoreDistance = true;
-		TestTrue(TEXT("授权零底牌杀成功"), K.TryBeginStrike(ZeroIn, Ev, Err));
+		// 反例：无内部反击机会时，外部自报反击与忽略距离必须拒绝且 C03 不增加
+		FHKStrikeActionInput ForgedCounter; ForgedCounter.AttackerSeat = 0; ForgedCounter.UsageKind = EHKStrikeUsageKind::CounterStrike; ForgedCounter.TargetSeats = { 1 }; ForgedCounter.SourceKey = TEXT("SK_ZERO_SLASH"); ForgedCounter.bIgnoreDistance = true;
+		TestFalse(TEXT("反例：无机会外部自报反击拒绝"), K.TryBeginStrike(ForgedCounter, Ev, Err));
+		TestEqual(TEXT("拒绝后 C03 仍为 1"), K.CountFactsByMoment(EHKAtomicMoment::C03), 1);
+		TestEqual(TEXT("主动出杀额度仍为 1"), K.GetStrikesUsedThisTurn(), 1);
+
+		// 正向：经内部反击机会路径触发授权零底牌杀，由内部路径决定距离且主动额度不变
+		TestTrue(TEXT("授权零底牌杀成功"), K.TestOnly_TriggerCounterStrikeOpportunity(0, 1, TEXT("SK_ZERO_SLASH"), 0ULL, 0U, Ev, Err));
 		TestEqual(TEXT("零底牌杀同样产出 C03"), K.CountFactsByMoment(EHKAtomicMoment::C03), 2);
+		TestEqual(TEXT("反击不消耗主动出杀额度"), K.GetStrikesUsedThisTurn(), 1);
 	}
 
 	// C. S20.CountPolicy（OnActivate vs OnSuccess 真实运行期计次差异）与 S22.109（谋士蓄势弃一摸二限次与跨回合重置）

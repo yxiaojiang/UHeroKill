@@ -23,11 +23,46 @@ bool FHKBattleFlowKernel::TryBeginSpecialInteraction(const FHKSpecialInteraction
 	{
 		return false;
 	}
+	if (CurrentPhase != EHeroKillTurnPhase::Play || Input.ActorSeat != TurnOwnerSeat)
+	{
+		OutError = TEXT("非当前回合归属席出牌阶段，禁止发起特殊交互");
+		return false;
+	}
 
 	if (Input.Kind == EHKSpecialInteractionKind::Pindian && !CanStartPindian(Input))
 	{
 		OutError = TEXT("拼点须由两名不同的存活持牌者参与");
 		return false;
+	}
+	if (Input.Kind == EHKSpecialInteractionKind::Gongxin)
+	{
+		if (Input.TargetSeat == Input.ActorSeat || !IsSeatAlive(Input.TargetSeat))
+		{
+			OutError = TEXT("攻心须指定其他存活席位");
+			return false;
+		}
+		const FHeroKillEntityCard* Held = Zones.FindEntityCard(Input.GongxinHeldEntityId);
+		if (!Held || Held->Location.Zone != EHeroKillCardZone::Hand || Held->Location.OwnerSeat != Input.TargetSeat)
+		{
+			OutError = TEXT("攻心暂存牌必须位于目标席实时手牌区，禁止自报他人非手牌或非法牌号");
+			return false;
+		}
+	}
+	if (Input.Kind == EHKSpecialInteractionKind::DirectAssignDraw)
+	{
+		if (Input.AssignTargetSeats.IsEmpty())
+		{
+			OutError = TEXT("直接分配摸牌目标列表不能为空");
+			return false;
+		}
+		for (int32 RecvSeat : Input.AssignTargetSeats)
+		{
+			if (!IsSeatAlive(RecvSeat))
+			{
+				OutError = TEXT("直接分配摸牌包含非法或已阵亡目标席");
+				return false;
+			}
+		}
 	}
 
 	if (!BeginFreshRootScope(FString::Printf(TEXT("SpecialInter(Kind=%d,Actor=%d)"), static_cast<int32>(Input.Kind), Input.ActorSeat), {}, false, OutError, false))

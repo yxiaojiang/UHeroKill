@@ -146,22 +146,195 @@ EHKCardRole FHKBattleFlowKernel::ResolveNativeCardRole(const FString& CardId) co
 	return EHKCardRole::None;
 }
 
-bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole) const
+bool FHKBattleFlowKernel::IsSupportedListenerAction(EHKFlowListenerAction Action, bool bAllowTestConfirmOnly, FString& OutError)
 {
-	if (SourceKey.IsEmpty() || RequiredRole == EHKCardRole::None)
+	switch (Action)
+	{
+	case EHKFlowListenerAction::DrawCards:
+	case EHKFlowListenerAction::RecoverHp:
+	case EHKFlowListenerAction::DealSkillDamage:
+	case EHKFlowListenerAction::CounterStrikeBack:
+	case EHKFlowListenerAction::FollowupBonusSlash:
+	case EHKFlowListenerAction::RevengeChoiceOrDamage:
+	case EHKFlowListenerAction::ClaimSettlementBaseCard:
+	case EHKFlowListenerAction::ReplaceNormalDraw:
+	case EHKFlowListenerAction::ModifyNormalDrawDelta:
+		return true;
+	case EHKFlowListenerAction::SuspendConfirmOnly:
+		if (bAllowTestConfirmOnly)
+		{
+			return true;
+		}
+		OutError = TEXT("监听动作 SuspendConfirmOnly 仅允许在测试构造下注册，生产路径拒绝");
+		return false;
+	case EHKFlowListenerAction::None:
+		OutError = TEXT("监听动作未指定(None)，拒绝注册");
+		return false;
+	case EHKFlowListenerAction::InheritDiscardedCards:
+		OutError = TEXT("监听动作暂未支持(InheritDiscardedCards)，拒绝注册");
+		return false;
+	case EHKFlowListenerAction::ModifyDamageDelta:
+		OutError = TEXT("监听动作暂未支持(ModifyDamageDelta)，拒绝注册");
+		return false;
+	case EHKFlowListenerAction::DisableSourceThisTurn:
+		OutError = TEXT("监听动作暂未支持(DisableSourceThisTurn)，拒绝注册");
+		return false;
+	default:
+		OutError = FString::Printf(TEXT("监听动作未知(%d)，拒绝注册"), static_cast<int32>(Action));
+		return false;
+	}
+}
+
+bool FHKBattleFlowKernel::ValidateSourceAuthorization(
+	int32 Seat,
+	const FString& SourceKey,
+	uint64 SourceInstanceId,
+	uint32 SourceGeneration,
+	EHKSourceAuthPurpose Purpose,
+	EHKCardRole RequiredRole,
+	const FString& EffectiveCardId,
+	bool bIsZeroBacking,
+	uint64 CurrentOpportunitySeq,
+	uint64* OutMatchedInstanceId,
+	bool bCheckQuota) const
+{
+	if (OutMatchedInstanceId)
+	{
+		*OutMatchedInstanceId = 0ULL;
+	}
+	if (!IsSeatAlive(Seat) || Purpose == EHKSourceAuthPurpose::None)
 	{
 		return false;
 	}
-	const FHKSeatCombatProfile Prof = GetProfile(Seat);
-	// 显式角色限制表优先于旧版通用来源集合，避免同时登记时旧集合绕过角色边界。
-	if (const TArray<EHKCardRole>* AllowedRoles = Prof.AuthorizedConvertRolesBySource.Find(SourceKey))
+	if (SourceInstanceId == 0ULL && SourceKey.IsEmpty())
 	{
-		return AllowedRoles->Contains(RequiredRole);
+		return false;
 	}
-	return Prof.AuthorizedConvertSources.Contains(SourceKey);
+
+	auto MatchesInstance = [&](const FHKSourceInstance& Inst) -> bool
+	{
+		if (!Inst.bActive || !Inst.bOwnerAlive || Inst.DisableTokens.Num() > 0)
+		{
+			return false;
+		}
+		if (Inst.Spec.OwnerSeat != Seat)
+		{
+			return false;
+		}
+		if (SourceGeneration != 0U && Inst.SourceGeneration != SourceGeneration)
+		{
+			return false;
+		}
+		if (!SourceKey.IsEmpty() && !Inst.Spec.SkillId.Equals(SourceKey, ESearchCase::CaseSensitive))
+		{
+			return false;
+		}
+		if (bIsZeroBacking ? !Inst.Spec.bAllowZeroBacking : !Inst.Spec.bAllowVirtualConvert)
+		{
+			return false;
+		}
+		if (!Inst.Spec.AllowedAuthPurposes.Contains(Purpose))
+		{
+			return false;
+		}
+		if (RequiredRole != EHKCardRole::None && !Inst.Spec.AllowedAuthRoles.Contains(RequiredRole))
+		{
+			return false;
+		}
+		if (!Inst.Spec.AllowedEffectiveCardIds.IsEmpty() && !EffectiveCardId.IsEmpty()
+			&& !Inst.Spec.AllowedEffectiveCardIds.Contains(EffectiveCardId))
+		{
+			return false;
+		}
+		if (Inst.Spec.BoundOpportunitySeq != 0ULL && Inst.Spec.BoundOpportunitySeq != CurrentOpportunitySeq)
+		{
+			return false;
+		}
+		if (bCheckQuota && !Registry.HasAvailableQuota(Inst.SourceInstanceId))
+		{
+			return false;
+		}
+		return true;
+	};
+
+	if (SourceInstanceId != 0ULL)
+	{
+		const FHKSourceInstance* Found = Registry.FindInstance(SourceInstanceId);
+		if (Found && MatchesInstance(*Found))
+		{
+			if (OutMatchedInstanceId) *OutMatchedInstanceId = Found->SourceInstanceId;
+			return true;
+		}
+		return false;
+	}
+
+	for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+	{
+		if (MatchesInstance(Inst))
+		{
+			if (OutMatchedInstanceId) *OutMatchedInstanceId = Inst.SourceInstanceId;
+			return true;
+		}
+	}
+	return false;
 }
 
-bool FHKBattleFlowKernel::IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert) const
+void FHKBattleFlowKernel::ConsumeSingleUseAuthorizationIfNeeded(uint64 SourceInstanceId)
+{
+	if (SourceInstanceId == 0ULL)
+	{
+		return;
+	}
+	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
+	if (Inst && Inst->bActive && Inst->Spec.bSingleUseOpportunity)
+	{
+		FString IgnoredErr;
+		Registry.TryDeactivateSource(Inst->SourceInstanceId, Inst->SourceGeneration, NextCommitSeq++, IgnoredErr);
+	}
+}
+
+bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(
+	int32 Seat,
+	const FString& SourceKey,
+	EHKCardRole RequiredRole,
+	EHKSourceAuthPurpose Purpose,
+	uint64 SourceInstanceId,
+	uint32 SourceGeneration,
+	const FString& EffectiveCardId,
+	uint64* OutMatchedInstanceId) const
+{
+	if (RequiredRole == EHKCardRole::None)
+	{
+		return false;
+	}
+	EHKSourceAuthPurpose ResolvedPurpose = Purpose;
+	if (ResolvedPurpose == EHKSourceAuthPurpose::None)
+	{
+		switch (RequiredRole)
+		{
+		case EHKCardRole::Strike: ResolvedPurpose = EHKSourceAuthPurpose::StrikeActive; break;
+		case EHKCardRole::Dodge: ResolvedPurpose = EHKSourceAuthPurpose::DodgeResponse; break;
+		case EHKCardRole::Peach: ResolvedPurpose = EHKSourceAuthPurpose::DyingRescue; break;
+		case EHKCardRole::Trick: ResolvedPurpose = EHKSourceAuthPurpose::TrickUse; break;
+		case EHKCardRole::Nullify: ResolvedPurpose = EHKSourceAuthPurpose::NullifyResponse; break;
+		default: return false;
+		}
+	}
+	const uint64 OppSeq = OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL;
+	return ValidateSourceAuthorization(Seat, SourceKey, SourceInstanceId, SourceGeneration, ResolvedPurpose, RequiredRole, EffectiveCardId, false, OppSeq, OutMatchedInstanceId);
+}
+
+bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
+	int32 Seat,
+	const FHeroKillEntityCard& Card,
+	EHKCardRole RequiredRole,
+	const FString& SourceKey,
+	bool bUseVirtualConvert,
+	EHKSourceAuthPurpose Purpose,
+	uint64 SourceInstanceId,
+	uint32 SourceGeneration,
+	const FString& EffectiveCardId,
+	uint64* OutMatchedInstanceId) const
 {
 	if (RequiredRole == EHKCardRole::None)
 	{
@@ -169,10 +342,62 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(int32 Seat, const FHeroKillEnt
 	}
 	if (bUseVirtualConvert)
 	{
-		return IsConvertSourceAuthorizedForRole(Seat, SourceKey, RequiredRole);
+		return IsConvertSourceAuthorizedForRole(Seat, SourceKey, RequiredRole, Purpose, SourceInstanceId, SourceGeneration, EffectiveCardId, OutMatchedInstanceId);
 	}
 	return ResolveNativeCardRole(Card.CardId) == RequiredRole;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool FHKBattleFlowKernel::TestOnly_RegisterAuthSource(const FHKSourceRegistrationSpec& Spec, uint64& OutSourceId, uint32& OutGeneration, FString& OutError)
+{
+	if (!bStarted)
+	{
+		OutError = TEXT("对局未开始，无法注册测试授权来源");
+		return false;
+	}
+	return Registry.TryRegisterSource(Spec, NextCommitSeq++, OutSourceId, OutGeneration, OutError);
+}
+
+bool FHKBattleFlowKernel::TestOnly_DeactivateSource(uint64 SourceInstanceId, uint32 ExpectedGeneration, FString& OutError)
+{
+	if (!bStarted)
+	{
+		OutError = TEXT("对局未开始，无法注销来源");
+		return false;
+	}
+	return Registry.TryDeactivateSource(SourceInstanceId, ExpectedGeneration, NextCommitSeq++, OutError);
+}
+
+bool FHKBattleFlowKernel::TestOnly_TriggerCounterStrikeOpportunity(
+	int32 AttackerSeat,
+	int32 TargetSeat,
+	const FString& SourceKey,
+	uint64 SourceInstanceId,
+	uint32 SourceGeneration,
+	uint64& OutRootEventId,
+	FString& OutError)
+{
+	FHKStrikeActionInput CounterIn;
+	CounterIn.AttackerSeat = AttackerSeat;
+	CounterIn.UsageKind = EHKStrikeUsageKind::CounterStrike;
+	CounterIn.TargetSeats = { TargetSeat };
+	CounterIn.SourceKey = SourceKey;
+	CounterIn.SourceInstanceId = SourceInstanceId;
+	CounterIn.SourceGeneration = SourceGeneration;
+	CounterIn.bIgnoreDistance = true;
+	if (!BeginStrikeInternal(CounterIn, true, OutRootEventId, OutError))
+	{
+		return false;
+	}
+	const EHKStepOutcome Adv = Advance();
+	if (Adv == EHKStepOutcome::Faulted)
+	{
+		OutError = Diagnostic.Reason;
+		return false;
+	}
+	return true;
+}
+#endif
 
 EHKStepOutcome FHKBattleFlowKernel::StepSeqDiscardFrame(int32 FrameIdx)
 {

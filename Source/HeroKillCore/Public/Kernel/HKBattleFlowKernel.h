@@ -35,13 +35,6 @@ public:
 	/** 弃牌阶段整批提交超额手牌弃置（经唯一移牌写点，弃空标记排除强运）。 */
 	bool TryDiscardForTurn(int32 Seat, const TArray<int32>& EntityCardIds, FString& OutError);
 
-	/** 预约席位 Seat 跳过阶段 Phase，重复预约合并。成功返回 true，未开局、越界或在途时返回 false 并写 OutError。 */
-	bool ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase, FString& OutError);
-	/** 预约席位 Seat 跳过整回合，成功返回 true，未开局、越界或在途时返回 false 并写 OutError。 */
-	bool ScheduleSkipFullTurn(int32 Seat, FString& OutError);
-
-	/** 添加回合/局内作用域状态（支持 T01 到点过期、T09 回合末清理、B132 清理与跨回合保留）。 */
-	bool TryAddTurnStatus(const FHKFlowTurnStatus& Status, FString& OutError);
 	const TArray<FHKFlowTurnStatus>& GetActiveTurnStatuses() const { return ActiveTurnStatuses; }
 
 	/** 依法绑定/解绑门神保护关系（随指定者死亡或回合到点自动清理）。 */
@@ -50,20 +43,8 @@ public:
 	/** 出牌阶段主动技能入口（校验阶段/回合席/无开放请求/目标合法性/费用归属与每回合限次，支付子树结清后执行效果）。 */
 	bool TryActivateActiveSkill(int32 ActorSeat, const FString& SkillId, const TArray<int32>& CostCardIds, int32 TargetSeat, FString& OutError);
 
-	/** 发起攻击杀（支持主动/借刀/反击/追杀/补刀/响应杀，执行 C01/A01/M01 模拟支付预检与白名单诊断记录）。 */
+	/** 发起攻击杀（外部仅允许出牌阶段主动杀，受限额外杀由内部规则路径发起；执行模拟支付预检与来源授权校验）。 */
 	bool TryBeginStrike(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError);
-
-	/** 发起独立伤害（支持无源雷、独立技能伤、群锦囊伤与转移目标）。 */
-	bool TryBeginDamage(const FHKDamageInput& Input, uint64& OutRootEventId, FString& OutError);
-
-	/** 发起体力流失（非伤害扣血，可触发濒死，不触发反击或伤害监听）。 */
-	bool TryLoseHp(int32 TargetSeat, int32 Amount, const FString& ReasonTag, FString& OutError);
-
-	/** 发起体力支付（校验支付后体力必须 > 0，不能减至 0 或以下）。 */
-	bool TryPayHp(int32 ActorSeat, int32 Amount, const FString& ReasonTag, FString& OutError);
-
-	/** 发起体力回复（满血受检拒绝，非满血按上限截断并返回实际回复值）。 */
-	bool TryRecoverHp(int32 TargetSeat, int32 Amount, const FString& ReasonTag, int32& OutActualRecovered, FString& OutError);
 
 	/** 出牌阶段主动使用实体药牌（校验启用与合法回复定义、自身目标、非满血；消费实体产 C03 并回复体力）。 */
 	bool TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, const TArray<int32>& TargetSeats, FString& OutError);
@@ -71,16 +52,11 @@ public:
 	/** 出牌阶段主动使用判定摸牌示范牌（校验启用与自身目标；消费实体产 C03，执行红色四步判定，成功按牌序摸牌）。 */
 	bool TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityCardId, const TArray<int32>& TargetSeats, uint64& OutRootEventId, FString& OutError);
 
-	/** 发起四步判定（独立判定或防具/技能判定）。 */
-	bool TryBeginJudgment(const FHKJudgmentInput& Input, uint64& OutRootEventId, FString& OutError);
+	/** 放置延时锦囊到目标判定区（校验回合席、出牌阶段、发起人持牌权与同名禁重，转化延时须具备 DelayedPlace 授权）。 */
+	bool TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError,
+		const FString& SourceKey = TEXT(""), uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U);
 
-	/** 放置延时锦囊到目标判定区（按生效牌名禁重，支持实体或同名转化延时）。 */
-	bool TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError);
-
-	/** 启动目标席的判定阶段延时锦囊结算（后放先判，每张先走无懈再走四步判定与传递/留置）。 */
-	bool TryBeginDelayedJudgmentPhase(int32 OwnerSeat, uint64& OutRootEventId, FString& OutError);
-
-	/** 发起锦囊（普通/群攻/决斗/借刀/五谷/休养，支持多层无懈、免疫、鲁莽改写与红颜禁无懈）。 */
+	/** 发起锦囊（普通/群攻/决斗/借刀/五谷/休养，支持多层无懈、免疫、鲁莽改写与规则推导的不可无懈/双响应）。 */
 	bool TryBeginTrick(const FHKTrickActionInput& Input, uint64& OutRootEventId, FString& OutError);
 
 	/** 发起特殊交互（暗拼点、攻心、舍身直接分配）。 */
@@ -136,6 +112,26 @@ public:
 	const TArray<int32>& GetActiveHarvestPool() const { return ActiveHarvestPool; }
 
 #if WITH_DEV_AUTOMATION_TESTS
+	/** 以下为规则内部隔离验证入口，仅自动化测试可见，生产包禁止外部玩家直接触发。 */
+	bool ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase, FString& OutError);
+	bool ScheduleSkipFullTurn(int32 Seat, FString& OutError);
+	bool TryAddTurnStatus(const FHKFlowTurnStatus& Status, FString& OutError);
+	bool TryBeginDamage(const FHKDamageInput& Input, uint64& OutRootEventId, FString& OutError);
+	bool TryLoseHp(int32 TargetSeat, int32 Amount, const FString& ReasonTag, FString& OutError);
+	bool TryPayHp(int32 ActorSeat, int32 Amount, const FString& ReasonTag, FString& OutError);
+	bool TryRecoverHp(int32 TargetSeat, int32 Amount, const FString& ReasonTag, int32& OutActualRecovered, FString& OutError);
+	bool TryBeginJudgment(const FHKJudgmentInput& Input, uint64& OutRootEventId, FString& OutError);
+	bool TryBeginDelayedJudgmentPhase(int32 OwnerSeat, uint64& OutRootEventId, FString& OutError);
+
+	/** 测试专用延时布场入口：经唯一写点将指定实体牌置入目标判定区并建立延时绑定。 */
+	bool TestOnly_PlaceDelayedTrickSetup(int32 OwnerSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError);
+	/** 测试专用授权来源注册入口：复用 FHKSourceRegistry 注册零底牌/转化授权来源并返回实例号与世代。 */
+	bool TestOnly_RegisterAuthSource(const FHKSourceRegistrationSpec& Spec, uint64& OutSourceId, uint32& OutGeneration, FString& OutError);
+	/** 测试专用来源失活入口：使指定实例号与世代失效，用于验证过期与重放拒绝。 */
+	bool TestOnly_DeactivateSource(uint64 SourceInstanceId, uint32 ExpectedGeneration, FString& OutError);
+	/** 测试专用内部反击机会触发入口：经内部反击路径发起受限反击杀，验证距离豁免与主动额度不变。 */
+	bool TestOnly_TriggerCounterStrikeOpportunity(int32 AttackerSeat, int32 TargetSeat, const FString& SourceKey, uint64 SourceInstanceId, uint32 SourceGeneration, uint64& OutRootEventId, FString& OutError);
+
 	/** 仅测试读取事件、事实、批次、提交、请求、伤害、目标项与令牌的下一编号。 */
 	TArray<uint64> TestOnly_GetNextIds() const
 	{
@@ -508,8 +504,25 @@ private:
 	bool CommitCardMove(FHKCardMoveWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError, bool bUsePreReservedSlot = false);
 	bool CommitDrawCards(FHKDrawWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError);
 	EHKCardRole ResolveNativeCardRole(const FString& CardId) const;
-	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole) const;
-	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert) const;
+	bool ValidateSourceAuthorization(
+		int32 Seat,
+		const FString& SourceKey,
+		uint64 SourceInstanceId,
+		uint32 SourceGeneration,
+		EHKSourceAuthPurpose Purpose,
+		EHKCardRole RequiredRole,
+		const FString& EffectiveCardId,
+		bool bIsZeroBacking,
+		uint64 CurrentOpportunitySeq,
+		uint64* OutMatchedInstanceId = nullptr,
+		bool bCheckQuota = true) const;
+	void ConsumeSingleUseAuthorizationIfNeeded(uint64 SourceInstanceId);
+	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr) const;
+	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr) const;
+	static bool IsSupportedListenerAction(EHKFlowListenerAction Action, bool bAllowTestConfirmOnly, FString& OutError);
+	int32 ComputeDuelRequiredSlash(int32 OpponentSeat) const;
+	bool CanSeatLvZhiPoisonKill(int32 ResponderSeat, int32 DyingSeat) const;
+	bool CanSeatNormalRescue(int32 ResponderSeat, int32 DyingSeat) const;
 	int32 GetSeatOffsetOrder(int32 StartSeat, int32 Offset) const;
 	bool IsSeatAlive(int32 Seat) const;
 	FHKSeatCombatProfile GetProfile(int32 Seat) const;

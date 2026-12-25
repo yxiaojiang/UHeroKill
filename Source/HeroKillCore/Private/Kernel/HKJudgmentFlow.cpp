@@ -32,10 +32,12 @@ namespace HKJudgmentFlowInternal
 	}
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TryBeginJudgment(const FHKJudgmentInput& Input, uint64& OutRootEventId, FString& OutError)
 {
 	return BeginJudgmentInternal(Input, false, OutRootEventId, OutError);
 }
+#endif
 
 bool FHKBattleFlowKernel::BeginJudgmentInternal(const FHKJudgmentInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
 {

@@ -36,6 +36,37 @@ enum class EHKSourceMergePolicy : uint8
 	Independent
 };
 
+/**
+ * 强类型卡牌功能角色枚举（替代易混淆子串匹配，用于杀/闪/药/无懈/锦囊的精确识别与转化目标校验）。
+ */
+enum class EHKCardRole : uint8
+{
+	None = 0,
+	Strike,
+	Dodge,
+	Peach,
+	Nullify,
+	Trick
+};
+
+/**
+ * 来源授权用途分类（严格隔离主动杀、借刀、反击、追杀、响应、锦囊、延时与濒死救援，禁止跨用途复用）。
+ */
+enum class EHKSourceAuthPurpose : uint8
+{
+	None = 0,
+	StrikeActive,        // 主动出杀（含多底牌合杀/转化/零底牌）
+	StrikeCollateral,    // 借刀内嵌出杀
+	StrikeCounter,       // 反击出杀
+	StrikeFollowup,      // 追杀/补刀
+	StrikeResponse,      // 响应杀（决斗/烽火）
+	DodgeResponse,       // 响应闪（攻击杀/万箭）
+	TrickUse,            // 使用普通/群体/特殊锦囊
+	DelayedPlace,        // 放置延时锦囊（转化延时）
+	DyingRescue,         // 濒死救援（普通/回春/零底牌救援）
+	NullifyResponse      // 无懈可击转化
+};
+
 /** 来源注册规格描述。 */
 struct HEROKILLCORE_API FHKSourceRegistrationSpec
 {
@@ -65,6 +96,15 @@ struct HEROKILLCORE_API FHKSourceRegistrationSpec
 	bool bLeaveZoneExclusive = false;
 	int32 LimitPerTurn = 0;
 	int32 LimitPerMatch = 0;
+
+	// 零底牌与转化能力授权契约（复用注册表实例号与世代，供 M5 统一生命周期承接）
+	bool bAllowZeroBacking = false;
+	bool bAllowVirtualConvert = false;
+	TArray<EHKSourceAuthPurpose> AllowedAuthPurposes;
+	TArray<EHKCardRole> AllowedAuthRoles;
+	TArray<FString> AllowedEffectiveCardIds;
+	uint64 BoundOpportunitySeq = 0ULL;
+	bool bSingleUseOpportunity = false;
 };
 
 /** 运行期来源实例状态（稳定 SourceInstanceId + SourceGeneration + 离场/死亡锚定快照）。 */
@@ -194,6 +234,13 @@ public:
 		const FString& ContributorId,
 		uint64 CurrentCommitSeq,
 		bool& bOutDeactivated,
+		FString& OutError);
+
+	/** 使指定来源实例失活（机会结束、单次授权消费或外部显式过期时调用，校验实例号与世代）。 */
+	bool TryDeactivateSource(
+		uint64 SourceInstanceId,
+		uint32 ExpectedGeneration,
+		uint64 CurrentCommitSeq,
 		FString& OutError);
 
 	bool TryAddDisableToken(

@@ -90,8 +90,11 @@ bool FHeroKillS28C08_02_Test::RunTest(const FString& Parameters)
 	TArray<TPair<FString, EHeroKillCardSuit>> Deck;
 	for (int32 i = 0; i < 12; ++i) Deck.Add({ i == 0 ? TEXT("CARD_HORSE_OFF") : TEXT("CARD_STRIKE"), EHeroKillCardSuit::Heart });
 	FHKBattleFlowStartConfig Cfg = HeroKillS28C08Tests::MakeConfig(802ULL, 4, 2, Deck);
-	FHKSeatCombatProfile P0; P0.AuthorizedConvertSources.Add(TEXT("CONV_EQUIP_STRIKE"));
-	Cfg.SeatProfiles.Add(0, P0);
+	FHKSourceRegistrationSpec ConvAuth;
+	ConvAuth.OwnerSeat = 0; ConvAuth.SkillId = TEXT("CONV_EQUIP_STRIKE"); ConvAuth.HandlerId = TEXT("AUTH_CONV_EQ");
+	ConvAuth.Category = EHKSourceCategory::Innate; ConvAuth.Channel = EHKSourceChannel::Active;
+	ConvAuth.bAllowVirtualConvert = true; ConvAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeActive }; ConvAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+	Cfg.AuthSources.Add(ConvAuth);
 	FHKCardEquipRuleInfo Horse;
 	Horse.CardId = TEXT("CARD_HORSE_OFF");
 	Horse.Slot = EHeroKillEquipmentSlot::OffensiveHorse;
@@ -231,7 +234,11 @@ bool FHeroKillS28C08_05_Test::RunTest(const FString& Parameters)
 	TestEqual(TEXT("色盾免杀零伤"), K1.FindPlayer(1)->CurrentHp, 4);
 
 	// 2. 无色杀（一红一黑，芦叶枪授权转化）-> 跳过红黑双盾，直接问闪
-	AttFail.AuthorizedConvertSources.Add(TEXT("LUYE_SPEAR"));
+	FHKSourceRegistrationSpec LuyeAuth;
+	LuyeAuth.OwnerSeat = 0; LuyeAuth.SkillId = TEXT("LUYE_SPEAR"); LuyeAuth.HandlerId = TEXT("AUTH_LUYE");
+	LuyeAuth.Category = EHKSourceCategory::Equipment; LuyeAuth.AnchorKey = TEXT("EQ_WEAPON_LUYE"); LuyeAuth.Channel = EHKSourceChannel::Active;
+	LuyeAuth.bAllowVirtualConvert = true; LuyeAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeActive }; LuyeAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+	Cfg.AuthSources.Add(LuyeAuth);
 	Cfg.SeatProfiles.Add(0, AttFail);
 	FHKBattleFlowKernel K2;
 	TestTrue(TEXT("开局2"), K2.TryStart(Cfg, Err));
@@ -421,8 +428,11 @@ bool FHeroKillS28C08_10_Test::RunTest(const FString& Parameters)
 	// 分支 A：追杀建新攻击号（须提供合法追杀实体杀牌或授权零底牌）
 	{
 		FHKBattleFlowStartConfig CfgA = HeroKillS28C08Tests::MakeConfig(8101ULL, 2, 1, Deck);
-		FHKSeatCombatProfile P0A; P0A.AuthorizedZeroBackingSources.Add(TEXT("FollowupSlash"));
-		CfgA.SeatProfiles.Add(0, P0A);
+		FHKSourceRegistrationSpec FollowAuth;
+		FollowAuth.OwnerSeat = 0; FollowAuth.SkillId = TEXT("FollowupSlash"); FollowAuth.HandlerId = TEXT("AUTH_FOLLOW");
+		FollowAuth.Category = EHKSourceCategory::Innate; FollowAuth.Channel = EHKSourceChannel::Active;
+		FollowAuth.bAllowZeroBacking = true; FollowAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeFollowup }; FollowAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+		CfgA.AuthSources.Add(FollowAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局A"), K.TryStart(CfgA, Err));
 		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 }; In.bAllowFollowupOnFullDodge = true;

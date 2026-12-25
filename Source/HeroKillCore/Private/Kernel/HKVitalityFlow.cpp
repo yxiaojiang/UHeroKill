@@ -21,10 +21,12 @@ namespace HKVitalityFlowInternal
 	}
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TryBeginDamage(const FHKDamageInput& Input, uint64& OutRootEventId, FString& OutError)
 {
 	return BeginDamageInternal(Input, false, OutRootEventId, OutError);
 }
+#endif
 
 bool FHKBattleFlowKernel::BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
 {
@@ -94,10 +96,12 @@ bool FHKBattleFlowKernel::BeginDamageInternal(const FHKDamageInput& Input, bool 
 }
 
 
+#if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TryLoseHp(int32 TargetSeat, int32 Amount, const FString& ReasonTag, FString& OutError)
 {
 	return LoseHpInternal(TargetSeat, Amount, ReasonTag, false, OutError);
 }
+#endif
 
 bool FHKBattleFlowKernel::LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError)
 {
@@ -221,6 +225,7 @@ bool FHKBattleFlowKernel::LoseHpInternal(int32 TargetSeat, int32 Amount, const F
 }
 
 
+#if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TryPayHp(int32 ActorSeat, int32 Amount, const FString& ReasonTag, FString& OutError)
 {
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
@@ -281,6 +286,7 @@ bool FHKBattleFlowKernel::TryPayHp(int32 ActorSeat, int32 Amount, const FString&
 	}
 	return true;
 }
+#endif
 
 
 bool FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 Amount, const FString& ReasonTag, uint64 ParentEventId, int32& OutActualRecovered, FString& OutError)
@@ -323,6 +329,7 @@ bool FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 
 	return PublishSingleFact(EHKAtomicMoment::H15, EHKUnitKind::PerOpportunity, 0ULL, P, Actual, ReasonTag, ParentEventId, 0ULL, 0ULL, true, true, OutError, bNeedWin);
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TryRecoverHp(int32 TargetSeat, int32 Amount, const FString& ReasonTag, int32& OutActualRecovered, FString& OutError)
 {
 	OutActualRecovered = 0;
@@ -381,6 +388,7 @@ bool FHKBattleFlowKernel::TryRecoverHp(int32 TargetSeat, int32 Amount, const FSt
 	}
 	return true;
 }
+#endif
 
 bool FHKBattleFlowKernel::TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, const TArray<int32>& TargetSeats, FString& OutError)
 {

@@ -207,14 +207,38 @@ bool FHeroKillS28C10_04_Test::RunTest(const FString& Parameters)
 		{ TEXT("CARD_J2"), EHeroKillCardSuit::Heart },
 		{ TEXT("CARD_J3"), EHeroKillCardSuit::Club }
 	};
+	FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(1004ULL, 2, 2, Deck);
+	// 为席 0 配置合法延时转化来源，支持将手牌转化为 DELAY_A 或 DELAY_B
+	FHKSourceRegistrationSpec DelayConv;
+	DelayConv.OwnerSeat = 0; DelayConv.SkillId = TEXT("SK_DELAY_CONVERT"); DelayConv.HandlerId = TEXT("AUTH_DELAY_CONV");
+	DelayConv.Category = EHKSourceCategory::Innate; DelayConv.Channel = EHKSourceChannel::Active;
+	DelayConv.bAllowVirtualConvert = true;
+	DelayConv.AllowedAuthPurposes = { EHKSourceAuthPurpose::DelayedPlace };
+	DelayConv.AllowedAuthRoles = { EHKCardRole::Trick };
+	DelayConv.AllowedEffectiveCardIds = { TEXT("DELAY_A"), TEXT("DELAY_B") };
+	Cfg.AuthSources.Add(DelayConv);
+
+	// 空区对照：先证席 0 第二张牌经合法来源可作为 DELAY_A 放置
+	{
+		FHKBattleFlowKernel KEmpty; FString EmptyErr;
+		TestTrue(TEXT("空区对照开局"), KEmpty.TryStart(Cfg, EmptyErr));
+		const TArray<int32> H0Empty = KEmpty.GetZones().GetHandCards(0);
+		TestTrue(TEXT("空区对照：第二张牌经合法来源可作 DELAY_A"), KEmpty.TryPlaceDelayedTrick(0, 1, H0Empty[1], TEXT("DELAY_A"), false, EmptyErr, TEXT("SK_DELAY_CONVERT")));
+	}
+
 	FHKBattleFlowKernel K; FString Err;
-	TestTrue(TEXT("开局"), K.TryStart(HeroKillS28C10Tests::MakeConfig(1004ULL, 2, 2, Deck), Err));
+	TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
 	const TArray<int32> H0 = K.GetZones().GetHandCards(0);
 	const int32 H1 = K.GetZones().GetHandCards(1)[0];
 
-	TestTrue(TEXT("先放 DELAY_A"), K.TryPlaceDelayedTrick(0, 1, H0[0], TEXT("DELAY_A"), false, Err));
-	TestFalse(TEXT("同名转化延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_A"), false, Err));
-	TestTrue(TEXT("后放异名 DELAY_B"), K.TryPlaceDelayedTrick(0, 1, H1, TEXT("DELAY_B"), false, Err));
+	// 玩家路径反例：即使目标判定区为空，席 0 使用席 1 的手牌 H1 放延时仍必须拒绝
+	TestFalse(TEXT("越权反例：席 0 用席 1 的牌放延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H1, TEXT("DELAY_B"), false, Err, TEXT("SK_DELAY_CONVERT")));
+	TestEqual(TEXT("越权拒绝后席 1 手牌未移动"), K.GetZones().GetHandCards(1).Num(), 2);
+	TestEqual(TEXT("越权拒绝后目标判定区仍空"), K.GetZones().GetJudgmentCards(1).Num(), 0);
+
+	TestTrue(TEXT("先放 DELAY_A"), K.TryPlaceDelayedTrick(0, 1, H0[0], TEXT("DELAY_A"), false, Err, TEXT("SK_DELAY_CONVERT")));
+	TestFalse(TEXT("同名转化延时拒绝"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_A"), false, Err, TEXT("SK_DELAY_CONVERT")));
+	TestTrue(TEXT("后放异名 DELAY_B"), K.TryPlaceDelayedTrick(0, 1, H0[1], TEXT("DELAY_B"), false, Err, TEXT("SK_DELAY_CONVERT")));
 
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("结算判定区"), K.TryBeginDelayedJudgmentPhase(1, Ev, Err));
@@ -243,9 +267,12 @@ bool FHeroKillS28C10_05_Test::RunTest(const FString& Parameters)
 	TestTrue(TEXT("2席开局"), K.TryStart(HeroKillS28C10Tests::MakeConfig(1005ULL, 2, 1, Deck), Err));
 	const int32 T0 = K.GetZones().GetHandCards(0)[0];
 	const int32 T1 = K.GetZones().GetHandCards(1)[0];
-	// 席 0 与席 1 均已有同名手捧雷，席 0 判安全后无法传给席 1，只能留回自身且本阶段不重判。
-	TestTrue(TEXT("席 0 放雷"), K.TryPlaceDelayedTrick(0, 0, T0, TEXT("DELAY_THUNDER"), true, Err));
-	TestTrue(TEXT("席 1 放同名雷"), K.TryPlaceDelayedTrick(1, 1, T1, TEXT("DELAY_THUNDER"), true, Err));
+	// 玩家路径反例：席 1 在席 0 回合直接放雷必须拒绝
+	TestFalse(TEXT("反例：席 1 在席 0 回合放雷拒绝"), K.TryPlaceDelayedTrick(1, 1, T1, TEXT("DELAY_THUNDER"), true, Err));
+	TestEqual(TEXT("拒绝后席 1 判定区为空"), K.GetZones().GetJudgmentCards(1).Num(), 0);
+	// 测试专用开局布场经唯一写点给两席各置同名雷并建立绑定，再从席 0 自然判定
+	TestTrue(TEXT("布场：席 0 置雷"), K.TestOnly_PlaceDelayedTrickSetup(0, T0, TEXT("DELAY_THUNDER"), true, Err));
+	TestTrue(TEXT("布场：席 1 置同名雷"), K.TestOnly_PlaceDelayedTrickSetup(1, T1, TEXT("DELAY_THUNDER"), true, Err));
 
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("席 0 判定安全并留回不死循环"), K.TryBeginDelayedJudgmentPhase(0, Ev, Err));
@@ -271,8 +298,11 @@ bool FHeroKillS28C10_06_Test::RunTest(const FString& Parameters)
 			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Spade }
 		};
 		FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(10060ULL + Layers, 2, 2, Deck);
-		FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("S28C10_TRICK"));
-		Cfg.SeatProfiles.Add(0, P0);
+		FHKSourceRegistrationSpec TrickAuth;
+		TrickAuth.OwnerSeat = 0; TrickAuth.SkillId = TEXT("S28C10_TRICK"); TrickAuth.HandlerId = TEXT("AUTH_TRICK");
+		TrickAuth.Category = EHKSourceCategory::Innate; TrickAuth.Channel = EHKSourceChannel::Active;
+		TrickAuth.bAllowZeroBacking = true; TrickAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse }; TrickAuth.AllowedAuthRoles = { EHKCardRole::Trick };
+		Cfg.AuthSources.Add(TrickAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
 		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
@@ -314,8 +344,11 @@ bool FHeroKillS28C10_07_Test::RunTest(const FString& Parameters)
 		{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
 	};
 	FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(1007ULL, 2, 1, Deck);
-	FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("S28C10_TRICK"));
-	Cfg.SeatProfiles.Add(0, P0);
+	FHKSourceRegistrationSpec TrickAuth;
+	TrickAuth.OwnerSeat = 0; TrickAuth.SkillId = TEXT("S28C10_TRICK"); TrickAuth.HandlerId = TEXT("AUTH_TRICK");
+	TrickAuth.Category = EHKSourceCategory::Innate; TrickAuth.Channel = EHKSourceChannel::Active;
+	TrickAuth.bAllowZeroBacking = true; TrickAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse }; TrickAuth.AllowedAuthRoles = { EHKCardRole::Trick };
+	Cfg.AuthSources.Add(TrickAuth);
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
 	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
@@ -352,8 +385,13 @@ bool FHeroKillS28C10_08_Test::RunTest(const FString& Parameters)
 		{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
 	};
 	FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(1008ULL, 3, 1, Deck);
-	FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("S28C10_DUEL"));
+	FHKSeatCombatProfile P0; P0.bHasUnnullifiableDuel = true;
 	Cfg.SeatProfiles.Add(0, P0);
+	FHKSourceRegistrationSpec DuelAuth;
+	DuelAuth.OwnerSeat = 0; DuelAuth.SkillId = TEXT("S28C10_DUEL"); DuelAuth.HandlerId = TEXT("AUTH_DUEL");
+	DuelAuth.Category = EHKSourceCategory::Innate; DuelAuth.Channel = EHKSourceChannel::Active;
+	DuelAuth.bAllowZeroBacking = true; DuelAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse }; DuelAuth.AllowedAuthRoles = { EHKCardRole::Trick };
+	Cfg.AuthSources.Add(DuelAuth);
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("3席开局"), K.TryStart(Cfg, Err));
 
@@ -383,11 +421,30 @@ bool FHeroKillS28C10_09_Test::RunTest(const FString& Parameters)
 			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
 		};
 		FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(10091ULL, 2, 1, Deck);
-		FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("S28C10_DUEL"));
+		FHKSourceRegistrationSpec DuelAuth;
+		DuelAuth.OwnerSeat = 0; DuelAuth.SkillId = TEXT("S28C10_DUEL"); DuelAuth.HandlerId = TEXT("AUTH_DUEL");
+		DuelAuth.Category = EHKSourceCategory::Innate; DuelAuth.Channel = EHKSourceChannel::Active;
+		DuelAuth.bAllowZeroBacking = true; DuelAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse }; DuelAuth.AllowedAuthRoles = { EHKCardRole::Trick };
+		DuelAuth.AllowedEffectiveCardIds = { TEXT("CARD_DUEL") };
+		Cfg.AuthSources.Add(DuelAuth);
+
+		// 玩家路径反例：无双响应与不可无懈能力时，伪造 Amount=2 或 bCanBeNullified=false 均拒绝
+		{
+			FHKBattleFlowKernel KBad; FString BadErr;
+			TestTrue(TEXT("反例开局"), KBad.TryStart(Cfg, BadErr));
+			uint64 BadEv = 0ULL;
+			FHKTrickActionInput BadAmt; BadAmt.ActorSeat = 0; BadAmt.Kind = EHKTrickKind::Duel; BadAmt.EffectiveCardId = TEXT("CARD_DUEL"); BadAmt.TargetSeats = { 1 }; BadAmt.Amount = 2; BadAmt.SourceKey = TEXT("S28C10_DUEL");
+			TestFalse(TEXT("反例：伪造决斗 Amount=2 拒绝"), KBad.TryBeginTrick(BadAmt, BadEv, BadErr));
+			FHKTrickActionInput BadNull; BadNull.ActorSeat = 0; BadNull.Kind = EHKTrickKind::Duel; BadNull.EffectiveCardId = TEXT("CARD_DUEL"); BadNull.TargetSeats = { 1 }; BadNull.Amount = 1; BadNull.bCanBeNullified = false; BadNull.SourceKey = TEXT("S28C10_DUEL");
+			TestFalse(TEXT("反例：无能力禁止无懈拒绝"), KBad.TryBeginTrick(BadNull, BadEv, BadErr));
+		}
+
+		// 正向：由规则能力控制决斗双响应与不可无懈
+		FHKSeatCombatProfile P0; P0.bHasDuelDoubleSlash = true; P0.bHasUnnullifiableDuel = true;
 		Cfg.SeatProfiles.Add(0, P0);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局A"), K.TryStart(Cfg, Err));
-		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.TargetSeats = { 1 }; In.Amount = 2; In.bCanBeNullified = false; In.SourceKey = TEXT("S28C10_DUEL");
+		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.EffectiveCardId = TEXT("CARD_DUEL"); In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_DUEL");
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起双杀决斗"), K.TryBeginTrick(In, Ev, Err));
 		FHKFlowDecisionSubmission S1; S1.BattleId = 10091ULL; S1.RequestSeq = K.GetOpenRequest().RequestSeq; S1.ResponderSeat = 1; S1.Kind = EHKFlowRequestKind::DuelResponseSlash; S1.bAccept = true; S1.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];

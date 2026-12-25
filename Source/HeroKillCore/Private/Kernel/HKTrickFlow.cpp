@@ -84,8 +84,12 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	const bool bIsNewRoot = true;
 	const uint64 ParentEv = 0ULL;
 	const FHKSeatCombatProfile ActorProf = GetProfile(Input.ActorSeat);
-	const bool bHasZeroBackingAuth = !Input.SourceKey.IsEmpty() && ActorProf.AuthorizedZeroBackingSources.Contains(Input.SourceKey);
-	const bool bHasConvertAuth = IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick);
+	uint64 MatchedAuthSourceId = 0ULL;
+	const bool bHasZeroBackingAuth = (Input.BackingCardIds.Num() == 0)
+		&& ValidateSourceAuthorization(Input.ActorSeat, Input.SourceKey, Input.SourceInstanceId, Input.SourceGeneration,
+			EHKSourceAuthPurpose::TrickUse, EHKCardRole::Trick, Input.EffectiveCardId, true, 0ULL, &MatchedAuthSourceId);
+	const bool bHasConvertAuth = (Input.BackingCardIds.Num() > 0)
+		&& IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick, EHKSourceAuthPurpose::TrickUse, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId);
 	FString ResolvedCardId = Input.EffectiveCardId;
 	HKTrickFlowInternal::FHKTrickCardRuleSpec RuleSpec;
 
@@ -255,6 +259,19 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 		OutError = TEXT("锦囊数量参数与真实牌定义不符，禁止自报篡改数量");
 		return false;
 	}
+	if (Input.Kind == EHKTrickKind::Duel)
+	{
+		if (Input.Amount != 1)
+		{
+			OutError = TEXT("决斗禁止外部自报欠杀数，本轮欠杀数必须按对手规则能力逐轮推导");
+			return false;
+		}
+		if (!Input.bCanBeNullified && !ActorProf.bHasUnnullifiableDuel)
+		{
+			OutError = TEXT("发起席未具备不可无懈决斗能力，禁止自报不可无懈");
+			return false;
+		}
+	}
 	TSet<int32> SeenTargets;
 	for (int32 RawTarget : EffectiveTargetSeats)
 	{
@@ -413,9 +430,11 @@ bool FHKBattleFlowKernel::TryBeginTrick(const FHKTrickActionInput& Input, uint64
 	FTrickContext& Ctx = TrickPool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
-	Ctx.DerivedAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : FMath::Max(1, Input.Amount);
+	Ctx.DerivedAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : 1;
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
-	Ctx.bDerivedCanBeNullified = (bHasZeroBackingAuth || bHasConvertAuth) ? Input.bCanBeNullified : RuleSpec.bDefaultNullifiable;
+	// 原生、转化、零底牌的可否无懈均由规则能力推导，绝不由外部输入自报覆盖。
+	Ctx.bDerivedCanBeNullified = (Input.Kind == EHKTrickKind::Duel && ActorProf.bHasUnnullifiableDuel) ? false : RuleSpec.bDefaultNullifiable;
+	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthSourceId);
 	Ctx.ResolvedTargets = MoveTemp(PreResolvedTargets);
 	if (Input.Kind == EHKTrickKind::Collateral)
 	{

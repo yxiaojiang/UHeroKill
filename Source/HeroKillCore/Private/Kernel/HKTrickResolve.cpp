@@ -5,6 +5,11 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+int32 FHKBattleFlowKernel::ComputeDuelRequiredSlash(int32 OpponentSeat) const
+{
+	return GetProfile(OpponentSeat).bHasDuelDoubleSlash ? 2 : 1;
+}
+
 bool FHKBattleFlowKernel::IsInAttackRange(int32 Holder, int32 Victim, const TSet<int32>& Excluded) const
 {
 	int32 Range = 1;
@@ -223,7 +228,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 			{
 				Ctx->DuelTurnSeat = TargetSeat;
 				Ctx->DuelOtherSeat = Ctx->Input.ActorSeat;
-				Ctx->DuelRequiredSlash = FMath::Max(1, Ctx->Input.Amount);
+				Ctx->DuelRequiredSlash = ComputeDuelRequiredSlash(Ctx->DuelOtherSeat);
 				Ctx->DuelProvidedSlash = 0;
 			}
 			Ctx->bWaitingDecision = true;
@@ -339,11 +344,13 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			OutError = TEXT("决斗响应杀不在应答席手牌中，保留原请求");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Slash, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
+		uint64 MatchedDuelAuthId = 0ULL;
+		if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Slash, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeResponse, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE"), &MatchedDuelAuthId))
 		{
 			OutError = TEXT("决斗响应必须交出合法杀牌，普通无关牌拒绝并保留原请求");
 			return false;
 		}
+		ConsumeSingleUseAuthorizationIfNeeded(MatchedDuelAuthId);
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
@@ -352,7 +359,7 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 		{
 			Swap(Ctx->DuelTurnSeat, Ctx->DuelOtherSeat);
 			Ctx->DuelProvidedSlash = 0;
-			Ctx->DuelRequiredSlash = 1;
+			Ctx->DuelRequiredSlash = ComputeDuelRequiredSlash(Ctx->DuelOtherSeat);
 		}
 
 		FHKCardMoveWriteInput MoveIn;
@@ -390,7 +397,7 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			{
 				const FHeroKillEntityCard* SCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 				if (!SCard || (SCard->Location.Zone != EHeroKillCardZone::Hand && !(Sub.bUseVirtualConvert && SCard->Location.Zone == EHeroKillCardZone::Equipment)) || SCard->Location.OwnerSeat != Ctx->CollateralTargetSeat
-					|| !IsCardAuthorizedForRole(Ctx->CollateralTargetSeat, *SCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
+					|| !IsCardAuthorizedForRole(Ctx->CollateralTargetSeat, *SCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeCollateral, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE")))
 				{
 					OutError = TEXT("借刀内嵌出杀必须交出合法手牌杀，保留原请求");
 					return false;
@@ -399,17 +406,22 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 				if (Sub.bUseVirtualConvert)
 				{
 					StrikeIn.SourceKey = Sub.ChosenActionKey;
+					StrikeIn.SourceInstanceId = Sub.ChosenSourceInstanceId;
+					StrikeIn.SourceGeneration = Sub.ChosenSourceGeneration;
 				}
 			}
 			else
 			{
-				const FHKSeatCombatProfile Prof = GetProfile(Ctx->CollateralTargetSeat);
-				if (!Prof.AuthorizedZeroBackingSources.Contains(TEXT("CollateralSlash")))
+				const FString CollKey = Sub.ChosenActionKey.IsEmpty() ? TEXT("CollateralSlash") : Sub.ChosenActionKey;
+				if (!ValidateSourceAuthorization(Ctx->CollateralTargetSeat, CollKey, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
+					EHKSourceAuthPurpose::StrikeCollateral, EHKCardRole::Strike, TEXT("CARD_STRIKE"), true, OpenRequest.RequestSeq))
 				{
 					OutError = TEXT("借刀内嵌出杀未提供杀牌且无授权零底牌来源，保留原请求");
 					return false;
 				}
-				StrikeIn.SourceKey = TEXT("CollateralSlash");
+				StrikeIn.SourceKey = CollKey;
+				StrikeIn.SourceInstanceId = Sub.ChosenSourceInstanceId;
+				StrikeIn.SourceGeneration = Sub.ChosenSourceGeneration;
 			}
 
 			uint64 StrikeEv = 0ULL;
@@ -429,11 +441,14 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 				return false;
 			}
 			const EHKCardRole RequiredRole = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKCardRole::Strike : EHKCardRole::Dodge;
-			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
+			const EHKSourceAuthPurpose GroupPurpose = (Ctx->Input.Kind == EHKTrickKind::GroupSavage) ? EHKSourceAuthPurpose::StrikeResponse : EHKSourceAuthPurpose::DodgeResponse;
+			uint64 MatchedGroupAuthId = 0ULL;
+			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *C, RequiredRole, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, GroupPurpose, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT(""), &MatchedGroupAuthId))
 			{
 				OutError = TEXT("群攻响应牌种不匹配（烽火须出杀、万箭须出闪），保留原请求");
 				return false;
 			}
+			ConsumeSingleUseAuthorizationIfNeeded(MatchedGroupAuthId);
 			const bool bIsSavage = (Ctx->Input.Kind == EHKTrickKind::GroupSavage);
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;

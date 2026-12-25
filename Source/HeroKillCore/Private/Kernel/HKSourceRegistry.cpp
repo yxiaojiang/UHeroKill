@@ -295,6 +295,47 @@ bool FHKSourceRegistry::TryReplaceAnchorInternal(
 	return TryRegisterInternal(NewSpec, bAllowTestPrivilege, CurrentCommitSeq, OutNewInstanceId, OutNewGeneration, OutError);
 }
 
+bool FHKSourceRegistry::TryDeactivateSource(
+	uint64 SourceInstanceId,
+	uint32 ExpectedGeneration,
+	uint64 CurrentCommitSeq,
+	FString& OutError)
+{
+	OutError.Reset();
+	for (FHKSourceInstance& Inst : Instances)
+	{
+		if (Inst.SourceInstanceId == SourceInstanceId)
+		{
+			if (!Inst.bActive)
+			{
+				OutError = TEXT("来源实例已失活，禁止重复注销。");
+				return false;
+			}
+			if (ExpectedGeneration != 0U && Inst.SourceGeneration != ExpectedGeneration)
+			{
+				OutError = TEXT("来源世代不匹配，拒绝注销。");
+				return false;
+			}
+			Inst.bActive = false;
+			if (Inst.Spec.bLeaveZoneExclusive)
+			{
+				Inst.bLeaveSnapshotAvailable = true;
+				Inst.LeaveSnapshotCommitSeq = CurrentCommitSeq;
+			}
+			FHKSourceLifecycleRecord Rec;
+			Rec.Moment = EHKAtomicMoment::S02;
+			Rec.SourceInstanceId = Inst.SourceInstanceId;
+			Rec.SourceGeneration = Inst.SourceGeneration;
+			Rec.OwnerSeat = Inst.Spec.OwnerSeat;
+			Rec.Detail = TEXT("SourceDeactivated");
+			LifecycleLog.Add(MoveTemp(Rec));
+			return true;
+		}
+	}
+	OutError = TEXT("目标来源实例不存在。");
+	return false;
+}
+
 bool FHKSourceRegistry::TryRemoveContributor(
 	uint64 SourceInstanceId,
 	const FString& ContributorId,

@@ -196,19 +196,6 @@ struct HEROKILLCORE_API FHKFlowListenerSpec
 };
 
 /**
- * 强类型卡牌功能角色枚举（替代易混淆子串匹配，用于杀/闪/药/无懈/锦囊的精确识别与转化目标校验）。
- */
-enum class EHKCardRole : uint8
-{
-	None = 0,
-	Strike,
-	Dodge,
-	Peach,
-	Nullify,
-	Trick
-};
-
-/**
  * 局内牌定义参数覆盖（用于真实数据驱动验证 Damage / DrawCount / Heal / DiscardCount，防外部自报篡改）。
  */
 struct HEROKILLCORE_API FHKCardEffectParamOverride
@@ -282,6 +269,8 @@ struct HEROKILLCORE_API FHKStrikeActionInput
 	TArray<int32> TargetSeats;
 	FString EffectiveCardId = TEXT("CARD_STRIKE");
 	FString SourceKey;
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 0U;
 	EHeroKillCardColor OverrideColor = EHeroKillCardColor::None; // 混色芦叶枪可为无色
 	bool bUseOverrideColor = false;
 	int32 BaseDamage = 1;
@@ -368,6 +357,8 @@ struct HEROKILLCORE_API FHKTrickActionInput
 	int32 CollateralVictimSeat = INDEX_NONE; // 借刀中内杀目标
 	FString EffectiveCardId = TEXT("CARD_TRICK");
 	FString SourceKey;
+	uint64 SourceInstanceId = 0ULL;
+	uint32 SourceGeneration = 0U;
 	int32 Amount = 1;
 	bool bCanBeNullified = true;         // 红颜决斗等为 false
 	TArray<int32> ImmuneSeats;           // 免疫本锦囊的席位
@@ -414,6 +405,8 @@ struct HEROKILLCORE_API FHKFlowDecisionSubmission
 	uint64 ChosenToken = 0ULL;
 	EHeroKillCardSuit ChosenSuit = EHeroKillCardSuit::None;
 	FString ChosenActionKey;
+	uint64 ChosenSourceInstanceId = 0ULL;
+	uint32 ChosenSourceGeneration = 0U;
 	TArray<uint64> OrderedInstanceIds;
 	TArray<uint64> OrderedTokens;
 	bool bUseArmorZeroBacking = false;
@@ -454,6 +447,8 @@ struct HEROKILLCORE_API FHKSeatCombatProfile
 	bool bHasBeforeJudgeCancel = false;  // 翻前取消判定（天香）
 	bool bBeforeJudgeCancelRequiresCard = true; // 翻前取消须支付本人 1 张手牌或装备牌费用
 	bool bHasJudgeModify = false;        // 改判能力
+	bool bHasDuelDoubleSlash = false;    // 决斗双响应能力（对手每轮须出 2 杀）
+	bool bHasUnnullifiableDuel = false;  // 决斗不可无懈能力（如红颜）
 	EHeroKillCardSuit EffectiveSuitOverride = EHeroKillCardSuit::None; // 有效花色光环（不改原牌面）
 };
 
@@ -479,5 +474,6 @@ struct HEROKILLCORE_API FHKBattleFlowStartConfig
 	TArray<FHKActiveSkillSpec> ActiveSkills;
 	TMap<int32, FHKSeatCombatProfile> SeatProfiles;
 	TArray<FHKFlowListenerSpec> Listeners;
+	TArray<FHKSourceRegistrationSpec> AuthSources; // 复用 FHKSourceRegistry 登记的零底牌与转化授权来源
 	TArray<FHKSpecialDepEdge> SpecialDependencies;
 };

@@ -490,8 +490,9 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			OutError = TEXT("所选闪牌不在目标合法牌区中");
 			return false;
 		}
+		uint64 MatchedDodgeAuthId = 0ULL;
 		const bool bAllowedByConvert = Sub.bUseVirtualConvert
-			&& IsCardAuthorizedForRole(Item.CurrentTargetSeat, *DodgeCard, EHKCardRole::Dodge, Sub.ChosenActionKey, true);
+			&& IsCardAuthorizedForRole(Item.CurrentTargetSeat, *DodgeCard, EHKCardRole::Dodge, Sub.ChosenActionKey, true, EHKSourceAuthPurpose::DodgeResponse, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_DODGE"), &MatchedDodgeAuthId);
 		const bool bAllowedNative = !Sub.bUseVirtualConvert
 			&& HKStrikeFlowInternal::IsCardAllowedByWhitelist(DodgeCard->CardId, Ctx->Input.AllowedResponseCardIds, ResolveNativeCardRole(DodgeCard->CardId));
 		if (!bAllowedByConvert && !bAllowedNative)
@@ -499,6 +500,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			OutError = TEXT("所选牌不满足本次攻击合法响应白名单且无授权转化来源，保持请求挂起");
 			return false;
 		}
+		ConsumeSingleUseAuthorizationIfNeeded(MatchedDodgeAuthId);
 
 		const int32 TargetSeatVal = Item.CurrentTargetSeat;
 		OpenRequest.Reset();
@@ -553,22 +555,30 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			{
 				const FHeroKillEntityCard* FCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 				if (!FCard || FCard->Location.Zone != EHeroKillCardZone::Hand || FCard->Location.OwnerSeat != Ctx->Input.AttackerSeat
-					|| !IsCardAuthorizedForRole(Ctx->Input.AttackerSeat, *FCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
+					|| !IsCardAuthorizedForRole(Ctx->Input.AttackerSeat, *FCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeFollowup, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE")))
 				{
 					OutError = TEXT("追杀所选牌不在手牌或非合法杀牌，保留原请求");
 					return false;
 				}
 				FollowIn.BackingCardIds = { Sub.ChosenEntityCardId };
+				if (Sub.bUseVirtualConvert)
+				{
+					FollowIn.SourceKey = Sub.ChosenActionKey;
+					FollowIn.SourceInstanceId = Sub.ChosenSourceInstanceId;
+					FollowIn.SourceGeneration = Sub.ChosenSourceGeneration;
+				}
 			}
 			else
 			{
-				const FHKSeatCombatProfile AttProf = GetProfile(Ctx->Input.AttackerSeat);
-				if (!AttProf.AuthorizedZeroBackingSources.Contains(TEXT("FollowupSlash")))
+				if (!ValidateSourceAuthorization(Ctx->Input.AttackerSeat, TEXT("FollowupSlash"), Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
+					EHKSourceAuthPurpose::StrikeFollowup, EHKCardRole::Strike, TEXT("CARD_STRIKE"), true, OpenRequest.RequestSeq))
 				{
 					OutError = TEXT("追杀未提供实体杀牌且无授权零底牌来源，保留原请求");
 					return false;
 				}
 				FollowIn.SourceKey = TEXT("FollowupSlash");
+				FollowIn.SourceInstanceId = Sub.ChosenSourceInstanceId;
+				FollowIn.SourceGeneration = Sub.ChosenSourceGeneration;
 			}
 
 			const FHKDecisionRequest SavedReq = OpenRequest;

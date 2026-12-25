@@ -17,6 +17,7 @@ bool FHKBattleFlowKernel::BeginFreshRootScope(const FString& CommandStr, const T
 	return true;
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase, FString& OutError)
 {
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !Players.IsValidIndex(Seat))
@@ -65,6 +66,7 @@ bool FHKBattleFlowKernel::TryAddTurnStatus(const FHKFlowTurnStatus& Status, FStr
 	return PublishSingleFact(EHKAtomicMoment::S04, EHKUnitKind::PerOpportunity, static_cast<uint64>(ActiveTurnStatuses.Num()),
 		P, 1, Status.StatusId, 0ULL, 0ULL, 0ULL, false, false, OutError);
 }
+#endif
 
 bool FHKBattleFlowKernel::TryBindMenShenProtection(int32 ProtectorSeat, int32 ProtectedSeat, int32 BinderSeat, FString& OutError)
 {
@@ -850,10 +852,26 @@ bool FHKBattleFlowKernel::TestOnly_SetSeatProfile(int32 Seat, const FHKSeatComba
 
 bool FHKBattleFlowKernel::TestOnly_AddListener(const FHKFlowListenerSpec& Spec, uint64& OutSourceId, FString& OutError)
 {
+	if (!IsSupportedListenerAction(Spec.Action, true, OutError))
+	{
+		return false;
+	}
 	FHKFlowListenerSpec EffectiveSpec = Spec;
 	if (const int32* Order = SpecialDepOrderBySkillId.Find(EffectiveSpec.Registration.SkillId))
 	{
 		EffectiveSpec.Registration.SpecialDepOrder = *Order;
+	}
+	if (EffectiveSpec.Action == EHKFlowListenerAction::CounterStrikeBack && EffectiveSpec.Registration.AllowedAuthPurposes.IsEmpty())
+	{
+		EffectiveSpec.Registration.bAllowZeroBacking = true;
+		EffectiveSpec.Registration.AllowedAuthPurposes.Add(EHKSourceAuthPurpose::StrikeCounter);
+		EffectiveSpec.Registration.AllowedAuthRoles.Add(EHKCardRole::Strike);
+	}
+	else if (EffectiveSpec.Action == EHKFlowListenerAction::FollowupBonusSlash && EffectiveSpec.Registration.AllowedAuthPurposes.IsEmpty())
+	{
+		EffectiveSpec.Registration.bAllowZeroBacking = true;
+		EffectiveSpec.Registration.AllowedAuthPurposes.Add(EHKSourceAuthPurpose::StrikeFollowup);
+		EffectiveSpec.Registration.AllowedAuthRoles.Add(EHKCardRole::Strike);
 	}
 	uint32 Gen = 0U;
 	if (!Registry.TryRegisterSource(EffectiveSpec.Registration, NextCommitSeq++, OutSourceId, Gen, OutError)) { return false; }

@@ -73,8 +73,13 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 		auto RunR4Overflow = [&](const TArray<FString>& Wl, bool bExpectRespAccepted) -> FHKFlowDiagnostic
 		{
 			FHKBattleFlowStartConfig Cfg = HeroKillM4MigrationTests::MakeStdBattle(40099ULL, 2, 1, { ActionCard, RespCard, TEXT("CARD_OTHER") }, bTrick ? 2 : 1);
-			FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("S19A_TEST"));
-			Cfg.SeatProfiles.Add(0, P0);
+			FHKSourceRegistrationSpec TestAuth;
+			TestAuth.OwnerSeat = 0; TestAuth.SkillId = TEXT("S19A_TEST"); TestAuth.HandlerId = TEXT("AUTH_S19A");
+			TestAuth.Category = EHKSourceCategory::Innate; TestAuth.Channel = EHKSourceChannel::Active;
+			TestAuth.bAllowZeroBacking = true;
+			TestAuth.AllowedAuthPurposes = { bTrick ? EHKSourceAuthPurpose::TrickUse : EHKSourceAuthPurpose::StrikeActive };
+			TestAuth.AllowedAuthRoles = { bTrick ? EHKCardRole::Trick : EHKCardRole::Strike };
+			Cfg.AuthSources.Add(TestAuth);
 			FHKBattleFlowKernel K; FString Err;
 			TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
 			uint64 Ev = 0ULL;
@@ -137,8 +142,13 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 		auto RunOverflow = [&](uint64 Id, const TArray<FString>& Wl, bool bGiveCard, int32 BudgetLimit, bool& bOutSubOk, bool& bOutStillOpen, uint64& OutOrigSeq, uint64& OutAfterSeq, int32& OutHandDelta, int32& OutTargetHp) -> FHKFlowDiagnostic
 		{
 			FHKBattleFlowStartConfig Cfg = HeroKillM4MigrationTests::MakeStdBattle(Id, 2, 1, { ActionCard, RespCard, TEXT("CARD_OTHER") }, BudgetLimit);
-			FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("S19A_TEST"));
-			Cfg.SeatProfiles.Add(0, P0);
+			FHKSourceRegistrationSpec TestAuth;
+			TestAuth.OwnerSeat = 0; TestAuth.SkillId = TEXT("S19A_TEST"); TestAuth.HandlerId = TEXT("AUTH_S19A");
+			TestAuth.Category = EHKSourceCategory::Innate; TestAuth.Channel = EHKSourceChannel::Active;
+			TestAuth.bAllowZeroBacking = true;
+			TestAuth.AllowedAuthPurposes = { bTrick ? EHKSourceAuthPurpose::TrickUse : EHKSourceAuthPurpose::StrikeActive };
+			TestAuth.AllowedAuthRoles = { bTrick ? EHKCardRole::Trick : EHKCardRole::Strike };
+			Cfg.AuthSources.Add(TestAuth);
 			if (!bTrick && bGiveCard && BudgetLimit == 1)
 			{
 				FHKFlowListenerSpec ResponseMoveListener;
@@ -258,10 +268,8 @@ bool FHeroKillM4DeferredM2D03Test::RunTest(const FString& Parameters)
 			{ TEXT("CARD_COLL"), TEXT("CARD_WEAPON"), TEXT("CARD_MOD"), TEXT("CARD_OTHER"), TEXT("CARD_STRIKE"), TEXT("CARD_JUDGE"), TEXT("CARD_BLACK_1"), TEXT("CARD_BLACK_2") });
 		Cfg.Seats[0].bIsHuman = true; Cfg.Seats[0].InitialHp = 1; // 设真人席 0 为 1 血，用于真实伤害致死触发终局
 		FHKSeatCombatProfile P0; P0.bHasArmorDodgeJudge = true;
-		FHKSeatCombatProfile P1; P1.AuthorizedZeroBackingSources.Add(TEXT("CollateralSlash"));
 		FHKSeatCombatProfile P2; P2.bHasJudgeModify = true;
 		Cfg.SeatProfiles.Add(0, P0);
-		Cfg.SeatProfiles.Add(1, P1);
 		Cfg.SeatProfiles.Add(2, P2);
 
 		FHKBattleFlowKernel K; FString Err;
@@ -271,8 +279,14 @@ bool FHeroKillM4DeferredM2D03Test::RunTest(const FString& Parameters)
 		const int32 S1Slash = K.GetZones().GetHandCards(1)[1];
 		TestTrue(TEXT("席 1 装备武器"), K.TestOnly_MoveCardDirect(WepCard, FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::Weapon), Err));
 
+		// 玩家路径反例：仅把受击者 B 改为持刀者 A（1），支付前零副作用拒绝
+		FHKTrickActionInput BadColl; BadColl.ActorSeat = 0; BadColl.Kind = EHKTrickKind::Collateral; BadColl.BackingCardIds = { CollCard }; BadColl.TargetSeats = { 1 }; BadColl.CollateralVictimSeat = 1;
+		uint64 BadEv = 0ULL;
+		TestFalse(TEXT("反例：借刀受击者等于持刀者支付前拒绝"), K.TryBeginTrick(BadColl, BadEv, Err));
+		TestTrue(TEXT("拒绝后借刀牌仍留席 0 手牌"), K.GetZones().GetHandCards(0).Contains(CollCard));
+
 		// 席 0 对席 1 用借刀，令席 1 杀真人席 0
-		FHKTrickActionInput Coll; Coll.ActorSeat = 0; Coll.Kind = EHKTrickKind::Collateral; Coll.BackingCardIds = { CollCard }; Coll.TargetSeats = { 1 }; Coll.CollateralVictimSeat = 0; Coll.bCanBeNullified = false;
+		FHKTrickActionInput Coll; Coll.ActorSeat = 0; Coll.Kind = EHKTrickKind::Collateral; Coll.BackingCardIds = { CollCard }; Coll.TargetSeats = { 1 }; Coll.CollateralVictimSeat = 0;
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("开借刀"), K.TryBeginTrick(Coll, Ev, Err));
 		const uint64 TrickReqSeq = K.GetOpenRequest().RequestSeq;

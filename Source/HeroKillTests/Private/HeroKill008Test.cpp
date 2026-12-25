@@ -35,7 +35,7 @@ bool FHK008Judge::RunTest(const FString&)
 			const int32 Thunder = K.GetZones().GetHandCards(0)[0];
 			const int32 Flip = K.GetZones().GetDrawPile()[0];
 			if (!TestTrue(TEXT("布置同名雷"), K.TryPlaceDelayedTrick(0, 0, Thunder, TEXT("CARD_LIGHTNING"), true, Err)
-				&& K.TryPlaceDelayedTrick(0, 1, K.GetZones().GetHandCards(1)[0], TEXT("CARD_LIGHTNING"), true, Err))) return false;
+				&& K.TestOnly_PlaceDelayedTrickSetup(1, K.GetZones().GetHandCards(1)[0], TEXT("CARD_LIGHTNING"), true, Err))) return false;
 			if (!TestTrue(TEXT("判定"), K.TryBeginDelayedJudgmentPhase(0, Event, Err))) return false;
 			if (bCancel)
 			{

@@ -99,8 +99,11 @@ bool FHeroKillM4ReviewThreeProbesTest::RunTest(const FString& Parameters)
 	// 反例 3：InvalidChoiceRetry — 追杀窗提交未知动作 INVALID 拒绝但原请求与序号完整保留，后续可合法重试
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillM4HardeningTests::MakeReviewProbeConfig(99125ULL);
-		FHKSeatCombatProfile P0; P0.AuthorizedZeroBackingSources.Add(TEXT("FollowupSlash"));
-		Cfg.SeatProfiles.Add(0, P0);
+		FHKSourceRegistrationSpec FollowAuth;
+		FollowAuth.OwnerSeat = 0; FollowAuth.SkillId = TEXT("FollowupSlash"); FollowAuth.HandlerId = TEXT("AUTH_FOLLOWUP");
+		FollowAuth.Category = EHKSourceCategory::Innate; FollowAuth.Channel = EHKSourceChannel::Active;
+		FollowAuth.bAllowZeroBacking = true; FollowAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeFollowup }; FollowAuth.AllowedAuthRoles = { EHKCardRole::Strike };
+		Cfg.AuthSources.Add(FollowAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局3"), K.TryStart(Cfg, Err));
 		FHKStrikeActionInput In;
@@ -244,8 +247,11 @@ bool FHeroKillM4TokenBudgetB76AndChainTest::RunTest(const FString& Parameters)
 		Cfg.Listeners.Add(RevengeSpec);
 
 		FHKBattleFlowKernel K; FString Err;
-		FHKSeatCombatProfile P1; P1.AuthorizedConvertSources.Add(TEXT("SAVAGE_CONV"));
-		Cfg.SeatProfiles.Add(1, P1);
+		FHKSourceRegistrationSpec SavAuth;
+		SavAuth.OwnerSeat = 1; SavAuth.SkillId = TEXT("SAVAGE_CONV"); SavAuth.HandlerId = TEXT("AUTH_SAVAGE");
+		SavAuth.Category = EHKSourceCategory::Innate; SavAuth.Channel = EHKSourceChannel::Active;
+		SavAuth.bAllowVirtualConvert = true; SavAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse }; SavAuth.AllowedAuthRoles = { EHKCardRole::Trick };
+		Cfg.AuthSources.Add(SavAuth);
 		TestTrue(TEXT("4席群攻B76开局"), K.TryStart(Cfg, Err));
 		const int32 TrickCard = K.GetZones().GetHandCards(1)[0];
 		FHKTrickActionInput Grp; Grp.ActorSeat = 1; Grp.Kind = EHKTrickKind::GroupSavage; Grp.BackingCardIds = { TrickCard }; Grp.SourceKey = TEXT("SAVAGE_CONV"); Grp.TargetSeats = { 2, 3, 0 }; Grp.bCanBeNullified = false;

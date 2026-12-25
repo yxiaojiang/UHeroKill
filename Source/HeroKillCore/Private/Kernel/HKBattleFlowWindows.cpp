@@ -497,6 +497,16 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		}
 		const FHKFlowListenerSpec SpecCopy = *Spec;
 		const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
+		const bool bAllowTestConfirm =
+#if WITH_DEV_AUTOMATION_TESTS
+			true;
+#else
+			false;
+#endif
+		if (!IsSupportedListenerAction(SpecCopy.Action, bAllowTestConfirm, OutError))
+		{
+			return false;
+		}
 		if (SpecCopy.bRequireDiscardCost)
 		{
 			const FHeroKillEntityCard* CostCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
@@ -558,6 +568,16 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 
 	FString IgnoredErr;
+	const bool bAllowTestConfirm =
+#if WITH_DEV_AUTOMATION_TESTS
+		true;
+#else
+		false;
+#endif
+	if (!IsSupportedListenerAction(Spec.Action, bAllowTestConfirm, IgnoredErr))
+	{
+		return true;
+	}
 	if (!Spec.bCountOnSuccessOnly)
 	{
 		if (!Registry.TryConsumeQuota(Cand.SourceInstanceId, IgnoredErr))
@@ -571,8 +591,12 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 
 	ExecutionLog.Add(FString::Printf(TEXT("WindowExec:%s:Seat=%d:Fact=%llu"), *Cand.SkillId, Cand.OwnerSeat, Fact.FactId));
-	bool bActionSucceeded = true;
-	if (Spec.Action == EHKFlowListenerAction::DrawCards)
+	bool bActionSucceeded = false;
+	if (Spec.Action == EHKFlowListenerAction::SuspendConfirmOnly)
+	{
+		bActionSucceeded = true;
+	}
+	else if (Spec.Action == EHKFlowListenerAction::DrawCards)
 	{
 		int32 Count = Spec.IntParam;
 		if (Spec.bScaleByMissingHp && Players.IsValidIndex(TargetSeat))
@@ -636,6 +660,8 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			StrikeIn.bIgnoreDistance = (Spec.Action == EHKFlowListenerAction::CounterStrikeBack);
 			StrikeIn.bForceHitByCard = Spec.bIsRedStrongHitCounter;
 			StrikeIn.SourceKey = Cand.SkillId;
+			StrikeIn.SourceInstanceId = Cand.SourceInstanceId;
+			StrikeIn.SourceGeneration = Cand.SourceGeneration;
 			uint64 StrikeEv = 0ULL;
 			bActionSucceeded = BeginStrikeInternal(StrikeIn, true, StrikeEv, IgnoredErr);
 		}
@@ -653,6 +679,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	else if (Spec.Action == EHKFlowListenerAction::ModifyNormalDrawDelta)
 	{
 		PendingDrawModifierDelta += Spec.IntParam;
+		bActionSucceeded = true;
 		ExecutionLog.Add(FString::Printf(TEXT("NormalDrawModified:Seat=%d:Delta=%d"), Cand.OwnerSeat, Spec.IntParam));
 	}
 	else if (Spec.Action == EHKFlowListenerAction::RevengeChoiceOrDamage)

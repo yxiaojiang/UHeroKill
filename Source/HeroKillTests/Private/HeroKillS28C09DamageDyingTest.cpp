@@ -255,9 +255,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28C09_05_Test, "HeroKill.S28C09.05.Mi
 bool FHeroKillS28C09_05_Test::RunTest(const FString& Parameters)
 {
 	FHKBattleFlowStartConfig Cfg = HeroKillS28C09Tests::MakeConfig(905ULL, 3, 2);
-	FHKSeatCombatProfile ZxP; ZxP.AuthorizedZeroBackingSources.Add(TEXT("RESCUE_TEST"));
-	Cfg.SeatProfiles.Add(0, ZxP);
-	Cfg.SeatProfiles.Add(1, ZxP);
+	for (int32 S : { 0, 1 })
+	{
+		FHKSourceRegistrationSpec RescueAuth;
+		RescueAuth.OwnerSeat = S; RescueAuth.SkillId = TEXT("RESCUE_TEST"); RescueAuth.HandlerId = TEXT("AUTH_RESCUE");
+		RescueAuth.Category = EHKSourceCategory::Innate; RescueAuth.Channel = EHKSourceChannel::Active;
+		RescueAuth.bAllowZeroBacking = true; RescueAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::DyingRescue }; RescueAuth.AllowedAuthRoles = { EHKCardRole::Peach };
+		Cfg.AuthSources.Add(RescueAuth);
+	}
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
 	TestTrue(TEXT("设席 1 体力为 1"), K.TestOnly_SetSeatHp(1, 1, Err));

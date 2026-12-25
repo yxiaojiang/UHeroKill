@@ -5,6 +5,22 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+bool FHKBattleFlowKernel::CanSeatLvZhiPoisonKill(int32 ResponderSeat, int32 DyingSeat) const
+{
+	return IsSeatAlive(ResponderSeat)
+		&& IsSeatAlive(DyingSeat)
+		&& ResponderSeat != DyingSeat
+		&& GetProfile(ResponderSeat).bHasLvZhiPoisonKill
+		&& IsInAttackRange(ResponderSeat, DyingSeat, {});
+}
+
+bool FHKBattleFlowKernel::CanSeatNormalRescue(int32 ResponderSeat, int32 DyingSeat) const
+{
+	return IsSeatAlive(ResponderSeat)
+		&& IsSeatAlive(DyingSeat)
+		&& Players[ResponderSeat].Faction == Players[DyingSeat].Faction;
+}
+
 EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 {
 	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
@@ -110,16 +126,16 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		{
 			continue;
 		}
-		const bool bSameFaction = (Players[CandSeat].Faction == Players[Ctx->DyingSeat].Faction);
-		const bool bLvZhiException = (CandSeat != Ctx->DyingSeat && GetProfile(CandSeat).bHasLvZhiPoisonKill);
-		if (!bSameFaction && !bLvZhiException)
+		const bool bCanRescue = CanSeatNormalRescue(CandSeat, Ctx->DyingSeat);
+		const bool bLvZhiException = CanSeatLvZhiPoisonKill(CandSeat, Ctx->DyingSeat);
+		if (!bCanRescue && !bLvZhiException)
 		{
 			continue;
 		}
 
 		Ctx->bWaitingDecision = true;
 		Ctx->WaitingResponderSeat = CandSeat;
-		const FString Prompt = bLvZhiException && !bSameFaction ? TEXT("LvZhiPoisonKill")
+		const FString Prompt = bLvZhiException && !bCanRescue ? TEXT("LvZhiPoisonKill")
 			: (CandSeat == Ctx->DyingSeat && GetProfile(CandSeat).bHasZheXianSelfRescue ? TEXT("ZheXianOrRescue") : TEXT("DyingRescue"));
 		OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::DyingRescue, true, Prompt, {});
 		return EHKStepOutcome::WaitingInput;
@@ -186,12 +202,12 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 			return true;
 		}
 
-		// 吕雉鸩杀分支：仅收原生实体药，拒绝普通牌与转化；立即打断求药与谪仙且保留原伤害来源。
+		// 吕雉鸩杀分支：仅限攻击范围内其他人、仅收原生实体药，拒绝普通牌与转化；立即打断求药与谪仙且保留原伤害来源。
 		if (Sub.bIsLvZhiPoisonKill)
 		{
-			if (!GetProfile(Sub.ResponderSeat).bHasLvZhiPoisonKill)
+			if (!CanSeatLvZhiPoisonKill(Sub.ResponderSeat, Ctx->DyingSeat))
 			{
-				OutError = TEXT("当前应答席不具备鸩杀能力");
+				OutError = TEXT("鸩杀仅限具备能力且攻击范围内包含其他濒死目标时发动，保留原请求");
 				return false;
 			}
 			if (Sub.bUseVirtualConvert)
@@ -231,9 +247,15 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 			return CommitCardMove(MoveTemp(MoveIn), true, Res, OutError);
 		}
 
-		// 普通求药/回春/谪仙回复：实体牌须验原生药或授权转化，零底牌须验谪仙或授权零底牌来源。
+		// 普通求药/回春/谪仙回复：严格限自救或同阵营友救，禁止敌方借鸩杀窗口冒充普通救援。
+		if (!CanSeatNormalRescue(Sub.ResponderSeat, Ctx->DyingSeat))
+		{
+			OutError = TEXT("敌方席位禁止对濒死目标执行普通救援，保留原请求");
+			return false;
+		}
 		const FHKSeatCombatProfile RespProf = GetProfile(Sub.ResponderSeat);
 		int32 DerivedHeal = 1;
+		uint64 MatchedRescueAuthId = 0ULL;
 		if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 		{
 			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Sub.ChosenEntityCardId);
@@ -242,7 +264,7 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 				OutError = TEXT("救援用药不在应答席手牌中，保留原请求");
 				return false;
 			}
-			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Card, EHKCardRole::Peach, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert))
+			if (!IsCardAuthorizedForRole(Sub.ResponderSeat, *Card, EHKCardRole::Peach, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::DyingRescue, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_PEACH"), &MatchedRescueAuthId))
 			{
 				OutError = TEXT("救援所选牌非合法药牌且未获转化授权，保留原请求");
 				return false;
@@ -287,13 +309,16 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		else
 		{
 			const bool bZheXianOk = (Sub.ResponderSeat == Ctx->DyingSeat && RespProf.bHasZheXianSelfRescue);
-			const bool bZeroSourceOk = !Sub.ChosenActionKey.IsEmpty() && RespProf.AuthorizedZeroBackingSources.Contains(Sub.ChosenActionKey);
+			const bool bZeroSourceOk = ValidateSourceAuthorization(
+				Sub.ResponderSeat, Sub.ChosenActionKey, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
+				EHKSourceAuthPurpose::DyingRescue, EHKCardRole::Peach, TEXT("CARD_PEACH"), true, OpenRequest.RequestSeq, &MatchedRescueAuthId);
 			if (!bZheXianOk && !bZeroSourceOk)
 			{
 				OutError = TEXT("普通求药未提供合法药牌且无谪仙/零底牌救援授权，保留原请求");
 				return false;
 			}
 		}
+		ConsumeSingleUseAuthorizationIfNeeded(MatchedRescueAuthId);
 
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;

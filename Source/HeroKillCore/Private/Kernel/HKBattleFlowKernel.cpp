@@ -99,12 +99,34 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 
 	FHKSourceRegistry LocalRegistry;
 	TMap<uint64, FHKFlowListenerSpec> LocalListeners;
+	const bool bAllowTestConfirmOnly =
+#if WITH_DEV_AUTOMATION_TESTS
+		true;
+#else
+		false;
+#endif
 	for (const FHKFlowListenerSpec& ConfigSpec : Config.Listeners)
 	{
+		if (!IsSupportedListenerAction(ConfigSpec.Action, bAllowTestConfirmOnly, OutError))
+		{
+			return false;
+		}
 		FHKFlowListenerSpec Spec = ConfigSpec;
 		if (const int32* Order = LocalDepOrders.Find(Spec.Registration.SkillId))
 		{
 			Spec.Registration.SpecialDepOrder = *Order;
+		}
+		if (Spec.Action == EHKFlowListenerAction::CounterStrikeBack && Spec.Registration.AllowedAuthPurposes.IsEmpty())
+		{
+			Spec.Registration.bAllowZeroBacking = true;
+			Spec.Registration.AllowedAuthPurposes.Add(EHKSourceAuthPurpose::StrikeCounter);
+			Spec.Registration.AllowedAuthRoles.Add(EHKCardRole::Strike);
+		}
+		else if (Spec.Action == EHKFlowListenerAction::FollowupBonusSlash && Spec.Registration.AllowedAuthPurposes.IsEmpty())
+		{
+			Spec.Registration.bAllowZeroBacking = true;
+			Spec.Registration.AllowedAuthPurposes.Add(EHKSourceAuthPurpose::StrikeFollowup);
+			Spec.Registration.AllowedAuthRoles.Add(EHKCardRole::Strike);
 		}
 		uint64 SourceId = 0ULL;
 		uint32 SourceGen = 0U;
@@ -113,6 +135,46 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 			return false;
 		}
 		LocalListeners.Add(SourceId, MoveTemp(Spec));
+	}
+	for (const FHKSourceRegistrationSpec& AuthSpec : Config.AuthSources)
+	{
+		uint64 SourceId = 0ULL;
+		uint32 SourceGen = 0U;
+		if (!LocalRegistry.TryRegisterSource(AuthSpec, 1ULL, SourceId, SourceGen, OutError))
+		{
+			return false;
+		}
+	}
+	for (const TPair<int32, FHKSeatCombatProfile>& Pair : Config.SeatProfiles)
+	{
+		for (const TPair<FString, TArray<EHKCardRole>>& RolePair : Pair.Value.AuthorizedConvertRolesBySource)
+		{
+			if (RolePair.Key.IsEmpty() || RolePair.Value.IsEmpty()) continue;
+			FHKSourceRegistrationSpec ConvSpec;
+			ConvSpec.OwnerSeat = Pair.Key;
+			ConvSpec.SkillId = RolePair.Key;
+			ConvSpec.HandlerId = TEXT("AUTH_CONVERT_ROLE");
+			ConvSpec.Category = EHKSourceCategory::Innate;
+			ConvSpec.Channel = EHKSourceChannel::Active;
+			ConvSpec.SameNamePolicy = EHKSourceMergePolicy::Independent;
+			ConvSpec.bAllowVirtualConvert = true;
+			ConvSpec.AllowedAuthRoles = RolePair.Value;
+			for (EHKCardRole R : RolePair.Value)
+			{
+				if (R == EHKCardRole::Strike)
+				{
+					ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::StrikeActive);
+					ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::StrikeCollateral);
+					ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::StrikeResponse);
+				}
+				else if (R == EHKCardRole::Dodge) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::DodgeResponse); }
+				else if (R == EHKCardRole::Trick) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::TrickUse); }
+				else if (R == EHKCardRole::Peach) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::DyingRescue); }
+				else if (R == EHKCardRole::Nullify) { ConvSpec.AllowedAuthPurposes.AddUnique(EHKSourceAuthPurpose::NullifyResponse); }
+			}
+			uint64 SrcId = 0ULL; uint32 Gen = 0U; FString IgnErr;
+			LocalRegistry.TryRegisterSource(ConvSpec, 1ULL, SrcId, Gen, IgnErr);
+		}
 	}
 
 	uint64 LocalNextFactId = 1ULL;

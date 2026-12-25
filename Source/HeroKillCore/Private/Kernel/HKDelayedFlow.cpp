@@ -5,15 +5,21 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
-bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError)
+bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError,
+	const FString& SourceKey, uint64 SourceInstanceId, uint32 SourceGeneration)
 {
-	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !IsSeatAlive(TargetSeat))
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !IsSeatAlive(ActorSeat) || !IsSeatAlive(TargetSeat))
 	{
-		OutError = TEXT("对局未开始或目标席非法");
+		OutError = TEXT("对局未开始或发起/目标席非法");
 		return false;
 	}
 	if (IsExternalMutationBlocked(OutError))
 	{
+		return false;
+	}
+	if (CurrentPhase != EHeroKillTurnPhase::Play || ActorSeat != TurnOwnerSeat)
+	{
+		OutError = TEXT("非当前回合归属席出牌阶段，禁止放置延时锦囊");
 		return false;
 	}
 	if (EffectiveCardId.IsEmpty())
@@ -38,6 +44,27 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 	if (!Card)
 	{
 		OutError = TEXT("延时实体牌不存在");
+		return false;
+	}
+	if (Card->Location.OwnerSeat != ActorSeat)
+	{
+		OutError = TEXT("延时实体牌不属于发起席，禁止使用他人手牌或牌区牌放置延时锦囊");
+		return false;
+	}
+	const bool bHasExplicitConvert = !SourceKey.IsEmpty() || SourceInstanceId != 0ULL;
+	uint64 MatchedAuthId = 0ULL;
+	if (bHasExplicitConvert)
+	{
+		if (!ValidateSourceAuthorization(ActorSeat, SourceKey, SourceInstanceId, SourceGeneration,
+			EHKSourceAuthPurpose::DelayedPlace, EHKCardRole::Trick, EffectiveCardId, false, 0ULL, &MatchedAuthId))
+		{
+			OutError = TEXT("延时转化来源未获 DelayedPlace 授权或已失效");
+			return false;
+		}
+	}
+	if (Card->Location.Zone != EHeroKillCardZone::Hand && !(bHasExplicitConvert && Card->Location.Zone == EHeroKillCardZone::Equipment))
+	{
+		OutError = TEXT("延时实体牌不在发起席合法手牌或授权装备区");
 		return false;
 	}
 
@@ -75,14 +102,63 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 	{
 		return false;
 	}
+	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthId);
 
 	return true;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool FHKBattleFlowKernel::TestOnly_PlaceDelayedTrickSetup(int32 OwnerSeat, int32 EntityCardId, const FString& EffectiveCardId, bool bIsThunder, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !IsSeatAlive(OwnerSeat))
+	{
+		OutError = TEXT("对局未开始或目标席非法");
+		return false;
+	}
+	if (EffectiveCardId.IsEmpty())
+	{
+		OutError = TEXT("测试布场延时锦囊必须提供生效牌名");
+		return false;
+	}
+	const FHeroKillEntityCard* Card = Zones.FindEntityCard(EntityCardId);
+	if (!Card)
+	{
+		OutError = TEXT("延时实体牌不存在");
+		return false;
+	}
+	FHKCardMoveWriteInput MoveIn;
+	MoveIn.BattleId = BattleId;
+	MoveIn.RootEventId = CurrentRootEventId > 0ULL ? CurrentRootEventId : NextEventId;
+	MoveIn.ParentEventId = 0ULL;
+	MoveIn.EventId = NextEventId++;
+	MoveIn.BusinessBatchId = NextBatchId++;
+	MoveIn.CommitSeq = NextCommitSeq++;
+	MoveIn.ActorSeat = OwnerSeat;
+	MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+	MoveIn.Reason = EHKCardMoveReason::UseCard;
+	MoveIn.ReasonTag = TEXT("TestOnlyPlaceDelayed");
+	FHeroKillCardMoveItem Item;
+	Item.EntityCardId = EntityCardId;
+	Item.FromLocation = Card->Location;
+	Item.ToLocation = FHeroKillCardLocation::MakeJudgment(OwnerSeat);
+	MoveIn.BatchRequest.Items.Add(Item);
+
+	FHKDelayedCardBinding Binding;
+	Binding.EntityCardId = EntityCardId;
+	Binding.OwnerSeat = OwnerSeat;
+	Binding.EffectiveCardId = EffectiveCardId;
+	Binding.bIsThunder = bIsThunder;
+	MoveIn.NewDelayedBinding = Binding;
+
+	FHKCardMoveWriteResult Res;
+	return CommitCardMove(MoveTemp(MoveIn), false, Res, OutError);
 }
 
 bool FHKBattleFlowKernel::TryBeginDelayedJudgmentPhase(int32 OwnerSeat, uint64& OutRootEventId, FString& OutError)
 {
 	return BeginDelayedJudgmentPhaseInternal(OwnerSeat, false, OutRootEventId, OutError);
 }
+#endif
 
 bool FHKBattleFlowKernel::BeginDelayedJudgmentPhaseInternal(int32 OwnerSeat, bool bInternalCall, uint64& OutRootEventId, FString& OutError)
 {

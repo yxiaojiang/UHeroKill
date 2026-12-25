@@ -34,7 +34,7 @@ bool FHK008DeathClose::RunTest(const FString&)
 		if (Mode == 2)
 		{
 			const int32 Older = K.GetZones().GetHandCards(1)[0];
-			TestTrue(TEXT("先置画地"), K.TryPlaceDelayedTrick(1, 1, Older, TEXT("CARD_IMPRISON"), false, Err));
+			TestTrue(TEXT("先置画地"), K.TestOnly_PlaceDelayedTrickSetup(1, Older, TEXT("CARD_IMPRISON"), false, Err));
 		}
 		TestTrue(TEXT("后置雷"), K.TryPlaceDelayedTrick(0, Owner, Thunder, TEXT("CARD_LIGHTNING"), true, Err));
 		if (bTerminal)

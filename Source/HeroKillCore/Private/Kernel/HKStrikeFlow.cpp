@@ -82,6 +82,16 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		OutError = TEXT("响应杀不得通过主动攻击链入口发起，仅用于响应窗口");
 		return false;
 	}
+	if (!bInternalCall && Input.UsageKind != EHKStrikeUsageKind::ActivePlay)
+	{
+		OutError = TEXT("外部出杀入口仅允许出牌阶段主动杀，反击/借刀/追杀/补刀须由内部规则机会发起");
+		return false;
+	}
+	if (!bInternalCall && Input.BaseDamage != 1)
+	{
+		OutError = TEXT("外部出杀禁止自报基础伤害，伤害数值必须由牌定义或规则能力推导");
+		return false;
+	}
 
 	// R1-02：主动出杀必须校验当前处于出牌阶段且发起者为回合归属席。
 	if (Input.UsageKind == EHKStrikeUsageKind::ActivePlay)
@@ -127,14 +137,35 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 
-	// 校验目标上限与底牌牌种/多底牌转化/零底牌授权来源。
+	// 校验目标上限与底牌牌种/多底牌转化/零底牌授权来源（统一经 FHKSourceRegistry 校验实例、世代与用途）。
+	EHKSourceAuthPurpose AuthPurpose = EHKSourceAuthPurpose::StrikeActive;
+	if (Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed) AuthPurpose = EHKSourceAuthPurpose::StrikeCollateral;
+	else if (Input.UsageKind == EHKStrikeUsageKind::CounterStrike) AuthPurpose = EHKSourceAuthPurpose::StrikeCounter;
+	else if (Input.UsageKind == EHKStrikeUsageKind::FollowupSlash || Input.UsageKind == EHKStrikeUsageKind::FinishOffSlash) AuthPurpose = EHKSourceAuthPurpose::StrikeFollowup;
+
+	const uint64 CurrentOppSeq = OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL;
+	uint64 MatchedAuthSourceId = 0ULL;
+	bool bZeroBackingAuthOk = false;
 	const int32 AllowedMaxTargets = bIsRestrictedExtra ? 1 : FMath::Max(1, AttProfile.MaxStrikeTargets);
 	if (Input.TargetSeats.Num() > AllowedMaxTargets)
 	{
 		OutError = FString::Printf(TEXT("目标数量 %d 超过当前允许上限 %d"), Input.TargetSeats.Num(), AllowedMaxTargets);
 		return false;
 	}
-	if (Input.BackingCardIds.Num() == 1)
+	if (Input.BackingCardIds.Num() == 0)
+	{
+		// 内部监听触发的反击/补刀在派发前已由监听窗核验并消耗限次，此处不再重复扣查限次。
+		const bool bCheckAuthQuota = !(bInternalCall && Input.SourceInstanceId != 0ULL);
+		bZeroBackingAuthOk = ValidateSourceAuthorization(
+			Input.AttackerSeat, Input.SourceKey, Input.SourceInstanceId, Input.SourceGeneration,
+			AuthPurpose, EHKCardRole::Strike, Input.EffectiveCardId, true, CurrentOppSeq, &MatchedAuthSourceId, bCheckAuthQuota);
+		if (!bZeroBackingAuthOk)
+		{
+			OutError = TEXT("零底牌杀未通过来源注册表授权校验（持有席/用途/牌种/实例世代/机会不匹配或已过期）");
+			return false;
+		}
+	}
+	else if (Input.BackingCardIds.Num() == 1)
 	{
 		const FHeroKillEntityCard* C = Zones.FindEntityCard(Input.BackingCardIds[0]);
 		if (!C)
@@ -142,7 +173,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			OutError = TEXT("攻击底牌不存在");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, !Input.SourceKey.IsEmpty()))
+		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId))
 		{
 			OutError = TEXT("单底牌非杀牌且未获合法转化来源授权");
 			return false;
@@ -158,7 +189,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	}
 	else if (Input.BackingCardIds.Num() >= 2)
 	{
-		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike))
+		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId))
 		{
 			OutError = TEXT("多底牌合杀必须提供已授权转化为杀的能力来源");
 			return false;
@@ -181,7 +212,10 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	PreIn.SourceKey = Input.SourceKey;
 	PreIn.EffectiveCardId = Input.EffectiveCardId;
 	PreIn.TriggeringEquipEntityId = Input.TriggeringEquipEntityId;
-	PreIn.AllowedZeroBackingSourceKeys = AttProfile.AuthorizedZeroBackingSources;
+	if (bZeroBackingAuthOk && !Input.SourceKey.IsEmpty())
+	{
+		PreIn.AllowedZeroBackingSourceKeys.Add(Input.SourceKey);
+	}
 
 	const FHKPaymentPrecheckResult PreRes = FHKPrecheckService::CheckUseEligibility(Players, Zones, EquipRulesByCardId, PreIn);
 	if (!PreRes.bValid)
@@ -277,8 +311,9 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			Ctx.Input.BaseDamage = Param->Damage;
 		}
 	}
-	const bool bAllowColorOverride = IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike);
+	const bool bAllowColorOverride = IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId);
 	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input, bAllowColorOverride);
+	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthSourceId);
 
 	uint64 StrikeEvId = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::StrikeAttack, ParentEv, PoolIdx, PoolGen, true, StrikeEvId, OutError, true, bIsNewRoot))
