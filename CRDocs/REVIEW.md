@@ -1,5 +1,30 @@
 # 独立审核记录（REVIEW）
 
+## HK-CORE-008 第二段｜第 4 轮 · 2026-12-25 · 独立 L2 · REJECTED
+
+复审 `1eb0da4`，分支 `codex/architecture-eval`。核对 `e64a7c8..1eb0da4`、`bce0009..1eb0da4`、`e0ae566..1eb0da4`。按[定稿 A6](../PlanDocs/HK-CORE-008/PROPOSAL.md#L87)与[补充 S4](../PlanDocs/HK-CORE-008/SUPPLEMENT.md#L40)复核。P0 0 项，P1 1 项，P2 0 项。上一轮四项核销三项。B1/B2、A7 复验通过。
+
+### 008-P2-R1-06｜P1 · OPEN · 响应来源字段仍有两处未校验
+
+上一轮群攻反例 9341 已修复。9340 原生杀成功，9341 携带无效来源、9342 同时声明转化均拒绝，快照相同。[专项](../Source/HeroKillTests/Private/HeroKill008Phase2R3ReviewTest.cpp#L149)验证群攻、决斗、闪、实体追杀、借刀和普通救援均可在拒绝后按原问改答。追加两组对照仍复现同一问题。
+
+- **无懈忽略来源。** [无懈应答](../Source/HeroKillCore/Private/Kernel/HKNullifyFlow.cpp#L100)只核对实体、归属与白名单，随后扣预算并清问。双席各一牌，席 0 使用伤害锦囊，席 1 持原生 `CARD_NULLIFY`。9360 纯原生成功。9361 加 `SK_MISSING`、实例 999、世代 1，9362 再加转化标志。两局均成功，席 1 手牌 1→0，体力仍为 4，锦囊被抵消。应在预算和移牌前拒绝无效声明，保留原问供纯原生改答。当前范围只需守住原生入口。
+- **零底牌追杀忽略转化标志。** [追杀零底牌分支](../Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp#L589)直接按零底牌授权验证。双席各一牌，席 0 出杀，席 1 交闪。签发绑定本次请求的单次 `FollowupSlash`，仅允许零底牌，明确禁止转化。9370 正常提交成功并扣 1 次。9371 仅增加 `bUseVirtualConvert=true`，仍成功并扣 1 次。应与[借刀零底牌](../Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp#L425)一致，在清问前拒绝矛盾声明，验证零扣次、原问改答及合法绑定追杀。
+
+### 已核销
+
+- **008-P2-R1-03 · RESOLVED**　[机会绑定和失活](../Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp#L8)覆盖出牌结束和轮转。9350 当场分配成功，9351 轮转一圈后旧机会拒绝且快照相同，9352 新签发成功。专项覆盖拼点、攻心、分配。
+- **008-P2-R3-01 · RESOLVED**　[求药定义](../Source/HeroKillCore/Private/Kernel/HKDyingDeathFlow.cpp#L277)按原生实体或生效药取值。9300 底牌 Heal=3、生效药 Heal=1，实回 1 且扣 1 次。9301 零底牌同定义实回 1，专项另验 Heal=2。9302 生效药 Heal=0 拒绝，血量及扣次均为 0，快照相同。原生药、谪仙改答通过。
+- **008-P2-R3-02 · RESOLVED**　[具体锦囊规则](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L38)取消按输入类别生成效果。9310～9313 通用名均拒绝，手牌、体力及额度不变。原生按实体解析和明确授权的决斗转化通过。
+- **008-P2-R1-01/02/04/05 保持 RESOLVED**。杀牌定义、延时、目标改写、追杀机会号和预算专项通过。B1/B2 射程、阵营、鸩杀截断及伤源复验通过。A7 白名单及 9320～9323 两种监听计次对照通过。
+
+### 独立证据与交接
+
+- UE 5.4.3 HeroKillEditor Win64 Development 增量构建退出 0，目标已是最新。NullRHI 无头全量退出 0，404 个唯一名称均成功，逐名覆盖上一轮 400 项及新增 4 项，含 S19B.Fuzz，零失败、漏跑、警告。[构建](../AutomationReports/P2R4Audit_build.log) · [报告](../AutomationReports/P2R4Audit/index.json) · [日志](../AutomationReports/P2R4Audit.log)
+- 复用[独立副本](../Temps/P2R3Audit/Source/HeroKillTests/Private/P2R3Audit.cpp)，同步本轮 14 个源文件并逐文件比对，重新编译。固定牌序，种子同局号。复跑原 20 组并新增 5 组。采集用例退出 0，按记录值裁定。[副本构建](../AutomationReports/P2R4Probe_build.log) · [25 组结果](../AutomationReports/P2R4Probe/index.json)
+- StaticGuard 退出 0，298 文件最长 993 行，ERROR 0 / WARN 0 / INFO 41。核对[第 1 轮归档](archive/2026-12-25_HK-CORE-008_第二段第1轮A6权限B1B2与A7初审/INDEX.md)、[根索引](archive/INDEX.md)及原记录，结论、问题编号和证据保留。三个提交区间及工作树、暂存区差异检查通过。验证限隔离内核与无头夹具，正式牌库、实机、Shipping 和[延期项](DEFERRED.md)按原计划承接。
+- 下一位执行者先补 9361、9362、9371 失败断言，整改后复跑五项门禁。写入第 5 轮前归档第 2 轮并更新双索引。M5 待复审通过及用户启动。
+
 ## HK-CORE-008 第二段｜第 3 轮 · 2026-12-25 · 独立 L2 · REJECTED
 
 复审 `e64a7c8`，分支 `codex/architecture-eval`。核对 `4dc4aa1..e64a7c8`、`bce0009..e64a7c8` 与 `e0ae566..e64a7c8`，按[定稿 A6](../PlanDocs/HK-CORE-008/PROPOSAL.md#L87)及[补充 S4](../PlanDocs/HK-CORE-008/SUPPLEMENT.md#L40)裁定。P0 0 项，P1 4 项，P2 0 项。原六项核销四项，保留两项，新增两项。B1/B2、A7 专项通过。
@@ -41,8 +66,5 @@
 
 [修复前专项](../AutomationReports/HK008_P2R3Red/index.json) · [修复后全量 400/400](../AutomationReports/HK008_P2R3/index.json) · [执行记录](IMPLEMENTATION.md) · [交接状态](STATUS.md)
 
-## HK-CORE-008 第二段｜第 2 轮 · 2026-12-25 · L2 · 执行者送审
-
-提交 `4dc4aa1` 对第 1 轮六项 P1 做了整改，自测 400/400。第 2 轮送审后由执行者继续补修，独立结论待复审。[第 2 轮执行记录](IMPLEMENTATION.md#第-2-轮整改-008-p2-r1-0106--2026-12-25--executor--review-tier-l2)
-
+> 第 2 轮送审记录（`4dc4aa1`）已按三轮保留规则完整归档至 [`archive/2026-12-25_HK-CORE-008_第二段第2轮整改与送审/INDEX.md`](archive/2026-12-25_HK-CORE-008_第二段第2轮整改与送审/INDEX.md)。
 > 第 1 轮独立审核记录（`181516b`，`REJECTED`）已按三轮保留规则完整归档至 [`archive/2026-12-25_HK-CORE-008_第二段第1轮A6权限B1B2与A7初审/INDEX.md`](archive/2026-12-25_HK-CORE-008_第二段第1轮A6权限B1B2与A7初审/INDEX.md)。

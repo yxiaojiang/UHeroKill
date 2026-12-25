@@ -472,6 +472,8 @@ private:
 	bool BeginSpecialInteractionInternal(const FHKSpecialInteractionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	void ExpireSpecialInteractionOpportunities();
 	static bool HasExplicitSourceFields(const FHKFlowDecisionSubmission& Sub, bool bIgnoreActionKey = false);
+	/** 统一决策提交策略门禁：按请求种类写前校验转化标志、特化标志与来源字段一致性。 */
+	static bool ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError);
 	bool TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const;
 	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);

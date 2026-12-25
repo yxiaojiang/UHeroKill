@@ -210,11 +210,6 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 				OutError = TEXT("鸩杀仅限具备能力且攻击范围内包含其他濒死目标时发动，保留原请求");
 				return false;
 			}
-			if (Sub.bUseVirtualConvert || HasExplicitSourceFields(Sub))
-			{
-				OutError = TEXT("鸩杀仅收原生实体药，拒绝转化或携带显式来源字段");
-				return false;
-			}
 			const FHeroKillEntityCard* Peach = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 			if (!Peach || Peach->Location.Zone != EHeroKillCardZone::Hand || Peach->Location.OwnerSeat != Sub.ResponderSeat
 				|| !IsCardAuthorizedForRole(Sub.ResponderSeat, *Peach, EHKCardRole::Peach, TEXT(""), false))
@@ -258,11 +253,6 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		uint64 MatchedRescueAuthId = 0ULL;
 		if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 		{
-			if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub))
-			{
-				OutError = TEXT("原生药救援禁止携带显式来源字段，保留原请求");
-				return false;
-			}
 			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 			if (!Card || Card->Location.Zone != EHeroKillCardZone::Hand || Card->Location.OwnerSeat != Sub.ResponderSeat)
 			{
@@ -314,11 +304,6 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		}
 		else
 		{
-			if (Sub.bUseVirtualConvert)
-			{
-				OutError = TEXT("无底牌救援不得声明转化标志，保留原请求");
-				return false;
-			}
 			const bool bHasSource = HasExplicitSourceFields(Sub);
 			if (bHasSource)
 			{

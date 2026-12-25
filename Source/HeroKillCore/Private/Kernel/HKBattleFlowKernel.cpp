@@ -884,21 +884,9 @@ bool FHKBattleFlowKernel::SubmitDecision(const FHKFlowDecisionSubmission& Submis
 		OutError = TEXT("请求所属帧不在栈顶，禁止跨帧越级提交");
 		return false;
 	}
-	// 统一载荷互斥预检：禁止防具虚闪与实体牌/令牌同时声明，禁止令牌序列与裸实例序列同时声明。
-	if (Submission.bAccept && Submission.bUseArmorZeroBacking
-		&& (Submission.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId || Submission.ChosenToken != 0ULL))
+	// 统一决策提交策略门禁：按请求种类集中拦截矛盾标志、跨请求特化声明与多余来源字段。
+	if (!ValidateDecisionSubmissionPolicy(Submission, OutError))
 	{
-		OutError = TEXT("防具零底牌判定禁止同时声明实体牌或令牌，保留原请求");
-		return false;
-	}
-	if (Submission.OrderedTokens.Num() > 0 && Submission.OrderedInstanceIds.Num() > 0)
-	{
-		OutError = TEXT("禁止同时提交令牌序列与裸实例序列，保留原请求");
-		return false;
-	}
-	if (Submission.bIsLvZhiPoisonKill && Submission.bUseVirtualConvert)
-	{
-		OutError = TEXT("鸩杀仅收原生实体药，禁止与转化同时声明");
 		return false;
 	}
 

@@ -442,4 +442,158 @@ bool FHeroKill008P2R3GenericTrickRejectTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// 008-P2-R1-06（第 4 轮复审）：统一决策提交策略门禁覆盖原生无懈（9360/9361/9362）、零底牌追杀（9370/9371）及其他非转化请求
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKill008P2R4UnifiedDecisionSourcePolicyTest, "HeroKill.HK008.P2R4.UnifiedDecisionSourcePolicy", HK008::Flags)
+bool FHeroKill008P2R4UnifiedDecisionSourcePolicyTest::RunTest(const FString& Parameters)
+{
+	using namespace HK008;
+	using namespace HK008P2R3;
+	FString Err;
+	uint64 Ev = 0ULL;
+
+	auto MakeNullifyCase = [&](uint64 Seed, FHKBattleFlowKernel& K, int32& OutNullifyCardId) -> bool
+	{
+		FCards Deck = {
+			{ TEXT("CARD_DEMO_TRICK_DAMAGE"), EHeroKillCardSuit::Spade },
+			{ TEXT("CARD_NULLIFY"), EHeroKillCardSuit::Heart },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Club },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
+		};
+		auto Cfg = Make(Seed, 2, 1, Deck);
+		if (!TestTrue(TEXT("无懈对照开局"), K.TryStart(Cfg, Err))) return false;
+		FHKTrickActionInput In;
+		In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE");
+		In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 }; In.Amount = 1;
+		if (!TestTrue(TEXT("席 0 使用伤害锦囊触发无懈询问"), K.TryBeginTrick(In, Ev, Err))) return false;
+		if (!TestEqual(TEXT("进入无懈响应"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::NullifyRespond)) return false;
+		OutNullifyCardId = K.GetZones().GetHandCards(1)[0];
+		return true;
+	};
+
+	// 9360：纯原生无懈成功，席 1 手牌 1->0，体力仍为 4，锦囊被抵消
+	{
+		FHKBattleFlowKernel K; int32 NullifyId = FHeroKillEntityCard::InvalidEntityCardId;
+		if (!MakeNullifyCase(9360ULL, K, NullifyId)) return false;
+		auto Good = Reply(K, true); Good.ChosenEntityCardId = NullifyId;
+		TestTrue(TEXT("9360 纯原生无懈成功"), K.SubmitDecision(Good, Err));
+		TestEqual(TEXT("9360 席 1 手牌耗尽"), K.GetZones().GetHandCards(1).Num(), 0);
+		TestEqual(TEXT("9360 席 1 体力仍为 4"), K.FindPlayer(1)->CurrentHp, 4);
+	}
+
+	// 9361：原生无懈附带 SK_MISSING/999/1 必须在预算与移牌前拒绝并保留原问，随后纯原生改答成功
+	{
+		FHKBattleFlowKernel K; int32 NullifyId = FHeroKillEntityCard::InvalidEntityCardId;
+		if (!MakeNullifyCase(9361ULL, K, NullifyId)) return false;
+		const auto SnapAsk = Snapshot(K);
+		auto Bad = Reply(K, true); Bad.ChosenEntityCardId = NullifyId;
+		Bad.bUseVirtualConvert = false;
+		Bad.ChosenActionKey = TEXT("SK_MISSING"); Bad.ChosenSourceInstanceId = 999ULL; Bad.ChosenSourceGeneration = 1U;
+		TestFalse(TEXT("008-P2-R1-06: 9361 原生无懈携带无效来源拒绝"), K.SubmitDecision(Bad, Err));
+		TestTrue(TEXT("9361 拒绝零变更且保留原问"), SnapAsk == Snapshot(K));
+		auto Good = Reply(K, true); Good.ChosenEntityCardId = NullifyId;
+		TestTrue(TEXT("9361 原问改答纯原生无懈成功"), K.SubmitDecision(Good, Err));
+		TestEqual(TEXT("9361 席 1 体力仍为 4"), K.FindPlayer(1)->CurrentHp, 4);
+	}
+
+	// 9362：原生无懈同时声明转化标志与无效来源必须在预算与移牌前拒绝并保留原问，随后纯原生改答成功
+	{
+		FHKBattleFlowKernel K; int32 NullifyId = FHeroKillEntityCard::InvalidEntityCardId;
+		if (!MakeNullifyCase(9362ULL, K, NullifyId)) return false;
+		const auto SnapAsk = Snapshot(K);
+		auto Bad = Reply(K, true); Bad.ChosenEntityCardId = NullifyId;
+		Bad.bUseVirtualConvert = true;
+		Bad.ChosenActionKey = TEXT("SK_MISSING"); Bad.ChosenSourceInstanceId = 999ULL; Bad.ChosenSourceGeneration = 1U;
+		TestFalse(TEXT("008-P2-R1-06: 9362 原生无懈声明转化标志拒绝"), K.SubmitDecision(Bad, Err));
+		TestTrue(TEXT("9362 拒绝零变更且保留原问"), SnapAsk == Snapshot(K));
+		auto Good = Reply(K, true); Good.ChosenEntityCardId = NullifyId;
+		TestTrue(TEXT("9362 原问改答纯原生无懈成功"), K.SubmitDecision(Good, Err));
+		TestEqual(TEXT("9362 席 1 体力仍为 4"), K.FindPlayer(1)->CurrentHp, 4);
+	}
+
+	auto MakeZeroBackingFollowupCase = [&](uint64 Seed, FHKBattleFlowKernel& K, uint64& OutAuthId, uint32& OutAuthGen) -> bool
+	{
+		FCards Deck = {
+			{ TEXT("CARD_STRIKE"), EHeroKillCardSuit::Spade },
+			{ TEXT("CARD_DODGE"), EHeroKillCardSuit::Heart },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Club },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
+		};
+		auto Cfg = Make(Seed, 2, 1, Deck);
+		Cfg.SeatProfiles.Add(0).bStrikeAllowFollowupOnFullDodge = true;
+		if (!TestTrue(TEXT("追杀对照开局"), K.TryStart(Cfg, Err))) return false;
+		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 };
+		if (!TestTrue(TEXT("席 0 出杀"), K.TryBeginStrike(SIn, Ev, Err))) return false;
+		auto DodgeSub = Reply(K, true); DodgeSub.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
+		if (!TestTrue(TEXT("席 1 交闪"), K.SubmitDecision(DodgeSub, Err))) return false;
+		if (!TestEqual(TEXT("进入闪避后追杀窗口"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeAfterDodgeChoice)) return false;
+
+		FHKSourceRegistrationSpec Spec;
+		Spec.OwnerSeat = 0; Spec.SkillId = TEXT("FollowupSlash");
+		Spec.AllowedAuthPurposes = { EHKSourceAuthPurpose::StrikeFollowup };
+		Spec.AllowedAuthRoles = { EHKCardRole::Strike };
+		Spec.AllowedEffectiveCardIds = { TEXT("CARD_STRIKE") };
+		Spec.bAllowZeroBacking = true; Spec.bAllowVirtualConvert = false;
+		Spec.bSingleUseOpportunity = true; Spec.LimitPerTurn = 1;
+		Spec.BoundOpportunitySeq = K.GetOpenRequest().RequestSeq;
+		return TestTrue(TEXT("签发绑定本次请求的零底牌单次追杀"), K.TestOnly_RegisterAuthSource(Spec, OutAuthId, OutAuthGen, Err));
+	};
+
+	// 9370：合法绑定零底牌追杀提交成功并扣 1 次
+	{
+		FHKBattleFlowKernel K; uint64 AuthId = 0ULL; uint32 AuthGen = 0U;
+		if (!MakeZeroBackingFollowupCase(9370ULL, K, AuthId, AuthGen)) return false;
+		auto Good = Reply(K, true); Good.ChosenActionKey = TEXT("FollowupSlash");
+		Good.bUseVirtualConvert = false; Good.ChosenSourceInstanceId = AuthId; Good.ChosenSourceGeneration = AuthGen;
+		TestTrue(TEXT("9370 合法零底牌追杀成功"), K.SubmitDecision(Good, Err));
+		TestEqual(TEXT("9370 授权扣 1 次"), K.GetRegistry().FindInstance(AuthId)->UsedThisTurn, 1);
+		TestFalse(TEXT("9370 单次追杀已失活"), K.GetRegistry().FindInstance(AuthId)->bActive);
+	}
+
+	// 9371：零底牌追杀附带矛盾 bUseVirtualConvert=true 必须清问前拒绝、零扣次且快照相同，随后合法改答成功
+	{
+		FHKBattleFlowKernel K; uint64 AuthId = 0ULL; uint32 AuthGen = 0U;
+		if (!MakeZeroBackingFollowupCase(9371ULL, K, AuthId, AuthGen)) return false;
+		const auto SnapFollow = Snapshot(K);
+		auto Bad = Reply(K, true); Bad.ChosenActionKey = TEXT("FollowupSlash");
+		Bad.bUseVirtualConvert = true; Bad.ChosenSourceInstanceId = AuthId; Bad.ChosenSourceGeneration = AuthGen;
+		TestFalse(TEXT("008-P2-R1-06: 9371 零底牌追杀声明转化标志拒绝"), K.SubmitDecision(Bad, Err));
+		TestTrue(TEXT("9371 拒绝零变更且保留原问"), SnapFollow == Snapshot(K));
+		TestEqual(TEXT("9371 拒绝后零扣次"), K.GetRegistry().FindInstance(AuthId)->UsedThisTurn, 0);
+		TestTrue(TEXT("9371 拒绝后单次授权仍有效"), K.GetRegistry().FindInstance(AuthId)->bActive);
+
+		auto Good = Reply(K, true); Good.ChosenActionKey = TEXT("FollowupSlash");
+		Good.bUseVirtualConvert = false; Good.ChosenSourceInstanceId = AuthId; Good.ChosenSourceGeneration = AuthGen;
+		TestTrue(TEXT("9371 原问合法零底牌追杀改答成功"), K.SubmitDecision(Good, Err));
+		TestEqual(TEXT("9371 合法改答扣 1 次"), K.GetRegistry().FindInstance(AuthId)->UsedThisTurn, 1);
+	}
+
+	// 系统性统一入口验证：五谷选牌等非转化请求携带转化标志或显式来源字段同样在统一入口零变更拒绝并允许合法改答
+	{
+		FCards Deck = {
+			{ TEXT("CARD_HARVEST"), EHeroKillCardSuit::Spade },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Heart },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Club },
+			{ TEXT("CARD_OTHER"), EHeroKillCardSuit::Diamond }
+		};
+		auto Cfg = Make(9372ULL, 2, 1, Deck);
+		FHKBattleFlowKernel K;
+		if (!TestTrue(TEXT("五谷对照开局"), K.TryStart(Cfg, Err))) return false;
+		FHKTrickActionInput Harv; Harv.ActorSeat = 0; Harv.Kind = EHKTrickKind::Harvest; Harv.EffectiveCardId = TEXT("CARD_HARVEST");
+		Harv.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; Harv.TargetSeats = { 0, 1 }; Harv.Amount = 1;
+		TestTrue(TEXT("发动五谷丰登"), K.TryBeginTrick(Harv, Ev, Err));
+		TestEqual(TEXT("进入五谷选牌"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::HarvestPickCard);
+		const auto SnapHarv = Snapshot(K);
+		const int32 PoolCardId = K.GetOpenRequest().Options[0].PublicEntityCardId;
+
+		auto BadHarv = Reply(K, true); BadHarv.ChosenEntityCardId = PoolCardId;
+		BadHarv.ChosenActionKey = TEXT("SK_MISSING"); BadHarv.ChosenSourceInstanceId = 999ULL; BadHarv.ChosenSourceGeneration = 1U;
+		TestFalse(TEXT("统一入口: 五谷选牌携带多余来源字段拒绝"), K.SubmitDecision(BadHarv, Err));
+		TestTrue(TEXT("五谷选牌拒绝零变更"), SnapHarv == Snapshot(K));
+
+		auto GoodHarv = Reply(K, true); GoodHarv.ChosenEntityCardId = PoolCardId;
+		TestTrue(TEXT("五谷选牌原问合法改答成功"), K.SubmitDecision(GoodHarv, Err));
+	}
+	return true;
+}
+
 #endif
