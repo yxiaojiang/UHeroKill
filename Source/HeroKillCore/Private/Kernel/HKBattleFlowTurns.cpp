@@ -622,6 +622,7 @@ bool FHKBattleFlowKernel::TryEndPlay(int32 Seat, FString& OutError)
 	{
 		return false;
 	}
+	ExpireSpecialInteractionOpportunities();
 	PendingPhaseTarget = EHeroKillTurnPhase::Discard;
 	TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
 	FHKFactParticipants P;
@@ -740,6 +741,7 @@ void FHKBattleFlowKernel::FinishInterruptedTurnIfIdle()
 
 void FHKBattleFlowKernel::RotateToNextAliveTurnOwner()
 {
+	ExpireSpecialInteractionOpportunities();
 	if (Players.IsValidIndex(TurnOwnerSeat))
 	{
 		++Players[TurnOwnerSeat].CompletedTurnCount;

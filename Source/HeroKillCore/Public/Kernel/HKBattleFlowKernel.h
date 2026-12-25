@@ -470,6 +470,8 @@ private:
 		FTrickContext* PendingCollateral = nullptr, uint64 TrustedOpportunitySeq = 0ULL, bool bSkipAuthQuotaCheck = false);
 	bool BeginTrickInternal(const FHKTrickActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool BeginSpecialInteractionInternal(const FHKSpecialInteractionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	void ExpireSpecialInteractionOpportunities();
+	static bool HasExplicitSourceFields(const FHKFlowDecisionSubmission& Sub, bool bIgnoreActionKey = false);
 	bool TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const;
 	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);

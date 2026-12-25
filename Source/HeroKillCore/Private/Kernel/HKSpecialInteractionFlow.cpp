@@ -5,6 +5,30 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+void FHKBattleFlowKernel::ExpireSpecialInteractionOpportunities()
+{
+	TArray<TPair<uint64, uint32>> ToExpire;
+	for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+	{
+		if (!Inst.bActive || !Inst.Spec.bSingleUseOpportunity)
+		{
+			continue;
+		}
+		const bool bIsSpecialOpp = Inst.Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialPindian)
+			|| Inst.Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialGongxin)
+			|| Inst.Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialDirectAssign);
+		if (bIsSpecialOpp && (Inst.Spec.BoundTurnNumber == 0 || Inst.Spec.BoundTurnNumber <= TurnNumber))
+		{
+			ToExpire.Emplace(Inst.SourceInstanceId, Inst.SourceGeneration);
+		}
+	}
+	FString IgnoredErr;
+	for (const TPair<uint64, uint32>& Pair : ToExpire)
+	{
+		Registry.TryDeactivateSource(Pair.Key, Pair.Value, NextCommitSeq++, IgnoredErr);
+	}
+}
+
 bool FHKBattleFlowKernel::CanStartPindian(const FHKSpecialInteractionInput& Input) const
 {
 	return Input.ActorSeat != Input.TargetSeat && IsSeatAlive(Input.ActorSeat) && IsSeatAlive(Input.TargetSeat)
@@ -63,6 +87,11 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 	if (!AuthInst || !AuthInst->Spec.bSingleUseOpportunity)
 	{
 		OutError = TEXT("特殊交互须由规则签发单次机会");
+		return false;
+	}
+	if (AuthInst->Spec.BoundTurnNumber <= 0 || AuthInst->Spec.BoundTurnNumber != TurnNumber)
+	{
+		OutError = TEXT("特殊交互单次机会已过期或不属于当前回合有效窗口");
 		return false;
 	}
 

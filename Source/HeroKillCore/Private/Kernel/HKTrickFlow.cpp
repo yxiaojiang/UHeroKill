@@ -35,31 +35,25 @@ namespace HKTrickFlowInternal
 		return false;
 	}
 
-	static bool TryResolveAuthorizedKindRule(EHKTrickKind Kind, FHKTrickCardRuleSpec& OutRule)
+	// 受信来源解析具体锦囊生效牌名与规则：拒绝无法唯一确定效果的通用名 CARD_TRICK。
+	static bool TryResolveAuthorizedConcreteTrick(
+		const FHKSourceInstance* AuthInst,
+		const FString& RequestedCardId,
+		EHKTrickKind Kind,
+		FString& OutResolvedCardId,
+		FHKTrickCardRuleSpec& OutRule)
 	{
-		OutRule = FHKTrickCardRuleSpec{};
-		OutRule.Kind = Kind;
-		switch (Kind)
+		OutResolvedCardId = RequestedCardId;
+		if (OutResolvedCardId == TEXT("CARD_TRICK"))
 		{
-		case EHKTrickKind::NormalDraw:
-			OutRule.bSelfOnly = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 2; return true;
-		case EHKTrickKind::NormalDamage:
-			OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true;
-		case EHKTrickKind::NormalDiscardOrSteal:
-			OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true;
-		case EHKTrickKind::Duel:
-			OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; return true;
-		case EHKTrickKind::Collateral:
-			OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true;
-		case EHKTrickKind::GroupSavage:
-		case EHKTrickKind::GroupArrows:
-			OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true;
-		case EHKTrickKind::Harvest:
-		case EHKTrickKind::PeachGarden:
-			OutRule.FixedAmount = 1; return true;
-		default:
-			return false;
+			if (!AuthInst || AuthInst->Spec.AllowedEffectiveCardIds.Num() != 1
+				|| AuthInst->Spec.AllowedEffectiveCardIds[0].Equals(TEXT("CARD_TRICK"), ESearchCase::CaseSensitive))
+			{
+				return false;
+			}
+			OutResolvedCardId = AuthInst->Spec.AllowedEffectiveCardIds[0];
 		}
+		return TryResolveTrickCardRule(OutResolvedCardId, OutRule) && OutRule.Kind == Kind;
 	}
 }
 
@@ -152,17 +146,10 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			OutError = TEXT("零底牌锦囊必须具备当前已授权的能力来源，禁止无来源免费发锦囊");
 			return false;
 		}
-		if (ResolvedCardId == TEXT("CARD_TRICK"))
+		const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthSourceId);
+		if (!HKTrickFlowInternal::TryResolveAuthorizedConcreteTrick(AuthInst, ResolvedCardId, Input.Kind, ResolvedCardId, RuleSpec))
 		{
-			if (!HKTrickFlowInternal::TryResolveAuthorizedKindRule(Input.Kind, RuleSpec))
-			{
-				OutError = TEXT("授权零底牌锦囊类别非法，零副作用拒绝");
-				return false;
-			}
-		}
-		else if (!HKTrickFlowInternal::TryResolveTrickCardRule(ResolvedCardId, RuleSpec) || RuleSpec.Kind != Input.Kind)
-		{
-			OutError = TEXT("授权零底牌锦囊 EffectiveCardId 与类别不匹配，零副作用拒绝");
+			OutError = TEXT("授权零底牌锦囊必须唯一确定具体生效牌名且与类别匹配，拒绝通用名 CARD_TRICK 自选效果");
 			return false;
 		}
 	}
@@ -216,17 +203,10 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 		else
 		{
-			if (ResolvedCardId == TEXT("CARD_TRICK"))
+			const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthSourceId);
+			if (!HKTrickFlowInternal::TryResolveAuthorizedConcreteTrick(AuthInst, ResolvedCardId, Input.Kind, ResolvedCardId, RuleSpec))
 			{
-				if (!HKTrickFlowInternal::TryResolveAuthorizedKindRule(Input.Kind, RuleSpec))
-				{
-					OutError = TEXT("授权转化锦囊类别非法，零副作用拒绝");
-					return false;
-				}
-			}
-			else if (!HKTrickFlowInternal::TryResolveTrickCardRule(ResolvedCardId, RuleSpec) || RuleSpec.Kind != Input.Kind)
-			{
-				OutError = TEXT("授权转化锦囊 EffectiveCardId 与类别不匹配，零副作用拒绝");
+				OutError = TEXT("授权转化锦囊必须唯一确定具体生效牌名且与类别匹配，拒绝通用名 CARD_TRICK 自选效果");
 				return false;
 			}
 		}

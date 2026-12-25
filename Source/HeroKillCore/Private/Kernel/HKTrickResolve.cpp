@@ -338,6 +338,11 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			return BeginDamageInternal(Dmg, true, DmgEv, OutError);
 		}
 
+		if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub))
+		{
+			OutError = TEXT("决斗原生出杀禁止携带显式来源字段，保留原请求");
+			return false;
+		}
 		const FHeroKillEntityCard* Slash = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 		if (!Slash || Slash->Location.Zone != EHeroKillCardZone::Hand || Slash->Location.OwnerSeat != Sub.ResponderSeat)
 		{
@@ -395,6 +400,11 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			StrikeIn.bIgnoreDistance = false;
 			if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 			{
+				if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub))
+				{
+					OutError = TEXT("借刀原生实体出杀禁止携带显式来源字段，保留原请求");
+					return false;
+				}
 				const FHeroKillEntityCard* SCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 				if (!SCard || (SCard->Location.Zone != EHeroKillCardZone::Hand && !(Sub.bUseVirtualConvert && SCard->Location.Zone == EHeroKillCardZone::Equipment)) || SCard->Location.OwnerSeat != Ctx->CollateralTargetSeat
 					|| !IsCardAuthorizedForRole(Ctx->CollateralTargetSeat, *SCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeCollateral, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE")))
@@ -412,6 +422,11 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			}
 			else
 			{
+				if (Sub.bUseVirtualConvert)
+				{
+					OutError = TEXT("借刀零底牌出杀不得声明转化标志，保留原请求");
+					return false;
+				}
 				const FString CollKey = Sub.ChosenActionKey.IsEmpty() ? TEXT("CollateralSlash") : Sub.ChosenActionKey;
 				if (!ValidateSourceAuthorization(Ctx->CollateralTargetSeat, CollKey, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
 					EHKSourceAuthPurpose::StrikeCollateral, EHKCardRole::Strike, TEXT("CARD_STRIKE"), true, OpenRequest.RequestSeq))
@@ -434,6 +449,11 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 	{
 		if (Sub.bAccept)
 		{
+			if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub))
+			{
+				OutError = TEXT("群攻原生响应禁止携带显式来源字段，保留原请求");
+				return false;
+			}
 			const FHeroKillEntityCard* C = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 			if (!C || C->Location.Zone != EHeroKillCardZone::Hand || C->Location.OwnerSeat != Sub.ResponderSeat)
 			{

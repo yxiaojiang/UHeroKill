@@ -1,5 +1,35 @@
 # 独立审核记录（REVIEW）
 
+## HK-CORE-008 第二段｜第 3 轮 · 2026-12-25 · 独立 L2 · REJECTED
+
+复审 `e64a7c8`，分支 `codex/architecture-eval`。核对 `4dc4aa1..e64a7c8`、`bce0009..e64a7c8` 与 `e0ae566..e64a7c8`，按[定稿 A6](../PlanDocs/HK-CORE-008/PROPOSAL.md#L87)及[补充 S4](../PlanDocs/HK-CORE-008/SUPPLEMENT.md#L40)裁定。P0 0 项，P1 4 项，P2 0 项。原六项核销四项，保留两项，新增两项。B1/B2、A7 专项通过。
+
+### P1 · OPEN
+
+**008-P2-R1-03｜未使用的单次机会跨回合仍有效。** [特殊交互](../Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp#L55)固定传入机会号 0，[注册表校验](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L244)对未绑定来源跳过机会比较。成功后失活能阻止重放，放弃本回合时仍保留旧许可。双席各一张起手、每回合摸牌数 0，席 0 注册单次分配上限 1，名单 [0]。9350 当场使用成功。9351 结束双方出牌并各推进五次，回到席 0 出牌阶段，旧实例仍成功，手牌 1→2。9352 在新回合重新签发也成功。应绑定规则签发时的有效窗口，窗口结束使未用许可失效。补旧机会零变更拒绝、新机会成功及三种特殊交互的过期对照。
+
+**008-P2-R1-06｜群攻响应仍可忽略显式来源身份。** [群攻提交](../Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp#L447)按转化标志决定是否传键，[牌种检查](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L328)在原生分支忽略实例和世代。席 0 发烽火，席 1 交实体杀。9340 纯原生成功。9341 同牌附带 `SK_MISSING`、实例 999、世代 1，转化标志为假，仍成功且手牌 1→0。9342 仅改转化标志为真即拒绝，快照相同。应在选择原生或转化路径前校验来源字段与动作一致性，覆盖群攻、决斗、闪、借刀、追杀和救援。保留合法动作键，验证错误来源拒绝后可在原问改答。缺号、缺世代、旧实例、跨用途、群攻限定牌名和整局及回合扣次原反例已通过。
+
+**008-P2-R3-01｜转化药按底牌回复，零底牌救援忽略生效定义。** [求药](../Source/HeroKillCore/Private/Kernel/HKDyingDeathFlow.cpp#L267)按 `CARD_PEACH` 授权，随后用实体牌名查 Heal，零底牌沿用默认 1。双席，席 1 对席 0 造成 4 伤至 0 血，席 0 获单次额度的救援授权，底牌 `CARD_STRIKE` 的 Heal 设 3。9300 生效药 Heal=1，转化后实得 3 血。9301 同定义零底牌实得 1 血。9302 生效药 Heal=0，仍支付并回到 3 血。三局均扣 1 次。原生药按实体、转化及授权零底牌按生效药定义统一预检，禁用或非法回复量须在支付和扣次前拒绝。补原问改答及原生药、谪仙对照。
+
+**008-P2-R3-02｜通用锦囊名允许玩家选择具体效果。** [零底牌](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L156)和[转化](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L219)均用 `CARD_TRICK` 加输入 Kind 生成规则。双席，席 0 的同一授权仅允许 `TrickUse`、Trick、`CARD_TRICK`，整局限 1。9310 用杀作底牌自摸 2，手牌 1→2。9311 同授权改为伤害，席 1 体力 4→3。9312 零底牌也能造成同样伤害，三局均扣次。9313 仅允许 `CARD_DUEL` 时通用名被拒，未扣次。应由受信来源确定具体生效牌名及规则，拒绝无法唯一确定效果的通用声明。保留原生通用名按实体解析及明确授权的合法转化。
+
+### 已核销与专项复核
+
+- **008-P2-R1-01 · RESOLVED**　[主动杀](../Source/HeroKillCore/Private/Kernel/HKStrikeFlow.cpp#L94)拒绝自报规则参数、颜色及错误牌名。9330 原生杀伤害 3，9331 转化杀伤害 2，9332 生效杀禁用时快照相同。前两局均从 4 血开始，放弃闪后分别剩 1、2 血。
+- **008-P2-R1-02 · RESOLVED**　[延时入口](../Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp#L83)核对持有席、实体或转化定义、雷类型及同名禁重。冒充、矛盾类型、异名转化和传雷回归通过。
+- **008-P2-R1-04 · RESOLVED**　[锦囊入口](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L100)拒绝自报改写、免疫、优先席、无懈白名单和无效显式来源。规则改写后重新锁定持刀席及武器，决斗首次与换边重算欠杀数，挂起保留已付进度。
+- **008-P2-R1-05 · RESOLVED**　[追杀](../Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp#L547)清问前保存受信序号并透传至二次校验。绑定当前请求的零底牌及转化追杀成功，错号保留原问，紧预算故障封口通过。
+- **B1/B2 · 通过**　[开问与提交](../Source/HeroKillCore/Private/Kernel/HKDyingDeathFlow.cpp#L8)共用资格。距离 2 下射程 1 跳过敌席，射程 2 可问。敌方普通药、转化毒药、本人自毒均拒绝，原生药鸩杀截断谪仙并保留原伤源。射程外友方可救。普通救援的牌效问题单列于上。
+- **A7 · 通过**　[白名单](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L149)覆盖开局、测试注册和执行。未指定、三项未支持及未知动作在收费扣次前拒绝。 [监听计次](../Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp#L581)与[内嵌攻击](../Source/HeroKillCore/Private/Kernel/HKStrikeFlow.cpp#L378)联验。9320、9321 分别按发动和成功计次，单次反击均签发闪问、失活，回合和整局各扣 1。9322、9323 禁杀均无闪问，按发动扣 1，按成功扣 0。
+
+### 独立证据与边界
+
+- 原工程 UE 5.4.3 HeroKillEditor Win64 Development 构建退出 0，MSVC 14.38.33145，SDK 10.0.19041.0。NullRHI 无头全量退出 0，400 个唯一名称全部成功，零失败、漏跑、警告，逐名覆盖 376、390、394 和第 2 轮 400 项，含 S19B.Fuzz。[构建](../AutomationReports/P2R3Audit_build.log) · [报告](../AutomationReports/P2R3Audit/index.json) · [日志](../AutomationReports/P2R3Audit.log)
+- [独立副本探针](../Temps/P2R3Audit/Source/HeroKillTests/Private/P2R3Audit.cpp)用固定牌序，种子同局号。首次前缀筛选未匹配，改用完整名称 `HeroKill.P2R3Audit` 运行，退出 0。探针采集 20 组结果，按实际记录裁定。[报告](../AutomationReports/P2R3Final/index.json) · [日志](../AutomationReports/P2R3Final.log)
+- StaticGuard 退出 0，297 文件最长 993 行，ERROR 0 / WARN 0 / INFO 41。核对新增中文注释、三个提交区间、工作树和暂存区差异检查。审核前工作树干净，Git 提示用户级 ignore 权限。验证限隔离内核与无头夹具。正式牌库、实机、Shipping 及[延期项](DEFERRED.md)按原计划承接。
+- 下一位执行者先补四项失败断言，再整改并复跑五项门禁。第 4 轮写入前完整归档第 1 轮并更新双索引。M5 待独审通过及用户启动。
+
 ## HK-CORE-008 第二段｜第 3 轮 · 2026-12-25 · L2 · 执行者整改交接
 
 基于 `4dc4aa1` 复核第 1 轮六项意见。下列是执行者自测记录，原问题状态由独立审核者复核后裁定。
@@ -15,29 +45,4 @@
 
 提交 `4dc4aa1` 对第 1 轮六项 P1 做了整改，自测 400/400。第 2 轮送审后由执行者继续补修，独立结论待复审。[第 2 轮执行记录](IMPLEMENTATION.md#第-2-轮整改-008-p2-r1-0106--2026-12-25--executor--review-tier-l2)
 
-## HK-CORE-008 第二段｜第 1 轮 · 2026-12-25 · L2 · REJECTED
-
-分支 `codex/architecture-eval`，送审提交 `181516b`。本轮差异 `bce0009..181516b`，累计差异 `e0ae566..181516b`。结合[第一段终审](archive/2026-12-25_HK-CORE-008_第一段A1至A5与B5第1至2轮整改与终审通过审核/INDEX.md)核对两段调用链和夹具迁移。按[定稿 A6](../PlanDocs/HK-CORE-008/PROPOSAL.md#L87)和[补充 S4](../PlanDocs/HK-CORE-008/SUPPLEMENT.md#L40)，P0 0 项，P1 6 项，P2 0 项。问题均限隔离内核的玩家意图契约。
-
-### 需整改
-
-**008-P2-R1-01｜P1 · OPEN · 主动杀可自报距离、强命和欠闪数。** [入口](../Source/HeroKillCore/Private/Kernel/HKStrikeFlow.cpp#L85)限制了用途和基础伤害，第 204 行仍用输入决定是否测距。[目标初始化](../Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp#L38)和[防御分支](../Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp#L227)直接采用输入。四席无装备无技能，席 0 手牌杀，席 1 手牌闪。种子 9000 攻席 2 超距拒绝，9001 加 bIgnoreDistance 后杀已支付并签问。9002 攻席 1 正常问闪，9003 加 bForceHitByCard 后跳过询问，席 1 从 4 血降至 3。9007 指定 RequiredDodgeCount=5，交一闪后仍问。由规则推导这些参数及三板斧、强命加伤、追杀、防伤和响应白名单，将受控构造移至测试边界，保留合法技能的正向断言。
-
-**008-P2-R1-02｜P1 · OPEN · 无授权手牌可冒充延时牌。** [放置入口](../Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp#L54)仅在显式传来源时验证转化，随后照录 EffectiveCardId 和 bIsThunder。9004 和 9008 均用席 0 的 CARD_STRIKE，无来源，分别作为画地和雷放入席 1 判定区，手牌 1→0，判定区 0→1。原生按实体定义确定生效名与类型，转化按授权确定，两者都拒绝矛盾类型。把 [CARD_X 布场](../Source/HeroKillTests/Private/HeroKill008Test.cpp#L79)迁至受限构造或显式定义，复跑传雷、画地及同名禁重。
-
-**008-P2-R1-03｜P1 · OPEN · 特殊交互缺少发动机会。** [特殊交互入口](../Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp#L36)只验目标牌位置或接收席存活，[分配循环](../Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp#L232)按名单逐张发牌。9005 无技能席直接提交 DirectAssignDraw 和 [0,0,0]，手牌从 1 增至 4。9006 指定席 1 的真实暗手牌发起攻心，席 1 手牌归零，结算区增加一张并签问。须由受信规则生成机会、封存牌和可分配数量，玩家只提交当前窗口允许的选择。补无机会、猜中真实牌号、超额名单及合法攻心与分配对照。
-
-**008-P2-R1-04｜P1 · OPEN · 锦囊可在预检后自改目标。** [目标检查](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L288)校验原目标后，第 323 行直接接受 RewriteTargetFromSeat/ToSeat。[伤害结算](../Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp#L173)按改写结果扣血。双席无技能，席 0 使用 CARD_DEMO_TRICK_DAMAGE 指定席 1。9100 结算体力 4/3，9101 自报 1→0 后为 3/4。改写、免疫、五谷优先和无懈白名单应由规则生成。同步验证 [无懈白名单](../Source/HeroKillCore/Private/Kernel/HKNullifyFlow.cpp#L10)不能由玩家替换原生资格。保留合法改写和借刀重新锁定对照。
-
-**008-P2-R1-05｜P1 · OPEN · 合法绑定本次请求的追杀被误拒。** [追杀应答](../Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp#L573)初验后在第 586 行清问，第 591 行重入攻击，[二次校验](../Source/HeroKillCore/Private/Kernel/HKStrikeFlow.cpp#L146)取到机会号 0。9102/9103 在交闪后用受限夹具注册 FollowupSlash 零底牌来源，实例与世代均传入。请求号同为 2，未绑定时成功，绑定 2 时失败，原问仍开放。准备与提交全程保留同一受信机会，验零底牌、转化、错误号、重放和预算失败，避免放宽校验。
-
-**008-P2-R1-06｜P1 · OPEN · 来源身份与用途仍有回退路径。** 静态调用链证据。[来源匹配](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L224)对世代 0 跳过比较，实例号 0 时按键遍历并选首个匹配项。[旧角色表转换](../Source/HeroKillCore/Private/Kernel/HKBattleFlowKernel.cpp#L150)把一个 Strike 角色同时授权为主动、借刀和响应，缺少逐用途依据。[群攻响应](../Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp#L446)传空生效名，跳过第 244 行的牌名限制。玩家提交须绑定具体实例、世代及机会，禁止同名替补和隐式扩权，群攻按规则传入实际所需牌名。补同键旧实例失活再注册、缺号或缺世代、只授权借刀却主动出杀、限定牌名不符的反例，并保留授权正例。
-
-以上各项先补失败断言。可重试拒绝须比较牌区、体力、来源及限次、三条随机流、预算、事件号与请求，原问可合法改答。保留已有测试名及有效断言。
-
-### 复核证据与边界
-
-- 原工程 UE 5.4.3 HeroKillEditor Win64 Development 构建退出 0。UnrealEditor-Cmd 使用 NullRHI、NoZenLocalFallback，执行 `Automation RunTests StartsWith:HeroKill;Quit`，退出 0。394 个唯一名称全部成功，0 失败、漏跑、警告。逐名覆盖历史 376 和第一段 390，含 S19B.Fuzz 和第二段四项。[构建](../AutomationReports/P2Review_build.log) · [全量](../AutomationReports/P2Review/index.json) · [日志](../AutomationReports/P2Review.log)
-- 独立副本运行[采集探针](../Temps/P2Audit/Source/HeroKillTests/Private/P2Audit.cpp)。Intent 和 Opportunity 均运行完成，按记录值判定行为。首次无中生有改写对照手牌数相同，后改用伤害锦囊直接核对扣血席位。01～03 见[首次报告](../AutomationReports/P2ReviewProbe/index.json)，04～05 见[伤害和追杀报告](../AutomationReports/P2ReviewTarget/index.json)。06 仅做代码追踪。
-- 核对[求药开问与提交](../Source/HeroKillCore/Private/Kernel/HKDyingDeathFlow.cpp#L8)、[决斗换边](../Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp#L359)和[动作白名单](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L149)。射程、阵营、本人禁毒、原生药、伤源保留、双杀换边及监听注册拒绝专项通过。B1/B2、A7 本轮未发现独立阻断项。
-- StaticGuard 退出 0，ERROR 0 / WARN 0 / INFO 40。两区间、工作树及暂存区 diff --check 通过。审核前工作树干净，Git 提示用户级 ignore 权限。正式牌库、实机、Shipping、M5 和[延期项](DEFERRED.md)按原计划承接。下一位执行者整改后交第二段第 2 轮独立复审。
+> 第 1 轮独立审核记录（`181516b`，`REJECTED`）已按三轮保留规则完整归档至 [`archive/2026-12-25_HK-CORE-008_第二段第1轮A6权限B1B2与A7初审/INDEX.md`](archive/2026-12-25_HK-CORE-008_第二段第1轮A6权限B1B2与A7初审/INDEX.md)。

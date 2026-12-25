@@ -258,7 +258,7 @@ bool FHeroKillM4TokenBudgetB76AndChainTest::RunTest(const FString& Parameters)
 		Cfg.AuthSources.Add(SavAuth);
 		TestTrue(TEXT("4席群攻B76开局"), K.TryStart(Cfg, Err));
 		const int32 TrickCard = K.GetZones().GetHandCards(1)[0];
-		FHKTrickActionInput Grp; Grp.ActorSeat = 1; Grp.Kind = EHKTrickKind::GroupSavage; Grp.BackingCardIds = { TrickCard }; Grp.SourceKey = TEXT("SAVAGE_CONV"); Grp.TargetSeats = { 2, 3, 0 }; Grp.bCanBeNullified = false;
+		FHKTrickActionInput Grp; Grp.ActorSeat = 1; Grp.Kind = EHKTrickKind::GroupSavage; Grp.EffectiveCardId = TEXT("CARD_SAVAGE"); Grp.BackingCardIds = { TrickCard }; Grp.SourceKey = TEXT("SAVAGE_CONV"); Grp.TargetSeats = { 2, 3, 0 }; Grp.bCanBeNullified = false;
 		for (const auto& Inst : K.GetRegistry().GetAllInstances())
 		{
 			if (Inst.bActive && Inst.Spec.SkillId == TEXT("SAVAGE_CONV")) { Grp.SourceInstanceId = Inst.SourceInstanceId; Grp.SourceGeneration = Inst.SourceGeneration; break; }

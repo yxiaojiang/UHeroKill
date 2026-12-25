@@ -312,7 +312,7 @@ bool FHeroKillS28C10_06_Test::RunTest(const FString& Parameters)
 		Cfg.AuthSources.Add(TrickAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
-		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
+		FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE"); In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
 		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_TRICK")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("发起伤害锦囊"), K.TryBeginTrick(In, Ev, Err));
@@ -359,7 +359,7 @@ bool FHeroKillS28C10_07_Test::RunTest(const FString& Parameters)
 	Cfg.AuthSources.Add(TrickAuth);
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("开局"), K.TryStart(Cfg, Err));
-	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
+	FHKTrickActionInput In; In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage; In.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE"); In.TargetSeats = { 1 }; In.Amount = 1; In.SourceKey = TEXT("S28C10_TRICK");
 	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_TRICK")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("发起锦囊"), K.TryBeginTrick(In, Ev, Err));
@@ -407,7 +407,7 @@ bool FHeroKillS28C10_08_Test::RunTest(const FString& Parameters)
 
 	// 红颜不可无懈决斗 + 鲁莽改写（原目标 1 按规则能力改写至 2）
 	FHKTrickActionInput In;
-	In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.TargetSeats = { 1 }; In.SourceKey = TEXT("S28C10_DUEL");
+	In.ActorSeat = 0; In.Kind = EHKTrickKind::Duel; In.EffectiveCardId = TEXT("CARD_DUEL"); In.TargetSeats = { 1 }; In.SourceKey = TEXT("S28C10_DUEL");
 	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("S28C10_DUEL")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 	In.bCanBeNullified = false;
 	uint64 Ev = 0ULL;

@@ -138,9 +138,17 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	}
 	for (const FHKSourceRegistrationSpec& AuthSpec : Config.AuthSources)
 	{
+		FHKSourceRegistrationSpec LocalSpec = AuthSpec;
+		const bool bIsSpecialOpp = LocalSpec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialPindian)
+			|| LocalSpec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialGongxin)
+			|| LocalSpec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialDirectAssign);
+		if (LocalSpec.bSingleUseOpportunity && bIsSpecialOpp && LocalSpec.BoundTurnNumber == 0)
+		{
+			LocalSpec.BoundTurnNumber = 1;
+		}
 		uint64 SourceId = 0ULL;
 		uint32 SourceGen = 0U;
-		if (!LocalRegistry.TryRegisterSource(AuthSpec, 1ULL, SourceId, SourceGen, OutError))
+		if (!LocalRegistry.TryRegisterSource(LocalSpec, 1ULL, SourceId, SourceGen, OutError))
 		{
 			return false;
 		}

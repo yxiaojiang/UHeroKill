@@ -90,7 +90,7 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			}
 			if (bTrick)
 			{
-				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
+				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE"); TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
 				TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
 				// 席 0 先放弃无懈，轮到持 CARD_DEMO_NULLIFY 的席 1
 				FHKFlowDecisionSubmission S0; S0.BattleId = 40099ULL; S0.RequestSeq = K.GetOpenRequest().RequestSeq; S0.ResponderSeat = K.GetOpenRequest().ResponderSeat; S0.Kind = K.GetOpenFlowRequestKind(); S0.bAccept = false;
@@ -177,7 +177,7 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			}
 			if (bTrick)
 			{
-				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
+				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE"); TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
 				TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
 			}
 			else

@@ -210,9 +210,9 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 				OutError = TEXT("鸩杀仅限具备能力且攻击范围内包含其他濒死目标时发动，保留原请求");
 				return false;
 			}
-			if (Sub.bUseVirtualConvert)
+			if (Sub.bUseVirtualConvert || HasExplicitSourceFields(Sub))
 			{
-				OutError = TEXT("鸩杀仅收原生实体药，拒绝回春转化");
+				OutError = TEXT("鸩杀仅收原生实体药，拒绝转化或携带显式来源字段");
 				return false;
 			}
 			const FHeroKillEntityCard* Peach = Zones.FindEntityCard(Sub.ChosenEntityCardId);
@@ -258,6 +258,11 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		uint64 MatchedRescueAuthId = 0ULL;
 		if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 		{
+			if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub))
+			{
+				OutError = TEXT("原生药救援禁止携带显式来源字段，保留原请求");
+				return false;
+			}
 			const FHeroKillEntityCard* Card = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 			if (!Card || Card->Location.Zone != EHeroKillCardZone::Hand || Card->Location.OwnerSeat != Sub.ResponderSeat)
 			{
@@ -269,12 +274,13 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 				OutError = TEXT("救援所选牌非合法药牌且未获转化授权，保留原请求");
 				return false;
 			}
-			// 核验局内药牌回复定义：Heal<=0 为非法回复定义，在支付前零副作用拒绝并保留原请求。
-			if (const FHKCardEffectParamOverride* HealParam = CardEffectParamsByCardId.Find(Card->CardId))
+			// 原生药按实体牌定义、转化药按生效药（CARD_PEACH）定义统一预检，禁用或 Heal<=0 在支付与扣次前零副作用拒绝。
+			const FString& EffectivePeachId = Sub.bUseVirtualConvert ? FString(TEXT("CARD_PEACH")) : Card->CardId;
+			if (const FHKCardEffectParamOverride* HealParam = CardEffectParamsByCardId.Find(EffectivePeachId))
 			{
-				if (HealParam->Heal == 0)
+				if (!HealParam->bEnabled || HealParam->Heal == 0)
 				{
-					OutError = TEXT("药牌局内回复定义 Heal<=0 非法，写前零副作用拒绝并保留原请求");
+					OutError = TEXT("药牌生效定义已禁用或回复量非法，写前零副作用拒绝并保留原请求");
 					return false;
 				}
 				if (HealParam->Heal > 0)
@@ -308,14 +314,42 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		}
 		else
 		{
-			const bool bZheXianOk = (Sub.ResponderSeat == Ctx->DyingSeat && RespProf.bHasZheXianSelfRescue);
-			const bool bZeroSourceOk = ValidateSourceAuthorization(
-				Sub.ResponderSeat, Sub.ChosenActionKey, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
-				EHKSourceAuthPurpose::DyingRescue, EHKCardRole::Peach, TEXT("CARD_PEACH"), true, OpenRequest.RequestSeq, &MatchedRescueAuthId);
-			if (!bZheXianOk && !bZeroSourceOk)
+			if (Sub.bUseVirtualConvert)
 			{
-				OutError = TEXT("普通求药未提供合法药牌且无谪仙/零底牌救援授权，保留原请求");
+				OutError = TEXT("无底牌救援不得声明转化标志，保留原请求");
 				return false;
+			}
+			const bool bHasSource = HasExplicitSourceFields(Sub);
+			if (bHasSource)
+			{
+				if (!ValidateSourceAuthorization(
+					Sub.ResponderSeat, Sub.ChosenActionKey, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
+					EHKSourceAuthPurpose::DyingRescue, EHKCardRole::Peach, TEXT("CARD_PEACH"), true, OpenRequest.RequestSeq, &MatchedRescueAuthId))
+				{
+					OutError = TEXT("零底牌救援来源未通过授权校验，保留原请求");
+					return false;
+				}
+				if (const FHKCardEffectParamOverride* HealParam = CardEffectParamsByCardId.Find(TEXT("CARD_PEACH")))
+				{
+					if (!HealParam->bEnabled || HealParam->Heal == 0)
+					{
+						OutError = TEXT("生效药牌定义已禁用或回复量非法，写前零副作用拒绝并保留原请求");
+						return false;
+					}
+					if (HealParam->Heal > 0)
+					{
+						DerivedHeal = HealParam->Heal;
+					}
+				}
+			}
+			else
+			{
+				const bool bZheXianOk = (Sub.ResponderSeat == Ctx->DyingSeat && RespProf.bHasZheXianSelfRescue);
+				if (!bZheXianOk)
+				{
+					OutError = TEXT("普通求药未提供合法药牌且无谪仙自救能力，保留原请求");
+					return false;
+				}
 			}
 		}
 		ConsumeSourceAuthorization(MatchedRescueAuthId);

@@ -332,6 +332,13 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
 	return ResolveNativeCardRole(Card.CardId) == RequiredRole;
 }
 
+bool FHKBattleFlowKernel::HasExplicitSourceFields(const FHKFlowDecisionSubmission& Sub, bool bIgnoreActionKey)
+{
+	return (!bIgnoreActionKey && !Sub.ChosenActionKey.IsEmpty())
+		|| Sub.ChosenSourceInstanceId != 0ULL
+		|| Sub.ChosenSourceGeneration != 0U;
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TestOnly_RegisterAuthSource(const FHKSourceRegistrationSpec& Spec, uint64& OutSourceId, uint32& OutGeneration, FString& OutError)
 {
@@ -340,7 +347,15 @@ bool FHKBattleFlowKernel::TestOnly_RegisterAuthSource(const FHKSourceRegistratio
 		OutError = TEXT("对局未开始，无法注册测试授权来源");
 		return false;
 	}
-	return Registry.TryRegisterSource(Spec, NextCommitSeq++, OutSourceId, OutGeneration, OutError);
+	FHKSourceRegistrationSpec LocalSpec = Spec;
+	const bool bIsSpecialOpp = LocalSpec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialPindian)
+		|| LocalSpec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialGongxin)
+		|| LocalSpec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::SpecialDirectAssign);
+	if (LocalSpec.bSingleUseOpportunity && bIsSpecialOpp && LocalSpec.BoundTurnNumber == 0)
+	{
+		LocalSpec.BoundTurnNumber = TurnNumber;
+	}
+	return Registry.TryRegisterSource(LocalSpec, NextCommitSeq++, OutSourceId, OutGeneration, OutError);
 }
 
 bool FHKBattleFlowKernel::TestOnly_DeactivateSource(uint64 SourceInstanceId, uint32 ExpectedGeneration, FString& OutError)

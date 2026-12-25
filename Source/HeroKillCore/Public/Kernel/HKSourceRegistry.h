@@ -107,6 +107,7 @@ struct HEROKILLCORE_API FHKSourceRegistrationSpec
 	TArray<EHKCardRole> AllowedAuthRoles;
 	TArray<FString> AllowedEffectiveCardIds;
 	uint64 BoundOpportunitySeq = 0ULL;
+	int32 BoundTurnNumber = 0; // 回合窗口绑定号，>0 时仅在对应回合内有效
 	bool bSingleUseOpportunity = false;
 	int32 MaxAssignDrawCount = 0; // 直接分配摸牌上限，>0 时限制单次分配总张数
 };

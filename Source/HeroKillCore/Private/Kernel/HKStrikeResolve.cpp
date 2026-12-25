@@ -446,6 +446,11 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 
 		if (Sub.bUseArmorZeroBacking)
 		{
+			if (Sub.bUseVirtualConvert || HasExplicitSourceFields(Sub))
+			{
+				OutError = TEXT("防具判定闪禁止携带转化标志或显式来源字段，保留原请求");
+				return false;
+			}
 			if (Item.bIgnoreArmor)
 			{
 				OutError = TEXT("鱼肠剑无视防具，禁止发动防具判定");
@@ -483,6 +488,11 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			return true;
 		}
 
+		if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub))
+		{
+			OutError = TEXT("原生手牌出闪禁止携带显式来源字段，保留原请求");
+			return false;
+		}
 		const FHeroKillEntityCard* DodgeCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 		if (!DodgeCard || (DodgeCard->Location.Zone != EHeroKillCardZone::Hand && (!Sub.bUseVirtualConvert || DodgeCard->Location.Zone != EHeroKillCardZone::Equipment))
 			|| DodgeCard->Location.OwnerSeat != Item.CurrentTargetSeat)
@@ -554,6 +564,11 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			FollowIn.bIgnoreDistance = true;
 			if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
 			{
+				if (!Sub.bUseVirtualConvert && HasExplicitSourceFields(Sub, true))
+				{
+					OutError = TEXT("原生实体追杀禁止携带显式来源实例或世代，保留原请求");
+					return false;
+				}
 				const FHeroKillEntityCard* FCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
 				if (!FCard || FCard->Location.Zone != EHeroKillCardZone::Hand || FCard->Location.OwnerSeat != Ctx->Input.AttackerSeat
 					|| !IsCardAuthorizedForRole(Ctx->Input.AttackerSeat, *FCard, EHKCardRole::Strike, Sub.bUseVirtualConvert ? Sub.ChosenActionKey : TEXT(""), Sub.bUseVirtualConvert, EHKSourceAuthPurpose::StrikeFollowup, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration, TEXT("CARD_STRIKE"), nullptr, FollowupOppSeq))
@@ -611,6 +626,11 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 		}
 		if (Sub.ChosenActionKey == TEXT("ForceHit") && Ctx->Input.bAllowForceHitOnFullDodge)
 		{
+			if (Sub.bUseVirtualConvert || Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId || HasExplicitSourceFields(Sub, true))
+			{
+				OutError = TEXT("闪避后强行命中禁止携带转化标志、实体牌或多余来源字段，保留原请求");
+				return false;
+			}
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
