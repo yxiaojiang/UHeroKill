@@ -526,7 +526,7 @@ private:
 		uint64 CurrentOpportunitySeq,
 		uint64* OutMatchedInstanceId = nullptr,
 		bool bCheckQuota = true) const;
-	void ConsumeSingleUseAuthorizationIfNeeded(uint64 SourceInstanceId);
+	void ConsumeSourceAuthorization(uint64 SourceInstanceId, bool bQuotaHandledByListener = false);
 	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr, uint64 ExplicitOpportunitySeq = 0ULL) const;
 	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr, uint64 ExplicitOpportunitySeq = 0ULL) const;
 	static bool IsSupportedListenerAction(EHKFlowListenerAction Action, bool bAllowTestConfirmOnly, FString& OutError);

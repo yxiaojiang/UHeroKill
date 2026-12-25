@@ -59,6 +59,13 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 		return false;
 	}
 
+	const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthId);
+	if (!AuthInst || !AuthInst->Spec.bSingleUseOpportunity)
+	{
+		OutError = TEXT("特殊交互须由规则签发单次机会");
+		return false;
+	}
+
 	if (Input.Kind == EHKSpecialInteractionKind::Pindian && !CanStartPindian(Input))
 	{
 		OutError = TEXT("拼点须由两名不同的存活持牌者参与");
@@ -110,8 +117,7 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 			OutError = TEXT("直接分配摸牌目标列表不能为空");
 			return false;
 		}
-		const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthId);
-		const int32 MaxAssign = AuthInst ? AuthInst->Spec.MaxAssignDrawCount : 0;
+		const int32 MaxAssign = AuthInst->Spec.MaxAssignDrawCount;
 		if (MaxAssign <= 0 || Input.AssignTargetSeats.Num() > MaxAssign)
 		{
 			OutError = FString::Printf(TEXT("直接分配摸牌数量 %d 超过规则授权上限 %d"), Input.AssignTargetSeats.Num(), MaxAssign);
@@ -142,7 +148,7 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 	{
 		return false;
 	}
-	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthId);
+	ConsumeSourceAuthorization(MatchedAuthId);
 	OutRootEventId = EvId;
 
 	const EHKStepOutcome Adv = Advance();

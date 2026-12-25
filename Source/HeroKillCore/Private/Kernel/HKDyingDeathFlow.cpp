@@ -318,7 +318,7 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 				return false;
 			}
 		}
-		ConsumeSingleUseAuthorizationIfNeeded(MatchedRescueAuthId);
+		ConsumeSourceAuthorization(MatchedRescueAuthId);
 
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;

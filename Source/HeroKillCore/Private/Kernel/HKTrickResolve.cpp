@@ -350,7 +350,7 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 			OutError = TEXT("决斗响应必须交出合法杀牌，普通无关牌拒绝并保留原请求");
 			return false;
 		}
-		ConsumeSingleUseAuthorizationIfNeeded(MatchedDuelAuthId);
+		ConsumeSourceAuthorization(MatchedDuelAuthId);
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
@@ -449,7 +449,7 @@ bool FHKBattleFlowKernel::HandleTrickDecision(int32 FrameIdx, const FHKFlowDecis
 				OutError = TEXT("群攻响应牌种不匹配（烽火须出杀、万箭须出闪），保留原请求");
 				return false;
 			}
-			ConsumeSingleUseAuthorizationIfNeeded(MatchedGroupAuthId);
+			ConsumeSourceAuthorization(MatchedGroupAuthId);
 			const bool bIsSavage = (Ctx->Input.Kind == EHKTrickKind::GroupSavage);
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;

@@ -547,6 +547,7 @@ bool FHeroKillS28C10_11_Test::RunTest(const FString& Parameters)
 		PindianAuth.OwnerSeat = 0; PindianAuth.SkillId = TEXT("SK_PINDIAN_1011"); PindianAuth.HandlerId = TEXT("AUTH_PINDIAN");
 		PindianAuth.Category = EHKSourceCategory::Innate; PindianAuth.Channel = EHKSourceChannel::Active;
 		PindianAuth.bAllowZeroBacking = true; PindianAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialPindian };
+		PindianAuth.bSingleUseOpportunity = true;
 		Cfg.AuthSources.Add(PindianAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("开局A"), K.TryStart(Cfg, Err));
@@ -577,6 +578,7 @@ bool FHeroKillS28C10_11_Test::RunTest(const FString& Parameters)
 		GxAuth.OwnerSeat = 0; GxAuth.SkillId = TEXT("SK_GONGXIN_1011"); GxAuth.HandlerId = TEXT("AUTH_GONGXIN");
 		GxAuth.Category = EHKSourceCategory::Innate; GxAuth.Channel = EHKSourceChannel::Active;
 		GxAuth.bAllowZeroBacking = true; GxAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialGongxin };
+		GxAuth.bSingleUseOpportunity = true;
 		Cfg.AuthSources.Add(GxAuth);
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("3席开局B"), K.TryStart(Cfg, Err));
@@ -617,6 +619,7 @@ bool FHeroKillS28C10_12_Test::RunTest(const FString& Parameters)
 	AssignAuth.OwnerSeat = 0; AssignAuth.SkillId = TEXT("SK_ASSIGN_1012"); AssignAuth.HandlerId = TEXT("AUTH_ASSIGN");
 	AssignAuth.Category = EHKSourceCategory::Innate; AssignAuth.Channel = EHKSourceChannel::Active;
 	AssignAuth.bAllowZeroBacking = true; AssignAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialDirectAssign };
+	AssignAuth.bSingleUseOpportunity = true;
 	AssignAuth.MaxAssignDrawCount = 2;
 	Cfg.AuthSources.Add(AssignAuth);
 	FHKBattleFlowKernel K; FString Err;

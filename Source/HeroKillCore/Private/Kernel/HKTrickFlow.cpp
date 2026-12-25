@@ -117,6 +117,12 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			EHKSourceAuthPurpose::TrickUse, EHKCardRole::Trick, Input.EffectiveCardId, true, 0ULL, &MatchedAuthSourceId);
 	const bool bHasConvertAuth = (Input.BackingCardIds.Num() > 0)
 		&& IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick, EHKSourceAuthPurpose::TrickUse, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId);
+	const bool bHasSource = !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U;
+	if (bHasSource && !bHasConvertAuth && !bHasZeroBackingAuth)
+	{
+		OutError = TEXT("显式锦囊来源未通过授权，禁止回退为原生用牌");
+		return false;
+	}
 	FString ResolvedCardId = Input.EffectiveCardId;
 	HKTrickFlowInternal::FHKTrickCardRuleSpec RuleSpec;
 
@@ -465,7 +471,6 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
 	// 原生、转化、零底牌的可否无懈均由规则能力推导，绝不由外部输入自报覆盖。
 	Ctx.bDerivedCanBeNullified = (Input.Kind == EHKTrickKind::Duel && ActorProf.bHasUnnullifiableDuel) ? false : RuleSpec.bDefaultNullifiable;
-	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthSourceId);
 	Ctx.ResolvedTargets = MoveTemp(PreResolvedTargets);
 	if (Input.Kind == EHKTrickKind::Collateral)
 	{
@@ -481,6 +486,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		if (bMoveNeedsWin) ReleaseReservedBudgetSlots(1);
 		return false;
 	}
+	ConsumeSourceAuthorization(MatchedAuthSourceId);
 	OutRootEventId = TrickEv;
 	bAnyProgressThisRound = true;
 

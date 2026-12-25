@@ -220,7 +220,7 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	{
 		return false;
 	}
-	if (!SourceKey.IsEmpty() && !Found->Spec.SkillId.Equals(SourceKey, ESearchCase::CaseSensitive))
+	if (SourceKey.IsEmpty() || !Found->Spec.SkillId.Equals(SourceKey, ESearchCase::CaseSensitive))
 	{
 		return false;
 	}
@@ -256,17 +256,23 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	return true;
 }
 
-void FHKBattleFlowKernel::ConsumeSingleUseAuthorizationIfNeeded(uint64 SourceInstanceId)
+void FHKBattleFlowKernel::ConsumeSourceAuthorization(uint64 SourceInstanceId, bool bQuotaHandledByListener)
 {
 	if (SourceInstanceId == 0ULL)
 	{
 		return;
 	}
 	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
-	if (Inst && Inst->bActive && Inst->Spec.bSingleUseOpportunity)
+	// 授权预检和提交在同一次推进内完成，限次与单次机会须在子窗执行前同时生效。
+	FString Error;
+	if (!bQuotaHandledByListener && !Registry.TryConsumeQuota(SourceInstanceId, Error))
 	{
-		FString IgnoredErr;
-		Registry.TryDeactivateSource(Inst->SourceInstanceId, Inst->SourceGeneration, NextCommitSeq++, IgnoredErr);
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), Error);
+		return;
+	}
+	if (Inst->Spec.bSingleUseOpportunity && !Registry.TryDeactivateSource(SourceInstanceId, Inst->SourceGeneration, NextCommitSeq++, Error))
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), Error);
 	}
 }
 

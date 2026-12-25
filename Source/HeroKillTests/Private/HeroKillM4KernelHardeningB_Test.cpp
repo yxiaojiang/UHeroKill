@@ -885,6 +885,7 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		GxAuth.OwnerSeat = 0; GxAuth.SkillId = TEXT("SK_GONGXIN_TREE"); GxAuth.HandlerId = TEXT("AUTH_GONGXIN");
 		GxAuth.Category = EHKSourceCategory::Innate; GxAuth.Channel = EHKSourceChannel::Active;
 		GxAuth.bAllowZeroBacking = true; GxAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialGongxin };
+		GxAuth.bSingleUseOpportunity = true;
 		GxCfg.AuthSources.Add(GxAuth);
 		FHKBattleFlowKernel KG;
 		TestTrue(TEXT("攻心事件树局开局"), KG.TryStart(GxCfg, Err));

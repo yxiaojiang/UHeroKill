@@ -165,7 +165,7 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 	{
 		return false;
 	}
-	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthId);
+	ConsumeSourceAuthorization(MatchedAuthId);
 
 	return true;
 }

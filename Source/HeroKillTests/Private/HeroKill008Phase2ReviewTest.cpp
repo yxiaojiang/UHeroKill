@@ -63,6 +63,14 @@ bool FHeroKill008P2R1StrikeRuleForgeryTest::RunTest(const FString& Parameters)
 	const int32 StrikeId = K.GetZones().GetHandCards(0)[0];
 	const auto Snap0 = Snapshot(K);
 
+	{
+		FHKStrikeActionInput In;
+		In.AttackerSeat = 0; In.BackingCardIds = { StrikeId }; In.TargetSeats = { 1 };
+		In.EffectiveCardId = TEXT("CARD_DODGE");
+		TestFalse(TEXT("原生杀不能自报其他生效牌名"), K.TryBeginStrike(In, Ev, Err));
+		TestTrue(TEXT("错误牌名拒绝零变更"), Snap0 == Snapshot(K));
+	}
+
 	// 9001：自报无视距离攻击超距席 2 必须零变更拒绝
 	{
 		FHKStrikeActionInput In;
@@ -290,7 +298,17 @@ bool FHeroKill008P2R1SpecialInteractionOppTest::RunTest(const FString& Parameter
 		AssignSpec.MaxAssignDrawCount = 2;
 		uint64 AsId = 0ULL; uint32 AsGen = 0U;
 		TestTrue(TEXT("注册合法分配机会"), K.TestOnly_RegisterAuthSource(AssignSpec, AsId, AsGen, Err));
+		auto Reusable = AssignSpec;
+		Reusable.bSingleUseOpportunity = false;
+		FHKSpecialInteractionInput NoOpportunity;
+		NoOpportunity.Kind = EHKSpecialInteractionKind::DirectAssignDraw;
+		NoOpportunity.ActorSeat = 0;
+		NoOpportunity.AssignTargetSeats = { 0 };
+		NoOpportunity.SourceKey = Reusable.SkillId;
+		TestTrue(TEXT("注册常驻来源"), K.TestOnly_RegisterAuthSource(Reusable, NoOpportunity.SourceInstanceId, NoOpportunity.SourceGeneration, Err));
 		const auto SnapAs = Snapshot(K);
+		TestFalse(TEXT("常驻来源不能替代单次分配机会"), K.TryBeginSpecialInteraction(NoOpportunity, Ev, Err));
+		TestTrue(TEXT("无单次机会拒绝零变更"), SnapAs == Snapshot(K));
 		FHKSpecialInteractionInput OverIn;
 		OverIn.Kind = EHKSpecialInteractionKind::DirectAssignDraw; OverIn.ActorSeat = 0;
 		OverIn.AssignTargetSeats = { 0, 0, 0 };
@@ -305,6 +323,9 @@ bool FHeroKill008P2R1SpecialInteractionOppTest::RunTest(const FString& Parameter
 		TestTrue(TEXT("合法分配对照成功"), K.TryBeginSpecialInteraction(OkIn, Ev, Err));
 		TestEqual(TEXT("席 0 实得 1 张"), K.GetZones().GetHandCards(0).Num(), H0Before + 1);
 		TestEqual(TEXT("席 1 实得 1 张"), K.GetZones().GetHandCards(1).Num(), H1Before + 1);
+		const auto After = Snapshot(K);
+		TestFalse(TEXT("分配机会禁止重放"), K.TryBeginSpecialInteraction(OkIn, Ev, Err));
+		TestTrue(TEXT("重放拒绝零变更"), After == Snapshot(K));
 	}
 	return true;
 }
@@ -331,6 +352,16 @@ bool FHeroKill008P2R1TrickTargetForgeryTest::RunTest(const FString& Parameters)
 	const int32 DmgTrickId = K.GetZones().GetHandCards(0)[0];
 	const int32 HarvestId = K.GetZones().GetHandCards(0)[1];
 	const auto Snap0 = Snapshot(K);
+
+	{
+		FHKTrickActionInput In;
+		In.ActorSeat = 0; In.Kind = EHKTrickKind::NormalDamage;
+		In.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE");
+		In.BackingCardIds = { DmgTrickId }; In.TargetSeats = { 1 };
+		In.SourceKey = TEXT("SK_MISSING");
+		TestFalse(TEXT("显式无效来源不得回退为原生锦囊"), K.TryBeginTrick(In, Ev, Err));
+		TestTrue(TEXT("无效来源拒绝零变更"), Snap0 == Snapshot(K));
+	}
 
 	// 9101：无技能自报 RewriteTargetFromSeat=1 -> RewriteTargetToSeat=0 必须零变更拒绝
 	{
@@ -587,6 +618,31 @@ bool FHeroKill008P2R1SourceStrictnessTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("绑定新实例号与世代的正向主动杀成功"), K.TryBeginStrike(ValidNew, Ev, Err));
 	}
 
+	{
+		auto Cfg = Make(9108ULL, 2, 2, {
+			{ TEXT("CARD_OTHER"), S }, { TEXT("CARD_OTHER"), H },
+			{ TEXT("CARD_OTHER"), S }, { TEXT("CARD_OTHER"), H } });
+		FHKBattleFlowKernel K;
+		if (!TestTrue(TEXT("转化杀开局"), K.TryStart(Cfg, Err))) return false;
+		auto Spec = MakeStrictAuth(0, TEXT("SK_CONVERT"), false, true,
+			{ EHKSourceAuthPurpose::StrikeActive }, { EHKCardRole::Strike }, { TEXT("CARD_STRIKE") });
+		Spec.LimitPerMatch = 1;
+		FHKStrikeActionInput In;
+		In.AttackerSeat = 0; In.TargetSeats = { 1 }; In.SourceKey = Spec.SkillId;
+		In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] };
+		TestTrue(TEXT("注册限次转化"), K.TestOnly_RegisterAuthSource(Spec, In.SourceInstanceId, In.SourceGeneration, Err));
+		const auto Before = Snapshot(K);
+		In.bUseOverrideColor = true;
+		In.OverrideColor = EHeroKillCardColor::Red;
+		TestFalse(TEXT("转化授权不能自报颜色"), K.TryBeginStrike(In, Ev, Err));
+		TestTrue(TEXT("颜色拒绝零变更"), Before == Snapshot(K));
+		In.bUseOverrideColor = false;
+		In.OverrideColor = EHeroKillCardColor::None;
+		TestTrue(TEXT("按底牌颜色合法转化"), K.TryBeginStrike(In, Ev, Err));
+		TestEqual(TEXT("合法转化扣一次额度"), K.GetRegistry().FindInstance(In.SourceInstanceId)->UsedThisMatch, 1);
+		TestFalse(TEXT("整局额度已用尽"), K.GetRegistry().HasAvailableQuota(In.SourceInstanceId));
+	}
+
 	// 2. 群攻响应必须传入实际所需生效牌名，限定牌名不符时拒绝并保留原问
 	{
 		FCards Deck = {
@@ -618,6 +674,14 @@ bool FHeroKill008P2R1SourceStrictnessTest::RunTest(const FString& Parameters)
 		BadResp.ChosenSourceGeneration = BadNameGen;
 		TestFalse(TEXT("008-P2-R1-06: 群攻转化限定牌名不符必须拒绝"), K.SubmitDecision(BadResp, Err));
 		TestTrue(TEXT("群攻转化牌名不符拒绝零变更且保留原问"), SnapAsk == Snapshot(K));
+		auto GoodSpec = MakeStrictAuth(1, TEXT("SK_SAVAGE"), false, true,
+			{ EHKSourceAuthPurpose::StrikeResponse }, { EHKCardRole::Strike }, { TEXT("CARD_STRIKE") }, BadResp.RequestSeq);
+		GoodSpec.LimitPerTurn = 1;
+		auto GoodResp = BadResp;
+		GoodResp.ChosenActionKey = GoodSpec.SkillId;
+		TestTrue(TEXT("注册本次响应来源"), K.TestOnly_RegisterAuthSource(GoodSpec, GoodResp.ChosenSourceInstanceId, GoodResp.ChosenSourceGeneration, Err));
+		TestTrue(TEXT("原问可改答合法转化"), K.SubmitDecision(GoodResp, Err));
+		TestEqual(TEXT("群攻响应扣一次额度"), K.GetRegistry().FindInstance(GoodResp.ChosenSourceInstanceId)->UsedThisTurn, 1);
 	}
 	return true;
 }

@@ -113,6 +113,7 @@ bool FHK008Pindian::RunTest(const FString&)
 		PindianAuth.OwnerSeat = 0; PindianAuth.SkillId = TEXT("SK_PINDIAN_008"); PindianAuth.HandlerId = TEXT("AUTH_PINDIAN_008");
 		PindianAuth.Category = EHKSourceCategory::Innate; PindianAuth.Channel = EHKSourceChannel::Active;
 		PindianAuth.bAllowZeroBacking = true; PindianAuth.AllowedAuthPurposes = { EHKSourceAuthPurpose::SpecialPindian };
+		PindianAuth.bSingleUseOpportunity = true;
 		Cfg.AuthSources.Add(PindianAuth);
 		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
 		if (Mode < 2)

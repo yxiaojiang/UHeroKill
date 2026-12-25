@@ -1,5 +1,31 @@
 # HK-CORE-008｜第二段执行记录
 
+## 第 3 轮 · 2026-12-25 · Executor · Review Tier `L2`
+
+本轮基线 `4dc4aa1`。按 [REVIEW](REVIEW.md) 复查六项，扩展 [原六项测试](../Source/HeroKillTests/Private/HeroKill008Phase2ReviewTest.cpp)，保留原测试名与断言。修复前运行 `StartsWith:HeroKill.HK008.P2R1`，6 项中 3 项失败，进程退出 255。种子 9001 原生杀冒充闪，9101 无效来源回退原生锦囊，9108 转化杀自报颜色且限次未扣。[报告](../AutomationReports/HK008_P2R3Red/index.json) · [日志](../AutomationReports/HK008_P2R3Red.log)
+
+- [攻击](../Source/HeroKillCore/Private/Kernel/HKStrikeFlow.cpp)拒绝自报颜色与错误生效牌名，兼容通用杀名，按实体或转化后的定义取伤害。 [锦囊](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp)显式声明来源时必须通过授权。
+- [授权](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp)要求非空键与实例、世代匹配，统一处理合法提交的计次和单次失活。监听派发保持原扣次时点。新增整局限次、群攻原问改答及回合扣次断言。
+- [特殊交互](../Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp)只接受单次机会，迁移拼点、攻心、分配夹具。补常驻来源拒绝及分配重放断言。两项补充断言随修复后全量运行。
+
+### 五项门禁
+
+1. 核对本轮新增注释均为中文，生产源码无新增审查编号。
+2. `Tools/Scripts/StaticGuard.bat` 退出 0，297 文件最长 993 行。末两行摘要
+
+```text
+[静态红线] ERROR 0 / WARN 0 / INFO 41
+[静态红线通过] 无阻断项。
+```
+
+3. `D:/Ga/UEEngine/UnrealEngine-5.4.3-release/Engine/Build/BatchFiles/Build.bat HeroKillEditor Win64 Development -Project=D:/TEmp/HeroKill/HeroKill.uproject -WaitMutex -NoHotReloadFromIDE -MaxParallelActions=5` 退出 0，MSVC 14.38.33145，SDK 10.0.19041.0，零错零警。[构建](../AutomationReports/HK008_P2R3_build.log)
+4. `UnrealEditor-Cmd.exe D:/TEmp/HeroKill/HeroKill.uproject -DDC=NoZenLocalFallback -NoZenAutoLaunch -NullRHI -NoSound -Unattended -NoSplash -stdout -FullStdOutLogOutput -CrashForUAT "-ExecCmds=Automation RunTests StartsWith:HeroKill;Quit" "-ReportExportPath=D:/TEmp/HeroKill/AutomationReports/HK008_P2R3"` 退出 0。与第 2 轮逐名比对 400 个唯一名称完全一致，全部成功，0 失败、漏跑、警告，含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`。[报告](../AutomationReports/HK008_P2R3/index.json) · [日志](../AutomationReports/HK008_P2R3.log)
+5. `git diff --check`、`git diff --cached --check` 通过，`git status --short -uall` 核对源码、测试与交接文档。Git 提示用户级 ignore 文件权限及部分文件换行转换。
+
+验证限隔离内核与编辑器无头夹具。正式牌库、实机、Shipping 和 [延期项](DEFERRED.md) 按原计划承接。待独立 L2 复审，M5 由用户另行启动。
+
+---
+
 ## 第 1 轮 · 2026-12-25 · Executor · Review Tier `L2`
 
 本轮起点为第一段归档提交 `bce0009`（业务基线 `6edabc0`，历史全量基线 `37d3cdf`）。按[第 3 轮定稿](../PlanDocs/HK-CORE-008/PROPOSAL.md)及[实施补充说明](../PlanDocs/HK-CORE-008/SUPPLEMENT.md)（措辞有出入时以补充说明为准）依次完成 A6 权限收口与正向夹具迁移、B1/B2 鸩杀射程及普通救援阵营校验、A7 监听动作白名单，交独立 L2 审核。第二段审查差异用 `git diff bce0009 HEAD`，完整 008 差异用 `git diff e0ae566 HEAD`。

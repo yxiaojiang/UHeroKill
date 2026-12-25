@@ -500,7 +500,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			OutError = TEXT("所选牌不满足本次攻击合法响应白名单且无授权转化来源，保持请求挂起");
 			return false;
 		}
-		ConsumeSingleUseAuthorizationIfNeeded(MatchedDodgeAuthId);
+		ConsumeSourceAuthorization(MatchedDodgeAuthId);
 
 		const int32 TargetSeatVal = Item.CurrentTargetSeat;
 		OpenRequest.Reset();

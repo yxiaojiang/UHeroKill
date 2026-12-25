@@ -10,13 +10,8 @@ namespace HKStrikeFlowInternal
 	static EHeroKillCardColor DeriveStrikeColor(
 		const FHKBattleFlowKernel& Kernel,
 		const FHeroKillCardZoneManager& Zones,
-		const FHKStrikeActionInput& Input,
-		bool bAllowOverride)
+		const FHKStrikeActionInput& Input)
 	{
-		if (bAllowOverride && Input.bUseOverrideColor)
-		{
-			return Input.OverrideColor;
-		}
 		if (Input.BackingCardIds.Num() == 0)
 		{
 			return EHeroKillCardColor::None;
@@ -101,9 +96,10 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			|| Input.bIgnoreDistance || Input.bIgnoreArmor || Input.bForceHitByCard
 			|| Input.bIsThreeAxe || Input.bEnablePreventReplace || Input.PreventReplaceMaxDiscard != 2
 			|| Input.bAllowFollowupOnFullDodge || Input.bAllowForceHitOnFullDodge
-			|| Input.ForceHitExtraDamage != 0 || Input.AllowedResponseCardIds.Num() > 0)
+			|| Input.ForceHitExtraDamage != 0 || Input.AllowedResponseCardIds.Num() > 0
+			|| Input.bUseOverrideColor || Input.OverrideColor != EHeroKillCardColor::None)
 		{
-			OutError = TEXT("外部出杀禁止自报伤害、距离、强命、欠闪、防伤、追杀或响应白名单等规则参数，必须由规则能力推导");
+			OutError = TEXT("外部出杀禁止自报伤害、距离、强命、欠闪、防伤、追杀、颜色或响应白名单等规则参数，必须由规则能力推导");
 			return false;
 		}
 	}
@@ -152,6 +148,15 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 
+	// 原生杀兼容通用杀名，转化杀只按生效牌定义结算，避免继承底牌的其他效果。
+	const bool bHasSource = !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U;
+	FString StrikeDefKey = Input.EffectiveCardId;
+	if (ResolveNativeCardRole(StrikeDefKey) != EHKCardRole::Strike)
+	{
+		OutError = TEXT("攻击生效牌名必须对应杀牌定义");
+		return false;
+	}
+
 	// 校验目标上限与底牌牌种/多底牌转化/零底牌授权来源（统一经 FHKSourceRegistry 校验实例、世代与用途）。
 	EHKSourceAuthPurpose AuthPurpose = EHKSourceAuthPurpose::StrikeActive;
 	if (Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed) AuthPurpose = EHKSourceAuthPurpose::StrikeCollateral;
@@ -190,18 +195,19 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			OutError = TEXT("攻击底牌不存在");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq))
+		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, bHasSource, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq))
 		{
 			OutError = TEXT("单底牌非杀牌且未获合法转化来源授权");
 			return false;
 		}
-		if (const FHKCardEffectParamOverride* Ov = CardEffectParamsByCardId.Find(C->CardId))
+		if (!bHasSource)
 		{
-			if (!Ov->bEnabled)
+			if (Input.EffectiveCardId != TEXT("CARD_STRIKE") && Input.EffectiveCardId != C->CardId)
 			{
-				OutError = TEXT("攻击牌定义已禁用，写前零副作用拒绝");
+				OutError = TEXT("原生杀生效牌名与实体不符");
 				return false;
 			}
+			StrikeDefKey = C->CardId;
 		}
 	}
 	else if (Input.BackingCardIds.Num() >= 2)
@@ -211,6 +217,13 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 			OutError = TEXT("多底牌合杀必须提供已授权转化为杀的能力来源");
 			return false;
 		}
+	}
+
+	const FHKCardEffectParamOverride* StrikeDef = CardEffectParamsByCardId.Find(StrikeDefKey);
+	if (StrikeDef && !StrikeDef->bEnabled)
+	{
+		OutError = TEXT("攻击牌定义已禁用，写前零副作用拒绝");
+		return false;
 	}
 
 	// 由规则能力推导攻击参数（内部受限路径可叠加反击无视距离/红杀强命等规则标记，外部玩家输入绝不越权生效）。
@@ -278,9 +291,9 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	PreviewMoveIn.ReasonTag = TEXT("StrikeUse");
 	FHKLogicalCardMeta Logical;
 	Logical.LogicalCardId = PreviewStrikeEvId;
-	Logical.EffectiveCardId = Input.EffectiveCardId;
+	Logical.EffectiveCardId = StrikeDefKey;
 	Logical.SourceKey = Input.SourceKey;
-	Logical.bIsConversion = !Input.SourceKey.IsEmpty() || Input.BackingCardIds.Num() > 1;
+	Logical.bIsConversion = bHasSource && !Input.BackingCardIds.IsEmpty();
 	Logical.bIsZeroBacking = (Input.BackingCardIds.Num() == 0);
 	Logical.OrderedBackingCardIds = Input.BackingCardIds;
 	PreviewMoveIn.LogicalCard = Logical;
@@ -349,25 +362,20 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	Ctx.Input.bAllowForceHitOnFullDodge = bEffAllowForceHit;
 	Ctx.Input.ForceHitExtraDamage = EffForceHitExtraDamage;
 	Ctx.Input.AllowedResponseCardIds = EffAllowedResponses;
-	const FString StrikeDefKey = (Input.BackingCardIds.Num() == 1 && Zones.FindEntityCard(Input.BackingCardIds[0]))
-		? Zones.FindEntityCard(Input.BackingCardIds[0])->CardId : Input.EffectiveCardId;
-	if (const FHKCardEffectParamOverride* Param = CardEffectParamsByCardId.Find(StrikeDefKey))
+	Ctx.Input.EffectiveCardId = StrikeDefKey;
+	if (StrikeDef && StrikeDef->Damage > 0)
 	{
-		if (Param->Damage > 0)
-		{
-			Ctx.Input.BaseDamage = Param->Damage;
-		}
+		Ctx.Input.BaseDamage = StrikeDef->Damage;
 	}
-	const bool bAllowColorOverride = IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, nullptr, CurrentOppSeq);
-	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input, bAllowColorOverride);
-	ConsumeSingleUseAuthorizationIfNeeded(MatchedAuthSourceId);
-
+	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input);
 	uint64 StrikeEvId = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::StrikeAttack, ParentEv, PoolIdx, PoolGen, true, StrikeEvId, OutError, true, bIsNewRoot))
 	{
 		if (bMoveNeedsWin) ReleaseReservedBudgetSlots(1);
 		return false;
 	}
+	// 监听窗已经按发动或成功时点计次，内嵌攻击只消费其单次机会。
+	ConsumeSourceAuthorization(MatchedAuthSourceId, bSkipAuthQuotaCheck);
 	LastAttackEventId = StrikeEvId;
 	OutRootEventId = StrikeEvId;
 	bAnyProgressThisRound = true;
