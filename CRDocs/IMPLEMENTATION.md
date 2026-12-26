@@ -66,7 +66,17 @@
 - 触发技不支持选目标。`EFF_JUDGMENT_DRAW` 等其余处理器未实现，预检如实报错。
 - TargetCount/Distance 修正只求值，不影响结算。
 - 英雄体力不由配装设置。装备授予的技能不经过装配层。
-- [HKBattleFlowWindows.cpp](../Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp) 增至 1034 行，超过 1000 行预警线，未到 1500 行硬上限。新增内容是强制费用隔离与隔离日志，和窗口调度同属一条链，本轮不机械拆分。建议在 M6 前与 `Kernel/` 目标行数一并按“窗口调度 / 监听动作执行”拆分。
+- [HKBattleFlowWindows.cpp](../Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp) 已按“窗口调度 / 监听动作执行”单一职责拆出 [HKWindowListenerExecution.cpp](../Source/HeroKillCore/Private/Kernel/HKWindowListenerExecution.cpp)（745 行 / 295 行），消除 1000 行预警线 `WARN`。
+
+### 第 7 轮送审前定向收口（3 P1 + 3 P2）
+
+1. **`BeforeStrikeDamage` 配装监听杀伤过滤**：[HKLoadoutFlow.cpp](../Source/HeroKillCore/Private/Kernel/HKLoadoutFlow.cpp#L100) `SyncLoadoutListeners` 注册 `BeforeStrikeDamage` 监听时补设 `Listener.bAllowOnStrikeDamageOnly = true`，杜绝非杀伤害误触 H02 增伤或误记 `ListenerSkipped`。
+2. **阵亡席位 `Global` 辅印统一失活**：[HKLoadoutAssembly.h](../Source/HeroKillCore/Public/Kernel/HKLoadoutAssembly.h#L151)、[HKLoadoutAssembly.cpp](../Source/HeroKillCore/Private/Kernel/HKLoadoutAssembly.cpp#L456) 在 `MatchesModifier`、`CollectModifiers` 与 `GetBindingDiagnostics` 统一接入 `IsAlive` 校验，阵亡席位的全局辅印立即失活且诊断与解析同源一致。
+3. **费用子树失效后清理 `LockedLoadout`**：[HKBattleFlowWindows.cpp](../Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp#L396) 命中 `Invalidated` 分支时显式 `Ctx->LockedLoadout.Reset()`，并在 [HKLoadoutFlow.cpp](../Source/HeroKillCore/Private/Kernel/HKLoadoutFlow.cpp#L280) `BeginLoadoutTrigger` 校验 `SourceInstanceId` 匹配，杜绝残留锁定吞噬同窗后续无询问配装技能。
+4. **正式模式 `142 / M2-D04` 运行期换级与卸印对照**：[HeroKillM5R7LoadoutParityTest.cpp](../Source/HeroKillTests/Private/HeroKillM5R7LoadoutParityTest.cpp#L414) 补齐正式模式 `SSEAL_OFFICIAL_ACT` 运行期换 5 级实时重算阈值与卸空辅槽回落 1000 的对照断言。
+5. **消除 `StaticGuard` 预警**：按单一职责拆出 [HKWindowListenerExecution.cpp](../Source/HeroKillCore/Private/Kernel/HKWindowListenerExecution.cpp)，`StaticGuard` 回到 `ERROR 0 / WARN 0`。
+6. **H02 事实补填 `TurnOwnerSeat`**：[HKVitalityFlow.cpp](../Source/HeroKillCore/Private/Kernel/HKVitalityFlow.cpp#L558) 发布 H02 补填 `ModP.TurnOwnerSeat = TurnOwnerSeat`。
+7. **新增 3 项 P1 反例固化测试**：`HeroKill.M5.R7.Loadout.BeforeStrikeDamageIgnoresNonStrike`、`DeadSeatGlobalSupportSealInactive`、`InvalidatedCostDoesNotSwallowNextSkill`（全量 460 → **463**）。
 
 ### 隔离副本 `Temps/M5R2AuditProbe` 对照
 
@@ -81,9 +91,9 @@
 ### 原工程门禁
 
 1. **中文注释**：新增和修改的源码均为中文注释，生产代码不含审查轮次号。
-2. **静态检查**：`Tools/Scripts/StaticGuard.bat` 退出 0，扫描 321 个手写文件，最长 1035 行（`HKBattleFlowWindows.cpp`），`ERROR 0 / WARN 1 / INFO 43`。唯一 WARN 是该文件超过 1000 行预警，说明见上。
-3. **UE 5.4.3 编译**：`Build.bat HeroKillEditor Win64 Development -Project=D:/TEmp/HeroKill/HeroKill.uproject -WaitMutex -NoHotReloadFromIDE -MaxParallelActions=5` 退出 0。
-4. **全量回归**：`Automation RunTests StartsWith:HeroKill;Quit` 退出 0，**460/460 通过**，0 失败、0 警告，含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`（[全量报告](../AutomationReports/M5_R7/index.json)）。与上轮 449 项逐名对照：缺失 2 项，即已删除的 R6.01 和改名前的 R6.02 旧名；新增 13 项，即 R6.02 新名和 12 项 R7 用例。
+2. **静态检查**：`Tools/Scripts/StaticGuard.bat` 退出 0，扫描 322 个手写文件，最长 993 行（`HeroKillS19ARegressionTest.cpp`），`ERROR 0 / WARN 0 / INFO 43`。
+3. **UE 5.4.3 编译**：`Tools/Scripts/BuildEditor.bat`（主工程与隔离副本 `Temps/M5R2AuditProbe`）均退出 0，0 错误 0 警告。
+4. **全量回归**：`Tools/Scripts/RunHeadlessTests.bat`（`StartsWith:HeroKill`）退出 0，**463/463 通过**，0 失败、0 警告，含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`（[全量报告](../AutomationReports/Run_20261225_235903_a6705f/index.json)）。相比上轮 449 项，缺失 2 项（已删除 R6.01 与改名前 R6.02 旧名），新增 16 项（R6.02 新名 + 15 项 R7 用例）。隔离副本 `Temps/M5R2AuditProbe` 已同步 167/167 文件 SHA256 一致，复跑 `HeroKill.Audit` 仍为 11/12 通过（唯一失败为已知历史旧断言 `AuditR2.Lifecycle` 第 746 行）。
 5. **Git**：`git diff --check` 与 `git diff --cached --check` 均退出 0。
 
 ### 未验证边界

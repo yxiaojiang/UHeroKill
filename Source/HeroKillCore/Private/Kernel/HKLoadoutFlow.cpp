@@ -97,6 +97,7 @@ bool FHKBattleFlowKernel::SyncLoadoutListeners(
 		Listener.Registration = Inst->Spec;
 		Listener.Action = EHKFlowListenerAction::LoadoutSkill;
 		Listener.bAskConfirm = Def->bAskBeforeRoll;
+		Listener.bAllowOnStrikeDamageOnly = Def->ListenTiming == TEXT("BeforeStrikeDamage");
 		InOutListeners.Add(Skill.SourceInstanceId, MoveTemp(Listener));
 	}
 	return true;
@@ -142,7 +143,7 @@ bool FHKBattleFlowKernel::TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealS
 
 TArray<FHeroKillSealBindingDiagnostic> FHKBattleFlowKernel::GetSeatLoadoutDiagnostics(int32 Seat, int32 TargetSeat) const
 {
-	return LoadoutRuntime.GetBindingDiagnostics(Seat, TargetSeat, Registry);
+	return LoadoutRuntime.GetBindingDiagnostics(Seat, TargetSeat, Registry, [this](int32 QuerySeat) { return IsSeatAlive(QuerySeat); });
 }
 
 bool FHKBattleFlowKernel::EvaluateLoadoutSkill(const FHKSourceInstance& Inst, int32 TargetSeat, FHKEffectiveSkill& OutEffective, FString& OutReason) const
@@ -277,8 +278,9 @@ bool FHKBattleFlowKernel::BeginLoadoutTrigger(const FHKCandidateEntry& Cand, con
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("BeginLoadoutTrigger"), TEXT("配装技能所在监听窗或来源实例已失效"));
 		return false;
 	}
-	if (!Ctx->LockedLoadout.IsSet())
+	if (!Ctx->LockedLoadout.IsSet() || Ctx->LockedLoadout->SourceInstanceId != Cand.SourceInstanceId)
 	{
+		Ctx->LockedLoadout.Reset();
 		FHKEffectiveSkill Effective;
 		FString Reason;
 		if (!EvaluateLoadoutTrigger(*Inst, Fact, Effective, Reason))

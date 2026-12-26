@@ -450,8 +450,13 @@ bool FHKLoadoutRuntime::MatchesModifier(
 	const FHeroKillSealModifierDefinition& Modifier,
 	const FHKLoadoutSkillInstance& Skill,
 	int32 TargetSeat,
-	const FHKSourceRegistry& Registry) const
+	const FHKSourceRegistry& Registry,
+	FIsSeatAlive IsAlive) const
 {
+	if (!IsAlive(SealSeat))
+	{
+		return false;
+	}
 	using EScope = EHeroKillSealBindingScope;
 	const bool bOwnerScope = Modifier.Scope == EScope::Owner || Modifier.Scope == EScope::OwnerMainSeal;
 	if ((bOwnerScope && Skill.OwnerSeat != SealSeat) || (Modifier.Scope == EScope::Target && SealSeat != TargetSeat))
@@ -532,13 +537,18 @@ int32 FHKLoadoutRuntime::ApplyMainSealLevel(const FHKLoadoutSkillInstance& Skill
 TArray<FHKLoadoutRuntime::FBoundModifier> FHKLoadoutRuntime::CollectModifiers(
 	const FHKLoadoutSkillInstance& Skill,
 	int32 TargetSeat,
-	const FHKSourceRegistry& Registry) const
+	const FHKSourceRegistry& Registry,
+	FIsSeatAlive IsAlive) const
 {
 	using EOp = EHeroKillSealModifierOp;
 	using EKind = EHeroKillSealModifierKind;
 	TArray<FBoundModifier> Result;
 	for (const TPair<int32, FHKSeatLoadoutConfig>& SeatPair : Seats)
 	{
+		if (!IsAlive(SeatPair.Key))
+		{
+			continue;
+		}
 		const bool bOfficial = SeatPair.Value.Mode == EHeroKillLoadoutMode::Official;
 		for (const FHeroKillSealSlot& Slot : SeatPair.Value.Slots)
 		{
@@ -562,7 +572,7 @@ TArray<FHKLoadoutRuntime::FBoundModifier> FHKLoadoutRuntime::CollectModifiers(
 				: FString::Printf(TEXT("Support:%d:%s:%02d"), SeatPair.Key, *Seal.SealId, Slot.Level);
 			for (const FHeroKillSealModifierDefinition& Modifier : Seal.Modifiers)
 			{
-				if (!MatchesModifier(SeatPair.Key, Modifier, Skill, TargetSeat, Registry))
+				if (!MatchesModifier(SeatPair.Key, Modifier, Skill, TargetSeat, Registry, IsAlive))
 				{
 					continue;
 				}
@@ -680,7 +690,7 @@ bool FHKLoadoutRuntime::ResolveEffectiveSkill(
 	FHeroKillSkillDefinition& Def = OutEffective.Definition;
 	OutEffective.SkillLevel = ApplyMainSealLevel(*Skill, Def);
 
-	const TArray<FBoundModifier> Bound = CollectModifiers(*Skill, TargetSeat, Registry);
+	const TArray<FBoundModifier> Bound = CollectModifiers(*Skill, TargetSeat, Registry, IsAlive);
 	TMap<FString, int64> NumericDeltas;
 	TMap<FString, int64> QuotaDeltas;
 	FString ReplacedCondition;
@@ -817,7 +827,7 @@ bool FHKLoadoutRuntime::ValidateEffects(const FHKEffectiveSkill& Effective, EHKA
 	return true;
 }
 
-TArray<FHeroKillSealBindingDiagnostic> FHKLoadoutRuntime::GetBindingDiagnostics(int32 Seat, int32 TargetSeat, const FHKSourceRegistry& Registry) const
+TArray<FHeroKillSealBindingDiagnostic> FHKLoadoutRuntime::GetBindingDiagnostics(int32 Seat, int32 TargetSeat, const FHKSourceRegistry& Registry, FIsSeatAlive IsAlive) const
 {
 	TArray<FHeroKillSealBindingDiagnostic> Diagnostics;
 	const FHKSeatLoadoutConfig* Config = Seats.Find(Seat);
@@ -837,7 +847,7 @@ TArray<FHeroKillSealBindingDiagnostic> FHKLoadoutRuntime::GetBindingDiagnostics(
 			bool bConsumed = Modifier.Kind != EHeroKillSealModifierKind::NumericParam;
 			for (const FHKLoadoutSkillInstance& Skill : Skills)
 			{
-				if (!MatchesModifier(Seat, Modifier, Skill, TargetSeat, Registry))
+				if (!MatchesModifier(Seat, Modifier, Skill, TargetSeat, Registry, IsAlive))
 				{
 					continue;
 				}

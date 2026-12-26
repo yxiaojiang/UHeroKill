@@ -147,8 +147,8 @@ public:
 	/** 发动前校验主效果与追加效果的参数和支持范围；ListenMoment 为触发时刻，主动技能传 None。 */
 	static bool ValidateEffects(const FHKEffectiveSkill& Effective, EHKAtomicMoment ListenMoment, FString& OutError);
 
-	/** 按当前有效来源生成本席辅印诊断：没有匹配技能，或匹配了但没有效果读取该数值参数。 */
-	TArray<FHeroKillSealBindingDiagnostic> GetBindingDiagnostics(int32 Seat, int32 TargetSeat, const FHKSourceRegistry& Registry) const;
+	/** 按当前有效来源生成本席辅印诊断：阵亡席位辅印失活、没有匹配技能，或匹配了但没有效果读取该数值参数。 */
+	TArray<FHeroKillSealBindingDiagnostic> GetBindingDiagnostics(int32 Seat, int32 TargetSeat, const FHKSourceRegistry& Registry, FIsSeatAlive IsAlive) const;
 
 private:
 	/** 已匹配技能并套用等级参数的一条辅印修正。 */
@@ -171,9 +171,9 @@ private:
 		FString& OutError);
 	bool RegisterMainSeal(int32 Seat, const FHeroKillSealSlot& Slot, FHKSourceRegistry& InOutRegistry, uint64 CommitSeq, FString& OutError);
 	bool ConfigureConvert(const FHeroKillSkillDefinition& Def, FHKSourceRegistrationSpec& OutSpec, FString& OutError) const;
-	bool MatchesModifier(int32 SealSeat, const FHeroKillSealModifierDefinition& Modifier, const FHKLoadoutSkillInstance& Skill, int32 TargetSeat, const FHKSourceRegistry& Registry) const;
+	bool MatchesModifier(int32 SealSeat, const FHeroKillSealModifierDefinition& Modifier, const FHKLoadoutSkillInstance& Skill, int32 TargetSeat, const FHKSourceRegistry& Registry, FIsSeatAlive IsAlive) const;
 	int32 ApplyMainSealLevel(const FHKLoadoutSkillInstance& Skill, FHeroKillSkillDefinition& InOutDef) const;
-	TArray<FBoundModifier> CollectModifiers(const FHKLoadoutSkillInstance& Skill, int32 TargetSeat, const FHKSourceRegistry& Registry) const;
+	TArray<FBoundModifier> CollectModifiers(const FHKLoadoutSkillInstance& Skill, int32 TargetSeat, const FHKSourceRegistry& Registry, FIsSeatAlive IsAlive) const;
 
 	FHKLoadoutCatalog Catalog;
 	TMap<int32, FHKSeatLoadoutConfig> Seats;

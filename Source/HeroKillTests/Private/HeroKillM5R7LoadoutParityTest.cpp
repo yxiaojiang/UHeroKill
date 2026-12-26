@@ -410,6 +410,28 @@ bool FHKM5R7OfficialDemoTest::RunTest(const FString& Parameters)
 		if (!TestTrue(TEXT("推进至出牌阶段"), AdvanceToPlay(K, Err))) return false;
 		TestEqual(TEXT("摸牌阶段 1 张加技能 1 张"), K.GetZones().GetHandCards(0).Num(), HandBefore + 2);
 		TestEqual(TEXT("其余确认均放弃，不再判定"), K.GetProbabilityRuntime().GetRecords().Num(), 1);
+
+		// 正式模式运行期换级与卸印对照（M2-D04）：换为 5 级即时重算阈值，卸印后回落至基础阈值 1000。
+		int32 Level5Bp = 0;
+		const FHeroKillSupportSealDefinition& OffSeal = Snap.SupportSealsById.FindChecked(TEXT("SSEAL_OFFICIAL_ACT"));
+		if (!TestTrue(TEXT("计算正式模式 5 级概率加成"), FHeroKillSupportSealDefinition::ComputeOfficialProbabilityBp(OffSeal.Star, 5, Level5Bp, Err))) { AddError(Err); return false; }
+
+		FHKBattleFlowKernel KLevel;
+		if (!TestTrue(TEXT("正式换级对照开局"), KLevel.TryStart(MakeConfig(MakeS27BattleRequest(Snap, EHeroKillLoadoutMode::Official, 5, 10, Slots), false, SeatCount), Err))) { AddError(Err); return false; }
+		if (!TestTrue(TEXT("正式运行期换级为 5 级"), KLevel.TrySetSeatLoadoutSlot(0, SupportSlot(0, TEXT("SSEAL_OFFICIAL_ACT"), 5), Err))) { AddError(Err); return false; }
+		if (!TestTrue(TEXT("换级后进入确认"), AdvanceToSkillAsk(KLevel, Err))) return false;
+		KLevel.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		if (!TestTrue(TEXT("换级后确认发动"), KLevel.SubmitDecision(Reply(KLevel, true), Err))) return false;
+		TestEqual(TEXT("换级后阈值按 5 级实时重算"), KLevel.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 1000 + Level5Bp);
+
+		FHKBattleFlowKernel KUnload;
+		if (!TestTrue(TEXT("正式卸印对照开局"), KUnload.TryStart(MakeConfig(MakeS27BattleRequest(Snap, EHeroKillLoadoutMode::Official, 5, 10, Slots), false, SeatCount), Err))) { AddError(Err); return false; }
+		if (!TestTrue(TEXT("正式运行期卸空辅印槽"), KUnload.TrySetSeatLoadoutSlots(0, {}, Err))) { AddError(Err); return false; }
+		if (!TestTrue(TEXT("卸印后进入确认"), AdvanceToSkillAsk(KUnload, Err))) return false;
+		KUnload.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		if (!TestTrue(TEXT("卸印后确认发动"), KUnload.SubmitDecision(Reply(KUnload, true), Err))) return false;
+		TestEqual(TEXT("卸印后阈值回落至基础值 1000"), KUnload.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 1000);
+		TestFalse(TEXT("卸印后不再记录已卸辅印修正"), RollLog(KUnload).Contains(TEXT("MOD_OFF_ACT_PROB")));
 	}
 
 	const auto CheckDemo = [&](const TArray<FHeroKillSealSlot>& Slots, int32 Expected, const TCHAR* Reason)
@@ -442,4 +464,177 @@ bool FHKM5R7OfficialDemoTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHKM5R7BeforeStrikeNonStrikeTest, "HeroKill.M5.R7.Loadout.BeforeStrikeDamageIgnoresNonStrike", HeroKillM5R7Loadout::Flags)
+bool FHKM5R7BeforeStrikeNonStrikeTest::RunTest(const FString& Parameters)
+{
+	using namespace HeroKillM5R7Loadout;
+	const TCHAR* SkillId = TEXT("SKILL_R7_BEFORE_STRIKE_ONLY");
+	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2701ULL, 2701001ULL, { SkillId }, {}, {
+		{ SkillId, MakeSkill(SkillId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Other"), 10000, MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), 1)) } });
+	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, true);
+	Cfg.Seats[1].MaxHp = 6;
+	Cfg.Seats[1].InitialHp = 6;
+
+	FString Err;
+	FHKBattleFlowKernel K;
+	if (!TestTrue(TEXT("开局成功"), K.TryStart(Cfg, Err))) { AddError(Err); return false; }
+
+	// 非杀伤害（独立技能伤与决斗伤）必须发布 H02（且补填 TurnOwnerSeat），但绝不触发 BeforeStrikeDamage 配装监听。
+	for (const EHKDamageCategory NonStrikeCat : { EHKDamageCategory::IndependentSkill, EHKDamageCategory::Duel })
+	{
+		const int32 HpBefore = K.FindPlayer(1)->CurrentHp;
+		FHKDamageInput Dmg;
+		Dmg.SourceSeat = 0;
+		Dmg.TargetSeat = 1;
+		Dmg.Category = NonStrikeCat;
+		Dmg.BaseAmount = 1;
+		uint64 DmgEv = 0ULL;
+		if (!TestTrue(TEXT("发起非杀伤害"), K.TryBeginDamage(Dmg, DmgEv, Err))) { AddError(Err); return false; }
+		TestEqual(TEXT("非杀伤害不触发杀伤前增伤"), K.FindPlayer(1)->CurrentHp, HpBefore - 1);
+	}
+	const FHKSourceInstance* InstAfterNonStrike = FindSource(K, 0, SkillId);
+	if (!TestNotNull(TEXT("技能来源存在"), InstAfterNonStrike)) return false;
+	TestEqual(TEXT("非杀伤害后计次仍为 0"), InstAfterNonStrike->UsedThisMatch, 0);
+	TestFalse(TEXT("非杀伤害不误写 ListenerSkipped"), K.GetExecutionLog().ContainsByPredicate([&](const FString& Line)
+	{
+		return Line.Contains(TEXT("ListenerSkipped")) && Line.Contains(SkillId);
+	}));
+	bool bCheckedH02TurnOwner = false;
+	for (const FHKAtomicFactRecord& Fact : K.GetPublishedFacts())
+	{
+		if (Fact.Moment == EHKAtomicMoment::H02)
+		{
+			bCheckedH02TurnOwner = true;
+			TestEqual(TEXT("H02 事实补填 TurnOwnerSeat"), Fact.Participants.TurnOwnerSeat, K.GetTurnOwnerSeat());
+		}
+	}
+	TestTrue(TEXT("确实发布了 H02 事实"), bCheckedH02TurnOwner);
+
+	// 实杀伤害命中时正常触发 BeforeStrikeDamage 增伤。
+	const int32 HpBeforeStrike = K.FindPlayer(1)->CurrentHp;
+	FHKStrikeActionInput Strike;
+	Strike.AttackerSeat = 0;
+	Strike.BackingCardIds = { FindCard(K, 0, TEXT("CARD_STRIKE")) };
+	Strike.TargetSeats = { 1 };
+	uint64 StrikeEv = 0ULL;
+	if (!TestTrue(TEXT("正式出杀"), K.TryBeginStrike(Strike, StrikeEv, Err))) { AddError(Err); return false; }
+	if (!TestTrue(TEXT("席 1 放弃出闪"), DeclineAll(K, Err))) return false;
+	TestEqual(TEXT("实杀命中正常触发增伤 +1"), K.FindPlayer(1)->CurrentHp, HpBeforeStrike - 2);
+	TestEqual(TEXT("实杀命中后计次为 1"), FindSource(K, 0, SkillId)->UsedThisMatch, 1);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHKM5R7DeadSeatGlobalSealTest, "HeroKill.M5.R7.Loadout.DeadSeatGlobalSupportSealInactive", HeroKillM5R7Loadout::Flags)
+bool FHKM5R7DeadSeatGlobalSealTest::RunTest(const FString& Parameters)
+{
+	using namespace HeroKillM5R7Loadout;
+	const TCHAR* SkillId = TEXT("SKILL_R7_GLOBAL_TARGET");
+	FHeroKillSkillDefinition Skill = MakeSkill(SkillId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 1000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
+	Skill.LimitPerTurn = 0;
+	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2702ULL, 2702001ULL, { SkillId }, {}, { { SkillId, Skill } });
+	Req.Seat1Hero.SupportSealSlotCount = 1;
+	FHeroKillSupportSealDefinition GlobalSeal = MakeIntSeal(TEXT("SEAL_R7_GLOBAL_PROB"), SkillId, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 3000);
+	GlobalSeal.Modifiers[0].Scope = EHeroKillSealBindingScope::Global;
+	Req.SupportSealsById.Add(GlobalSeal.SealId, GlobalSeal);
+	Req.Seat1Seals = { SupportSlot(0, TEXT("SEAL_R7_GLOBAL_PROB")) };
+
+	// 三人局：击杀席 1 后席 2 仍存活，对局继续，验证阵亡席位的 Global 辅印立即失活。
+	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, false, 3);
+	Cfg.Seats[1].MaxHp = 1;
+	Cfg.Seats[1].InitialHp = 1;
+	Cfg.Seats[2].MaxHp = 4;
+	Cfg.Seats[2].InitialHp = 4;
+
+	FString Err;
+	FHKBattleFlowKernel K;
+	if (!TestTrue(TEXT("三人局开局成功"), K.TryStart(Cfg, Err))) { AddError(Err); return false; }
+	TestTrue(TEXT("席 1 存活时全局辅印诊断为空"), K.GetSeatLoadoutDiagnostics(1).IsEmpty());
+
+	if (!TestTrue(TEXT("席 1 存活时进入第一次技能确认"), AdvanceToSkillAsk(K, Err))) return false;
+	K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+	if (!TestTrue(TEXT("确认发动吃到全局辅印"), K.SubmitDecision(Reply(K, true), Err))) return false;
+	TestEqual(TEXT("席 1 存活时阈值吃到 Global +3000"), K.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 4000);
+
+	// 推进至出牌阶段并击杀席 1。
+	if (!TestTrue(TEXT("推进至出牌阶段"), AdvanceToPlay(K, Err))) return false;
+	FHKDamageInput KillSeat1;
+	KillSeat1.SourceSeat = 0;
+	KillSeat1.TargetSeat = 1;
+	KillSeat1.Category = EHKDamageCategory::IndependentSkill;
+	KillSeat1.BaseAmount = 1;
+	uint64 KillEv = 0ULL;
+	if (!TestTrue(TEXT("发起致命伤击杀席 1"), K.TryBeginDamage(KillSeat1, KillEv, Err)) || !TestTrue(TEXT("放弃濒死救援"), DeclineAll(K, Err))) { AddError(Err); return false; }
+	TestFalse(TEXT("席 1 已阵亡"), K.FindPlayer(1)->bAlive);
+	TestEqual(TEXT("席 2 存活，对局仍在进行"), K.GetOutcome(), EHKBattleOutcome::InProgress);
+	TestFalse(TEXT("席 1 阵亡后诊断同步体现辅印失活"), K.GetSeatLoadoutDiagnostics(1).IsEmpty());
+
+	// 结束出牌进入后续阶段开始，席 0 再次发动同一技能，不再吃到已阵亡席 1 的 Global 辅印。
+	if (!TestTrue(TEXT("结束出牌阶段"), K.TryEndPlay(0, Err))) { AddError(Err); return false; }
+	if (!TestTrue(TEXT("席 1 阵亡后进入下一次技能确认"), AdvanceToSkillAsk(K, Err))) return false;
+	K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+	if (!TestTrue(TEXT("席 1 阵亡后确认发动"), K.SubmitDecision(Reply(K, true), Err))) return false;
+	TestEqual(TEXT("席 1 阵亡后 Global 辅印失活，阈值回到 1000"), K.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 1000);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHKM5R7InvalidatedCostNextSkillTest, "HeroKill.M5.R7.Loadout.InvalidatedCostDoesNotSwallowNextSkill", HeroKillM5R7Loadout::Flags)
+bool FHKM5R7InvalidatedCostNextSkillTest::RunTest(const FString& Parameters)
+{
+	using namespace HeroKillM5R7Loadout;
+	const TCHAR* SkillAId = TEXT("SKILL_R7_COST_A");
+	const TCHAR* SkillBId = TEXT("SKILL_R7_NOASK_B");
+	FHeroKillSkillDefinition SkillA = MakeSkill(SkillAId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 2));
+	SkillA.bAskBeforeRoll = true;
+	SkillA.Cost.DiscardCount = SkillA.CostDiscardCount = 1;
+	SkillA.Priority = 10;
+	FHeroKillSkillDefinition SkillB = MakeSkill(SkillBId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
+	SkillB.bAskBeforeRoll = false;
+
+	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2703ULL, 2703001ULL, { SkillAId, SkillBId }, {}, {
+		{ SkillAId, SkillA },
+		{ SkillBId, SkillB } });
+	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, false);
+
+	FString Err;
+	FHKBattleFlowKernel K;
+	if (!TestTrue(TEXT("开局成功"), K.TryStart(Cfg, Err))) { AddError(Err); return false; }
+
+	// 在费用移牌 C04 子窗挂起，以便在费用子树执行期间封锁 SkillA，触发 StepWindowFrame 的 Invalidated 分支。
+	FHKFlowListenerSpec SuspendSpec;
+	SuspendSpec.Registration.OwnerSeat = 1;
+	SuspendSpec.Registration.SkillId = TEXT("PROBE_COST_SUSPEND");
+	SuspendSpec.Registration.HandlerId = TEXT("H_PROBE_COST_SUSPEND");
+	SuspendSpec.Registration.Channel = EHKSourceChannel::EventListener;
+	SuspendSpec.Registration.ListenMoment = EHKAtomicMoment::C09;
+	SuspendSpec.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
+	SuspendSpec.Action = EHKFlowListenerAction::SuspendConfirmOnly;
+	SuspendSpec.bAskConfirm = true;
+	uint64 ProbeId = 0ULL;
+	if (!TestTrue(TEXT("注册 C04 挂起探针"), K.TestOnly_AddListener(SuspendSpec, ProbeId, Err))) { AddError(Err); return false; }
+
+	if (!TestTrue(TEXT("推进至 SkillA 确认"), AdvanceToSkillAsk(K, Err))) return false;
+	const FHKSourceInstance* SrcA = FindSource(K, 0, SkillAId);
+	const FHKSourceInstance* SrcB = FindSource(K, 0, SkillBId);
+	if (!TestNotNull(TEXT("SkillA 来源存在"), SrcA) || !TestNotNull(TEXT("SkillB 来源存在"), SrcB)) return false;
+	TestEqual(TEXT("SkillA 确认前 SkillB 尚未执行"), SrcB->UsedThisMatch, 0);
+
+	const int32 HandBefore = K.GetZones().GetHandCards(0).Num();
+	if (!TestTrue(TEXT("席 0 有足够手牌支付费用"), HandBefore >= 1)) return false;
+	const int32 CostCardId = K.GetZones().GetHandCards(0)[0];
+	if (!TestTrue(TEXT("接受 SkillA 并支付 1 张弃牌费用"), K.SubmitDecision(Reply(K, true, { CostCardId }), Err))) { AddError(Err); return false; }
+	if (!TestTrue(TEXT("费用子树在 C04 挂起"), K.HasOpenRequest() && K.GetOpenRequest().ResponderSeat == 1)) return false;
+
+	// 在费用子树中封锁 SkillA，使返回父监听窗后命中 Invalidated 分支。
+	if (!TestTrue(TEXT("费用子树期间封锁 SkillA"), K.TryDisableSourceByToken(SrcA->SourceInstanceId, TEXT("LOCK_COST_CHILD"), Err))) { AddError(Err); return false; }
+	if (!TestTrue(TEXT("结束 C04 子窗挂起"), K.SubmitDecision(Reply(K, false), Err))) { AddError(Err); return false; }
+
+	TestEqual(TEXT("SkillA 失效后不执行"), FindSource(K, 0, SkillAId)->UsedThisMatch, 0);
+	TestEqual(TEXT("同窗后续无询问 SkillB 不被吞噬且正常执行"), FindSource(K, 0, SkillBId)->UsedThisMatch, 1);
+	TestEqual(TEXT("手牌变化为 -1(费用)+1(SkillB摸牌)=原数"), K.GetZones().GetHandCards(0).Num(), HandBefore);
+	if (TestTrue(TEXT("产生 SkillB 的概率判定记录"), K.GetProbabilityRuntime().GetRecords().Num() >= 1))
+	{
+		TestEqual(TEXT("最后一条判定记录属于 SkillB"), K.GetProbabilityRuntime().GetRecords().Last().SourceId, FString(SkillBId));
+	}
+	return !HasAnyErrors();
+}
 #endif

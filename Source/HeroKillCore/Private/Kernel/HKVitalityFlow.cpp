@@ -1,4 +1,4 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：实现 Step M4 伤害、体力流失、体力支付、回复、濒死多轮求药（B81/诀别/吕雉鸩杀）与死亡终局（B83/先专属后清余牌）子系统（覆盖 28C-09 全部 12 行）。
 // 依赖：HKBattleFlowKernel.h、HKAtomicEventModel.h。
 // 生命周期边界：纯 C++ 隔离战斗内核编译单元，热路径零 UObject、零浮点、零 I/O。
@@ -555,6 +555,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 		ModP.OriginalSourceSeat = ModP.ActorSeat;
 		ModP.AffectedSeat = Ctx->Input.TargetSeat;
 		ModP.FinalDamagedSeat = Ctx->CurrentTargetSeat;
+		ModP.TurnOwnerSeat = TurnOwnerSeat;
 		ModP.bExplicitSourceless = Ctx->Input.bExplicitSourceless;
 		FString ModErr;
 		if (!PublishSingleFact(EHKAtomicMoment::H02, EHKUnitKind::PerDamageEvent, Ctx->DamageId, ModP, Ctx->FinalAmount,
