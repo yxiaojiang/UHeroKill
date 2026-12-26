@@ -529,6 +529,25 @@ bool FHKSourceRegistry::TryConsumeQuota(uint64 SourceInstanceId, FString& OutErr
 
 bool FHKSourceRegistry::TryConsumeQuotaWithLimit(uint64 SourceInstanceId, int32 EffectiveLimitPerTurn, FString& OutError)
 {
+	const FHKSourceInstance* Found = FindInstance(SourceInstanceId);
+	if (Found == nullptr)
+	{
+		OutError = TEXT("未找到来源实例。");
+		return false;
+	}
+	const int32 TurnCap = (EffectiveLimitPerTurn > 0) ? EffectiveLimitPerTurn : Found->Spec.LimitPerTurn;
+	return TryConsumeQuotaWithPolicy(SourceInstanceId, TurnCap, false, Found->Spec.LimitPerMatch, false, false, OutError);
+}
+
+bool FHKSourceRegistry::TryConsumeQuotaWithPolicy(
+	uint64 SourceInstanceId,
+	int32 TurnCap,
+	bool bTurnZeroed,
+	int32 MatchCap,
+	bool bMatchZeroed,
+	bool bMatchResetTiming,
+	FString& OutError)
+{
 	OutError.Reset();
 	for (FHKSourceInstance& Inst : Instances)
 	{
@@ -536,13 +555,23 @@ bool FHKSourceRegistry::TryConsumeQuotaWithLimit(uint64 SourceInstanceId, int32 
 		{
 			continue;
 		}
-		const int32 TurnCap = (EffectiveLimitPerTurn > 0) ? EffectiveLimitPerTurn : Inst.Spec.LimitPerTurn;
-		if (TurnCap > 0 && Inst.UsedThisTurn >= TurnCap)
+		if (bTurnZeroed)
+		{
+			OutError = TEXT("本回合技能额度已被压零耗尽。");
+			return false;
+		}
+		if (bMatchZeroed)
+		{
+			OutError = TEXT("整局技能额度已被压零耗尽。");
+			return false;
+		}
+		const int32 UsedInWindow = bMatchResetTiming ? Inst.UsedThisMatch : Inst.UsedThisTurn;
+		if (TurnCap > 0 && UsedInWindow >= TurnCap)
 		{
 			OutError = TEXT("本回合技能额度已耗尽。");
 			return false;
 		}
-		if (Inst.Spec.LimitPerMatch > 0 && Inst.UsedThisMatch >= Inst.Spec.LimitPerMatch)
+		if (MatchCap > 0 && Inst.UsedThisMatch >= MatchCap)
 		{
 			OutError = TEXT("整局技能额度已耗尽。");
 			return false;

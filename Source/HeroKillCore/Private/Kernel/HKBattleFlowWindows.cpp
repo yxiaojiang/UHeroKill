@@ -382,15 +382,17 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		Ctx = WindowPool.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
-	// B74：技能选牌费用移牌子树结清后，复核来源活跃态与双限额（防子树抢占额度），再执行本体效果。
+	// B74：技能选牌费用移牌子树结清后，复核来源活跃态与唯一仲裁额度（防子树抢占额度），再执行本体效果。
 	if (Ctx->bPendingExecuteAfterCost)
 	{
 		Ctx->bPendingExecuteAfterCost = false;
 		const FHKCandidateEntry Cand = Ctx->PendingCostCand;
 		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
 		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
+		const FHKEffectiveSkill* LockedPtr = (Ctx->LockedLoadout.IsSet() && Ctx->LockedLoadout->SourceInstanceId == Cand.SourceInstanceId)
+			? &Ctx->LockedLoadout.GetValue() : nullptr;
 		if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Cand.SourceGeneration
-			|| Inst->DisableTokens.Num() > 0 || !HasAvailableQuotaWithSeals(*Inst)
+			|| Inst->DisableTokens.Num() > 0 || !HasAvailableQuotaWithSeals(*Inst, LockedPtr)
 			|| (Spec->Registration.bMandatory && GetEffectiveListenerCostCount(*Spec, *Inst, Ctx->Projections[Ctx->ProjIdx]) > 0))
 		{
 			Ctx->LockedLoadout.Reset();

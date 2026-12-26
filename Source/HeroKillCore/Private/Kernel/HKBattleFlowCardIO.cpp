@@ -286,15 +286,21 @@ void FHKBattleFlowKernel::ConsumeSourceAuthorization(uint64 SourceInstanceId, bo
 		return;
 	}
 	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
+	if (!Inst)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), TEXT("授权来源实例不存在"));
+		return;
+	}
+	const uint32 ExpectedGen = Inst->SourceGeneration;
+	const bool bSingleUse = Inst->Spec.bSingleUseOpportunity;
 	// 授权预检和提交在同一次推进内完成，限次与单次机会须在子窗执行前同时生效。
 	FString Error;
-	const int32 EffAuthLimit = Inst ? GetEffectiveTurnLimitForInstance(*Inst) : 0;
-	if (!bQuotaHandledByListener && !Registry.TryConsumeQuotaWithLimit(SourceInstanceId, EffAuthLimit, Error))
+	if (!bQuotaHandledByListener && !TryConsumeSourceQuotaUnified(SourceInstanceId, ExpectedGen, Error))
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), Error);
 		return;
 	}
-	if (Inst->Spec.bSingleUseOpportunity && !Registry.TryDeactivateSource(SourceInstanceId, Inst->SourceGeneration, NextCommitSeq++, Error))
+	if (bSingleUse && !Registry.TryDeactivateSource(SourceInstanceId, ExpectedGen, NextCommitSeq++, Error))
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), Error);
 	}

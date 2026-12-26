@@ -104,6 +104,14 @@ struct HEROKILLCORE_API FHKProbJudgmentRecord
 	EHeroKillFunnelPath FunnelPath = EHeroKillFunnelPath::ConditionSkipped;
 };
 
+/** 概率批内单次机会的抽样前额度锁定结果。 */
+enum class EHKProbQuotaLockResult : uint8
+{
+	Denied = 0,         // 来源不可用或额度不足：不抽样、不入自然分母
+	ConsumedOnActivate, // 按发动计次：抽样前已实扣，抽样后无需再扣或释放
+	ReservedOnSuccess   // 按成功计次：抽样前已逻辑预占，成功后转实扣、自然失败释放预占
+};
+
 /**
  * M5 统一概率与漏斗运行期管理器。
  * 职责：对所有概率来源提供唯一资格预检、去重防重掷、定点汇总、三流隔离抽样与七级漏斗入账入口。
@@ -148,6 +156,20 @@ public:
 		const FHKProbOpportunityContext& Ctx,
 		FHeroKillBattleRng& Rng,
 		TFunctionRef<bool(const FHKProbSourceSpec&)> TryLockQuota,
+		TArray<FHKProbJudgmentRecord>& OutNewRecords,
+		FString& OutError);
+
+	/**
+	 * 带二阶段额度协同锁定的批量判定：区分按发动（抽样前实扣）与按成功（抽样前逻辑预占、自然失败释放、成功实扣）。
+	 * 参数：TryLockBeforeRoll - 抽样前仲裁并返回锁定状态；FinalizeAfterRoll - 仅对 ReservedOnSuccess 在抽样后转实扣或释放。
+	 * 返回值：全部合法来源结算无错返回 true；出现汇总冲突或实扣异常返回 false 并填 OutError。
+	 */
+	bool EvaluateHookBatch(
+		const TArray<FHKProbSourceSpec>& Sources,
+		const FHKProbOpportunityContext& Ctx,
+		FHeroKillBattleRng& Rng,
+		TFunctionRef<EHKProbQuotaLockResult(const FHKProbSourceSpec&)> TryLockBeforeRoll,
+		TFunctionRef<bool(const FHKProbSourceSpec&, bool, FString&)> FinalizeAfterRoll,
 		TArray<FHKProbJudgmentRecord>& OutNewRecords,
 		FString& OutError);
 

@@ -163,7 +163,7 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	TArray<FHKProbSourceSpec> LocalProbSources;
 	TArray<FHKAtomicFactRecord> LocalOpeningFacts;
 	if (!InitializeStartLoadouts(Config, LocalRegistry, LocalCommitSeq, LocalListeners, LocalLoadout, OutError)
-		|| !InitializeStartSealsAndProb(Config, LocalPlayers.Num(), LocalRegistry, LocalCommitSeq, LocalSealLinkage, LocalProbSources, OutError)
+		|| !InitializeStartSealsAndProb(Config, LocalPlayers.Num(), LocalRegistry, LocalLoadout, LocalListeners, LocalCommitSeq, LocalSealLinkage, LocalProbSources, OutError)
 		|| !PrepareOpeningStateAndFacts(Config, LocalPlayers, LocalZones, LocalRegistry, LocalCommitSeq, LocalNextFactId,
 			LocalActiveSkills, LocalActiveSkillSourceIds, LocalOpeningFacts, OutError))
 	{
@@ -250,6 +250,7 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	SealLinkage = MoveTemp(LocalSealLinkage);
 	LoadoutRuntime = MoveTemp(LocalLoadout);
 	NextLoadoutRollForce = EHeroKillPermyriadForce::None;
+	PendingOnSuccessQuotaReservations.Reset();
 	RegisteredProbSources = MoveTemp(LocalProbSources);
 	LastAppendedEffectsExecuted.Reset();
 	LastAppendedEffectsStopReason.Reset();

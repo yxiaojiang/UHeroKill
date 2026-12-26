@@ -50,11 +50,22 @@ struct HEROKILLCORE_API FHKLoadoutSkillInstance
 	TArray<FHKLoadoutContributor> Contributors;
 };
 
+/** 配装技能针对单条历史事实的四角色分离解析结果（候选、确认、费用后重验、效果与诊断唯一共用）。 */
+struct HEROKILLCORE_API FHKLoadoutEventRoles
+{
+	bool bSubscriberEligible = false;          // 角色 1：监听订阅者是否具备本次触发资格
+	int32 EventParticipantSeat = INDEX_NONE;   // 角色 2：事件参与目标（如 H02/H08 终伤席、H09 伤害原来源、A14 对侧席）
+	int32 SupportTargetScopeSeat = INDEX_NONE; // 角色 3：辅印 Target 作用域匹配席（按事件目标生效）
+	int32 EffectBeneficiarySeat = INDEX_NONE;  // 角色 4：效果受益席（Self/None 归持有者，Other 归事件参与目标）
+	bool bRequireBeneficiaryAlive = false;     // 是否要求效果受益席在触发时存活
+};
+
 /** 某个技能实例针对某个事件目标求出的唯一有效定义；确认时整份锁定，费用、阈值与收益都取自它。 */
 struct HEROKILLCORE_API FHKEffectiveSkill
 {
 	int32 OwnerSeat = INDEX_NONE;
-	int32 TargetSeat = INDEX_NONE;
+	int32 TargetSeat = INDEX_NONE;             // 辅印 Target 作用域与事件参与目标席位
+	int32 EffectBeneficiarySeat = INDEX_NONE;  // 效果受益席（与事件参与目标解耦，INDEX_NONE 时按规则推导）
 	uint64 SourceInstanceId = 0ULL;
 	uint32 SourceGeneration = 0U;
 	FHeroKillSkillDefinition Definition;
@@ -66,10 +77,15 @@ struct HEROKILLCORE_API FHKEffectiveSkill
 	/** 发动时需要玩家选出的牌张总数。 */
 	int32 GetTotalCostCount() const { return Definition.Cost.CardCount + Definition.Cost.DiscardCount; }
 
-	/** 效果落点：无目标规则或本次没有事件目标时落在持有者自身。 */
+	/** 效果落点：优先返回四角色解析出的受益席；未显式设置时按目标规则归属持有者或事件目标。 */
 	int32 GetEffectSeat() const
 	{
-		return (Definition.TargetRule == TEXT("None") || TargetSeat == INDEX_NONE) ? OwnerSeat : TargetSeat;
+		if (EffectBeneficiarySeat != INDEX_NONE)
+		{
+			return EffectBeneficiarySeat;
+		}
+		return (Definition.TargetRule == TEXT("None") || Definition.TargetRule == TEXT("Self") || TargetSeat == INDEX_NONE)
+			? OwnerSeat : TargetSeat;
 	}
 };
 
@@ -149,6 +165,13 @@ public:
 
 	/** 按当前有效来源生成本席辅印诊断：阵亡席位辅印失活、没有匹配技能，或匹配了但没有效果读取该数值参数。 */
 	TArray<FHeroKillSealBindingDiagnostic> GetBindingDiagnostics(int32 Seat, int32 TargetSeat, const FHKSourceRegistry& Registry, FIsSeatAlive IsAlive) const;
+
+	/**
+	 * 唯一四角色分离解析器：解耦监听订阅者、事件参与目标、辅印 Target 作用域与效果受益席。
+	 * 参数：OwnerSeat - 技能持有者席位；Def - 技能静态定义；Fact - 当前历史原子事实。
+	 * 返回值：四角色解析结果；当持有者不具备该时刻参与资格时 bSubscriberEligible 为 false。
+	 */
+	static FHKLoadoutEventRoles ResolveEventRoles(int32 OwnerSeat, const FHeroKillSkillDefinition& Def, const FHKAtomicFactRecord& Fact);
 
 private:
 	/** 已匹配技能并套用等级参数的一条辅印修正。 */

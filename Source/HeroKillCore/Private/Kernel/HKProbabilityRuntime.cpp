@@ -168,7 +168,14 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 	TArray<FHKProbJudgmentRecord>& OutNewRecords,
 	FString& OutError)
 {
-	return EvaluateHookBatch(Sources, Ctx, Rng, [](const FHKProbSourceSpec&) { return true; }, OutNewRecords, OutError);
+	return EvaluateHookBatch(
+		Sources,
+		Ctx,
+		Rng,
+		[](const FHKProbSourceSpec&) { return EHKProbQuotaLockResult::ConsumedOnActivate; },
+		[](const FHKProbSourceSpec&, bool, FString&) { return true; },
+		OutNewRecords,
+		OutError);
 }
 
 bool FHKProbabilityRuntime::EvaluateHookBatch(
@@ -176,6 +183,28 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 	const FHKProbOpportunityContext& Ctx,
 	FHeroKillBattleRng& Rng,
 	TFunctionRef<bool(const FHKProbSourceSpec&)> TryLockQuota,
+	TArray<FHKProbJudgmentRecord>& OutNewRecords,
+	FString& OutError)
+{
+	return EvaluateHookBatch(
+		Sources,
+		Ctx,
+		Rng,
+		[&TryLockQuota](const FHKProbSourceSpec& Spec)
+		{
+			return TryLockQuota(Spec) ? EHKProbQuotaLockResult::ConsumedOnActivate : EHKProbQuotaLockResult::Denied;
+		},
+		[](const FHKProbSourceSpec&, bool, FString&) { return true; },
+		OutNewRecords,
+		OutError);
+}
+
+bool FHKProbabilityRuntime::EvaluateHookBatch(
+	const TArray<FHKProbSourceSpec>& Sources,
+	const FHKProbOpportunityContext& Ctx,
+	FHeroKillBattleRng& Rng,
+	TFunctionRef<EHKProbQuotaLockResult(const FHKProbSourceSpec&)> TryLockBeforeRoll,
+	TFunctionRef<bool(const FHKProbSourceSpec&, bool, FString&)> FinalizeAfterRoll,
 	TArray<FHKProbJudgmentRecord>& OutNewRecords,
 	FString& OutError)
 {
@@ -246,8 +275,9 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 			continue;
 		}
 
-		// 同批多条处理器可能共享一个来源实例的限次，必须在抽样前逐条锁定，不能整批判完再扣。
-		if (!TryLockQuota(Spec))
+		// 同批多条处理器可能共享同一来源实例额度：按发动在抽样前实扣，按成功在抽样前逻辑预占。
+		const EHKProbQuotaLockResult LockResult = TryLockBeforeRoll(Spec);
+		if (LockResult == EHKProbQuotaLockResult::Denied)
 		{
 			continue;
 		}
@@ -265,10 +295,23 @@ bool FHKProbabilityRuntime::EvaluateHookBatch(
 		TArray<FHeroKillIndependentRecord> IndepRecords;
 		if (!FHeroKillProbPipeline::TryResolveIndependent(Rng, { IndepSrc }, TempStats, IndepRecords, OutError) || IndepRecords.Num() != 1)
 		{
+			if (LockResult == EHKProbQuotaLockResult::ReservedOnSuccess)
+			{
+				FString ReleaseErr;
+				FinalizeAfterRoll(Spec, false, ReleaseErr);
+			}
 			return false;
 		}
 		const uint64 DrawsAfter = Rng.GetStreamConsumedDraws(EHeroKillRngStream::Skill);
 		const FHeroKillIndependentRecord& Res = IndepRecords[0];
+
+		if (LockResult == EHKProbQuotaLockResult::ReservedOnSuccess)
+		{
+			if (!FinalizeAfterRoll(Spec, Res.bSuccess, OutError))
+			{
+				return false;
+			}
+		}
 
 		FHKProbJudgmentRecord Rec;
 		Rec.JudgmentKey = JKey;

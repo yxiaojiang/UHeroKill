@@ -9,7 +9,10 @@ bool FHKBattleFlowKernel::TryBindAndValidateProbSource(
 	const FHKProbSourceSpec& Spec,
 	int32 LocalSeatCount,
 	FHKSourceRegistry& TargetRegistry,
+	const FHKLoadoutRuntime& TargetLoadout,
 	const FHKSealLinkageRuntime& TargetSealLinkage,
+	const TMap<uint64, FHKFlowListenerSpec>& TargetListeners,
+	FHKLoadoutRuntime::FIsSeatAlive IsAlive,
 	uint64& InOutCommitSeq,
 	const TArray<FHKProbSourceSpec>& ExistingSources,
 	FHKProbSourceSpec& OutBound,
@@ -93,12 +96,9 @@ bool FHKBattleFlowKernel::TryBindAndValidateProbSource(
 			OutError = TEXT("显式概率来源的席位、技能名或世代与注册表不一致");
 			return false;
 		}
-		const int32 EffTurnLimit = Inst->Spec.SkillId.IsEmpty()
-			? Inst->Spec.LimitPerTurn
-			: FMath::Max(0, TargetSealLinkage.ResolveEffectiveSnapshot(
-				Inst->Spec.OwnerSeat, Inst->Spec.SkillId, Inst->Spec.LimitPerTurn, 0, Inst->Spec.bMandatory, TargetRegistry).EffectiveLimitPerTurn);
-		if ((Inst->Spec.LimitPerMatch > 0 && Inst->UsedThisMatch >= Inst->Spec.LimitPerMatch)
-			|| (EffTurnLimit > 0 && Inst->UsedThisTurn >= EffTurnLimit))
+		const FHKSourceQuotaPolicy Policy = ResolveSourceQuotaPolicyWithState(
+			*Inst, TargetRegistry, TargetLoadout, TargetSealLinkage, TargetListeners, IsAlive);
+		if (!HasAvailableQuotaForPolicy(*Inst, Policy))
 		{
 			OutError = TEXT("显式概率来源限次已耗尽");
 			return false;
@@ -111,6 +111,8 @@ bool FHKBattleFlowKernel::InitializeStartSealsAndProb(
 	const FHKBattleFlowStartConfig& Config,
 	int32 LocalSeatCount,
 	FHKSourceRegistry& LocalRegistry,
+	const FHKLoadoutRuntime& LocalLoadout,
+	const TMap<uint64, FHKFlowListenerSpec>& LocalListeners,
 	uint64& InOutLocalCommitSeq,
 	FHKSealLinkageRuntime& OutLocalSealLinkage,
 	TArray<FHKProbSourceSpec>& OutLocalProbSources,
@@ -132,10 +134,13 @@ bool FHKBattleFlowKernel::InitializeStartSealsAndProb(
 	}
 
 	OutLocalProbSources.Reserve(Config.ProbSources.Num());
+	const auto StartSeatAlive = [LocalSeatCount](int32 Seat) { return Seat >= 0 && Seat < LocalSeatCount; };
 	for (const FHKProbSourceSpec& PSpec : Config.ProbSources)
 	{
 		FHKProbSourceSpec BoundP;
-		if (!TryBindAndValidateProbSource(PSpec, LocalSeatCount, LocalRegistry, OutLocalSealLinkage, InOutLocalCommitSeq, OutLocalProbSources, BoundP, OutError))
+		if (!TryBindAndValidateProbSource(
+			PSpec, LocalSeatCount, LocalRegistry, LocalLoadout, OutLocalSealLinkage, LocalListeners,
+			StartSeatAlive, InOutLocalCommitSeq, OutLocalProbSources, BoundP, OutError))
 		{
 			return false;
 		}
@@ -237,78 +242,6 @@ bool FHKBattleFlowKernel::PrepareOpeningStateAndFacts(
 	return true;
 }
 
-bool FHKBattleFlowKernel::TryBindSeatSealLoadout(
-	int32 OwnerSeat,
-	const TArray<FHKSealSlotBinding>& Bindings,
-	FString& OutError)
-{
-	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
-	{
-		OutError = TEXT("对局未开始或已结束，无法绑定主辅印");
-		return false;
-	}
-	if (!Players.IsValidIndex(OwnerSeat))
-	{
-		OutError = TEXT("席位越界，拒绝主辅印装载");
-		return false;
-	}
-	// 运行期换装同样校验独立辅印与本席活跃显式概率来源的同组冲突，冲突时写前零副作用拒绝。
-	for (const FHKSealSlotBinding& B : Bindings)
-	{
-		if (B.Quadrant != EHKSealQuadrant::IndependentSupportSeal || B.IndependentHookKind == EHKProbHookKind::None)
-		{
-			continue;
-		}
-		for (const FHKProbSourceSpec& Existing : RegisteredProbSources)
-		{
-			if (Existing.OwnerSeat != OwnerSeat)
-			{
-				continue;
-			}
-			if (Existing.SourceInstanceId != 0ULL)
-			{
-				const FHKSourceInstance* ExInst = Registry.FindInstance(Existing.SourceInstanceId);
-				if (!ExInst || !ExInst->bActive || !ExInst->bOwnerAlive || ExInst->SourceGeneration != Existing.SourceGeneration)
-				{
-					continue;
-				}
-			}
-			if (FHKSealLinkageRuntime::AreProbHooksConflicting(Existing.HookKind, Existing.RequiredEffectiveCardId, B.IndependentHookKind, B.IndependentRequiredEffectiveCardId))
-			{
-				OutError = FString::Printf(TEXT("座位 %d 独立辅印与已有活跃概率来源同组冲突（Hook=%d，Seal=%s）"),
-					OwnerSeat, static_cast<int32>(B.IndependentHookKind), *B.SealId);
-				return false;
-			}
-		}
-	}
-	return SealLinkage.TryBindSeatLoadoutAtomic(OwnerSeat, Bindings, Registry, NextCommitSeq, OutError);
-}
-
-bool FHKBattleFlowKernel::TrySwapSeatSupportSlots(
-	int32 OwnerSeat,
-	int32 SlotA,
-	int32 SlotB,
-	FString& OutError)
-{
-	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
-	{
-		OutError = TEXT("对局未开始或已结束，无法交换辅印槽位");
-		return false;
-	}
-	return SealLinkage.TrySwapSupportSlots(OwnerSeat, SlotA, SlotB, OutError);
-}
-
-FHKSealEffectiveSnapshot FHKBattleFlowKernel::ResolveSeatSkillSnapshot(
-	int32 OwnerSeat,
-	const FString& SkillId,
-	int32 BaseLimitPerTurn,
-	int32 BaseCostDiscardCount,
-	bool bIsMandatorySkill) const
-{
-	return SealLinkage.ResolveEffectiveSnapshot(
-		OwnerSeat, SkillId, BaseLimitPerTurn, BaseCostDiscardCount, bIsMandatorySkill, Registry);
-}
-
 bool FHKBattleFlowKernel::TryRegisterCombatProbSource(
 	const FHKProbSourceSpec& Spec,
 	uint64& OutSourceInstanceId,
@@ -329,7 +262,9 @@ bool FHKBattleFlowKernel::TryRegisterCombatProbSource(
 	}
 
 	FHKProbSourceSpec Bound;
-	if (!TryBindAndValidateProbSource(Spec, SeatCount, Registry, SealLinkage, NextCommitSeq, RegisteredProbSources, Bound, OutError))
+	if (!TryBindAndValidateProbSource(
+		Spec, SeatCount, Registry, LoadoutRuntime, SealLinkage, ListenersBySourceId,
+		[this](int32 Seat) { return IsSeatAlive(Seat); }, NextCommitSeq, RegisteredProbSources, Bound, OutError))
 	{
 		return false;
 	}
@@ -419,11 +354,16 @@ bool FHKBattleFlowKernel::EvaluateCombatProbBatchWithQuota(
 	TArray<FHKProbJudgmentRecord>& OutNewRecs)
 {
 	FString ProbErr;
-	const auto TryLockQuota = [this](const FHKProbSourceSpec& Spec)
+	const int32 TargetSeat = ProbCtx.DefenderSeat;
+	const auto TryLockBeforeRoll = [this, TargetSeat](const FHKProbSourceSpec& Spec)
 	{
-		return Spec.SourceInstanceId == 0ULL || TryConsumeSourceQuota(Spec.SourceInstanceId, Spec.SourceGeneration);
+		return TryLockProbQuotaBeforeRoll(Spec, nullptr, TargetSeat);
 	};
-	if (!ProbRuntime.EvaluateHookBatch(BatchSources, ProbCtx, Rng, TryLockQuota, OutNewRecs, ProbErr))
+	const auto FinalizeAfterRoll = [this, TargetSeat](const FHKProbSourceSpec& Spec, bool bSuccess, FString& Err)
+	{
+		return FinalizeProbQuotaAfterRoll(Spec, bSuccess, Err, nullptr, TargetSeat);
+	};
+	if (!ProbRuntime.EvaluateHookBatch(BatchSources, ProbCtx, Rng, TryLockBeforeRoll, FinalizeAfterRoll, OutNewRecs, ProbErr))
 	{
 		SealFault(EHKFaultCode::InternalWriteFailure, FaultTag, ProbErr);
 		return false;

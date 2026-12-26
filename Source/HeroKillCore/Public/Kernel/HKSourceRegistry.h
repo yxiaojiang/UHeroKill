@@ -274,6 +274,20 @@ public:
 	bool TryConsumeQuota(uint64 SourceInstanceId, FString& OutError);
 	/** 按主辅印修正后的有效回合限次消耗额度（EffectiveLimitPerTurn <= 0 时沿用来源自身 LimitPerTurn）。 */
 	bool TryConsumeQuotaWithLimit(uint64 SourceInstanceId, int32 EffectiveLimitPerTurn, FString& OutError);
+	/**
+	 * 按统一仲裁口径消耗来源额度（完整校验有效回合上限、整局上限、压零标记与重置时点）。
+	 * 参数：SourceInstanceId - 来源实例号；TurnCap/MatchCap - 有效上限（<=0 且未压零表示不限次）；
+	 *       bTurnZeroed/bMatchZeroed - 有限上限被压至 0 标记；bMatchResetTiming - 回合窗口是否按整局计次核算。
+	 * 返回值：核验通过并扣次返回 true；额度不足或实例不存在返回 false 且零写入。
+	 */
+	bool TryConsumeQuotaWithPolicy(
+		uint64 SourceInstanceId,
+		int32 TurnCap,
+		bool bTurnZeroed,
+		int32 MatchCap,
+		bool bMatchZeroed,
+		bool bMatchResetTiming,
+		FString& OutError);
 	void ResetTurnQuotas();
 
 	/** 主收集入口（支持按点/按实体/按批/按目标项展开机会键）。 */

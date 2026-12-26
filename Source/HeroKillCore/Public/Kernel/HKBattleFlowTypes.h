@@ -515,3 +515,27 @@ struct HEROKILLCORE_API FHKBattleFlowStartConfig
 	TMap<int32, TArray<FHKSealSlotBinding>> SeatSealLoadouts; // 开局按席原子装载的主辅印四象限配装（任一失败整局开局零副作用拒绝）
 	TArray<FHKProbSourceSpec> ProbSources; // 开局登记的战斗概率来源（精准/盾/强化/杀之贪/吸血/杀之卸/霸王弓/伤之仇/伤之卸/群攻等）
 };
+
+/** 来源实例当前生效的统一额度仲裁口径（全内核唯一判定源，涵盖静态来源、手工主辅印与正式配装）。 */
+struct HEROKILLCORE_API FHKSourceQuotaPolicy
+{
+	int32 EffectiveTurnLimit = 0;   // 有效回合上限；<=0 且未压零表示不限次
+	int32 EffectiveMatchLimit = 0;  // 有效整局上限；<=0 且未压零表示不限次
+	bool bTurnLimitZeroed = false;  // 有限回合上限被辅印减至 0，按已耗尽处理
+	bool bMatchLimitZeroed = false; // 有限整局上限被辅印减至 0，按已耗尽处理
+	EHeroKillSkillResetTiming ResetTiming = EHeroKillSkillResetTiming::Turn;
+	EHeroKillSkillCountPolicy CountPolicy = EHeroKillSkillCountPolicy::OnActivate;
+};
+
+/** 某席位一次用牌或主动技能动作的统一支付后修正视图（汇聚攻击范围、距离、目标数、限次与伤害修正）。 */
+struct HEROKILLCORE_API FHKSeatActionModifiers
+{
+	int32 ExtraAttackRange = 0;       // 攻击范围修正（来自 Distance/AttackRange 辅印或手工快照）
+	int32 ExtraDistanceAllowance = 0; // 锦囊距离上限放宽/收紧量
+	int32 TargetCountDelta = 0;       // 目标数量上限增量（负值可将单目标压至 0 并拒绝）
+	int32 BaseStrikeLimit = 1;        // 主动出杀基础回合限次
+	int32 DamageDelta = 0;            // 附带基础伤害增量
+	int32 EffectiveCostDiscardCount = 0;
+	FHKSealEffectiveSnapshot LegacySealSnapshot;   // 手工主辅印快照（非正式配装路径兼容）
+	TOptional<FHKEffectiveSkill> LoadoutEffective; // 正式配装来源的唯一有效技能定义
+};

@@ -65,10 +65,15 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 	}
 	const FHKSealEffectiveSnapshot ActiveSnap = SealLinkage.ResolveEffectiveSnapshot(
 		ActorSeat, SkillId, ResolvedSpec.LimitPerTurn, ResolvedSpec.CostDiscardCount, ResolvedSpec.bMandatory, Registry);
-	const int32 EffLimit = FMath::Max(0, ActiveSnap.EffectiveLimitPerTurn);
-	if (!HasAvailableQuotaWithSeals(*Inst) || (EffLimit > 0 && Inst->UsedThisTurn >= EffLimit))
+	const FHKSeatActionModifiers ActionMods = ResolveSeatActionModifiers(ActorSeat, SkillId, ResolvedSrcId, TargetSeat, TSet<int32>(CostCardIds));
+	if (!HasAvailableQuotaWithSeals(*Inst))
 	{
 		OutError = TEXT("主动技能次数额度已用尽");
+		return false;
+	}
+	if (1LL + static_cast<int64>(ActionMods.TargetCountDelta) <= 0LL)
+	{
+		OutError = TEXT("目标数量修正后无合法目标");
 		return false;
 	}
 	if (!IsSeatAlive(TargetSeat) || (ResolvedSpec.bSelfTargetOnly && TargetSeat != ActorSeat))
@@ -145,7 +150,7 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 		return false;
 	}
 	ConsumeReservedBudgetSlots(1);
-	if (!Registry.TryConsumeQuotaWithLimit(ResolvedSrcId, EffLimit, OutError))
+	if (!TryConsumeSourceQuotaUnified(ResolvedSrcId, Inst->SourceGeneration, OutError))
 	{
 		if (bCostNeedsWin)
 		{
@@ -186,6 +191,15 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 
 bool FHKBattleFlowKernel::TryActivateLoadoutSkill(int32 ActorSeat, const FHKSourceInstance& Inst, const TArray<int32>& CostCardIds, int32 TargetSeat, FString& OutError)
 {
+	const FHKSeatActionModifiers ActionMods = ResolveSeatActionModifiers(
+		ActorSeat, Inst.Spec.SkillId, Inst.SourceInstanceId, TargetSeat, TSet<int32>(CostCardIds));
+	if (ActionMods.LoadoutEffective.IsSet()
+		&& ActionMods.LoadoutEffective->Definition.TargetRule != TEXT("None")
+		&& 1LL + static_cast<int64>(ActionMods.TargetCountDelta) <= 0LL)
+	{
+		OutError = TEXT("目标数量修正后无合法目标");
+		return false;
+	}
 	FHKEffectiveSkill Effective;
 	if (!EvaluateLoadoutSkill(Inst, TargetSeat, Effective, OutError))
 	{

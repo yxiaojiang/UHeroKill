@@ -276,15 +276,29 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			return false;
 		}
 	}
+	const int32 FirstTrickTarget = EffectiveTargetSeats.Num() > 0 ? EffectiveTargetSeats[0] : INDEX_NONE;
+	const TSet<int32> ExcludedBacking(Input.BackingCardIds);
+	const FString TrickSkillKey = Input.SourceKey.IsEmpty() ? ResolvedCardId : Input.SourceKey;
+	const FHKSeatActionModifiers TrickMods = ResolveSeatActionModifiers(
+		Input.ActorSeat, TrickSkillKey, MatchedAuthSourceId, FirstTrickTarget, ExcludedBacking);
 	if (EffectiveTargetSeats.Num() == 0)
 	{
 		OutError = TEXT("锦囊必须至少指定 1 名合法存活目标");
 		return false;
 	}
-	if (RuleSpec.bSingleTargetOnly && EffectiveTargetSeats.Num() != 1)
+	if (RuleSpec.bSingleTargetOnly)
 	{
-		OutError = TEXT("该锦囊牌定义仅允许指定 1 名合法目标，写前拒绝");
-		return false;
+		const int64 EffMaxTargets = 1LL + static_cast<int64>(TrickMods.TargetCountDelta);
+		if (EffMaxTargets <= 0LL)
+		{
+			OutError = TEXT("目标数量修正后无合法目标");
+			return false;
+		}
+		if (EffectiveTargetSeats.Num() > EffMaxTargets)
+		{
+			OutError = TEXT("该锦囊牌定义目标数量超过允许上限，写前拒绝");
+			return false;
+		}
 	}
 	if (RuleSpec.FixedAmount > 0 && Input.Amount != RuleSpec.FixedAmount)
 	{
@@ -329,11 +343,11 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 		if (RuleSpec.MaxDistance > 0)
 		{
-			const TSet<int32> ExcludedBacking(Input.BackingCardIds);
 			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Input.ActorSeat, RawTarget, ExcludedBacking);
-			if (Dist > RuleSpec.MaxDistance)
+			const int32 EffMaxDist = FMath::Max(1, RuleSpec.MaxDistance + TrickMods.ExtraDistanceAllowance);
+			if (Dist > EffMaxDist)
 			{
-				OutError = FString::Printf(TEXT("锦囊目标超出真实牌定义距离上限（实际 %d > 上限 %d），写前拒绝"), Dist, RuleSpec.MaxDistance);
+				OutError = FString::Printf(TEXT("锦囊目标超出真实牌定义距离上限（实际 %d > 上限 %d），写前拒绝"), Dist, EffMaxDist);
 				return false;
 			}
 		}

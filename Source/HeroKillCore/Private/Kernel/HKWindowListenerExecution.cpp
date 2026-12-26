@@ -33,10 +33,10 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 		return true;
 	}
 	const FHKSourceInstance* QuotaInst = Registry.FindInstance(Cand.SourceInstanceId);
-	const int32 EffListenerLimit = QuotaInst ? GetEffectiveTurnLimitForInstance(*QuotaInst) : 0;
+	const bool bAllowHistSnap = Cand.bHistoricalDeathException || Cand.bHistoricalLeaveException;
 	if (!Spec.bCountOnSuccessOnly)
 	{
-		if (!Registry.TryConsumeQuotaWithLimit(Cand.SourceInstanceId, EffListenerLimit, IgnoredErr))
+		if (!TryConsumeSourceQuotaUnified(Cand.SourceInstanceId, Cand.SourceGeneration, IgnoredErr, nullptr, INDEX_NONE, bAllowHistSnap))
 		{
 			return true;
 		}
@@ -271,9 +271,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 	if (Spec.bCountOnSuccessOnly && bActionSucceeded)
 	{
-		const FHKSourceInstance* PostQuotaInst = Registry.FindInstance(Cand.SourceInstanceId);
-		const int32 PostEffLimit = PostQuotaInst ? GetEffectiveTurnLimitForInstance(*PostQuotaInst) : 0;
-		Registry.TryConsumeQuotaWithLimit(Cand.SourceInstanceId, PostEffLimit, IgnoredErr);
+		TryConsumeSourceQuotaUnified(Cand.SourceInstanceId, Cand.SourceGeneration, IgnoredErr, nullptr, INDEX_NONE, bAllowHistSnap);
 	}
 	return true;
 }

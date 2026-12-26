@@ -22,11 +22,16 @@ namespace HKLoadoutAssemblyInternal
 		}
 	}
 
-	/** 按时刻决定“谁的技能会被触发”：受伤类看最终受伤者，回复类看受影响者，其余看行动者。 */
+	/** 按时刻决定注册表初筛订阅关系：H02 与 A14 攻防双侧均可监听，由四角色解析器精确判别资格。 */
 	EHKSubscriptionRelation GetRelationForMoment(EHKAtomicMoment Moment)
 	{
 		switch (Moment)
 		{
+		case EHKAtomicMoment::H02:
+		case EHKAtomicMoment::A14:
+			return EHKSubscriptionRelation::AnySeat;
+		case EHKAtomicMoment::H08:
+			return EHKSubscriptionRelation::OriginalSource;
 		case EHKAtomicMoment::H09:
 		case EHKAtomicMoment::L01:
 		case EHKAtomicMoment::L09:
@@ -652,9 +657,10 @@ bool FHKLoadoutRuntime::EvaluateCondition(
 		{
 			return true;
 		}
-		if (Effective.TargetSeat != INDEX_NONE)
+		const int32 CheckSeat = Effective.EffectBeneficiarySeat != INDEX_NONE ? Effective.EffectBeneficiarySeat : Effective.TargetSeat;
+		if (CheckSeat != INDEX_NONE)
 		{
-			return IsAlive(Effective.TargetSeat) && HKLoadoutAssemblyInternal::IsTargetAllowed(Rule, Effective.OwnerSeat, Effective.TargetSeat);
+			return IsAlive(CheckSeat) && HKLoadoutAssemblyInternal::IsTargetAllowed(Rule, Effective.OwnerSeat, CheckSeat);
 		}
 		// 没有事件目标时效果落在持有者自身，只要求持有者存活；目标规则由受理入口另行核验。
 		return IsAlive(Effective.OwnerSeat);
@@ -729,9 +735,15 @@ bool FHKLoadoutRuntime::ResolveEffectiveSkill(
 		}
 	}
 
-	Def.SealAttackRangeDelta = static_cast<int32>(FMath::Clamp<int64>(
-		NumericDeltas.FindRef(TEXT("Distance")) + NumericDeltas.FindRef(TEXT("AttackRange")), MIN_int32, MAX_int32));
-	Def.SealTargetCountDelta = static_cast<int32>(FMath::Clamp<int64>(NumericDeltas.FindRef(TEXT("TargetCount")), MIN_int32, MAX_int32));
+	const bool bConsumesDistance = FHeroKillSkillCapabilityQuery::DoesSkillConsumeNumericParamForCards(&Catalog.CardsById, Def, TEXT("Distance"))
+		|| FHeroKillSkillCapabilityQuery::DoesSkillConsumeNumericParamForCards(&Catalog.CardsById, Def, TEXT("AttackRange"));
+	Def.SealAttackRangeDelta = bConsumesDistance
+		? static_cast<int32>(FMath::Clamp<int64>(NumericDeltas.FindRef(TEXT("Distance")) + NumericDeltas.FindRef(TEXT("AttackRange")), MIN_int32, MAX_int32))
+		: 0;
+	const bool bConsumesTargetCount = FHeroKillSkillCapabilityQuery::DoesSkillConsumeNumericParamForCards(&Catalog.CardsById, Def, TEXT("TargetCount"));
+	Def.SealTargetCountDelta = bConsumesTargetCount
+		? static_cast<int32>(FMath::Clamp<int64>(NumericDeltas.FindRef(TEXT("TargetCount")), MIN_int32, MAX_int32))
+		: 0;
 	for (FHeroKillEffectSpec& Effect : Def.Effects)
 	{
 		// 摸牌与回复缺省值为 1，先补出缺省参数再叠加增量。

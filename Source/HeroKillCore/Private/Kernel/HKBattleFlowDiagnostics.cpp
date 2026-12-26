@@ -249,47 +249,6 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	return View;
 }
 
-int32 FHKBattleFlowKernel::GetEffectiveTurnLimitForInstance(const FHKSourceInstance& Inst) const
-{
-	if (Inst.Spec.SkillId.IsEmpty())
-	{
-		return Inst.Spec.LimitPerTurn;
-	}
-	return FMath::Max(0, SealLinkage.ResolveEffectiveSnapshot(
-		Inst.Spec.OwnerSeat, Inst.Spec.SkillId, Inst.Spec.LimitPerTurn, 0, Inst.Spec.bMandatory, Registry).EffectiveLimitPerTurn);
-}
-
-bool FHKBattleFlowKernel::HasAvailableQuotaWithSeals(const FHKSourceInstance& Inst) const
-{
-	if (Inst.Spec.LimitPerMatch > 0 && Inst.UsedThisMatch >= Inst.Spec.LimitPerMatch)
-	{
-		return false;
-	}
-	const int32 EffTurnLimit = GetEffectiveTurnLimitForInstance(Inst);
-	// 基础有限次却被减至 0 属于额度耗尽；只有基础本就为 0 才表示不限次。
-	if (Inst.Spec.LimitPerTurn > 0 && EffTurnLimit <= 0)
-	{
-		return false;
-	}
-	if (EffTurnLimit > 0 && Inst.UsedThisTurn >= EffTurnLimit)
-	{
-		return false;
-	}
-	return true;
-}
-
-bool FHKBattleFlowKernel::TryConsumeSourceQuota(uint64 SourceInstanceId, uint32 SourceGeneration)
-{
-	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
-	if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != SourceGeneration
-		|| !Inst->DisableTokens.IsEmpty() || !HasAvailableQuotaWithSeals(*Inst))
-	{
-		return false;
-	}
-	FString IgnoredError;
-	return Registry.TryConsumeQuotaWithLimit(SourceInstanceId, GetEffectiveTurnLimitForInstance(*Inst), IgnoredError);
-}
-
 bool FHKBattleFlowKernel::HasAnyNullifyAuthSource(int32 Seat) const
 {
 	for (const FHKSourceInstance& Inst : Registry.GetAllInstances())

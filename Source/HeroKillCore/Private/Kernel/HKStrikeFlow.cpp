@@ -47,6 +47,14 @@ bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint
 	return BeginStrikeInternal(Input, false, OutRootEventId, OutError);
 }
 
+bool FHKBattleFlowKernel::PreviewStrikeEligibility(const FHKStrikeActionInput& Input, FString& OutError) const
+{
+	FString IgnoredStrikeDefKey;
+	uint64 IgnoredMatchedAuthId = 0ULL;
+	FHKSeatActionModifiers IgnoredMods;
+	return ValidateStrikePrecheck(Input, false, false, 0ULL, false, IgnoredStrikeDefKey, IgnoredMatchedAuthId, IgnoredMods, OutError);
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 bool FHKBattleFlowKernel::TestOnly_BeginStrikeWithWhitelist(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
@@ -54,10 +62,22 @@ bool FHKBattleFlowKernel::TestOnly_BeginStrikeWithWhitelist(const FHKStrikeActio
 }
 #endif
 
-bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError,
-	FTrickContext* PendingCollateral, uint64 TrustedOpportunitySeq, bool bSkipAuthQuotaCheck)
+bool FHKBattleFlowKernel::ValidateStrikePrecheck(
+	const FHKStrikeActionInput& Input,
+	bool bInternalCall,
+	bool bAllowCollateralOpenReq,
+	uint64 TrustedOpportunitySeq,
+	bool bSkipAuthQuotaCheck,
+	FString& OutStrikeDefKey,
+	uint64& OutMatchedAuthId,
+	FHKSeatActionModifiers& OutMods,
+	FString& OutError) const
 {
-	OutRootEventId = 0ULL;
+	OutStrikeDefKey.Reset();
+	OutMatchedAuthId = 0ULL;
+	OutMods = FHKSeatActionModifiers();
+	OutError.Reset();
+
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
 		OutError = TEXT("对局未开始或已结束，无法发起攻击");
@@ -67,8 +87,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	{
 		return false;
 	}
-	if (OpenRequest.bOpen && !(PendingCollateral && bInternalCall && Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed
-		&& OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield && PendingCollateral->bWaitingDecision))
+	if (OpenRequest.bOpen && !bAllowCollateralOpenReq)
 	{
 		OutError = TEXT("存在未结清开放请求，禁止并发发起新攻击");
 		return false;
@@ -104,7 +123,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		}
 	}
 
-	// R1-02：主动出杀必须校验当前处于出牌阶段且发起者为回合归属席。
+	// 主动出杀必须校验当前处于出牌阶段且发起者为回合归属席。
 	if (Input.UsageKind == EHKStrikeUsageKind::ActivePlay)
 	{
 		if (CurrentPhase != EHeroKillTurnPhase::Play)
@@ -157,7 +176,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 
-	// 校验目标上限与底牌牌种/多底牌转化/零底牌授权来源（统一经 FHKSourceRegistry 校验实例、世代与用途）。
+	// 校验底牌牌种/多底牌转化/零底牌授权来源（统一经 FHKSourceRegistry 校验实例、世代与用途）。
 	EHKSourceAuthPurpose AuthPurpose = EHKSourceAuthPurpose::StrikeActive;
 	if (Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed) AuthPurpose = EHKSourceAuthPurpose::StrikeCollateral;
 	else if (Input.UsageKind == EHKStrikeUsageKind::CounterStrike) AuthPurpose = EHKSourceAuthPurpose::StrikeCounter;
@@ -166,26 +185,9 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	const uint64 CurrentOppSeq = bInternalCall
 		? ((TrustedOpportunitySeq != 0ULL) ? TrustedOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL))
 		: 0ULL;
-	// 汇总攻击席在出杀时的主辅印四象限快照（确认期锁定等级、射程、目标数、回合杀限次与追加子效果）。
-	const FString StrikeSealSkillKey = Input.SourceKey.IsEmpty() ? StrikeDefKey : Input.SourceKey;
-	FHKSealEffectiveSnapshot StrikeSealSnap = SealLinkage.ResolveEffectiveSnapshot(
-		Input.AttackerSeat, StrikeSealSkillKey, 1, 0, false, Registry);
-	if (StrikeSealSnap.SortedModifierKeys.IsEmpty() && StrikeSealSkillKey != TEXT("CARD_STRIKE"))
-	{
-		StrikeSealSnap = SealLinkage.ResolveEffectiveSnapshot(
-			Input.AttackerSeat, TEXT("CARD_STRIKE"), 1, 0, false, Registry);
-	}
 
 	uint64 MatchedAuthSourceId = 0ULL;
 	bool bZeroBackingAuthOk = false;
-	const int32 AllowedMaxTargets = bIsRestrictedExtra
-		? 1
-		: FMath::Max(1, AttProfile.MaxStrikeTargets + StrikeSealSnap.EffectiveExtraMaxTargets);
-	if (Input.TargetSeats.Num() > AllowedMaxTargets)
-	{
-		OutError = FString::Printf(TEXT("目标数量 %d 超过当前允许上限 %d"), Input.TargetSeats.Num(), AllowedMaxTargets);
-		return false;
-	}
 	if (Input.BackingCardIds.Num() == 0)
 	{
 		// 仅监听窗已扣查限次的内部派发跳过限次复查，追杀/借刀等仍执行完整限次核验。
@@ -253,6 +255,33 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		}
 	}
 
+	// 统一支付后修正视图：汇聚正式配装与手工主辅印的距离、攻击范围、目标上限与限次修正。
+	const int32 FirstTargetSeat = Input.TargetSeats.Num() > 0 ? Input.TargetSeats[0] : INDEX_NONE;
+	TSet<int32> ExcludedCards(Input.BackingCardIds);
+	for (int32 CostId : Input.CostCardIds)
+	{
+		ExcludedCards.Add(CostId);
+	}
+	const FString StrikeSealSkillKey = Input.SourceKey.IsEmpty() ? StrikeDefKey : Input.SourceKey;
+	const FHKSeatActionModifiers ActionMods = ResolveSeatActionModifiers(
+		Input.AttackerSeat, StrikeSealSkillKey, MatchedAuthSourceId, FirstTargetSeat, ExcludedCards);
+	const int64 RawMaxTargets = bIsRestrictedExtra
+		? (1LL + static_cast<int64>(ActionMods.TargetCountDelta))
+		: (static_cast<int64>(AttProfile.MaxStrikeTargets) + static_cast<int64>(ActionMods.TargetCountDelta));
+	if (RawMaxTargets <= 0LL)
+	{
+		OutError = TEXT("目标数量修正后无合法目标");
+		return false;
+	}
+	const int32 AllowedMaxTargets = bIsRestrictedExtra
+		? 1
+		: static_cast<int32>(FMath::Min<int64>(RawMaxTargets, static_cast<int64>(MAX_int32)));
+	if (Input.TargetSeats.Num() > AllowedMaxTargets)
+	{
+		OutError = FString::Printf(TEXT("目标数量 %d 超过当前允许上限 %d"), Input.TargetSeats.Num(), AllowedMaxTargets);
+		return false;
+	}
+
 	const FHKCardEffectParamOverride* StrikeDef = CardEffectParamsByCardId.Find(StrikeDefKey);
 	if (StrikeDef && !StrikeDef->bEnabled)
 	{
@@ -260,25 +289,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 
-	// 由规则能力推导攻击参数（内部受限路径可叠加反击无视距离/红杀强命等规则标记，外部玩家输入绝不越权生效）。
 	const bool bEffIgnoreDistance = (bInternalCall && Input.bIgnoreDistance) || AttProfile.bStrikeIgnoreDistance;
-	const bool bEffIgnoreArmor = (bInternalCall && Input.bIgnoreArmor) || AttProfile.bStrikeIgnoreArmor;
-	const bool bEffForceHitByCard = (bInternalCall && Input.bForceHitByCard) || AttProfile.bStrikeForceHitByCard;
-	const bool bEffIsThreeAxe = (bInternalCall && Input.bIsThreeAxe) || AttProfile.bStrikeThreeAxe;
-	const int32 EffRequiredDodgeCount = bEffIsThreeAxe
-		? 2
-		: FMath::Max(1, (bInternalCall && Input.RequiredDodgeCount > 1) ? Input.RequiredDodgeCount : AttProfile.StrikeRequiredDodgeCount);
-	const bool bEffEnablePreventReplace = (bInternalCall && Input.bEnablePreventReplace) || AttProfile.bStrikeEnablePreventReplace;
-	const int32 EffPreventReplaceMaxDiscard = (bInternalCall && Input.bEnablePreventReplace)
-		? FMath::Max(1, Input.PreventReplaceMaxDiscard)
-		: FMath::Max(1, AttProfile.StrikePreventReplaceMaxDiscard);
-	const bool bEffAllowFollowup = (bInternalCall && Input.bAllowFollowupOnFullDodge) || AttProfile.bStrikeAllowFollowupOnFullDodge;
-	const bool bEffAllowForceHit = (bInternalCall && Input.bAllowForceHitOnFullDodge) || AttProfile.bStrikeAllowForceHitOnFullDodge;
-	const int32 EffForceHitExtraDamage = (bInternalCall && Input.bAllowForceHitOnFullDodge)
-		? Input.ForceHitExtraDamage
-		: AttProfile.StrikeForceHitExtraDamage;
-	const TArray<FString> EffAllowedResponses = bInternalCall ? Input.AllowedResponseCardIds : TArray<FString>{};
-
 	// 执行支付前只读预检（C01/A01/M01）：模拟移出虎符/武器/进攻马后重验额度与距离。
 	FHKPaymentPrecheckInput PreIn;
 	PreIn.ActorSeat = Input.AttackerSeat;
@@ -286,8 +297,8 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	PreIn.bIsStrikeIntent = (Input.UsageKind == EHKStrikeUsageKind::ActivePlay);
 	PreIn.bRequireAttackRange = !bEffIgnoreDistance;
 	PreIn.StrikesUsedThisTurn = StrikesUsedThisTurn;
-	PreIn.BaseStrikeLimit = FMath::Max(1, StrikeSealSnap.EffectiveLimitPerTurn);
-	PreIn.ExtraAttackRange = StrikeSealSnap.EffectiveExtraDistance;
+	PreIn.BaseStrikeLimit = ActionMods.BaseStrikeLimit;
+	PreIn.ExtraAttackRange = ActionMods.ExtraAttackRange;
 	PreIn.MinTargets = 1;
 	PreIn.MaxTargets = AllowedMaxTargets;
 	PreIn.TargetSeats = Input.TargetSeats;
@@ -307,6 +318,50 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		OutError = PreRes.RejectReason;
 		return false;
 	}
+
+	OutStrikeDefKey = MoveTemp(StrikeDefKey);
+	OutMatchedAuthId = MatchedAuthSourceId;
+	OutMods = ActionMods;
+	return true;
+}
+
+bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError,
+	FTrickContext* PendingCollateral, uint64 TrustedOpportunitySeq, bool bSkipAuthQuotaCheck)
+{
+	OutRootEventId = 0ULL;
+	const bool bAllowCollateralOpenReq = (PendingCollateral && bInternalCall && Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed
+		&& OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield && PendingCollateral->bWaitingDecision);
+	FString StrikeDefKey;
+	uint64 MatchedAuthSourceId = 0ULL;
+	FHKSeatActionModifiers ActionMods;
+	if (!ValidateStrikePrecheck(Input, bInternalCall, bAllowCollateralOpenReq, TrustedOpportunitySeq, bSkipAuthQuotaCheck,
+		StrikeDefKey, MatchedAuthSourceId, ActionMods, OutError))
+	{
+		return false;
+	}
+
+	const bool bHasSource = !Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U;
+	const FHKSeatCombatProfile AttProfile = GetProfile(Input.AttackerSeat);
+	const FHKCardEffectParamOverride* StrikeDef = CardEffectParamsByCardId.Find(StrikeDefKey);
+
+	// 由规则能力推导攻击参数（内部受限路径可叠加反击无视距离/红杀强命等规则标记，外部玩家输入绝不越权生效）。
+	const bool bEffIgnoreDistance = (bInternalCall && Input.bIgnoreDistance) || AttProfile.bStrikeIgnoreDistance;
+	const bool bEffIgnoreArmor = (bInternalCall && Input.bIgnoreArmor) || AttProfile.bStrikeIgnoreArmor;
+	const bool bEffForceHitByCard = (bInternalCall && Input.bForceHitByCard) || AttProfile.bStrikeForceHitByCard;
+	const bool bEffIsThreeAxe = (bInternalCall && Input.bIsThreeAxe) || AttProfile.bStrikeThreeAxe;
+	const int32 EffRequiredDodgeCount = bEffIsThreeAxe
+		? 2
+		: FMath::Max(1, (bInternalCall && Input.RequiredDodgeCount > 1) ? Input.RequiredDodgeCount : AttProfile.StrikeRequiredDodgeCount);
+	const bool bEffEnablePreventReplace = (bInternalCall && Input.bEnablePreventReplace) || AttProfile.bStrikeEnablePreventReplace;
+	const int32 EffPreventReplaceMaxDiscard = (bInternalCall && Input.bEnablePreventReplace)
+		? FMath::Max(1, Input.PreventReplaceMaxDiscard)
+		: FMath::Max(1, AttProfile.StrikePreventReplaceMaxDiscard);
+	const bool bEffAllowFollowup = (bInternalCall && Input.bAllowFollowupOnFullDodge) || AttProfile.bStrikeAllowFollowupOnFullDodge;
+	const bool bEffAllowForceHit = (bInternalCall && Input.bAllowForceHitOnFullDodge) || AttProfile.bStrikeAllowForceHitOnFullDodge;
+	const int32 EffForceHitExtraDamage = (bInternalCall && Input.bAllowForceHitOnFullDodge)
+		? Input.ForceHitExtraDamage
+		: AttProfile.StrikeForceHitExtraDamage;
+	const TArray<FString> EffAllowedResponses = bInternalCall ? Input.AllowedResponseCardIds : TArray<FString>{};
 
 	const bool bIsNewRoot = !bInternalCall || (FrameStack.Num() == 0);
 	const uint64 ParentEv = bIsNewRoot ? 0ULL : (FrameStack.Num() > 0 ? FrameStack.Last().EventId : CurrentRootEventId);
@@ -402,11 +457,11 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	{
 		Ctx.Input.BaseDamage = StrikeDef->Damage;
 	}
-	if (StrikeSealSnap.TotalNumericDelta != 0)
+	if (ActionMods.DamageDelta != 0)
 	{
-		Ctx.Input.BaseDamage = FMath::Max(1, Ctx.Input.BaseDamage + StrikeSealSnap.TotalNumericDelta);
+		Ctx.Input.BaseDamage = FMath::Max(1, Ctx.Input.BaseDamage + ActionMods.DamageDelta);
 	}
-	Ctx.ConfirmedSealSnapshot = MoveTemp(StrikeSealSnap);
+	Ctx.ConfirmedSealSnapshot = ActionMods.LegacySealSnapshot;
 	Ctx.AppendedEffectCursor = 0;
 	Ctx.EffectiveColor = HKStrikeFlowInternal::DeriveStrikeColor(*this, Zones, Input);
 	uint64 StrikeEvId = 0ULL;

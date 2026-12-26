@@ -49,6 +49,13 @@ public:
 	/** 发起攻击杀（外部仅允许出牌阶段主动杀，受限额外杀由内部规则路径发起；执行模拟支付预检与来源授权校验）。 */
 	bool TryBeginStrike(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError);
 
+	/**
+	 * 只读预检攻击杀意图是否合法（与 TryBeginStrike 共用同一套授权、支付后距离与目标上限判定源）。
+	 * 参数：Input - 拟发起的攻击杀输入；OutError - 拒绝时的中文原因。
+	 * 返回值：合法返回 true，否则返回 false；全程零写入、零扣牌、零扣次、零抽样。
+	 */
+	bool PreviewStrikeEligibility(const FHKStrikeActionInput& Input, FString& OutError) const;
+
 	/** 出牌阶段主动使用实体药牌（校验启用与合法回复定义、自身目标、非满血；消费实体产 C03 并回复体力）。 */
 	bool TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, const TArray<int32>& TargetSeats, FString& OutError);
 
@@ -585,6 +592,9 @@ private:
 	}
 	bool BeginStrikeInternal(const FHKStrikeActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError,
 		FTrickContext* PendingCollateral = nullptr, uint64 TrustedOpportunitySeq = 0ULL, bool bSkipAuthQuotaCheck = false);
+	bool ValidateStrikePrecheck(const FHKStrikeActionInput& Input, bool bInternalCall, bool bAllowCollateralOpenReq,
+		uint64 TrustedOpportunitySeq, bool bSkipAuthQuotaCheck, FString& OutStrikeDefKey, uint64& OutMatchedAuthId,
+		FHKSeatActionModifiers& OutMods, FString& OutError) const;
 	bool BeginTrickInternal(const FHKTrickActionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool BeginSpecialInteractionInternal(const FHKSpecialInteractionInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	void ExpireSpecialInteractionOpportunities();
@@ -721,11 +731,13 @@ private:
 	EHKStepOutcome StepSpecialInterFrame(int32 FrameIdx);
 	bool HandleSpecialInterDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 
-	// M5 多来源四象限与统一概率运行期战斗接入助手（实现于 HKBattleFlowSealsAndProb.cpp）
+	// 多来源四象限与统一概率运行期战斗接入助手（实现于 HKBattleFlowSealsAndProb.cpp 与 HKBattleFlowQuotaAndModifiers.cpp）
 	bool InitializeStartSealsAndProb(
 		const FHKBattleFlowStartConfig& Config,
 		int32 LocalSeatCount,
 		FHKSourceRegistry& LocalRegistry,
+		const FHKLoadoutRuntime& LocalLoadout,
+		const TMap<uint64, FHKFlowListenerSpec>& LocalListeners,
 		uint64& InOutLocalCommitSeq,
 		FHKSealLinkageRuntime& OutLocalSealLinkage,
 		TArray<FHKProbSourceSpec>& OutLocalProbSources,
@@ -745,15 +757,54 @@ private:
 		const FHKProbSourceSpec& Spec,
 		int32 LocalSeatCount,
 		FHKSourceRegistry& TargetRegistry,
+		const FHKLoadoutRuntime& TargetLoadout,
 		const FHKSealLinkageRuntime& TargetSealLinkage,
+		const TMap<uint64, FHKFlowListenerSpec>& TargetListeners,
+		FHKLoadoutRuntime::FIsSeatAlive IsAlive,
 		uint64& InOutCommitSeq,
 		const TArray<FHKProbSourceSpec>& ExistingSources,
 		FHKProbSourceSpec& OutBound,
 		FString& OutError) const;
-	bool HasAvailableQuotaWithSeals(const FHKSourceInstance& Inst) const;
-	int32 GetEffectiveTurnLimitForInstance(const FHKSourceInstance& Inst) const;
-	/** 核验来源在位、世代、封锁与有效额度并立即扣减一次；任一不满足返回 false 且不改计次。 */
-	bool TryConsumeSourceQuota(uint64 SourceInstanceId, uint32 SourceGeneration);
+	static FHKSourceQuotaPolicy ResolveSourceQuotaPolicyWithState(
+		const FHKSourceInstance& Inst,
+		const FHKSourceRegistry& TargetRegistry,
+		const FHKLoadoutRuntime& TargetLoadout,
+		const FHKSealLinkageRuntime& TargetSealLinkage,
+		const TMap<uint64, FHKFlowListenerSpec>& TargetListeners,
+		FHKLoadoutRuntime::FIsSeatAlive IsAlive,
+		const FHKEffectiveSkill* LockedOverride = nullptr,
+		int32 TargetSeat = INDEX_NONE);
+	FHKSourceQuotaPolicy ResolveSourceQuotaPolicy(
+		const FHKSourceInstance& Inst,
+		const FHKEffectiveSkill* LockedOverride = nullptr,
+		int32 TargetSeat = INDEX_NONE) const;
+	static bool HasAvailableQuotaForPolicy(const FHKSourceInstance& Inst, const FHKSourceQuotaPolicy& Policy, int32 PendingReservedCount = 0);
+	bool HasAvailableQuotaWithSeals(const FHKSourceInstance& Inst, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE) const;
+	/** 按唯一额度仲裁层核验来源在位、世代、封锁与有效额度并立即实扣一次；失败返回 false 且零写入。 */
+	bool TryConsumeSourceQuotaUnified(
+		uint64 SourceInstanceId,
+		uint32 SourceGeneration,
+		FString& OutError,
+		const FHKEffectiveSkill* LockedOverride = nullptr,
+		int32 TargetSeat = INDEX_NONE,
+		bool bAllowHistoricalSnapshot = false);
+	EHKProbQuotaLockResult TryLockProbQuotaBeforeRoll(
+		const FHKProbSourceSpec& Spec,
+		const FHKEffectiveSkill* LockedOverride = nullptr,
+		int32 TargetSeat = INDEX_NONE);
+	bool FinalizeProbQuotaAfterRoll(
+		const FHKProbSourceSpec& Spec,
+		bool bSuccess,
+		FString& OutError,
+		const FHKEffectiveSkill* LockedOverride = nullptr,
+		int32 TargetSeat = INDEX_NONE);
+	/** 统一支付后动作修正视图：为出杀、锦囊、主动技能与转化授权提供一致的距离、目标数与限次修正。 */
+	FHKSeatActionModifiers ResolveSeatActionModifiers(
+		int32 ActorSeat,
+		const FString& ActionSkillKey,
+		uint64 SourceInstanceId,
+		int32 TargetSeat,
+		const TSet<int32>& ExcludedCardIds) const;
 	void CollectActiveProbSourcesForHooks(
 		const TArray<EHKProbHookKind>& Hooks,
 		int32 AttackerSeat,
@@ -876,6 +927,7 @@ private:
 	FHKSealLinkageRuntime SealLinkage;
 	FHKLoadoutRuntime LoadoutRuntime;
 	EHeroKillPermyriadForce NextLoadoutRollForce = EHeroKillPermyriadForce::None;
+	TMap<uint64, int32> PendingOnSuccessQuotaReservations; // 按成功计次来源在抽样前的逻辑预占数
 	TArray<FHKProbSourceSpec> RegisteredProbSources;
 	TArray<FString> LastAppendedEffectsExecuted;
 	FString LastAppendedEffectsStopReason;
