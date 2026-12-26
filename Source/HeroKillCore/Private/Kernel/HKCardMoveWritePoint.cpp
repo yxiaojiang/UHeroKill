@@ -243,13 +243,13 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 				F.EffectiveCardId = Meta.EffectiveCardId;
 				F.BackingCardIds = Meta.OrderedBackingCardIds;
 				F.EntityCardIds = Meta.OrderedBackingCardIds;
-				F.bIsVirtualCard = Meta.bIsConversion || Meta.bIsZeroBacking;
+				F.bIsVirtualCard = Meta.bIsConversion || Meta.bIsImitation || Meta.bIsZeroBacking;
 				F.Amount = Meta.OrderedBackingCardIds.Num();
 			});
 		}
-		if (Meta.bIsConversion)
+		if (Meta.bIsConversion || Meta.bIsImitation)
 		{
-			Emit(EHKAtomicMoment::C07, EHKUnitKind::PerCard, Meta.LogicalCardId, BatchParts, [&](FHKAtomicFactRecord& F)
+			Emit(Meta.bIsImitation ? EHKAtomicMoment::C08 : EHKAtomicMoment::C07, EHKUnitKind::PerCard, Meta.LogicalCardId, BatchParts, [&](FHKAtomicFactRecord& F)
 			{
 				F.LogicalCardId = Meta.LogicalCardId;
 				F.EffectiveCardId = Meta.EffectiveCardId;
@@ -522,8 +522,10 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 	const int32 DiscardBefore = Zones.GetDiscardPile().Num();
 	const int32 HandBefore = Zones.GetHandCards(TargetSeat).Num();
 
+	const bool bToSettlement = (Input.DestinationKind == EHKDrawDestinationKind::SettlementPublicPool
+		|| Input.DestinationKind == EHKDrawDestinationKind::SettlementPrivateAssign);
 	FHeroKillDrawResult RawDraw;
-	if (Input.DestinationKind == EHKDrawDestinationKind::SettlementPublicPool)
+	if (bToSettlement)
 	{
 		const uint64 SettleId = (Input.SettlementEventId != 0ULL) ? Input.SettlementEventId : Input.EventId;
 		RawDraw = Zones.DrawCardsToSettlement(Input.ActorSeat, Input.RequestedCount, Rng, Input.BusinessBatchId, SettleId);
@@ -605,13 +607,13 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 	{
 		F.EntityCardIds = RawDraw.DrawnEntityIds;
 		F.Amount = RawDraw.DrawnEntityIds.Num();
-		F.ToZone = (Input.DestinationKind == EHKDrawDestinationKind::SettlementPublicPool)
+		F.ToZone = bToSettlement
 			? EHeroKillCardZone::Settlement
 			: EHeroKillCardZone::Hand;
-		F.ToOwnerSeat = (Input.DestinationKind == EHKDrawDestinationKind::SettlementPublicPool) ? INDEX_NONE : TargetSeat;
+		F.ToOwnerSeat = bToSettlement ? INDEX_NONE : TargetSeat;
 	});
 
-	if (!RawDraw.DrawnEntityIds.IsEmpty() && Input.DestinationKind != EHKDrawDestinationKind::SettlementPublicPool)
+	if (!RawDraw.DrawnEntityIds.IsEmpty() && !bToSettlement)
 	{
 		for (const int32 CardId : RawDraw.DrawnEntityIds)
 		{

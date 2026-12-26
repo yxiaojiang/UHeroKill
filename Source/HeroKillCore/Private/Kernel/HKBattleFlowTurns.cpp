@@ -466,6 +466,40 @@ bool FHKBattleFlowKernel::TryAdvancePhase(FString& OutError)
 	return true;
 }
 
+bool FHKBattleFlowKernel::TryEndPlayWithTrigger(int32 Seat, uint64 SourceInstanceId, uint32 SourceGeneration, FString& OutError)
+{
+	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || Seat != TurnOwnerSeat
+		|| CurrentPhase != EHeroKillTurnPhase::Play || !IsSeatAlive(Seat))
+	{
+		OutError = TEXT("仅当前存活出牌席可直接请求阶段结束触发");
+		return false;
+	}
+	if (IsExternalMutationBlocked(OutError)) return false;
+	const FHKSourceInstance* Inst = Registry.FindInstance(SourceInstanceId);
+	const FHKFlowListenerSpec* Listener = ListenersBySourceId.Find(SourceInstanceId);
+	if (!Inst || Inst->SourceGeneration != SourceGeneration || !Inst->bActive || !Inst->bOwnerAlive
+		|| Inst->Spec.OwnerSeat != Seat || !Inst->DisableTokens.IsEmpty() || !Inst->Spec.bMandatory
+		|| Inst->Spec.ListenMoment != EHKAtomicMoment::T06 || !Listener || Listener->Action != EHKFlowListenerAction::LoadoutSkill)
+	{
+		OutError = TEXT("请求的阶段结束被动来源已失效或不适用");
+		return false;
+	}
+
+	// 写入前只解析本次真实阶段出口的参与者。正式 T06 仍在 T05 子树之后发布并重验，不能提前派发。
+	FHKAtomicFactRecord Exit;
+	Exit.Moment = EHKAtomicMoment::T06;
+	Exit.Family = EHKAtomicFamily::T;
+	Exit.Participants.ActorSeat = Exit.Participants.AffectedSeat = Exit.Participants.TurnOwnerSeat = Seat;
+	Exit.Amount = static_cast<int32>(CurrentPhase);
+	FHKEffectiveSkill Effective;
+	if (!EvaluateLoadoutTrigger(*Inst, Exit, Effective, OutError))
+	{
+		if (OutError.IsEmpty()) OutError = TEXT("阶段结束被动不满足发动条件");
+		return false;
+	}
+	return TryEndPlay(Seat, OutError);
+}
+
 bool FHKBattleFlowKernel::TryEndPlay(int32 Seat, FString& OutError)
 {
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)

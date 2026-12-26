@@ -98,7 +98,17 @@ bool FHKBattleFlowKernel::TryBindAndValidateProbSource(
 		}
 		const FHKSourceQuotaPolicy Policy = ResolveSourceQuotaPolicyWithState(
 			*Inst, TargetRegistry, TargetLoadout, TargetSealLinkage, TargetListeners, IsAlive);
-		if (!HasAvailableQuotaForPolicy(*Inst, Policy))
+		// 登记时尚未产生目标机会；只有所有存活目标都不能提供额度时才拒绝。
+		bool bCanUse = HasAvailableQuotaForPolicy(*Inst, Policy);
+		if (!bCanUse && TargetLoadout.FindSkill(Inst->SourceInstanceId))
+		{
+			for (int32 Target = 0; Target < LocalSeatCount && !bCanUse; ++Target)
+			{
+				bCanUse = IsAlive(Target) && HasAvailableQuotaForPolicy(*Inst, ResolveSourceQuotaPolicyWithState(
+					*Inst, TargetRegistry, TargetLoadout, TargetSealLinkage, TargetListeners, IsAlive, nullptr, Target));
+			}
+		}
+		if (!bCanUse)
 		{
 			OutError = TEXT("显式概率来源限次已耗尽");
 			return false;
@@ -312,7 +322,7 @@ void FHKBattleFlowKernel::CollectActiveProbSourcesForHooks(
 		{
 			const FHKSourceInstance* Inst = Registry.FindInstance(Live.SourceInstanceId);
 			if (!Inst || !Inst->bActive || !Inst->bOwnerAlive
-				|| Inst->SourceGeneration != Live.SourceGeneration || !HasAvailableQuotaWithSeals(*Inst))
+				|| Inst->SourceGeneration != Live.SourceGeneration || !HasAvailableQuotaWithSeals(*Inst, nullptr, DefenderSeat))
 			{
 				Live.bActive = false;
 			}
@@ -335,7 +345,7 @@ void FHKBattleFlowKernel::CollectActiveProbSourcesForHooks(
 		for (FHKProbSourceSpec& SSrc : SealSources)
 		{
 			const FHKSourceInstance* SInst = (SSrc.SourceInstanceId != 0ULL) ? Registry.FindInstance(SSrc.SourceInstanceId) : nullptr;
-			if (SInst && !HasAvailableQuotaWithSeals(*SInst))
+			if (SInst && !HasAvailableQuotaWithSeals(*SInst, nullptr, DefenderSeat))
 			{
 				continue;
 			}
@@ -428,10 +438,13 @@ bool FHKBattleFlowKernel::EvaluateCombatStrikeDefenseProb(
 bool FHKBattleFlowKernel::EvaluateCombatStrikeEmpowerProb(FStrikeContext& Ctx, FHKStrikeTargetItem& Item, uint64 StrikeEventId, int32& OutEmpowerBonus)
 {
 	OutEmpowerBonus = 0;
-	if (Item.bEmpowerProbEvaluated)
+	if (Ctx.bEmpowerProbEvaluated)
 	{
+		Item.bEmpowerProbEvaluated = true;
+		OutEmpowerBonus = Ctx.CachedEmpowerBonus;
 		return true;
 	}
+	Ctx.bEmpowerProbEvaluated = true;
 	Item.bEmpowerProbEvaluated = true;
 
 	TArray<FHKProbSourceSpec> BatchSources;
@@ -441,9 +454,10 @@ bool FHKBattleFlowKernel::EvaluateCombatStrikeEmpowerProb(FStrikeContext& Ctx, F
 		return true;
 	}
 
+	// 强化按张判定：同一张杀无论命中几个目标，均以 StrikeEventId 为唯一单位仅判一次并共享结果。
 	FHKProbOpportunityContext ProbCtx;
-	ProbCtx.OpportunityKey = FString::Printf(TEXT("StrikeEmpower:%llu:Tgt:%llu"), StrikeEventId, Item.TargetItemId);
-	ProbCtx.UnitId = Item.TargetItemId;
+	ProbCtx.OpportunityKey = FString::Printf(TEXT("StrikeEmpower:%llu"), StrikeEventId);
+	ProbCtx.UnitId = StrikeEventId;
 	ProbCtx.AttackerSeat = Ctx.Input.AttackerSeat;
 	ProbCtx.DefenderSeat = Item.CurrentTargetSeat;
 	ProbCtx.CardColor = Ctx.EffectiveColor;
@@ -461,6 +475,7 @@ bool FHKBattleFlowKernel::EvaluateCombatStrikeEmpowerProb(FStrikeContext& Ctx, F
 			++OutEmpowerBonus;
 		}
 	}
+	Ctx.CachedEmpowerBonus = OutEmpowerBonus;
 	return true;
 }
 

@@ -286,10 +286,11 @@ bool FHeroKill008P2R1SpecialInteractionOppTest::RunTest(const FString& Parameter
 		GoodGx.Kind = EHKSpecialInteractionKind::Gongxin; GoodGx.ActorSeat = 0; GoodGx.TargetSeat = 1;
 		GoodGx.SourceKey = TEXT("SK_GONGXIN"); GoodGx.SourceInstanceId = GxId; GoodGx.SourceGeneration = GxGen;
 		TestTrue(TEXT("合法攻心对照成功"), K.TryBeginSpecialInteraction(GoodGx, Ev, Err));
-		TestEqual(TEXT("合法攻心签问猜花色"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::GongxinGuessSuit);
+		TestEqual(TEXT("合法攻心签问目标猜花色"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::GongxinGuessSuit);
+		TestEqual(TEXT("攻心猜测席为目标席 1"), K.GetOpenRequest().ResponderSeat, 1);
 		auto MissSub = Reply(K, true); MissSub.ChosenSuit = EHeroKillCardSuit::Club;
-		TestTrue(TEXT("猜错退回手牌结清"), K.SubmitDecision(MissSub, Err));
-		TestEqual(TEXT("目标手牌退回"), K.GetZones().GetHandCards(1).Num(), 1);
+		TestTrue(TEXT("猜错扣血后存活交目标手牌结清"), K.SubmitDecision(MissSub, Err));
+		TestEqual(TEXT("目标存活获得攻心牌"), K.GetZones().GetHandCards(1).Num(), 2);
 	}
 
 	// 有合法分配机会（上限 2）时，超额名单 [0,0,0] 拒绝零变更；合法名单 [0,1] 成功
@@ -321,6 +322,9 @@ bool FHeroKill008P2R1SpecialInteractionOppTest::RunTest(const FString& Parameter
 		FHKSpecialInteractionInput OkIn = OverIn;
 		OkIn.AssignTargetSeats = { 0, 1 };
 		TestTrue(TEXT("合法分配对照成功"), K.TryBeginSpecialInteraction(OkIn, Ev, Err));
+		TestEqual(TEXT("挂起分配选择"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DirectAssignSelect);
+		auto AssignSub = Reply(K, true); AssignSub.ChosenTargetSeats = { 0, 1 };
+		TestTrue(TEXT("提交合法分配目标"), K.SubmitDecision(AssignSub, Err));
 		TestEqual(TEXT("席 0 实得 1 张"), K.GetZones().GetHandCards(0).Num(), H0Before + 1);
 		TestEqual(TEXT("席 1 实得 1 张"), K.GetZones().GetHandCards(1).Num(), H1Before + 1);
 		const auto After = Snapshot(K);

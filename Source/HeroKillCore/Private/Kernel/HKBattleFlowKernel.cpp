@@ -184,6 +184,7 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	RoundNumber = 1;
 	CompletedRounds = 0;
 	TurnNumber = 1;
+	LastSettledGroupCard.Reset();
 	StrikesUsedThisTurn = 0;
 	bCurrentTurnInterruptedByDeath = false;
 	bInTurnLifecycleRoot = false;
@@ -217,6 +218,8 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	LastAttackEventId = 0ULL;
 	LastJudgmentOutcome = EHKJudgmentOutcome::Unmatched;
 	LastPindianWinnerSeat = INDEX_NONE;
+	LastRevealedPindianCardIds.Reset();
+	LastRevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	bLastNullifyNegated = false;
 
 	Zones = MoveTemp(LocalZones);
@@ -526,7 +529,13 @@ void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, 
 	case EHKFlowFrameKind::TrickResolve: TrickPool.Release(PoolIdx, PoolGen); break;
 	case EHKFlowFrameKind::NullifyChain: NullifyPool.Release(PoolIdx, PoolGen); break;
 	case EHKFlowFrameKind::SequentialDiscard: SeqDiscardPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::PostEventWindow: WindowPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::PostEventWindow:
+		if (FWindowContext* Window = WindowPool.Find(PoolIdx, PoolGen))
+		{
+			FinishLoadoutEffects(*Window);
+		}
+		WindowPool.Release(PoolIdx, PoolGen);
+		break;
 	case EHKFlowFrameKind::SpecialInteraction: SpecialInterPool.Release(PoolIdx, PoolGen); break;
 	default: break;
 	}

@@ -246,16 +246,6 @@ bool FHKM5R7CostTest::RunTest(const FString& Parameters)
 	Req.Seat0Seals = { SupportSlot(0, TEXT("SEAL_CONV_FREE")) };
 	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, true);
 	// 123 改回原定义驱动：不手填 CardEffectParamsByCardId.DrawCount=1，直接读取 LoadoutCatalog 中 CARD_DEMO_DRAW_TWO 的 DrawCount=1。
-	FHKActiveSkillSpec DirectMand;
-	DirectMand.SkillId = TEXT("SKILL_S25_DIRECT_MAND");
-	DirectMand.OwnerSeat = 0;
-	DirectMand.LimitPerTurn = 1;
-	DirectMand.CostDiscardCount = 1;
-	DirectMand.DrawCount = 1;
-	DirectMand.bSelfTargetOnly = true;
-	DirectMand.bMandatory = true;
-	Cfg.ActiveSkills.Add(DirectMand);
-
 	FString Err;
 	FHKBattleFlowKernel K;
 	if (!TestTrue(TEXT("改费回归开局"), K.TryStart(Cfg, Err))) { AddError(Err); return false; }
@@ -277,23 +267,43 @@ bool FHKM5R7CostTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("零底牌正式提交成功"), K.TryBeginTrick(Trick, Ev, Err)) || !TestTrue(TEXT("放弃无懈"), DeclineAll(K, Err))) { AddError(Err); return false; }
 	TestEqual(TEXT("零底牌转化按原定义摸牌手牌净 +1"), K.GetZones().GetHandCards(0).Num(), Hand0.Num() + 1);
 
+	if (!TestTrue(TEXT("换装强制加费辅印"), K.TrySetSeatLoadoutSlot(0, SupportSlot(0, TEXT("SEAL_MAND_ADD")), Err))) return false;
+	const auto* MandSource = FindSource(K, 0, MandId);
+	if (!TestNotNull(TEXT("正式被动来源"), MandSource)) return false;
+	const uint64 MandInstance = MandSource->SourceInstanceId;
+	const uint32 MandGeneration = MandSource->SourceGeneration;
 	// 2a. 空栈直接强制触发拒绝：零牌、零计次、零随机流消耗。
 	{
 		const TArray<int32> HandDirect = K.GetZones().GetHandCards(0);
 		const uint64 DrawsDirect = SkillDraws(K);
+		const auto Ids = K.TestOnly_GetNextIds();
+		const auto RngBefore = K.GetBattleRng();
 		TestEqual(TEXT("直接强制触发前事件栈为空"), K.TestOnly_GetFrameStackKinds().Num(), 0);
-		TestFalse(TEXT("空栈直接强制触发带费技能明确拒绝"), K.TryActivateActiveSkill(0, TEXT("SKILL_S25_DIRECT_MAND"), { HandDirect[0] }, 0, Err));
+		TestFalse(TEXT("空栈直接强制触发带费技能明确拒绝"), K.TryEndPlayWithTrigger(0, MandInstance, MandGeneration, Err));
 		TestTrue(TEXT("拒绝原因指明强制触发技能不支持选牌费用"), Err.Contains(TEXT("强制触发技能")));
 		TestTrue(TEXT("空栈拒绝后手牌零变更"), K.GetZones().GetHandCards(0) == HandDirect);
 		TestEqual(TEXT("空栈拒绝后随机流零消耗"), SkillDraws(K), DrawsDirect);
+		TestEqual(TEXT("直接触发零计次"), UsedMatch(K, MandId), 0);
+		TestTrue(TEXT("拒绝后不开窗不推进"), !K.HasOpenRequest() && K.GetPhase() == EHeroKillTurnPhase::Play && Ids == K.TestOnly_GetNextIds());
+		for (auto Stream : { EHeroKillRngStream::Shuffle, EHeroKillRngStream::AI })
+		{
+			TestEqual(TEXT("其余随机流零消耗"), K.GetBattleRng().GetStreamConsumedDraws(Stream), RngBefore.GetStreamConsumedDraws(Stream));
+		}
 		TestEqual(TEXT("空栈拒绝后事件栈仍为空"), K.TestOnly_GetFrameStackKinds().Num(), 0);
 	}
 
+	{
+		FHKBattleFlowKernel Free;
+		if (!TestTrue(TEXT("无加费对照开局"), Free.TryStart(Cfg, Err))) return false;
+		const auto* Src = FindSource(Free, 0, MandId);
+		if (!TestTrue(TEXT("无加费同一入口可正常结束出牌"), Src && Free.TryEndPlayWithTrigger(0, Src->SourceInstanceId, Src->SourceGeneration, Err))) return false;
+		TestEqual(TEXT("无加费被动只判一次"), SkillDraws(Free), 1ULL);
+	}
 	// 2b. 栈内强制技加费后隔离跳过；同一次阶段推进里可选技随后进入确认。
-	if (!TestTrue(TEXT("换装强制加费辅印"), K.TrySetSeatLoadoutSlot(0, SupportSlot(0, TEXT("SEAL_MAND_ADD")), Err))) return false;
 	const TArray<int32> HandMand = K.GetZones().GetHandCards(0);
 	const uint64 Draws = SkillDraws(K);
 	if (!TestTrue(TEXT("结束出牌触发强制时点"), K.TryEndPlay(0, Err)) || !TestTrue(TEXT("随后进入可选技确认"), IsSkillAsk(K))) return false;
+	TestEqual(TEXT("栈内隔离同一实例"), FindSource(K, 0, MandId)->SourceInstanceId, MandInstance);
 	TestTrue(TEXT("日志指明强制技能不支持选牌费用"), LogHas(K, MandId, TEXT("强制触发技能")));
 	TestTrue(TEXT("强制技拒绝后手牌零变更"), K.GetZones().GetHandCards(0) == HandMand);
 	TestEqual(TEXT("强制技拒绝后计次为 0"), UsedMatch(K, MandId), 0);

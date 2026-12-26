@@ -48,4 +48,6 @@
 
 ## 4. 单步验收五项门禁
 
+开发与审核按 [010 单机玩家与 AI 对战口径](../PlanDocs/HK-CORE-010/PROPOSAL.md) 判断正式影响。正式工程门禁保留，额外诊断探针按正常可达性与实际后果分级。
+
 每步必须同时通过：① 全中文规范注释；② 手写文件 `1000` 行预警 / `1500` 行硬上限（按编辑器末行计），与 Core 纯内存／确定性红线一并由 `Tools/Scripts/StaticGuard.bat` 自动核验；③ `Build.bat` 编译零错误；④ `UnrealEditor-Cmd -NullRHI` 运行 `StartsWith:HeroKill;Quit` 退出码 `0` 且 `index.json` 零失败零漏跑（含 `HeroKill.S19B.Fuzz.RandomActionsInvariant`）；⑤ `git diff --check` 与 `git diff --cached --check` 通过且无脏生成物。

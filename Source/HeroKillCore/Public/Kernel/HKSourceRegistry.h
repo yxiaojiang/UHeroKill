@@ -68,7 +68,8 @@ enum class EHKSourceAuthPurpose : uint8
 	NullifyResponse,     // 无懈可击转化
 	SpecialPindian,      // 暗拼点发动机会
 	SpecialGongxin,      // 攻心发动机会
-	SpecialDirectAssign  // 舍身直接分配发动机会
+	SpecialDirectAssign, // 舍身直接分配发动机会
+	ImitateTrick         // 仿用本人本回合最近结清的群攻
 };
 
 /** 来源注册规格描述。 */

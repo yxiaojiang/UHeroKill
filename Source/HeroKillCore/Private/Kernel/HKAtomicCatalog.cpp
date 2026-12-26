@@ -231,10 +231,10 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::S11, F::S, C::Record, TEXT("S11"), TEXT("选择结束"), TEXT("每请求"), TEXT("FHKCombatKernel::SubmitDecision"), TEXT("M2"), TEXT("Common")));
 		List.Add(MakeEntry(M::S12, F::S, C::After,  TEXT("S12"), TEXT("拼点暗付完成"), TEXT("每双方"), TEXT("HKInteractionFrames::CommitPindianSealed"), TEXT("M5"), TEXT("31C")));
 		List.Add(MakeEntry(M::S13, F::S, C::After,  TEXT("S13"), TEXT("拼点结果"), TEXT("每次"), TEXT("HKInteractionFrames::CommitPindianResult"), TEXT("M5"), TEXT("31C")));
-		List.Add(MakeEntry(M::S14, F::S, C::After,  TEXT("S14"), TEXT("猜花色确定"), TEXT("每次"), TEXT("HKInteractionFrames::CommitGongxinGuess"), TEXT("M5"), TEXT("32E")));
-		List.Add(MakeEntry(M::S15, F::S, C::After,  TEXT("S15"), TEXT("攻心揭示"), TEXT("每次"), TEXT("HKInteractionFrames::CommitGongxinReveal"), TEXT("M5"), TEXT("32E")));
-		List.Add(MakeEntry(M::S16, F::S, C::Before, TEXT("S16"), TEXT("分配选择"), TEXT("每次"), TEXT("HKInteractionFrames::AskSheshenAssign"), TEXT("M5"), TEXT("32E")));
-		List.Add(MakeEntry(M::S17, F::S, C::After,  TEXT("S17"), TEXT("分配完成"), TEXT("每批"), TEXT("HKInteractionFrames::CommitSheshenAssign"), TEXT("M5"), TEXT("32E")));
+		List.Add(MakeEntry(M::S14, F::S, C::After,  TEXT("S14"), TEXT("猜花色确定"), TEXT("每次"), TEXT("HKInteractionFrames::CommitGongxinGuess"), TEXT("M5"), TEXT("32D")));
+		List.Add(MakeEntry(M::S15, F::S, C::After,  TEXT("S15"), TEXT("攻心揭示"), TEXT("每次"), TEXT("HKInteractionFrames::CommitGongxinReveal"), TEXT("M5"), TEXT("32D")));
+		List.Add(MakeEntry(M::S16, F::S, C::Before, TEXT("S16"), TEXT("分配选择"), TEXT("每次"), TEXT("HKInteractionFrames::AskSheshenAssign"), TEXT("M5"), TEXT("32I")));
+		List.Add(MakeEntry(M::S17, F::S, C::After,  TEXT("S17"), TEXT("分配完成"), TEXT("每批"), TEXT("HKInteractionFrames::CommitSheshenAssign"), TEXT("M5"), TEXT("32I")));
 
 		// P 族：概率与统计 (4)
 		List.Add(MakeEntry(M::P01, F::P, C::Query,  TEXT("P01"), TEXT("概率资格"), TEXT("每候选"), TEXT("FHeroKillProbPipeline::QueryEligibility"), TEXT("M5"), TEXT("Common")));

@@ -215,7 +215,7 @@ bool FHKM5R5DualModeAndS28BObserversTest::RunTest(const FString& Parameters)
 			{TEXT("CARD_HARVEST"), EHeroKillCardSuit::Heart, 3},
 			{TEXT("CARD_EQUIP_BOW"), EHeroKillCardSuit::Spade, 5},
 			{TEXT("CARD_OTHER"), EHeroKillCardSuit::Club, 6},
-			{TEXT("CARD_PRISON"), EHeroKillCardSuit::Diamond, 7},
+			{TEXT("CARD_HARVEST"), EHeroKillCardSuit::Diamond, 7},
 			{TEXT("CARD_OTHER"), EHeroKillCardSuit::Heart, 8},
 			{TEXT("CARD_OTHER"), EHeroKillCardSuit::Spade, 9},
 			{TEXT("CARD_OTHER"), EHeroKillCardSuit::Club, 10},
@@ -236,7 +236,7 @@ bool FHKM5R5DualModeAndS28BObserversTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("席 1 装实际装备"), K.TestOnly_MoveCardDirect(K.GetZones().GetHandCards(1)[0], FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::Weapon), Err));
 		TestTrue(TEXT("席 2 置实际判定牌"), K.TestOnly_PlaceDelayedTrickSetup(2, K.GetZones().GetHandCards(2)[0], TEXT("CARD_PRISON"), false, Err));
 
-		// (1) 攻心：应答席 0 可见请求身份，旁观席 1/2 脱敏隐藏，公开装备与判定区全部可见
+		// (1) 攻心：目标席 1 为猜测应答席可见身份，旁观席 2 脱敏隐藏，公开装备与判定区全部可见
 		FHKSpecialInteractionInput GxIn;
 		GxIn.Kind = EHKSpecialInteractionKind::Gongxin; GxIn.ActorSeat = 0; GxIn.TargetSeat = 1; GxIn.SourceKey = GX.SkillId;
 		for (const auto& I : K.GetRegistry().GetAllInstances())
@@ -244,37 +244,36 @@ bool FHKM5R5DualModeAndS28BObserversTest::RunTest(const FString& Parameters)
 			if (I.Spec.SkillId == GX.SkillId) { GxIn.SourceInstanceId = I.SourceInstanceId; GxIn.SourceGeneration = I.SourceGeneration; }
 		}
 		if (!TestTrue(TEXT("发起攻心"), K.TryBeginSpecialInteraction(GxIn, Ev, Err))) return false;
-		const FHKObserverView GxV0 = K.BuildObserverView(0);
+		const FHKObserverView GxV1 = K.BuildObserverView(1);
 		const FHKObserverView GxV2 = K.BuildObserverView(2);
-		TestEqual(TEXT("攻心应答席可见身份"), GxV0.OpenRequestResponderSeat, 0);
+		TestEqual(TEXT("攻心目标应答席可见身份"), GxV1.OpenRequestResponderSeat, 1);
 		TestEqual(TEXT("攻心旁观席隐藏身份"), GxV2.OpenRequestResponderSeat, INDEX_NONE);
 		TestEqual(TEXT("攻心旁观席隐藏序号"), GxV2.OpenRequestSeq, uint64(0));
+		TestEqual(TEXT("攻心揭示前公开牌为空"), GxV2.RevealedGongxinCardId, FHeroKillEntityCard::InvalidEntityCardId);
 		TestEqual(TEXT("攻心公开装备数组可见"), GxV2.PublicEquipIdsBySeat[1].Num(), 1);
 		TestEqual(TEXT("攻心公开判定数组可见"), GxV2.PublicJudgmentIdsBySeat[2].Num(), 1);
 		auto GxReply = Reply(K, true); GxReply.ChosenSuit = EHeroKillCardSuit::Heart;
 		if (!TestTrue(TEXT("完成攻心"), K.SubmitDecision(GxReply, Err))) return false;
+		TestTrue(TEXT("攻心揭示后全席可见牌"), K.BuildObserverView(2).RevealedGongxinCardId != FHeroKillEntityCard::InvalidEntityCardId);
 
 		// (2) 舍身直接分配：应答席可见、旁观席脱敏隐藏、直入目标手牌不新增发动者 M07
 		const int32 Hand2Before = K.GetZones().GetHandCards(2).Num();
 		const int32 M07BeforeSheshen = K.CountFactsByMoment(EHKAtomicMoment::M07);
 		FHKSpecialInteractionInput SsIn;
-		SsIn.Kind = EHKSpecialInteractionKind::DirectAssignDraw; SsIn.ActorSeat = 0; SsIn.TargetSeat = 2; SsIn.SourceKey = SS.SkillId;
-		SsIn.AssignTargetSeats = {2};
+		SsIn.Kind = EHKSpecialInteractionKind::DirectAssignDraw; SsIn.ActorSeat = 0; SsIn.DrawCount = 1; SsIn.SourceKey = SS.SkillId;
 		for (const auto& I : K.GetRegistry().GetAllInstances())
 		{
 			if (I.Spec.SkillId == SS.SkillId) { SsIn.SourceInstanceId = I.SourceInstanceId; SsIn.SourceGeneration = I.SourceGeneration; }
 		}
 		if (!TestTrue(TEXT("发起舍身直分"), K.TryBeginSpecialInteraction(SsIn, Ev, Err))) return false;
-		if (K.HasOpenRequest())
-		{
-			TestEqual(TEXT("舍身旁观席脱敏隐藏"), K.BuildObserverView(1).OpenRequestResponderSeat, INDEX_NONE);
-			auto SsReply = Reply(K, true); SsReply.ChosenTargetSeat = 2;
-			TestTrue(TEXT("提交舍身目标"), K.SubmitDecision(SsReply, Err));
-		}
+		TestTrue(TEXT("舍身挂起 DirectAssignSelect"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::DirectAssignSelect);
+		TestEqual(TEXT("舍身旁观席脱敏隐藏"), K.BuildObserverView(1).OpenRequestResponderSeat, INDEX_NONE);
+		auto SsReply = Reply(K, true); SsReply.ChosenTargetSeats = {2};
+		TestTrue(TEXT("提交舍身目标"), K.SubmitDecision(SsReply, Err));
 		TestEqual(TEXT("舍身直入目标席 2 手牌"), K.GetZones().GetHandCards(2).Num(), Hand2Before + 1);
 		TestEqual(TEXT("舍身不触发发动者空手 M07"), K.CountFactsByMoment(EHKAtomicMoment::M07), M07BeforeSheshen);
 
-		// (3) 五谷丰登：公开亮牌池，旁观席可见公开请求身份
+		// (3) 五谷丰登：公开亮牌池，旁观席可见公开请求身份与亮牌池投影
 		FHKTrickActionInput Harv;
 		Harv.ActorSeat = 0; Harv.Kind = EHKTrickKind::Harvest; Harv.EffectiveCardId = TEXT("CARD_HARVEST");
 		Harv.BackingCardIds = {K.GetZones().GetHandCards(0)[0]};
@@ -282,6 +281,7 @@ bool FHKM5R5DualModeAndS28BObserversTest::RunTest(const FString& Parameters)
 		HKFlowTestHelpers::DrainUniformNullifyDeclines(K);
 		TestTrue(TEXT("五谷公开牌池非空"), K.GetActiveHarvestPool().Num() > 0);
 		TestEqual(TEXT("五谷公开选牌旁观席可见应答席"), K.BuildObserverView(2).OpenRequestResponderSeat, K.GetOpenRequest().ResponderSeat);
+		TestEqual(TEXT("五谷公开牌池逐席投影一致"), K.BuildObserverView(2).PublicHarvestPoolCardIds, K.GetActiveHarvestPool());
 	}
 	return true;
 }

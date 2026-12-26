@@ -254,6 +254,15 @@ struct HEROKILLCORE_API FHKObserverView
 	TArray<TArray<int32>> PublicEquipIdsBySeat;
 	TArray<TArray<int32>> PublicJudgmentIdsBySeat;
 
+	/** 暗拼点共同揭示后的两张实体牌 ID（揭示前为空；揭示后对全席公开）。 */
+	TArray<int32> RevealedPindianCardIds;
+
+	/** 攻心揭示后的暂存实体牌 ID（揭示前为 InvalidEntityCardId；揭示后对全席公开）。 */
+	int32 RevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
+
+	/** 五谷丰登当前公开亮牌池实体 ID（亮牌期间对全席逐席公开）。 */
+	TArray<int32> PublicHarvestPoolCardIds;
+
 	/** 面向观察者的脱敏战报（不含他席暗牌实体 ID）。 */
 	TArray<FString> VisibleLogs;
 };

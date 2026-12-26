@@ -313,6 +313,15 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 			return EHKStepOutcome::PushedChild;
 		}
 	}
+	// 无懈全抵消也算结清。回收子树可能已令池扩容，重新取上下文。
+	Ctx = TrickPool.Find(PoolIdx, PoolGen);
+	if (Ctx && FrameStack[FrameIdx].ParentEventId == 0ULL && Ctx->Input.ActorSeat == TurnOwnerSeat
+		&& (Ctx->Input.Kind == EHKTrickKind::GroupSavage || Ctx->Input.Kind == EHKTrickKind::GroupArrows))
+	{
+		LastSettledGroupCard = Ctx->ResolvedEffectiveCardId;
+		LastGroupActor = TurnOwnerSeat;
+		LastGroupTurn = TurnNumber;
+	}
 	return EHKStepOutcome::Completed;
 }
 

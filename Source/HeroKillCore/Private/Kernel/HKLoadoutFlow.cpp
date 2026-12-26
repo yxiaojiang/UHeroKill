@@ -332,14 +332,14 @@ bool FHKBattleFlowKernel::ValidateLoadoutCostCards(int32 Seat, const FHeroKillSk
 	return true;
 }
 
-bool FHKBattleFlowKernel::ValidateLoadoutConvert(const FHKSourceInstance& Inst, int32 BackingCount, FString& OutError) const
+bool FHKBattleFlowKernel::ValidateLoadoutConvert(const FHKSourceInstance& Inst, int32 BackingCount, FString& OutError, int32 ScopeSeat) const
 {
 	if (!LoadoutRuntime.FindSkill(Inst.SourceInstanceId))
 	{
 		return true;
 	}
 	FHKEffectiveSkill Effective;
-	if (!EvaluateLoadoutSkill(Inst, INDEX_NONE, Effective, OutError))
+	if (!EvaluateLoadoutSkill(Inst, ScopeSeat, Effective, OutError))
 	{
 		return false;
 	}
@@ -435,6 +435,7 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 	FHKProbOpportunityContext Chance;
 	Chance.OpportunityKey = FString::Printf(TEXT("Loadout:%llu:%d"), WindowEventId, ++Ctx->LoadoutRollCount);
 	Chance.UnitId = Ctx->LoadoutFact.FactId;
+	Chance.bDeferEffectFinalize = true;
 	Chance.AttackerSeat = Locked.OwnerSeat;
 	Chance.DefenderSeat = Locked.TargetSeat;
 	TArray<FHKProbJudgmentRecord> Records;
@@ -460,6 +461,11 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 		return true;
 	}
 
+	if (!Records[0].bEffectFinalized)
+	{
+		Ctx->PendingLoadoutJudgment = Records[0].JudgmentKey;
+	}
+	Ctx->bLoadoutApplied = false;
 	Ctx->LoadoutQueue.Reset();
 	Ctx->LoadoutCursor = 0;
 	Ctx->RunningLoadoutSourceId = Locked.SourceInstanceId;
@@ -520,9 +526,7 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 		}
 		if (TargetOptions.IsEmpty())
 		{
-			Ctx->LoadoutQueue.Reset();
-			Ctx->LoadoutCursor = 0;
-			Ctx->RunningLoadoutSourceId = 0ULL;
+			FinishLoadoutEffects(*Ctx);
 			return true;
 		}
 		Ctx->bWaitingLoadoutEffectTarget = true;
@@ -534,6 +538,22 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 		return true;
 	}
 	return RunLoadoutEffects(WindowEventId);
+}
+
+// 最后一项也可能派生子窗。仅由持有判定键的父窗在子树返回或清栈时结清。
+void FHKBattleFlowKernel::FinishLoadoutEffects(FWindowContext& Window)
+{
+	if (!Window.PendingLoadoutJudgment.IsEmpty())
+	{
+		FString Error;
+		const FString Key = MoveTemp(Window.PendingLoadoutJudgment);
+		const bool bClosed = ProbRuntime.FinalizeDeferredEffect(Key, Window.bLoadoutApplied, Error);
+		checkf(bClosed, TEXT("配装判定键失效：%s"), *Error);
+	}
+	Window.LoadoutQueue.Reset();
+	Window.LoadoutCursor = 0;
+	Window.RunningLoadoutSourceId = 0ULL;
+	Window.bLoadoutApplied = false;
 }
 
 bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
@@ -550,9 +570,7 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 	{
 		if (Ctx->LoadoutCursor >= Ctx->LoadoutQueue.Num() || !IsSeatAlive(Ctx->LoadoutQueue[Ctx->LoadoutCursor].OwnerSeat))
 		{
-			Ctx->LoadoutQueue.Reset();
-			Ctx->LoadoutCursor = 0;
-			Ctx->RunningLoadoutSourceId = 0ULL;
+			FinishLoadoutEffects(*Ctx);
 			return true;
 		}
 		// 先推进游标再执行：子树挂起后恢复时不会重复这一条。
@@ -577,6 +595,7 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 				return false;
 			}
 		}
+		bool bExecuted = true;
 		if (Item.Effect.HandlerId == TEXT("EFF_DRAW_CARDS"))
 		{
 			const int32 Count = HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("DrawCount"), 1);
@@ -600,7 +619,7 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 				Draw.Reason = EHKCardMoveReason::ExtraDraw;
 				Draw.ReasonTag = Item.SkillId;
 				FHKCardMoveWriteResult Result;
-				CommitDrawCards(MoveTemp(Draw), true, Result, Error);
+				bExecuted = CommitDrawCards(MoveTemp(Draw), true, Result, Error);
 			}
 		}
 		else if (Item.Effect.HandlerId == TEXT("EFF_HEAL_HP"))
@@ -608,18 +627,28 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 			const int32 Heal = HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("Heal"), 1);
 			int32 Actual = 0;
 			// 满血或 0 点回复属于正常无收益，不中断后续效果。
-			if (Heal > 0)
+			if (Heal > 0 && Players[Item.EffectSeat].CurrentHp < Players[Item.EffectSeat].MaxHp)
 			{
-				ExecuteRecoverHpInCurrentRoot(Item.EffectSeat, Heal, Item.SkillId, WindowEventId, Actual, Error);
+				bExecuted = ExecuteRecoverHpInCurrentRoot(Item.EffectSeat, Heal, Item.SkillId, WindowEventId, Actual, Error);
 			}
 		}
 		else if (Item.Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE"))
 		{
-			ApplyPendingDamageDelta(Fact, HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("DamageDelta"), 0), Item.SkillId);
+			bExecuted = ApplyPendingDamageDelta(Fact, HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("DamageDelta"), 0), Item.SkillId);
 		}
 		if (Outcome == EHKBattleOutcome::Faulted)
 		{
 			return false;
+		}
+		// 子窗入池可能搬迁本窗，不能复用派发前的指针。合法零收益仍按处理器执行记录。
+		if (!bExecuted && !Error.IsEmpty())
+		{
+			SealFault(EHKFaultCode::InternalWriteFailure, TEXT("LoadoutEffect"), Error);
+			return false;
+		}
+		if (FWindowContext* Current = WindowPool.Find(PoolIdx, PoolGen))
+		{
+			Current->bLoadoutApplied |= bExecuted;
 		}
 		ExecutionLog.Add(FString::Printf(TEXT("LoadoutEffect:%s:%s%s%s"), *Item.SkillId, *Item.Effect.HandlerId,
 			Item.bAppended ? TEXT(":Appended=") : TEXT(""), *Item.ModifierId));

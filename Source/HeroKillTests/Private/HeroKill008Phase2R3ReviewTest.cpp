@@ -91,6 +91,9 @@ bool FHeroKill008P2R3SpecialOppExpiryTest::RunTest(const FString& Parameters)
 		In.Kind = EHKSpecialInteractionKind::DirectAssignDraw; In.ActorSeat = 0; In.AssignTargetSeats = { 0 };
 		In.SourceKey = TEXT("SK_ASSIGN_ONCE"); In.SourceInstanceId = Id; In.SourceGeneration = Gen;
 		TestTrue(TEXT("9350 当场分配成功"), K.TryBeginSpecialInteraction(In, Ev, Err));
+		TestEqual(TEXT("9350 挂起直接分配选择"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DirectAssignSelect);
+		auto Sub = Reply(K, true); Sub.ChosenTargetSeats = { 0 };
+		TestTrue(TEXT("9350 提交分配目标"), K.SubmitDecision(Sub, Err));
 		TestEqual(TEXT("9350 席 0 手牌 1->2"), K.GetZones().GetHandCards(0).Num(), 2);
 	}
 

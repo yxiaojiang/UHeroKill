@@ -105,12 +105,49 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	const bool bIsNewRoot = !bInternalCall || FrameStack.Num() == 0;
 	const uint64 ParentEv = bIsNewRoot ? 0ULL : FrameStack.Last().EventId;
 	const FHKSeatCombatProfile ActorProf = GetProfile(Input.ActorSeat);
+	// 群体锦囊（B168 烽火/万箭须覆盖除己外全部存活席，五谷/休养覆盖全部存活席，按逆时针座次序）：
+	// 申报目标为空时由规则自动生成全集；非空申报若遗漏、附加或乱序则写前零副作用拒绝。
+	TArray<int32> EffectiveTargetSeats = Input.TargetSeats;
+	const bool bIsOtherAllGroup = (Input.Kind == EHKTrickKind::GroupSavage || Input.Kind == EHKTrickKind::GroupArrows);
+	const bool bIsAllAliveGroup = (Input.Kind == EHKTrickKind::Harvest || Input.Kind == EHKTrickKind::PeachGarden);
+	if (bIsOtherAllGroup || bIsAllAliveGroup)
+	{
+		TArray<int32> CanonicalTargets;
+		const int32 StartOffset = bIsOtherAllGroup ? 1 : 0;
+		for (int32 Off = StartOffset; Off < SeatCount; ++Off)
+		{
+			const int32 S = GetSeatOffsetOrder(Input.ActorSeat, Off);
+			if (IsSeatAlive(S) && (!bIsOtherAllGroup || S != Input.ActorSeat))
+			{
+				CanonicalTargets.Add(S);
+			}
+		}
+		if (EffectiveTargetSeats.Num() == 0)
+		{
+			EffectiveTargetSeats = CanonicalTargets;
+		}
+		else if (EffectiveTargetSeats != CanonicalTargets)
+		{
+			OutError = TEXT("群体锦囊目标必须覆盖全部合法存活席并按逆时针座次顺序排列，禁止遗漏、附加或乱序");
+			return false;
+		}
+	}
+	const int32 ScopeSeat = EffectiveTargetSeats.Num() == 1 ? EffectiveTargetSeats[0] : INDEX_NONE;
+	const auto* Claimed = Registry.FindInstance(Input.SourceInstanceId);
+	const bool bImitation = Claimed && Claimed->Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::ImitateTrick);
+	if (bImitation && (bInternalCall || !bIsOtherAllGroup || Input.BackingCardIds.Num() != 1
+		|| LastGroupTurn != TurnNumber || LastGroupActor != Input.ActorSeat
+		|| LastSettledGroupCard.IsEmpty() || LastSettledGroupCard != Input.EffectiveCardId))
+	{
+		OutError = TEXT("仿用须以一张新底牌使用本人本回合最近结清的群攻");
+		return false;
+	}
 	uint64 MatchedAuthSourceId = 0ULL;
 	const bool bHasZeroBackingAuth = (Input.BackingCardIds.Num() == 0)
 		&& ValidateSourceAuthorization(Input.ActorSeat, Input.SourceKey, Input.SourceInstanceId, Input.SourceGeneration,
-			EHKSourceAuthPurpose::TrickUse, EHKCardRole::Trick, Input.EffectiveCardId, true, 0ULL, &MatchedAuthSourceId);
+			EHKSourceAuthPurpose::TrickUse, EHKCardRole::Trick, Input.EffectiveCardId, true, 0ULL, &MatchedAuthSourceId, true, ScopeSeat);
 	const bool bHasConvertAuth = (Input.BackingCardIds.Num() > 0)
-		&& IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick, EHKSourceAuthPurpose::TrickUse, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId);
+		&& IsConvertSourceAuthorizedForRole(Input.ActorSeat, Input.SourceKey, EHKCardRole::Trick, bImitation ? EHKSourceAuthPurpose::ImitateTrick : EHKSourceAuthPurpose::TrickUse, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, 0ULL, ScopeSeat);
 	const bool bHasSource = !bInternalCall && (!Input.SourceKey.IsEmpty() || Input.SourceInstanceId != 0ULL || Input.SourceGeneration != 0U);
 	if (bHasSource && !bHasConvertAuth && !bHasZeroBackingAuth)
 	{
@@ -197,7 +234,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			BackingCards.Add(C);
 		}
 		if (bHasConvertAuth && MatchedAuthSourceId != 0ULL
-			&& !ValidateAuthorizedBackingCardConstraints(Input.ActorSeat, MatchedAuthSourceId, BackingCards, OutError))
+			&& !ValidateAuthorizedBackingCardConstraints(Input.ActorSeat, MatchedAuthSourceId, BackingCards, OutError, ScopeSeat))
 		{
 			return false;
 		}
@@ -279,38 +316,10 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		if (RuleSpec.Kind == EHKTrickKind::NormalDraw && Override->DrawCount > 0) RuleSpec.FixedAmount = Override->DrawCount;
 		if (RuleSpec.Kind == EHKTrickKind::NormalDamage && Override->Damage > 0) RuleSpec.FixedAmount = Override->Damage;
 	}
-	// 群体锦囊（B168 烽火/万箭须覆盖除己外全部存活席，五谷/休养覆盖全部存活席，按逆时针座次序）：
-	// 申报目标为空时由规则自动生成全集；非空申报若遗漏、附加或乱序则写前零副作用拒绝。
-	TArray<int32> EffectiveTargetSeats = Input.TargetSeats;
-	const bool bIsOtherAllGroup = (Input.Kind == EHKTrickKind::GroupSavage || Input.Kind == EHKTrickKind::GroupArrows);
-	const bool bIsAllAliveGroup = (Input.Kind == EHKTrickKind::Harvest || Input.Kind == EHKTrickKind::PeachGarden);
-	if (bIsOtherAllGroup || bIsAllAliveGroup)
-	{
-		TArray<int32> CanonicalTargets;
-		const int32 StartOffset = bIsOtherAllGroup ? 1 : 0;
-		for (int32 Off = StartOffset; Off < SeatCount; ++Off)
-		{
-			const int32 S = GetSeatOffsetOrder(Input.ActorSeat, Off);
-			if (IsSeatAlive(S) && (!bIsOtherAllGroup || S != Input.ActorSeat))
-			{
-				CanonicalTargets.Add(S);
-			}
-		}
-		if (EffectiveTargetSeats.Num() == 0)
-		{
-			EffectiveTargetSeats = CanonicalTargets;
-		}
-		else if (EffectiveTargetSeats != CanonicalTargets)
-		{
-			OutError = TEXT("群体锦囊目标必须覆盖全部合法存活席并按逆时针座次顺序排列，禁止遗漏、附加或乱序");
-			return false;
-		}
-	}
-	const int32 FirstTrickTarget = EffectiveTargetSeats.Num() > 0 ? EffectiveTargetSeats[0] : INDEX_NONE;
 	const TSet<int32> ExcludedBacking(Input.BackingCardIds);
 	const FString TrickSkillKey = Input.SourceKey.IsEmpty() ? ResolvedCardId : Input.SourceKey;
 	const FHKSeatActionModifiers TrickMods = ResolveSeatActionModifiers(
-		Input.ActorSeat, TrickSkillKey, MatchedAuthSourceId, FirstTrickTarget, ExcludedBacking);
+		Input.ActorSeat, TrickSkillKey, MatchedAuthSourceId, ScopeSeat, ExcludedBacking);
 	if (EffectiveTargetSeats.Num() == 0)
 	{
 		OutError = TEXT("锦囊必须至少指定 1 名合法存活目标");
@@ -467,7 +476,8 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	TrickMeta.LogicalCardId = PreviewTrickEv;
 	TrickMeta.EffectiveCardId = ResolvedCardId;
 	TrickMeta.SourceKey = Input.SourceKey;
-	TrickMeta.bIsConversion = !Input.SourceKey.IsEmpty() || Input.BackingCardIds.Num() > 1;
+	TrickMeta.bIsImitation = bImitation;
+	TrickMeta.bIsConversion = !bImitation && (!Input.SourceKey.IsEmpty() || Input.BackingCardIds.Num() > 1);
 	TrickMeta.bIsZeroBacking = (Input.BackingCardIds.Num() == 0);
 	TrickMeta.OrderedBackingCardIds = Input.BackingCardIds;
 	PreviewMoveIn.LogicalCard = TrickMeta;
@@ -529,7 +539,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		if (bMoveNeedsWin) ReleaseReservedBudgetSlots(1);
 		return false;
 	}
-	ConsumeSourceAuthorization(MatchedAuthSourceId);
+	ConsumeSourceAuthorization(MatchedAuthSourceId, false, ScopeSeat);
 	OutRootEventId = TrickEv;
 	bAnyProgressThisRound = true;
 

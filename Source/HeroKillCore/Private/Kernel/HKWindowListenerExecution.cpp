@@ -247,10 +247,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			SIn.SourceGeneration = MintedAuthGen;
 			if (Spec.NestedSpecialKind == EHKSpecialInteractionKind::DirectAssignDraw)
 			{
-				for (int32 i = 0; i < AssignCount; ++i)
-				{
-					SIn.AssignTargetSeats.Add(TargetSeat);
-				}
+				SIn.DrawCount = AssignCount;
 			}
 			uint64 SpecEv = 0ULL;
 			bActionSucceeded = BeginSpecialInteractionInternal(SIn, true, SpecEv, IgnoredErr);

@@ -877,13 +877,22 @@ bool FHKM5R8NumericConsumptionTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("装配Distance+1辅印"), EquipSupport(0, TEXT("SEAL_DIST_PLUS")));
 	const int32 HandBeforePreview = Kernel.GetZones().GetHandCards(0).Num();
-	TestTrue(TEXT("Distance+1后意图预检合法(可取消零副作用)"), Kernel.PreviewStrikeEligibility(ConvStrikeIn, Err));
+	// 意图由调用方持有，取消丢弃草稿。提交仍须使用同一来源及底牌重新预检。
+	const auto BeforeIds = Kernel.TestOnly_GetNextIds();
+	const auto BeforeStreams = HKM5R8Batch1Internal::CaptureRngDraws(Kernel);
+	TOptional<FHKStrikeActionInput> Draft(ConvStrikeIn);
+	TestTrue(TEXT("建立合法意图"), Kernel.PreviewStrikeEligibility(Draft.GetValue(), Err));
+	Draft.Reset();
+	TestTrue(TEXT("取消无残留"), !Draft.IsSet() && !Kernel.HasOpenRequest() && Kernel.TestOnly_GetFrameStackKinds().IsEmpty()
+		&& BeforeIds == Kernel.TestOnly_GetNextIds() && BeforeStreams == HKM5R8Batch1Internal::CaptureRngDraws(Kernel));
+	Draft = ConvStrikeIn;
+	TestTrue(TEXT("同一底牌重新建立意图"), Kernel.PreviewStrikeEligibility(Draft.GetValue(), Err));
 	TestEqual(TEXT("预检取消手牌不变"), Kernel.GetZones().GetHandCards(0).Num(), HandBeforePreview);
 	TestEqual(TEXT("预检取消转化未扣次"), FindSource(Kernel, 0, ConvStrikeId)->UsedThisMatch, 0);
 
 	TestTrue(TEXT("再叠Distance-1抵消回0"), EquipSupport(1, TEXT("SEAL_DIST_MINUS")));
 	TestFalse(TEXT("抵消后预览再次超距被拒"), Kernel.PreviewStrikeEligibility(ConvStrikeIn, Err));
-	TestFalse(TEXT("抵消后提交再次超距被拒"), Kernel.TryBeginStrike(ConvStrikeIn, StrikeEv, Err));
+	TestFalse(TEXT("抵消后提交再次超距被拒"), Kernel.TryBeginStrike(Draft.GetValue(), StrikeEv, Err));
 	TestEqual(TEXT("抵消被拒仍未扣次"), FindSource(Kernel, 0, ConvStrikeId)->UsedThisMatch, 0);
 
 	// 支付后失距：装备射程2武器，但把武器本身作为转化底牌支付出去 -> 无 Distance+1 时失距拒绝；加回 Distance+1 后仍合法。
@@ -901,16 +910,19 @@ bool FHKM5R8NumericConsumptionTest::RunTest(const FString& Parameters)
 	FHKStrikeActionInput PayWeaponStrike = ConvStrikeIn;
 	PayWeaponStrike.BackingCardIds = { WeaponId };
 	TestFalse(TEXT("卸去距离增益后以武器作底牌支付后失距被拒"), Kernel.TryBeginStrike(PayWeaponStrike, StrikeEv, Err));
+	TestTrue(TEXT("明确因支付后失距拒绝且三流不变"), Err.Contains(TEXT("支付移出装备后目标超出剩余攻击范围")) && BeforeStreams == HKM5R8Batch1Internal::CaptureRngDraws(Kernel));
 	TestEqual(TEXT("支付后失距被拒武器仍在装备槽"), Kernel.GetZones().GetEquipmentCardInSlot(0, EHeroKillEquipmentSlot::Weapon), WeaponId);
 	TestEqual(TEXT("支付后失距被拒未扣次"), FindSource(Kernel, 0, ConvStrikeId)->UsedThisMatch, 0);
 
 	// 卸去 Distance-1 保留 Distance+1，真实提交转化杀并命中扣血。
 	TestTrue(TEXT("卸下Distance-1"), EquipSupport(1, TEXT("")));
-	if (!TestTrue(TEXT("保留Distance+1真实出转化杀命中"), Kernel.TryBeginStrike(ConvStrikeIn, StrikeEv, Err) && DeclineAll(Kernel, Err)))
+	if (!TestTrue(TEXT("保留Distance+1真实出转化杀命中"), Kernel.TryBeginStrike(PayWeaponStrike, StrikeEv, Err) && DeclineAll(Kernel, Err)))
 	{
 		AddError(Err);
 		return false;
 	}
+	TestTrue(TEXT("同一武器实际支付，手牌底牌未动"), Kernel.GetZones().FindEntityCard(WeaponId)->Location.Zone == EHeroKillCardZone::DiscardPile
+		&& Kernel.GetZones().GetHandCards(0).Contains(ConvStrikeIn.BackingCardIds[0]));
 	TestEqual(TEXT("转化杀真实生效后目标掉1血"), Kernel.FindPlayer(1)->CurrentHp, 3);
 	TestEqual(TEXT("转化杀真实生效后计次为1"), FindSource(Kernel, 0, ConvStrikeId)->UsedThisMatch, 1);
 	return !HasAnyErrors();

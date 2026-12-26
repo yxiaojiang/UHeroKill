@@ -185,7 +185,7 @@ namespace HKCardMoveWriteInternal
 			Draft.EffectiveCardId = Meta.EffectiveCardId;
 			Draft.BackingCardIds = Meta.OrderedBackingCardIds;
 			Draft.EntityCardIds = Meta.OrderedBackingCardIds;
-			Draft.bIsVirtualCard = Meta.bIsConversion || Meta.bIsZeroBacking;
+			Draft.bIsVirtualCard = Meta.bIsConversion || Meta.bIsImitation || Meta.bIsZeroBacking;
 			Draft.Amount = Meta.OrderedBackingCardIds.Num();
 			FHKAtomicFactRecord Frozen;
 			if (!FHKAtomicFactBuilder::TryBuildBusinessFact(Draft, Frozen, OutError))

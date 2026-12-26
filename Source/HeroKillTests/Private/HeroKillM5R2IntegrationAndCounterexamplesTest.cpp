@@ -607,6 +607,11 @@ bool FHeroKillM5R2B7B8MovesAndNestedSpecialTest::RunTest(const FString& Paramete
 		const int32 Hand0Before = K.GetZones().GetHandCards(0).Num();
 		FHKDamageInput Dmg; Dmg.SourceSeat = 1; Dmg.TargetSeat = 0; Dmg.BaseAmount = 1;
 		TestTrue(TEXT("受伤触发嵌套 DirectAssignDraw"), K.TryBeginDamage(Dmg, Ev, Err));
+		TestEqual(TEXT("嵌套 DirectAssignDraw 挂起真实选择"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DirectAssignSelect);
+		FHKFlowDecisionSubmission Sub; Sub.BattleId = K.GetBattleId(); Sub.RequestSeq = K.GetOpenRequest().RequestSeq;
+		Sub.ResponderSeat = K.GetOpenRequest().ResponderSeat; Sub.Kind = EHKFlowRequestKind::DirectAssignSelect;
+		Sub.bAccept = true; Sub.ChosenTargetSeats = { 0, 0 };
+		TestTrue(TEXT("提交嵌套分配目标"), K.SubmitDecision(Sub, Err));
 		TestEqual(TEXT("嵌套特殊交互直接分配摸 2 牌"), K.GetZones().GetHandCards(0).Num(), Hand0Before + 2);
 		TestTrue(TEXT("继承根预算且消耗 > 1"), K.GetBudget().UsedCount >= 2);
 	}

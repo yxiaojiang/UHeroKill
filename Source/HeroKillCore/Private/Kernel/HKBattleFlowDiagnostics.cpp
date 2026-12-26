@@ -180,7 +180,14 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 	case EHKFlowFrameKind::SpecialInteraction:
 		if (const FSpecialInterContext* C = SpecialInterPool.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
-			Mix((C->bActorSubmitted ? 1ULL : 0ULL) | (C->bTargetSubmitted ? 2ULL : 0ULL) | (C->bRevealed ? 4ULL : 0ULL));
+			Mix((C->bActorSubmitted ? 1ULL : 0ULL)
+				| (C->bTargetSubmitted ? 2ULL : 0ULL)
+				| (C->bRevealed ? 4ULL : 0ULL)
+				| (C->bGongxinGuessed ? 8ULL : 0ULL)
+				| (C->bGongxinRevealed ? 16ULL : 0ULL)
+				| (C->bDirectAssignDrawn ? 32ULL : 0ULL)
+				| (C->bDirectAssignChosen ? 64ULL : 0ULL));
+			Mix(static_cast<uint64>(C->PendingDrawnIds.Num()));
 		}
 		break;
 	default:
@@ -234,6 +241,9 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	{
 		View.ViewerHandEntityIds = Zones.GetHandCards(ViewerSeat);
 	}
+	View.RevealedPindianCardIds = LastRevealedPindianCardIds;
+	View.RevealedGongxinCardId = LastRevealedGongxinCardId;
+	View.PublicHarvestPoolCardIds = ActiveHarvestPool;
 	// 公开脱敏战报：过滤任何含内部暗牌标识或未揭示私密请求的日志。
 	for (const FString& Line : ExecutionLog)
 	{

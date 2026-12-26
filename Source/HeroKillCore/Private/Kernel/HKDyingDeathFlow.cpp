@@ -91,6 +91,34 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		return EHKStepOutcome::Completed;
 	}
 
+	// 进入濒死：先发布 L01 事实窗（无监听时零预算开销），再进入诀别与 B81 多轮求药。
+	if (FrameStack[FrameIdx].Step == 0U)
+	{
+		FrameStack[FrameIdx].Step = 1U;
+		FHKFactParticipants P01;
+		P01.ActorSeat = Ctx->DyingSeat;
+		P01.AffectedSeat = Ctx->DyingSeat;
+		P01.FinalDamagedSeat = Ctx->DyingSeat;
+		P01.OriginalSourceSeat = Ctx->bExplicitSourceless ? INDEX_NONE : Ctx->OriginalSourceSeat;
+		P01.TurnOwnerSeat = TurnOwnerSeat;
+		FString L01Err;
+		if (!PublishSingleFact(EHKAtomicMoment::L01, EHKUnitKind::PerOpportunity, 0ULL, P01, 1,
+			TEXT("EnterDying"), FrameStack[FrameIdx].ParentEventId, FrameEventId, 0ULL, true, true, L01Err))
+		{
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = DyingPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+		if (Players[Ctx->DyingSeat].CurrentHp > 0)
+		{
+			ExecutionLog.Add(FString::Printf(TEXT("DyingRecovered:Seat=%d:Hp=%d"), Ctx->DyingSeat, Players[Ctx->DyingSeat].CurrentHp));
+			return EHKStepOutcome::Completed;
+		}
+	}
+
 	// 求药前诀别窗口（若触发诀别则直接跳至死亡确认，不再询问后续求药或谪仙）。
 	if (!Ctx->bFarewellAsked && GetProfile(Ctx->DyingSeat).bHasFarewellBeforeRescue)
 	{

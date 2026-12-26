@@ -562,17 +562,25 @@ bool FHeroKillS28C10_11_Test::RunTest(const FString& Parameters)
 		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_PINDIAN_1011")) { PIn.SourceInstanceId = Inst.SourceInstanceId; PIn.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("开暗拼"), K.TryBeginSpecialInteraction(PIn, Ev, Err));
-		// 席 1 观察者视图看不到席 0 请求详情
+		// 席 1 观察者视图看不到席 0 请求详情，且揭示前拼点公开牌为空
 		const FHKObserverView View1 = K.BuildObserverView(1);
 		TestFalse(TEXT("非应答席不泄露请求详情"), View1.VisibleRequest.bOpen);
+		TestEqual(TEXT("揭示前拼点公开牌为空"), View1.RevealedPindianCardIds.Num(), 0);
 
-		FHKFlowDecisionSubmission S0; S0.BattleId = 10111ULL; S0.RequestSeq = K.GetOpenRequest().RequestSeq; S0.ResponderSeat = 0; S0.Kind = EHKFlowRequestKind::PindianSubmitCard; S0.bAccept = true; S0.ChosenEntityCardId = K.GetZones().GetHandCards(0)[0];
+		const int32 Card0 = K.GetZones().GetHandCards(0)[0];
+		const int32 Card1 = K.GetZones().GetHandCards(1)[0];
+		FHKFlowDecisionSubmission S0; S0.BattleId = 10111ULL; S0.RequestSeq = K.GetOpenRequest().RequestSeq; S0.ResponderSeat = 0; S0.Kind = EHKFlowRequestKind::PindianSubmitCard; S0.bAccept = true; S0.ChosenEntityCardId = Card0;
 		TestTrue(TEXT("席 0 封存"), K.SubmitDecision(S0, Err));
-		FHKFlowDecisionSubmission S1; S1.BattleId = 10111ULL; S1.RequestSeq = K.GetOpenRequest().RequestSeq; S1.ResponderSeat = 1; S1.Kind = EHKFlowRequestKind::PindianSubmitCard; S1.bAccept = true; S1.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
+		TestEqual(TEXT("仅一方封存时拼点公开牌仍为空"), K.BuildObserverView(1).RevealedPindianCardIds.Num(), 0);
+		FHKFlowDecisionSubmission S1; S1.BattleId = 10111ULL; S1.RequestSeq = K.GetOpenRequest().RequestSeq; S1.ResponderSeat = 1; S1.Kind = EHKFlowRequestKind::PindianSubmitCard; S1.bAccept = true; S1.ChosenEntityCardId = Card1;
 		TestTrue(TEXT("席 1 封存并同时揭示"), K.SubmitDecision(S1, Err));
 		TestEqual(TEXT("平局未赢"), K.GetLastPindianWinnerSeat(), INDEX_NONE);
+		const FHKObserverView View0After = K.BuildObserverView(0);
+		const FHKObserverView View1After = K.BuildObserverView(1);
+		TestEqual(TEXT("揭示后席 0 见两张公开拼点牌"), View0After.RevealedPindianCardIds, TArray<int32>({ Card0, Card1 }));
+		TestEqual(TEXT("揭示后席 1 见两张公开拼点牌"), View1After.RevealedPindianCardIds, TArray<int32>({ Card0, Card1 }));
 	}
-	// 分支 B：攻心猜中致死，暂存牌安全离结算区，牌区守恒
+	// 分支 B：攻心（32D 批准语义）— 目标先猜锁 S14，盲抽发动者手牌暂存揭示 S15，猜错致死非终局退回发动者手牌
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillS28C10Tests::MakeConfig(10112ULL, 3, 1, {
 			{ TEXT("CARD_A"), EHeroKillCardSuit::Spade },
@@ -590,28 +598,35 @@ bool FHeroKillS28C10_11_Test::RunTest(const FString& Parameters)
 		FHKBattleFlowKernel K; FString Err;
 		TestTrue(TEXT("3席开局B"), K.TryStart(Cfg, Err));
 		TestTrue(TEXT("席 1 设 1 血"), K.TestOnly_SetSeatHp(1, 1, Err));
-		const int32 HeldCard = K.GetZones().GetHandCards(1)[0];
+		const int32 ActorCard = K.GetZones().GetHandCards(0)[0];
 		FHKSpecialInteractionInput GIn; GIn.Kind = EHKSpecialInteractionKind::Gongxin; GIn.ActorSeat = 0; GIn.TargetSeat = 1; GIn.SourceKey = TEXT("SK_GONGXIN_1011");
 		for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_GONGXIN_1011")) { GIn.SourceInstanceId = Inst.SourceInstanceId; GIn.SourceGeneration = Inst.SourceGeneration; break; } }
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("开攻心"), K.TryBeginSpecialInteraction(GIn, Ev, Err));
-		TestEqual(TEXT("猜色期间暂存结算区"), K.GetZones().FindEntityCard(HeldCard)->Location.Zone, EHeroKillCardZone::Settlement);
+		TestEqual(TEXT("猜测席必须为目标席 1"), K.GetOpenRequest().ResponderSeat, 1);
+		TestEqual(TEXT("猜前发动者手牌尚未移入结算区"), K.GetZones().FindEntityCard(ActorCard)->Location.Zone, EHeroKillCardZone::Hand);
+		TestEqual(TEXT("揭示前攻心公开牌为空"), K.BuildObserverView(1).RevealedGongxinCardId, FHeroKillEntityCard::InvalidEntityCardId);
 
-		FHKFlowDecisionSubmission Guess; Guess.BattleId = 10112ULL; Guess.RequestSeq = K.GetOpenRequest().RequestSeq; Guess.ResponderSeat = 0; Guess.Kind = EHKFlowRequestKind::GongxinGuessSuit; Guess.bAccept = true; Guess.ChosenSuit = EHeroKillCardSuit::Heart;
-		TestTrue(TEXT("猜中致濒死"), K.SubmitDecision(Guess, Err));
+		// 发动者手牌为黑桃，目标猜红桃（猜错）→ 受到 1 点独立技能伤进入濒死，求药失败非终局死亡，暂存牌退回发动者手牌。
+		FHKFlowDecisionSubmission Guess; Guess.BattleId = 10112ULL; Guess.RequestSeq = K.GetOpenRequest().RequestSeq; Guess.ResponderSeat = 1; Guess.Kind = EHKFlowRequestKind::GongxinGuessSuit; Guess.bAccept = true; Guess.ChosenSuit = EHeroKillCardSuit::Heart;
+		TestTrue(TEXT("目标猜错致濒死"), K.SubmitDecision(Guess, Err));
+		TestEqual(TEXT("濒死期间暂存结算区"), K.GetZones().FindEntityCard(ActorCard)->Location.Zone, EHeroKillCardZone::Settlement);
+		TestEqual(TEXT("揭示后全席可见攻心牌"), K.BuildObserverView(2).RevealedGongxinCardId, ActorCard);
 		while (K.HasOpenRequest())
 		{
 			FHKFlowDecisionSubmission No; No.BattleId = 10112ULL; No.RequestSeq = K.GetOpenRequest().RequestSeq; No.ResponderSeat = K.GetOpenRequest().ResponderSeat; No.Kind = K.GetOpenFlowRequestKind(); No.bAccept = false;
 			TestTrue(TEXT("放弃求药"), K.SubmitDecision(No, Err));
 		}
+		TestEqual(TEXT("发布唯一 S14"), K.CountFactsByMoment(EHKAtomicMoment::S14), 1);
+		TestEqual(TEXT("发布唯一 S15"), K.CountFactsByMoment(EHKAtomicMoment::S15), 1);
 		TestFalse(TEXT("目标已死"), K.FindPlayer(1)->bAlive);
-		TestEqual(TEXT("死后暂存牌离开结算区进弃牌堆"), K.GetZones().FindEntityCard(HeldCard)->Location.Zone, EHeroKillCardZone::DiscardPile);
+		TestEqual(TEXT("非终局死亡暂存牌退回发动者手牌"), K.GetZones().FindEntityCard(ActorCard)->Location, FHeroKillCardLocation::MakeHand(0));
 		TestTrue(TEXT("牌区守恒"), K.GetZones().VerifyConservation(Err));
 	}
 	return true;
 }
 
-// 10.12：直接分配两人 — 按实际获得者各记，非中转手牌，不计中途空手
+// 10.12：直接分配两人（009-R2-N1 批准语义）— 摸入私密暂存区开 S16/DirectAssignSelect，非法拒绝保留原序号，合法直入目标手牌发 S17
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28C10_12_Test, "HeroKill.S28C10.12.DirectAssignTwoSeatsNoRelayAndNoEmptyHand", HeroKillS28C10Tests::Flags)
 bool FHeroKillS28C10_12_Test::RunTest(const FString& Parameters)
 {
@@ -632,14 +647,30 @@ bool FHeroKillS28C10_12_Test::RunTest(const FString& Parameters)
 	FHKBattleFlowKernel K; FString Err;
 	TestTrue(TEXT("3席开局（起手0张）"), K.TryStart(Cfg, Err));
 
-	FHKSpecialInteractionInput In; In.Kind = EHKSpecialInteractionKind::DirectAssignDraw; In.ActorSeat = 0; In.AssignTargetSeats = { 1, 2 }; In.SourceKey = TEXT("SK_ASSIGN_1012");
+	FHKSpecialInteractionInput In; In.Kind = EHKSpecialInteractionKind::DirectAssignDraw; In.ActorSeat = 0; In.DrawCount = 2; In.SourceKey = TEXT("SK_ASSIGN_1012");
 	for (const auto& Inst : K.GetRegistry().GetAllInstances()) { if (Inst.bActive && Inst.Spec.SkillId == TEXT("SK_ASSIGN_1012")) { In.SourceInstanceId = Inst.SourceInstanceId; In.SourceGeneration = Inst.SourceGeneration; break; } }
 	uint64 Ev = 0ULL;
-	TestTrue(TEXT("直接分配给席 1 与席 2"), K.TryBeginSpecialInteraction(In, Ev, Err));
+	TestTrue(TEXT("发起直接分配"), K.TryBeginSpecialInteraction(In, Ev, Err));
+	TestTrue(TEXT("挂起 DirectAssignSelect"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::DirectAssignSelect);
+	TestEqual(TEXT("发布唯一 S16"), K.CountFactsByMoment(EHKAtomicMoment::S16), 1);
+	TestEqual(TEXT("分配前 S17 为 0"), K.CountFactsByMoment(EHKAtomicMoment::S17), 0);
+	const uint64 OrigSeq = K.GetOpenRequest().RequestSeq;
+
+	// 非法目标 [1, 7] 零副作用拒绝并保留原 RequestSeq
+	FHKFlowDecisionSubmission BadSub; BadSub.BattleId = 1012ULL; BadSub.RequestSeq = OrigSeq; BadSub.ResponderSeat = 0; BadSub.Kind = EHKFlowRequestKind::DirectAssignSelect; BadSub.bAccept = true; BadSub.ChosenTargetSeats = { 1, 7 };
+	TestFalse(TEXT("非法目标 [1,7] 拒绝"), K.SubmitDecision(BadSub, Err));
+	TestEqual(TEXT("拒绝后保留原 RequestSeq"), K.GetOpenRequest().RequestSeq, OrigSeq);
+
+	// 同序号重试合法 [1, 2]
+	FHKFlowDecisionSubmission GoodSub = BadSub; GoodSub.ChosenTargetSeats = { 1, 2 };
+	TestTrue(TEXT("同序号合法提交 [1,2]"), K.SubmitDecision(GoodSub, Err));
+	TestFalse(TEXT("分配后无挂起"), K.HasOpenRequest());
+	TestEqual(TEXT("每批发布唯一 S17"), K.CountFactsByMoment(EHKAtomicMoment::S17), 1);
 	TestEqual(TEXT("发动者席 0 零中转手牌"), K.GetZones().GetHandCards(0).Num(), 0);
 	TestEqual(TEXT("席 1 实得 1 张"), K.GetZones().GetHandCards(1).Num(), 1);
 	TestEqual(TEXT("席 2 实得 1 张"), K.GetZones().GetHandCards(2).Num(), 1);
 	TestEqual(TEXT("不产生发动者中途空手 M07"), K.CountFactsByMoment(EHKAtomicMoment::M07), 0);
+	TestTrue(TEXT("牌区守恒"), K.GetZones().VerifyConservation(Err));
 	return true;
 }
 

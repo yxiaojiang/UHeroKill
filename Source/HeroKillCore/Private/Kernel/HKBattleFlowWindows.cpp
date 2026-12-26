@@ -116,7 +116,9 @@ bool FHKBattleFlowKernel::RevalidateListenerAnchorAndQuota(
 
 	// 3. 核对唯一额度仲裁层。
 	const int32 QuotaTargetSeat = LockedOverride ? LockedOverride->TargetSeat : INDEX_NONE;
-	if (!HasAvailableQuotaWithSeals(*Inst, LockedOverride, QuotaTargetSeat))
+	// 未锁定的配装技能由下方事件角色解析后检查额度，空目标会丢失目标席修正。
+	if ((LockedOverride || Spec->Action != EHKFlowListenerAction::LoadoutSkill)
+		&& !HasAvailableQuotaWithSeals(*Inst, LockedOverride, QuotaTargetSeat))
 	{
 		OutReason = TEXT("次数额度已耗尽");
 		return false;
@@ -177,7 +179,7 @@ void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(
 		{
 			continue;
 		}
-		if (!HasAvailableQuotaWithSeals(*Inst))
+		if (Spec->Action != EHKFlowListenerAction::LoadoutSkill && !HasAvailableQuotaWithSeals(*Inst))
 		{
 			continue;
 		}
@@ -433,7 +435,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		return EHKStepOutcome::WaitingInput;
 	}
 	// 配装技能的主动结算与未完成效果队列：子树结清后从原游标继续，绝不重掷或重复已提交的效果。
-	if (Ctx->bPendingActiveLoadout || Ctx->LoadoutCursor < Ctx->LoadoutQueue.Num())
+	if (Ctx->bPendingActiveLoadout || Ctx->RunningLoadoutSourceId != 0ULL)
 	{
 		const bool bStartActive = Ctx->bPendingActiveLoadout;
 		Ctx->bPendingActiveLoadout = false;
@@ -443,6 +445,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		}
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		if (OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
 		Ctx = WindowPool.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}

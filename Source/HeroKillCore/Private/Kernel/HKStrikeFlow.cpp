@@ -177,6 +177,8 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	}
 
 	// 校验底牌牌种/多底牌转化/零底牌授权来源（统一经 FHKSourceRegistry 校验实例、世代与用途）。
+	// 整张牌仅有一个明确对象时才有单一目标作用域；多目标的逐项判定使用各自的最终席。
+	const int32 ScopeSeat = Input.TargetSeats.Num() == 1 ? Input.TargetSeats[0] : INDEX_NONE;
 	EHKSourceAuthPurpose AuthPurpose = EHKSourceAuthPurpose::StrikeActive;
 	if (Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed) AuthPurpose = EHKSourceAuthPurpose::StrikeCollateral;
 	else if (Input.UsageKind == EHKStrikeUsageKind::CounterStrike) AuthPurpose = EHKSourceAuthPurpose::StrikeCounter;
@@ -194,7 +196,7 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 		const bool bCheckAuthQuota = !bSkipAuthQuotaCheck;
 		bZeroBackingAuthOk = ValidateSourceAuthorization(
 			Input.AttackerSeat, Input.SourceKey, Input.SourceInstanceId, Input.SourceGeneration,
-			AuthPurpose, EHKCardRole::Strike, Input.EffectiveCardId, true, CurrentOppSeq, &MatchedAuthSourceId, bCheckAuthQuota);
+			AuthPurpose, EHKCardRole::Strike, Input.EffectiveCardId, true, CurrentOppSeq, &MatchedAuthSourceId, bCheckAuthQuota, ScopeSeat);
 		if (!bZeroBackingAuthOk)
 		{
 			OutError = TEXT("零底牌杀未通过来源注册表授权校验（持有席/用途/牌种/实例世代/机会不匹配或已过期）");
@@ -209,7 +211,7 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 			OutError = TEXT("攻击底牌不存在");
 			return false;
 		}
-		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, bHasSource, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq))
+		if (!IsCardAuthorizedForRole(Input.AttackerSeat, *C, EHKCardRole::Strike, Input.SourceKey, bHasSource, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq, ScopeSeat))
 		{
 			OutError = TEXT("单底牌非杀牌且未获合法转化来源授权");
 			return false;
@@ -226,7 +228,7 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	}
 	else if (Input.BackingCardIds.Num() >= 2)
 	{
-		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq))
+		if (!IsConvertSourceAuthorizedForRole(Input.AttackerSeat, Input.SourceKey, EHKCardRole::Strike, AuthPurpose, Input.SourceInstanceId, Input.SourceGeneration, Input.EffectiveCardId, &MatchedAuthSourceId, CurrentOppSeq, ScopeSeat))
 		{
 			OutError = TEXT("多底牌合杀必须提供已授权转化为杀的能力来源");
 			return false;
@@ -249,14 +251,13 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 			SeenBacking.Add(CardId);
 			BackingCards.Add(Card);
 		}
-		if (!ValidateAuthorizedBackingCardConstraints(Input.AttackerSeat, MatchedAuthSourceId, BackingCards, OutError))
+		if (!ValidateAuthorizedBackingCardConstraints(Input.AttackerSeat, MatchedAuthSourceId, BackingCards, OutError, ScopeSeat))
 		{
 			return false;
 		}
 	}
 
 	// 统一支付后修正视图：汇聚正式配装与手工主辅印的距离、攻击范围、目标上限与限次修正。
-	const int32 FirstTargetSeat = Input.TargetSeats.Num() > 0 ? Input.TargetSeats[0] : INDEX_NONE;
 	TSet<int32> ExcludedCards(Input.BackingCardIds);
 	for (int32 CostId : Input.CostCardIds)
 	{
@@ -264,7 +265,7 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	}
 	const FString StrikeSealSkillKey = Input.SourceKey.IsEmpty() ? StrikeDefKey : Input.SourceKey;
 	const FHKSeatActionModifiers ActionMods = ResolveSeatActionModifiers(
-		Input.AttackerSeat, StrikeSealSkillKey, MatchedAuthSourceId, FirstTargetSeat, ExcludedCards);
+		Input.AttackerSeat, StrikeSealSkillKey, MatchedAuthSourceId, ScopeSeat, ExcludedCards);
 	const int64 RawMaxTargets = bIsRestrictedExtra
 		? (1LL + static_cast<int64>(ActionMods.TargetCountDelta))
 		: (static_cast<int64>(AttProfile.MaxStrikeTargets) + static_cast<int64>(ActionMods.TargetCountDelta));
@@ -471,7 +472,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		return false;
 	}
 	// 监听窗已经按发动或成功时点计次，内嵌攻击只消费其单次机会。
-	ConsumeSourceAuthorization(MatchedAuthSourceId, bSkipAuthQuotaCheck);
+	ConsumeSourceAuthorization(MatchedAuthSourceId, bSkipAuthQuotaCheck, Input.TargetSeats.Num() == 1 ? Input.TargetSeats[0] : INDEX_NONE);
 	LastAttackEventId = StrikeEvId;
 	OutRootEventId = StrikeEvId;
 	bAnyProgressThisRound = true;

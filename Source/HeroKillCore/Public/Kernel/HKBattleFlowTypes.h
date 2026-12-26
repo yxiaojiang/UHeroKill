@@ -425,6 +425,7 @@ struct HEROKILLCORE_API FHKFlowDecisionSubmission
 	int32 ChosenEntityCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	TArray<int32> ChosenEntityCardIds;
 	int32 ChosenTargetSeat = INDEX_NONE;
+	TArray<int32> ChosenTargetSeats; // 舍身直接分配按牌序指定的合法存活接收席位数组
 	uint64 ChosenToken = 0ULL;
 	EHeroKillCardSuit ChosenSuit = EHeroKillCardSuit::None;
 	FString ChosenActionKey;

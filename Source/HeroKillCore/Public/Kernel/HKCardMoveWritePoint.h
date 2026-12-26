@@ -52,6 +52,7 @@ struct HEROKILLCORE_API FHKLogicalCardMeta
 	bool bIsConversion = false;
 	bool bIsZeroBacking = false;
 	TArray<int32> OrderedBackingCardIds;
+	bool bIsImitation = false;
 };
 
 /** 延时实体在判定区内的生效身份，随唯一移牌写点迁移。 */
@@ -86,13 +87,14 @@ struct HEROKILLCORE_API FHKCardMoveWriteInput
 };
 
 /**
- * 摸牌去向分类（普通进手 / 直接分配给指定受益者 / 五谷亮牌进结算区公开池）。
+ * 摸牌去向分类（普通进手 / 直接分配给指定受益者 / 五谷亮牌进结算区公开池 / 舍身私密暂存区）。
  */
 enum class EHKDrawDestinationKind : uint8
 {
 	OwnerHand = 0,
 	DirectAssignHand,
-	SettlementPublicPool
+	SettlementPublicPool,
+	SettlementPrivateAssign
 };
 
 /**

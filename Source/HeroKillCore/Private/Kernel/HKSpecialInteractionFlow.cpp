@@ -1,5 +1,5 @@
 ﻿// 版权与工程归属：HeroKill
-// 职责：实现 Step M4 特殊交互子系统（暗拼点封存同时揭示、攻心猜色暂存与目标死后清理、舍身直接分配）。
+// 职责：实现特殊交互子系统（暗拼点封存同时揭示、攻心先猜盲抽暂存与按生死归还、舍身私密暂存直接分配选择）。
 // 依赖：HKBattleFlowKernel.h。
 // 生命周期边界：纯 C++ 隔离战斗内核编译单元，热路径零 UObject、零浮点、零 I/O。
 
@@ -101,7 +101,7 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 		return false;
 	}
 
-	int32 DerivedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
+	int32 FixedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	if (Input.Kind == EHKSpecialInteractionKind::Gongxin)
 	{
 		if (Input.TargetSeat == Input.ActorSeat || !IsSeatAlive(Input.TargetSeat))
@@ -109,56 +109,47 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 			OutError = TEXT("攻心须指定其他存活席位");
 			return false;
 		}
-		const TArray<int32>& TargetHand = Zones.GetHandCards(Input.TargetSeat);
-		if (TargetHand.IsEmpty())
+		const TArray<int32>& ActorHand = Zones.GetHandCards(Input.ActorSeat);
+		if (ActorHand.IsEmpty())
 		{
-			OutError = TEXT("目标席无手牌，无法发起攻心");
+			OutError = TEXT("发动者无手牌，无法发起攻心");
 			return false;
 		}
 		if (!bInternalCall)
 		{
 			if (Input.GongxinHeldEntityId != FHeroKillEntityCard::InvalidEntityCardId)
 			{
-				OutError = TEXT("玩家路径攻心禁止自报目标暗手牌 ID，必须由受信规则封存");
+				OutError = TEXT("玩家路径攻心禁止自报暗手牌 ID，必须由受信规则盲抽封存");
 				return false;
 			}
-			DerivedGongxinCardId = TargetHand[0];
 		}
 		else if (Input.GongxinHeldEntityId != FHeroKillEntityCard::InvalidEntityCardId)
 		{
 			const FHeroKillEntityCard* Held = Zones.FindEntityCard(Input.GongxinHeldEntityId);
-			if (!Held || Held->Location.Zone != EHeroKillCardZone::Hand || Held->Location.OwnerSeat != Input.TargetSeat)
+			if (!Held || Held->Location.Zone != EHeroKillCardZone::Hand || Held->Location.OwnerSeat != Input.ActorSeat)
 			{
-				OutError = TEXT("攻心暂存牌必须位于目标席实时手牌区，禁止自报他人非手牌或非法牌号");
+				OutError = TEXT("攻心指定牌必须位于发动者实时手牌区");
 				return false;
 			}
-			DerivedGongxinCardId = Input.GongxinHeldEntityId;
-		}
-		else
-		{
-			DerivedGongxinCardId = TargetHand[0];
+			FixedGongxinCardId = Input.GongxinHeldEntityId;
 		}
 	}
+
+	int32 RequestedAssignCount = 0;
 	if (Input.Kind == EHKSpecialInteractionKind::DirectAssignDraw)
 	{
-		if (Input.AssignTargetSeats.IsEmpty())
-		{
-			OutError = TEXT("直接分配摸牌目标列表不能为空");
-			return false;
-		}
+		// 兼容旧测试通过 AssignTargetSeats 长度表达张数，也支持直接传入 DrawCount；实际去处一律由 S16 + DirectAssignSelect 决定。
+		RequestedAssignCount = !Input.AssignTargetSeats.IsEmpty() ? Input.AssignTargetSeats.Num() : Input.DrawCount;
 		const int32 MaxAssign = AuthInst->Spec.MaxAssignDrawCount;
-		if (MaxAssign <= 0 || Input.AssignTargetSeats.Num() > MaxAssign)
+		if (RequestedAssignCount <= 0)
 		{
-			OutError = FString::Printf(TEXT("直接分配摸牌数量 %d 超过规则授权上限 %d"), Input.AssignTargetSeats.Num(), MaxAssign);
+			OutError = TEXT("直接分配摸牌数量必须大于 0");
 			return false;
 		}
-		for (int32 RecvSeat : Input.AssignTargetSeats)
+		if (MaxAssign <= 0 || RequestedAssignCount > MaxAssign)
 		{
-			if (!IsSeatAlive(RecvSeat))
-			{
-				OutError = TEXT("直接分配摸牌包含非法或已阵亡目标席");
-				return false;
-			}
+			OutError = FString::Printf(TEXT("直接分配摸牌数量 %d 超过规则授权上限 %d"), RequestedAssignCount, MaxAssign);
+			return false;
 		}
 	}
 
@@ -176,11 +167,20 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 	uint32 PoolGen = 0U;
 	FSpecialInterContext& Ctx = SpecialInterPool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
-	Ctx.GongxinHeldCardId = DerivedGongxinCardId;
+	Ctx.GongxinHeldCardId = FixedGongxinCardId;
+	Ctx.DirectAssignRequestedCount = RequestedAssignCount;
 	uint64 EvId = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::SpecialInteraction, ParentEv, PoolIdx, PoolGen, true, EvId, OutError, false, bIsNewRoot))
 	{
 		return false;
+	}
+	if (Input.Kind == EHKSpecialInteractionKind::Pindian)
+	{
+		LastRevealedPindianCardIds.Reset();
+	}
+	else if (Input.Kind == EHKSpecialInteractionKind::Gongxin)
+	{
+		LastRevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	}
 	ConsumeSourceAuthorization(MatchedAuthId);
 	OutRootEventId = EvId;
@@ -220,28 +220,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 		if (Ctx->bWaitingGongxinDamage)
 		{
 			Ctx->bWaitingGongxinDamage = false;
-			FString IgnoredErr;
-			if (Ctx->GongxinHeldCardId != FHeroKillEntityCard::InvalidEntityCardId)
-			{
-				const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
-				if (C && C->Location.Zone == EHeroKillCardZone::Settlement)
-				{
-					FHKCardMoveWriteInput MoveIn;
-					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-					MoveIn.ActorSeat = Ctx->Input.ActorSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-					MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("GongxinReturnOrDiscard");
-					FHeroKillCardMoveItem It; It.EntityCardId = Ctx->GongxinHeldCardId;
-					It.FromLocation = C->Location;
-					It.ToLocation = IsSeatAlive(Ctx->Input.TargetSeat)
-						? FHeroKillCardLocation::MakeHand(Ctx->Input.TargetSeat)
-						: FHeroKillCardLocation::MakeDiscardPile();
-					MoveIn.BatchRequest.Items.Add(It);
-					FHKCardMoveWriteResult Res;
-					CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
-				}
-			}
-			return EHKStepOutcome::Completed;
 		}
 	}
 
@@ -340,8 +318,10 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (ACard) ACard->Rank.TryGetValue(ARank);
 			if (TCard) TCard->Rank.TryGetValue(TRank);
 			Ctx->bRevealed = true;
+			LastRevealedPindianCardIds = { Ctx->ActorSealedCardId, Ctx->TargetSealedCardId };
 			LastPindianWinnerSeat = (ARank > TRank) ? Ctx->Input.ActorSeat : ((TRank > ARank) ? Ctx->Input.TargetSeat : INDEX_NONE);
-			ExecutionLog.Add(FString::Printf(TEXT("PindianRevealed:ActorRank=%d:TargetRank=%d:Winner=%d"), ARank, TRank, LastPindianWinnerSeat));
+			ExecutionLog.Add(FString::Printf(TEXT("PindianRevealed:ActorCard=%d:TargetCard=%d:ActorRank=%d:TargetRank=%d:Winner=%d"),
+				Ctx->ActorSealedCardId, Ctx->TargetSealedCardId, ARank, TRank, LastPindianWinnerSeat));
 
 			// S13：共同揭示并给出结果，开启后置窗以支持挂起或取走结算区拼点牌。
 			FHKFactParticipants P13;
@@ -361,7 +341,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 		}
 		if (FrameStack[FrameIdx].Step == 2U)
 		{
-			// 仅清理仍留在结算区的拼点牌，检查回收失败并封口；已被监听取走的牌绝不重复移动或再记失手。
 			FString RecycleErr;
 			if (!RecycleSettlementCardsForEvent(FrameEventId, Ctx->Input.ActorSeat, RecycleErr, false))
 			{
@@ -374,54 +353,364 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 
 	if (Ctx->Input.Kind == EHKSpecialInteractionKind::Gongxin)
 	{
+		// Step 0：目标先猜花色并锁定发布唯一 S14（猜前严禁移动发动者手牌或暴露任何花色信息）。
 		if (FrameStack[FrameIdx].Step == 0U)
 		{
+			if (!Ctx->bGongxinGuessed)
+			{
+				if (!IsSeatAlive(Ctx->Input.ActorSeat) || !IsSeatAlive(Ctx->Input.TargetSeat)
+					|| Zones.GetHandCards(Ctx->Input.ActorSeat).IsEmpty())
+				{
+					return EHKStepOutcome::Completed;
+				}
+				Ctx->bWaitingDecision = true;
+				Ctx->WaitingSeat = Ctx->Input.TargetSeat;
+				OpenFlowRequest(FrameEventId, Ctx->Input.TargetSeat, EHKFlowRequestKind::GongxinGuessSuit, false, TEXT("GongxinGuess"), {});
+				return EHKStepOutcome::WaitingInput;
+			}
+
+			FHKFactParticipants P14;
+			P14.ActorSeat = Ctx->Input.TargetSeat;
+			P14.AffectedSeat = Ctx->Input.ActorSeat;
+			P14.TurnOwnerSeat = TurnOwnerSeat;
+			FString Err;
 			FrameStack[FrameIdx].Step = 1U;
-			const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
-			if (!C || C->Location.OwnerSeat != Ctx->Input.TargetSeat)
+			if (!PublishSingleFact(EHKAtomicMoment::S14, EHKUnitKind::PerOpportunity, 0ULL, P14,
+				static_cast<int32>(Ctx->GongxinGuessedSuit), TEXT("GongxinGuessLocked"), FrameParentId, FrameEventId, 0ULL, true, true, Err))
+			{
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+
+		// Step 1：从发动者手牌盲抽 1 张暂存至结算区；先存游标再派移牌窗，交出最后手牌触强运补牌后不得换牌。
+		if (FrameStack[FrameIdx].Step == 1U)
+		{
+			const TArray<int32>& ActorHand = Zones.GetHandCards(Ctx->Input.ActorSeat);
+			if (ActorHand.IsEmpty())
 			{
 				return EHKStepOutcome::Completed;
 			}
+			int32 PickedId = Ctx->GongxinHeldCardId;
+			if (PickedId == FHeroKillEntityCard::InvalidEntityCardId || !ActorHand.Contains(PickedId))
+			{
+				if (ActorHand.Num() == 1)
+				{
+					PickedId = ActorHand[0];
+				}
+				else
+				{
+					uint32 RandIdx = 0U;
+					if (!Rng.GetShuffleStream().TryNextUniform(static_cast<uint64>(ActorHand.Num()), RandIdx))
+					{
+						SealFault(EHKFaultCode::InternalWriteFailure, TEXT("GongxinBlindPick"), TEXT("攻心盲抽随机采样失败"));
+						return EHKStepOutcome::Faulted;
+					}
+					PickedId = ActorHand[static_cast<int32>(RandIdx)];
+				}
+			}
+			const FHeroKillEntityCard* PickedCard = Zones.FindEntityCard(PickedId);
+			if (!PickedCard || PickedCard->Location.Zone != EHeroKillCardZone::Hand || PickedCard->Location.OwnerSeat != Ctx->Input.ActorSeat)
+			{
+				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("GongxinBlindPick"), TEXT("攻心盲抽实体牌不在发动者手牌区"));
+				return EHKStepOutcome::Faulted;
+			}
+			Ctx->GongxinHeldCardId = PickedId;
 			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
-			FString Err;
 			FHKCardMoveWriteInput MoveIn;
-			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameParentId; MoveIn.EventId = FrameEventId;
+			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
 			MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
 			MoveIn.ActorSeat = ActorSeatVal; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-			MoveIn.Reason = EHKCardMoveReason::UseCard; MoveIn.ReasonTag = TEXT("GongxinHoldSettlement");
-			FHeroKillCardMoveItem It; It.EntityCardId = C->EntityCardId; It.FromLocation = C->Location; It.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
+			MoveIn.Reason = EHKCardMoveReason::ProvideCard; MoveIn.ReasonTag = TEXT("GongxinHoldSettlement");
+			FHeroKillCardMoveItem It; It.EntityCardId = PickedId; It.FromLocation = PickedCard->Location; It.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
 			MoveIn.BatchRequest.Items.Add(It);
 			FHKCardMoveWriteResult Res;
-			if (!CommitCardMove(MoveTemp(MoveIn), false, Res, Err)) return EHKStepOutcome::Faulted;
-
+			FString Err;
+			FrameStack[FrameIdx].Step = 2U;
+			if (!CommitCardMove(MoveTemp(MoveIn), true, Res, Err))
+			{
+				if (Outcome != EHKBattleOutcome::Faulted)
+				{
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("GongxinHoldMove"), Err);
+				}
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
-			Ctx->bWaitingDecision = true;
-			Ctx->WaitingSeat = ActorSeatVal;
-			OpenFlowRequest(FrameEventId, ActorSeatVal, EHKFlowRequestKind::GongxinGuessSuit, false, TEXT("GongxinGuess"), {});
-			return EHKStepOutcome::WaitingInput;
+		}
+
+		// Step 2：按发动者有效花色揭示并发布唯一 S15，同时向全席观察者公开暂存牌。
+		if (FrameStack[FrameIdx].Step == 2U)
+		{
+			const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
+			const EHeroKillCardSuit EffSuit = C ? ResolveEffectiveSuitForSeat(C->Suit, Ctx->Input.ActorSeat) : EHeroKillCardSuit::None;
+			Ctx->bGongxinRevealed = true;
+			LastRevealedGongxinCardId = Ctx->GongxinHeldCardId;
+			Ctx->bGongxinGuessMatched = (C != nullptr && EffSuit == Ctx->GongxinGuessedSuit);
+			ExecutionLog.Add(FString::Printf(TEXT("GongxinRevealed:Card=%d:EffectiveSuit=%d:GuessedSuit=%d:Matched=%d"),
+				Ctx->GongxinHeldCardId, static_cast<int32>(EffSuit), static_cast<int32>(Ctx->GongxinGuessedSuit), Ctx->bGongxinGuessMatched ? 1 : 0));
+
+			FHKFactParticipants P15;
+			P15.ActorSeat = Ctx->Input.ActorSeat;
+			P15.AffectedSeat = Ctx->Input.TargetSeat;
+			P15.TurnOwnerSeat = TurnOwnerSeat;
+			FString Err;
+			FrameStack[FrameIdx].Step = 3U;
+			if (!PublishSingleFact(EHKAtomicMoment::S15, EHKUnitKind::PerOpportunity, 0ULL, P15,
+				Ctx->bGongxinGuessMatched ? 1 : 0,
+				Ctx->bGongxinGuessMatched ? TEXT("GongxinRevealMatched") : TEXT("GongxinRevealMissed"),
+				FrameParentId, FrameEventId, 0ULL, true, true, Err))
+			{
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+
+		// Step 3：猜对无伤；猜错造成 1 点 IndependentSkill 独立伤（暂存牌不作为致伤底牌）。
+		if (FrameStack[FrameIdx].Step == 3U)
+		{
+			FrameStack[FrameIdx].Step = 4U;
+			if (!Ctx->bGongxinGuessMatched && IsSeatAlive(Ctx->Input.TargetSeat))
+			{
+				Ctx->bWaitingGongxinDamage = true;
+				FHKDamageInput Dmg;
+				Dmg.SourceSeat = Ctx->Input.ActorSeat;
+				Dmg.TargetSeat = Ctx->Input.TargetSeat;
+				Dmg.Category = EHKDamageCategory::IndependentSkill;
+				Dmg.BaseAmount = 1;
+				Dmg.ParentEventId = FrameEventId;
+				uint64 DmgEv = 0ULL;
+				FString DmgErr;
+				if (!BeginDamageInternal(Dmg, true, DmgEv, DmgErr))
+				{
+					if (Outcome != EHKBattleOutcome::Faulted)
+					{
+						SealFault(EHKFaultCode::InternalWriteFailure, TEXT("GongxinDamage"), DmgErr);
+					}
+					return EHKStepOutcome::Faulted;
+				}
+				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+				Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+				if (!Ctx) return EHKStepOutcome::Faulted;
+			}
+		}
+
+		// Step 4：终局优先停派；非终局时目标存活（含濒死救回）交目标手牌，目标死亡退发动者手牌。
+		if (FrameStack[FrameIdx].Step == 4U)
+		{
+			if (Outcome != EHKBattleOutcome::InProgress)
+			{
+				return EHKStepOutcome::Terminal;
+			}
+			FrameStack[FrameIdx].Step = 5U;
+			if (Ctx->GongxinHeldCardId != FHeroKillEntityCard::InvalidEntityCardId)
+			{
+				const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
+				if (C && C->Location.Zone == EHeroKillCardZone::Settlement)
+				{
+					FHKCardMoveWriteInput MoveIn;
+					MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
+					MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
+					MoveIn.ActorSeat = Ctx->Input.ActorSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+					MoveIn.Reason = EHKCardMoveReason::SettlementFinish;
+					FHeroKillCardMoveItem It;
+					It.EntityCardId = Ctx->GongxinHeldCardId;
+					It.FromLocation = C->Location;
+					if (IsSeatAlive(Ctx->Input.TargetSeat))
+					{
+						MoveIn.ReasonTag = TEXT("GongxinGrantToTarget");
+						It.ToLocation = FHeroKillCardLocation::MakeHand(Ctx->Input.TargetSeat);
+					}
+					else if (IsSeatAlive(Ctx->Input.ActorSeat))
+					{
+						MoveIn.ReasonTag = TEXT("GongxinReturnToActor");
+						It.ToLocation = FHeroKillCardLocation::MakeHand(Ctx->Input.ActorSeat);
+					}
+					else
+					{
+						MoveIn.ReasonTag = TEXT("GongxinDiscardBothDead");
+						It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+					}
+					MoveIn.BatchRequest.Items.Add(It);
+					FHKCardMoveWriteResult Res;
+					FString MoveErr;
+					if (!CommitCardMove(MoveTemp(MoveIn), true, Res, MoveErr))
+					{
+						if (Outcome != EHKBattleOutcome::Faulted)
+						{
+							SealFault(EHKFaultCode::InternalWriteFailure, TEXT("GongxinFinalMove"), MoveErr);
+						}
+						return EHKStepOutcome::Faulted;
+					}
+					if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+					if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+					if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+				}
+			}
 		}
 		return EHKStepOutcome::Completed;
 	}
 
 	if (Ctx->Input.Kind == EHKSpecialInteractionKind::DirectAssignDraw)
 	{
-		const int32 ActorSeatVal = Ctx->Input.ActorSeat;
-		const TArray<int32> AssignSeats = Ctx->Input.AssignTargetSeats;
-		for (int32 RecvSeat : AssignSeats)
+		// Step 0：按 DrawCount 直接摸入私密暂存区（不中转发动者手牌，不产假 M07，支持跨弃牌堆回收）。
+		if (FrameStack[FrameIdx].Step == 0U)
 		{
-			if (!IsSeatAlive(RecvSeat)) continue;
+			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
+			const int32 ReqCount = Ctx->DirectAssignRequestedCount;
 			FHKDrawWriteInput DIn;
 			DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = FrameEventId; DIn.EventId = NextEventId++;
 			DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
-			DIn.ActorSeat = ActorSeatVal; DIn.BeneficiarySeat = RecvSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
-			DIn.RequestedCount = 1;
+			DIn.ActorSeat = ActorSeatVal; DIn.BeneficiarySeat = ActorSeatVal; DIn.TurnOwnerSeat = TurnOwnerSeat;
+			DIn.RequestedCount = ReqCount;
 			DIn.Reason = EHKCardMoveReason::DirectAssignDraw;
-			DIn.DestinationKind = EHKDrawDestinationKind::DirectAssignHand;
-			DIn.ReasonTag = TEXT("DirectAssign");
+			DIn.DestinationKind = EHKDrawDestinationKind::SettlementPrivateAssign;
+			DIn.SettlementEventId = FrameEventId;
+			DIn.ReasonTag = TEXT("DirectAssignPrivateDraw");
 			FHKCardMoveWriteResult Res;
+			FString DrawErr;
+			FrameStack[FrameIdx].Step = 1U;
+			if (!CommitDrawCards(MoveTemp(DIn), true, Res, DrawErr))
+			{
+				if (Outcome != EHKBattleOutcome::Faulted)
+				{
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DirectAssignPrivateDraw"), DrawErr);
+				}
+				return EHKStepOutcome::Faulted;
+			}
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+			Ctx->PendingDrawnIds = Res.DrawnEntityIds;
+			Ctx->bDirectAssignDrawn = true;
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		}
+
+		// Step 1：双堆耗尽 0 张不故障、不挂起、不发 S16/S17；实得 K>=1 张时发布唯一 S16。
+		if (FrameStack[FrameIdx].Step == 1U)
+		{
+			if (Ctx->PendingDrawnIds.IsEmpty())
+			{
+				return EHKStepOutcome::Completed;
+			}
+			FHKFactParticipants P16;
+			P16.ActorSeat = Ctx->Input.ActorSeat;
+			P16.AffectedSeat = Ctx->Input.ActorSeat;
+			P16.TurnOwnerSeat = TurnOwnerSeat;
 			FString Err;
-			CommitDrawCards(MoveTemp(DIn), false, Res, Err);
+			FrameStack[FrameIdx].Step = 2U;
+			if (!PublishSingleFact(EHKAtomicMoment::S16, EHKUnitKind::PerOpportunity, 0ULL, P16,
+				Ctx->PendingDrawnIds.Num(), TEXT("DirectAssignSelect"), FrameParentId, FrameEventId, 0ULL, true, true, Err))
+			{
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+
+		// Step 2：挂起等待发动者提交合法分配目标数组。
+		if (FrameStack[FrameIdx].Step == 2U)
+		{
+			if (!Ctx->bDirectAssignChosen)
+			{
+				TArray<FHKRequestOption> Options;
+				Options.Reserve(Ctx->PendingDrawnIds.Num());
+				for (int32 CardId : Ctx->PendingDrawnIds)
+				{
+					FHKRequestOption Opt;
+					Opt.OpaqueToken = NextPrivateOpaqueToken++;
+					Opt.PublicLabel = TEXT("PrivateAssignCard");
+					Opt.Zone = EHeroKillCardZone::Settlement;
+					Opt.bPublicCard = false;
+					Opt.OptionKey = FString::Printf(TEXT("Card:%d"), CardId);
+					Options.Add(MoveTemp(Opt));
+				}
+				Ctx->bWaitingDecision = true;
+				Ctx->WaitingSeat = Ctx->Input.ActorSeat;
+				OpenFlowRequest(FrameEventId, Ctx->Input.ActorSeat, EHKFlowRequestKind::DirectAssignSelect, false, TEXT("DirectAssignSelect"), MoveTemp(Options));
+				return EHKStepOutcome::WaitingInput;
+			}
+			FrameStack[FrameIdx].Step = 3U;
+		}
+
+		// Step 3：按实际去处整批直入目标手牌（产 M11/M12/M06，不经发动者手牌中转，不产假 M07）。
+		if (FrameStack[FrameIdx].Step == 3U)
+		{
+			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
+			FHKCardMoveWriteInput MoveIn;
+			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
+			MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
+			MoveIn.ActorSeat = ActorSeatVal; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+			MoveIn.Reason = EHKCardMoveReason::DirectAssignDraw;
+			MoveIn.ReasonTag = TEXT("DirectAssignDeliver");
+			for (int32 i = 0; i < Ctx->PendingDrawnIds.Num(); ++i)
+			{
+				const int32 CardId = Ctx->PendingDrawnIds[i];
+				const int32 RecvSeat = Ctx->ChosenAssignTargets[i];
+				const FHeroKillEntityCard* C = Zones.FindEntityCard(CardId);
+				if (!C || C->Location.Zone != EHeroKillCardZone::Settlement || !IsSeatAlive(RecvSeat))
+				{
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DirectAssignDeliver"), TEXT("直接分配暂存牌已失效或目标席已阵亡"));
+					return EHKStepOutcome::Faulted;
+				}
+				FHeroKillCardMoveItem It;
+				It.EntityCardId = CardId;
+				It.FromLocation = C->Location;
+				It.ToLocation = FHeroKillCardLocation::MakeHand(RecvSeat);
+				MoveIn.BatchRequest.Items.Add(It);
+			}
+			FHKCardMoveWriteResult Res;
+			FString MoveErr;
+			FrameStack[FrameIdx].Step = 4U;
+			if (!CommitCardMove(MoveTemp(MoveIn), true, Res, MoveErr))
+			{
+				if (Outcome != EHKBattleOutcome::Faulted)
+				{
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DirectAssignDeliver"), MoveErr);
+				}
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+
+		// Step 4：每批发布唯一一次 S17（分配完成）。
+		if (FrameStack[FrameIdx].Step == 4U)
+		{
+			FHKFactParticipants P17;
+			P17.ActorSeat = Ctx->Input.ActorSeat;
+			P17.AffectedSeat = (Ctx->ChosenAssignTargets.Num() == 1) ? Ctx->ChosenAssignTargets[0] : INDEX_NONE;
+			P17.TurnOwnerSeat = TurnOwnerSeat;
+			FString Err;
+			FrameStack[FrameIdx].Step = 5U;
+			if (!PublishSingleFact(EHKAtomicMoment::S17, EHKUnitKind::PerBatch, 0ULL, P17,
+				Ctx->PendingDrawnIds.Num(), TEXT("DirectAssignCompleted"), FrameParentId, FrameEventId, 0ULL, true, true, Err))
+			{
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 		}
 		return EHKStepOutcome::Completed;
 	}
@@ -432,7 +721,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
 {
 	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("特殊交互帧索引无效"); return false; }
-	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
 	FSpecialInterContext* Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
@@ -464,34 +752,58 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 
 	if (Sub.Kind == EHKFlowRequestKind::GongxinGuessSuit)
 	{
+		if (!Sub.bAccept || !FHeroKillCardAttributeRules::IsConcreteSuit(Sub.ChosenSuit))
+		{
+			OutError = TEXT("攻心猜花色必须选择合法花色，保留原请求");
+			return false;
+		}
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
-		const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
-		const bool bHit = (C != nullptr && ResolveEffectiveSuitForSeat(C->Suit, Ctx->Input.TargetSeat) == Sub.ChosenSuit);
-		if (bHit)
+		Ctx->GongxinGuessedSuit = Sub.ChosenSuit;
+		Ctx->bGongxinGuessed = true;
+		return true;
+	}
+
+	if (Sub.Kind == EHKFlowRequestKind::DirectAssignSelect)
+	{
+		if (!Sub.bAccept)
 		{
-			Ctx->bWaitingGongxinDamage = true;
-			FHKDamageInput Dmg;
-			Dmg.SourceSeat = Ctx->Input.ActorSeat; Dmg.TargetSeat = Ctx->Input.TargetSeat;
-			Dmg.Category = EHKDamageCategory::IndependentSkill;
-			Dmg.BaseAmount = 1;
-			Dmg.ParentEventId = FrameEventId;
-			uint64 DmgEv = 0ULL;
-			return BeginDamageInternal(Dmg, true, DmgEv, OutError);
+			OutError = TEXT("直接分配选择禁止放弃，必须提交合法分配目标，保留原请求");
+			return false;
 		}
-		if (C && IsSeatAlive(Ctx->Input.TargetSeat))
+		TArray<int32> Targets = Sub.ChosenTargetSeats;
+		if (Targets.IsEmpty() && Sub.ChosenTargetSeat != INDEX_NONE && Ctx->PendingDrawnIds.Num() == 1)
 		{
-			FHKCardMoveWriteInput MoveIn;
-			MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = FrameEventId; MoveIn.EventId = NextEventId++;
-			MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
-			MoveIn.ActorSeat = Ctx->Input.ActorSeat; MoveIn.TurnOwnerSeat = TurnOwnerSeat;
-			MoveIn.Reason = EHKCardMoveReason::SettlementFinish; MoveIn.ReasonTag = TEXT("GongxinMissReturn");
-			FHeroKillCardMoveItem It; It.EntityCardId = C->EntityCardId; It.FromLocation = C->Location; It.ToLocation = FHeroKillCardLocation::MakeHand(Ctx->Input.TargetSeat);
-			MoveIn.BatchRequest.Items.Add(It);
-			FHKCardMoveWriteResult Res;
-			CommitCardMove(MoveTemp(MoveIn), false, Res, OutError);
+			Targets.Add(Sub.ChosenTargetSeat);
 		}
+		if (Targets.Num() != Ctx->PendingDrawnIds.Num())
+		{
+			OutError = FString::Printf(TEXT("直接分配目标数量不符（需要 %d，实际 %d），保留原请求"), Ctx->PendingDrawnIds.Num(), Targets.Num());
+			return false;
+		}
+		for (int32 RecvSeat : Targets)
+		{
+			if (!IsSeatAlive(RecvSeat))
+			{
+				OutError = FString::Printf(TEXT("直接分配包含越界或已阵亡目标席 %d，保留原请求"), RecvSeat);
+				return false;
+			}
+		}
+		for (int32 CardId : Ctx->PendingDrawnIds)
+		{
+			const FHeroKillEntityCard* C = Zones.FindEntityCard(CardId);
+			if (!C || C->Location.Zone != EHeroKillCardZone::Settlement)
+			{
+				OutError = TEXT("直接分配暂存牌不在结算区，保留原请求");
+				return false;
+			}
+		}
+		Ctx->ChosenAssignTargets = MoveTemp(Targets);
+		Ctx->bDirectAssignChosen = true;
+		OpenRequest.Reset();
+		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		Ctx->bWaitingDecision = false;
 		return true;
 	}
 

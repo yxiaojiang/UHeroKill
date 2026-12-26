@@ -75,6 +75,11 @@ bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPush
 		return false;
 	}
 	SyncEquipmentListenersForCardMove(Input);
+	if (Input.ParentEventId == 0ULL && Input.ActorSeat == TurnOwnerSeat
+		&& (Input.Reason == EHKCardMoveReason::UseCard || Input.Reason == EHKCardMoveReason::EquipReplace))
+	{
+		LastSettledGroupCard.Reset();
+	}
 	if (bPushWindow)
 	{
 		return PublishAndPushWindow(OutResult.Projections, Input.EventId, true, OutError, bHasReservedSlot);
@@ -214,7 +219,7 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	bool bIsZeroBacking,
 	uint64 CurrentOpportunitySeq,
 	uint64* OutMatchedInstanceId,
-	bool bCheckQuota) const
+	bool bCheckQuota, int32 ScopeSeat) const
 {
 	if (OutMatchedInstanceId)
 	{
@@ -263,12 +268,12 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	{
 		return false;
 	}
-	if (bCheckQuota && !HasAvailableQuotaWithSeals(*Found))
+	if (bCheckQuota && !HasAvailableQuotaWithSeals(*Found, nullptr, ScopeSeat))
 	{
 		return false;
 	}
 	FString IgnoredReason;
-	if (bIsZeroBacking && !ValidateLoadoutConvert(*Found, 0, IgnoredReason))
+	if (bIsZeroBacking && !ValidateLoadoutConvert(*Found, 0, IgnoredReason, ScopeSeat))
 	{
 		return false;
 	}
@@ -279,7 +284,7 @@ bool FHKBattleFlowKernel::ValidateSourceAuthorization(
 	return true;
 }
 
-void FHKBattleFlowKernel::ConsumeSourceAuthorization(uint64 SourceInstanceId, bool bQuotaHandledByListener)
+void FHKBattleFlowKernel::ConsumeSourceAuthorization(uint64 SourceInstanceId, bool bQuotaHandledByListener, int32 ScopeSeat)
 {
 	if (SourceInstanceId == 0ULL)
 	{
@@ -295,7 +300,7 @@ void FHKBattleFlowKernel::ConsumeSourceAuthorization(uint64 SourceInstanceId, bo
 	const bool bSingleUse = Inst->Spec.bSingleUseOpportunity;
 	// 授权预检和提交在同一次推进内完成，限次与单次机会须在子窗执行前同时生效。
 	FString Error;
-	if (!bQuotaHandledByListener && !TryConsumeSourceQuotaUnified(SourceInstanceId, ExpectedGen, Error))
+	if (!bQuotaHandledByListener && !TryConsumeSourceQuotaUnified(SourceInstanceId, ExpectedGen, Error, nullptr, ScopeSeat))
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ConsumeSourceAuthorization"), Error);
 		return;
@@ -315,7 +320,7 @@ bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(
 	uint32 SourceGeneration,
 	const FString& EffectiveCardId,
 	uint64* OutMatchedInstanceId,
-	uint64 ExplicitOpportunitySeq) const
+	uint64 ExplicitOpportunitySeq, int32 ScopeSeat) const
 {
 	if (RequiredRole == EHKCardRole::None)
 	{
@@ -335,7 +340,7 @@ bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(
 		}
 	}
 	const uint64 OppSeq = (ExplicitOpportunitySeq != 0ULL) ? ExplicitOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL);
-	return ValidateSourceAuthorization(Seat, SourceKey, SourceInstanceId, SourceGeneration, ResolvedPurpose, RequiredRole, EffectiveCardId, false, OppSeq, OutMatchedInstanceId);
+	return ValidateSourceAuthorization(Seat, SourceKey, SourceInstanceId, SourceGeneration, ResolvedPurpose, RequiredRole, EffectiveCardId, false, OppSeq, OutMatchedInstanceId, true, ScopeSeat);
 }
 
 bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
@@ -349,7 +354,7 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
 	uint32 SourceGeneration,
 	const FString& EffectiveCardId,
 	uint64* OutMatchedInstanceId,
-	uint64 ExplicitOpportunitySeq) const
+	uint64 ExplicitOpportunitySeq, int32 ScopeSeat) const
 {
 	if (RequiredRole == EHKCardRole::None)
 	{
@@ -357,150 +362,9 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
 	}
 	if (bUseVirtualConvert)
 	{
-		return IsConvertSourceAuthorizedForRole(Seat, SourceKey, RequiredRole, Purpose, SourceInstanceId, SourceGeneration, EffectiveCardId, OutMatchedInstanceId, ExplicitOpportunitySeq);
+		return IsConvertSourceAuthorizedForRole(Seat, SourceKey, RequiredRole, Purpose, SourceInstanceId, SourceGeneration, EffectiveCardId, OutMatchedInstanceId, ExplicitOpportunitySeq, ScopeSeat);
 	}
 	return ResolveNativeCardRole(Card.CardId) == RequiredRole;
-}
-
-bool FHKBattleFlowKernel::HasExplicitSourceFields(const FHKFlowDecisionSubmission& Sub, bool bIgnoreActionKey)
-{
-	return (!bIgnoreActionKey && !Sub.ChosenActionKey.IsEmpty())
-		|| Sub.ChosenSourceInstanceId != 0ULL
-		|| Sub.ChosenSourceGeneration != 0U;
-}
-
-namespace HKDecisionPolicyInternal
-{
-	/** 按请求种类登记的决策提交来源声明策略；未登记种类默认按最严格纯原生策略拦截。 */
-	struct FHKDecisionSourcePolicy
-	{
-		bool bAllowVirtualConvert = false;
-		bool bAllowZeroBackingSource = false;
-		bool bActionKeyIsModeSelector = false;
-	};
-
-	static FHKDecisionSourcePolicy ResolvePolicy(EHKFlowRequestKind Kind)
-	{
-		switch (Kind)
-		{
-		case EHKFlowRequestKind::StrikeDodge:
-		case EHKFlowRequestKind::DuelResponseSlash:
-		case EHKFlowRequestKind::GroupTrickRespond:
-			return { true, false, false };
-		case EHKFlowRequestKind::DyingRescue:
-		case EHKFlowRequestKind::CollateralStrikeOrYield:
-			return { true, true, false };
-		case EHKFlowRequestKind::StrikeAfterDodgeChoice:
-			return { true, true, true };
-		case EHKFlowRequestKind::DamageRevengeChoice:
-			return { false, false, true };
-		default:
-			return { false, false, false };
-		}
-	}
-}
-
-bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError)
-{
-	const HKDecisionPolicyInternal::FHKDecisionSourcePolicy Policy = HKDecisionPolicyInternal::ResolvePolicy(Sub.Kind);
-	const bool bHasSingleCard = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId);
-	const bool bHasCardArray = (Sub.ChosenEntityCardIds.Num() > 0);
-	const bool bHasEntityCard = bHasSingleCard || bHasCardArray;
-	const bool bHasSource = HasExplicitSourceFields(Sub, Policy.bActionKeyIsModeSelector);
-
-	if (bHasSingleCard && bHasCardArray)
-	{
-		OutError = TEXT("禁止同时提交单牌字段与多底牌数组字段，保留原请求");
-		return false;
-	}
-	if (bHasCardArray)
-	{
-		for (int32 CardId : Sub.ChosenEntityCardIds)
-		{
-			if (CardId == FHeroKillEntityCard::InvalidEntityCardId)
-			{
-				OutError = TEXT("多底牌数组包含非法实体牌编号，保留原请求");
-				return false;
-			}
-		}
-		const bool bAllowsNonConvertCostArray = (Sub.Kind == EHKFlowRequestKind::DamageRevengeChoice)
-			|| (Sub.Kind == EHKFlowRequestKind::WindowSkillConfirm);
-		if (!Sub.bUseVirtualConvert && !bAllowsNonConvertCostArray)
-		{
-			OutError = TEXT("非转化响应禁止提交多底牌数组，保留原请求");
-			return false;
-		}
-	}
-
-	if (Sub.OrderedTokens.Num() > 0 && Sub.OrderedInstanceIds.Num() > 0)
-	{
-		OutError = TEXT("禁止同时提交令牌序列与裸实例序列，保留原请求");
-		return false;
-	}
-
-	if (!Sub.bAccept)
-	{
-		if (Sub.bUseVirtualConvert || Sub.bUseArmorZeroBacking || Sub.bIsLvZhiPoisonKill || bHasSource)
-		{
-			OutError = TEXT("放弃或取消决策禁止携带转化、特化或显式来源字段，保留原请求");
-			return false;
-		}
-		return true;
-	}
-
-	if (Sub.bUseArmorZeroBacking)
-	{
-		if (Sub.Kind != EHKFlowRequestKind::StrikeDodge
-			|| bHasEntityCard || Sub.ChosenToken != 0ULL
-			|| Sub.bUseVirtualConvert || HasExplicitSourceFields(Sub))
-		{
-			OutError = TEXT("防具零底牌判定禁止跨请求使用或混带实体牌、令牌、转化与来源字段，保留原请求");
-			return false;
-		}
-		return true;
-	}
-
-	if (Sub.bIsLvZhiPoisonKill)
-	{
-		if (Sub.Kind != EHKFlowRequestKind::DyingRescue
-			|| Sub.bUseVirtualConvert || HasExplicitSourceFields(Sub))
-		{
-			OutError = TEXT("鸩杀仅收原生实体药，禁止跨请求使用、声明转化或携带显式来源字段，保留原请求");
-			return false;
-		}
-		return true;
-	}
-
-	if (Sub.bUseVirtualConvert)
-	{
-		if (!Policy.bAllowVirtualConvert)
-		{
-			OutError = TEXT("当前请求不支持转化声明，保留原请求");
-			return false;
-		}
-		if (!bHasEntityCard)
-		{
-			OutError = TEXT("零底牌响应禁止声明转化标志，保留原请求");
-			return false;
-		}
-		return true;
-	}
-
-	if (bHasEntityCard)
-	{
-		if (bHasSource)
-		{
-			OutError = TEXT("原生实体响应禁止携带显式来源字段，保留原请求");
-			return false;
-		}
-	}
-	else if (bHasSource && !Policy.bAllowZeroBackingSource)
-	{
-		OutError = TEXT("当前请求无底牌路径不支持显式来源字段，保留原请求");
-		return false;
-	}
-
-	return true;
 }
 
 bool FHKBattleFlowKernel::TryDisableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError)
@@ -617,7 +481,7 @@ bool FHKBattleFlowKernel::ValidateAuthorizedBackingCardConstraints(
 	int32 Seat,
 	uint64 MatchedAuthSourceId,
 	const TArray<const FHeroKillEntityCard*>& BackingCards,
-	FString& OutError) const
+	FString& OutError, int32 ScopeSeat) const
 {
 	const FHKSourceInstance* AuthInst = Registry.FindInstance(MatchedAuthSourceId);
 	if (!AuthInst)
@@ -626,7 +490,7 @@ bool FHKBattleFlowKernel::ValidateAuthorizedBackingCardConstraints(
 		return false;
 	}
 	// 配装转化技的底牌张数由辅印修正后的有效费用决定，不使用静态上下限。
-	if (!ValidateLoadoutConvert(*AuthInst, BackingCards.Num(), OutError))
+	if (!ValidateLoadoutConvert(*AuthInst, BackingCards.Num(), OutError, ScopeSeat))
 	{
 		return false;
 	}

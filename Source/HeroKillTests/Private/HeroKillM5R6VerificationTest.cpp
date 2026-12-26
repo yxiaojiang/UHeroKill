@@ -127,6 +127,10 @@ bool FHKM5R6Ledger155Test::RunTest(const FString& Parameters)
 		}
 		const int32 M07Before = K.CountFactsByMoment(EHKAtomicMoment::M07);
 		if (!TestTrue(TEXT("发起舍身直分交互"), K.TryBeginSpecialInteraction(SsIn, Ev, Err))) return false;
+		TestTrue(TEXT("舍身挂起 DirectAssignSelect"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::DirectAssignSelect);
+		TestEqual(TEXT("舍身选择期间旁观席脱敏"), K.BuildObserverView(1).OpenRequestResponderSeat, INDEX_NONE);
+		auto AssignReply = Reply(K, true); AssignReply.ChosenTargetSeats = {2};
+		if (!TestTrue(TEXT("提交舍身分配目标席 2"), K.SubmitDecision(AssignReply, Err))) return false;
 
 		const FHKObserverView V0 = K.BuildObserverView(0);
 		const FHKObserverView V1 = K.BuildObserverView(1);
