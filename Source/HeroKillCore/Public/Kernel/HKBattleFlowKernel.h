@@ -203,9 +203,11 @@ public:
 	 * 修改本席一个印槽（空印 ID 表示卸下，同印改等级沿用原技能实例与计次），失败时配装、来源与监听全部不变。
 	 * 允许在请求挂起时调用：待确认的技能会在确认时按新配装重新解析，已锁定的技能不受影响。
 	 */
+	bool TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealSlot& Slot, FHeroKillSealSlotError& OutSlotError);
 	bool TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealSlot& Slot, FString& OutError);
 
-	/** 整席替换印槽，规则与单槽修改相同；用于一次性交换两个槽位。 */
+	/** 整席替换印槽，规则与单槽修改相同；失败时输出结构化槽位错误与冲突槽回指。 */
+	bool TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroKillSealSlot>& Slots, FHeroKillSealSlotError& OutSlotError);
 	bool TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroKillSealSlot>& Slots, FString& OutError);
 
 	/** 按当前来源与指定事件目标生成本席辅印绑定诊断；TargetSeat 为 INDEX_NONE 表示没有事件目标。 */
@@ -522,6 +524,11 @@ private:
 		FHKWindowScheduler Scheduler;
 		bool bWaitingOrder = false;
 		bool bWaitingConfirm = false;
+		bool bWaitingLoadoutEffectTarget = false;
+		int32 PendingLoadoutTargetChooserSeat = INDEX_NONE;
+		FString PendingLoadoutTargetRule;
+		uint64 PendingLoadoutTargetSourceId = 0ULL;
+		uint32 PendingLoadoutTargetSourceGen = 0U;
 		FHKCandidateEntry WaitingCand;
 		bool bPendingExecuteAfterCost = false;
 		FHKCandidateEntry PendingCostCand;
@@ -576,6 +583,9 @@ private:
 	/** 强制监听的有效选牌费用大于 0 时返回 true 并给出原因；收集、重验与执行共用这一处判断。 */
 	bool IsMandatoryListenerBlockedByCost(const FHKFlowListenerSpec& Spec, const FHKSourceInstance& Inst, const FHKAtomicFactRecord& Fact, FString& OutReason) const;
 	void LogIsolatedListener(const FHKSourceInstance& Inst, const FHKAtomicFactRecord& Fact, const FString& Reason);
+	void LogIsolatedCandidate(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, const FString& Reason);
+	/** 单一锚点与额度重验函数：核对席位/锚点键/实例号/世代、封锁与额度，出队/确认/费用后恢复共用。 */
+	bool RevalidateListenerAnchorAndQuota(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, const FHKEffectiveSkill* LockedOverride, bool bCheckMandatoryAndCost, bool& bOutTransientShortage, FString& OutReason) const;
 	bool IsListenerCandidateCurrentlyExecutable(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, bool& bOutTransientShortage, FString& OutReason) const;
 	bool HasAnyListenerForMoment(EHKAtomicMoment Moment) const;
 	bool HasAnyListenerForAnyMoment(const TArray<EHKAtomicMoment>& Moments) const;

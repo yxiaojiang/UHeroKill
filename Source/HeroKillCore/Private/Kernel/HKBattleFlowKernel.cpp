@@ -18,6 +18,7 @@ namespace HKBattleFlowInternal
 		case EHKFlowRequestKind::HarvestPickCard:
 		case EHKFlowRequestKind::PindianSubmitCard:
 		case EHKFlowRequestKind::DirectAssignSelect:
+		case EHKFlowRequestKind::LoadoutEffectTargetSelect:
 			return EHKRequestKind::SelectTargetCard;
 		case EHKFlowRequestKind::DyingRescue:
 		case EHKFlowRequestKind::DyingFarewell:

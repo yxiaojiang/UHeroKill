@@ -155,7 +155,7 @@ const FHKLoadoutSkillInstance* FHKLoadoutRuntime::FindActiveModeSkill(int32 Seat
 	return Best;
 }
 
-bool FHKLoadoutRuntime::ValidateSlots(const FHKSeatLoadoutConfig& Config, FString& OutError) const
+bool FHKLoadoutRuntime::ValidateSlots(const FHKSeatLoadoutConfig& Config, FString& OutError, FHeroKillSealSlotError* OutSlotError) const
 {
 	FHeroKillSingleHeroLoadoutInput Input;
 	Input.Mode = Config.Mode;
@@ -173,10 +173,26 @@ bool FHKLoadoutRuntime::ValidateSlots(const FHKSeatLoadoutConfig& Config, FStrin
 	{
 		return true;
 	}
-	OutError = Result.SlotIssues.Num() > 0 ? Result.SlotIssues[0].Reason : Result.HeroIssueReason;
-	if (OutError.IsEmpty())
+	if (Result.SlotIssues.Num() > 0)
 	{
-		OutError = TEXT("配装校验未通过");
+		const FHeroKillSingleHeroSlotIssue& Issue = Result.SlotIssues[0];
+		OutError = Issue.Reason.IsEmpty() ? FString(TEXT("配装校验未通过")) : Issue.Reason;
+		if (OutSlotError)
+		{
+			OutSlotError->Slot = Issue.Slot;
+			OutSlotError->ConflictingSlot = Issue.ConflictingSlot;
+			OutSlotError->Reason = OutError;
+		}
+	}
+	else
+	{
+		OutError = Result.HeroIssueReason.IsEmpty() ? FString(TEXT("配装校验未通过")) : Result.HeroIssueReason;
+		if (OutSlotError)
+		{
+			OutSlotError->Slot = FHeroKillSealSlot();
+			OutSlotError->ConflictingSlot.Reset();
+			OutSlotError->Reason = OutError;
+		}
 	}
 	return false;
 }
@@ -375,17 +391,23 @@ bool FHKLoadoutRuntime::TrySetSlots(
 	const TArray<FHeroKillSealSlot>& NewSlots,
 	FHKSourceRegistry& InOutRegistry,
 	uint64& InOutCommitSeq,
-	FString& OutError)
+	FString& OutError,
+	FHeroKillSealSlotError* OutSlotError)
 {
 	const FHKSeatLoadoutConfig* Current = Seats.Find(Seat);
 	if (!Current)
 	{
 		OutError = FString::Printf(TEXT("座位 %d 没有配装，无法修改印槽"), Seat);
+		if (OutSlotError)
+		{
+			OutSlotError->ConflictingSlot.Reset();
+			OutSlotError->Reason = OutError;
+		}
 		return false;
 	}
 	FHKSeatLoadoutConfig Next = *Current;
 	Next.Slots = NewSlots;
-	if (!ValidateSlots(Next, OutError))
+	if (!ValidateSlots(Next, OutError, OutSlotError))
 	{
 		return false;
 	}

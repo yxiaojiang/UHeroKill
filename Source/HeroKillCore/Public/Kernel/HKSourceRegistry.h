@@ -147,6 +147,7 @@ struct HEROKILLCORE_API FHKCandidateEntry
 	uint64 SourceInstanceId = 0ULL;
 	uint32 SourceGeneration = 0U;
 	int32 OwnerSeat = INDEX_NONE;
+	FString AnchorKey;
 	FString SkillId;
 	FString HandlerId;
 	int32 HandlerIndex = 0;

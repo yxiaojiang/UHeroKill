@@ -117,7 +117,8 @@ enum class EHKFlowRequestKind : uint8
 	GongxinGuessSuit,        // 攻心猜花色
 	DirectAssignSelect,      // 舍身直接分配选目标
 	WindowSkillConfirm,      // 监听窗可选技能确认/支付
-	WindowSkillOrder         // 同席同级可选技能自选序
+	WindowSkillOrder,        // 同席同级可选技能自选序
+	LoadoutEffectTargetSelect // 配装技能判定成功后、效果执行前选择目标
 };
 
 /**

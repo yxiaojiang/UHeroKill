@@ -52,45 +52,109 @@ void FHKBattleFlowKernel::LogIsolatedListener(const FHKSourceInstance& Inst, con
 		Fact.FactId, Inst.SourceInstanceId, *Inst.Spec.SkillId, Inst.Spec.OwnerSeat, *Reason));
 }
 
-bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, bool& bOutTransientShortage, FString& OutReason) const
+void FHKBattleFlowKernel::LogIsolatedCandidate(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, const FString& Reason)
+{
+	if (Reason.IsEmpty())
+	{
+		return;
+	}
+	ExecutionLog.AddUnique(FString::Printf(TEXT("ListenerSkipped:Fact=%llu:Source=%llu:Skill=%s:Seat=%d:%s"),
+		Fact.FactId, Entry.SourceInstanceId, *Entry.SkillId, Entry.OwnerSeat, *Reason));
+}
+
+bool FHKBattleFlowKernel::RevalidateListenerAnchorAndQuota(
+	const FHKCandidateEntry& Entry,
+	const FHKAtomicFactRecord& Fact,
+	const FHKEffectiveSkill* LockedOverride,
+	bool bCheckMandatoryAndCost,
+	bool& bOutTransientShortage,
+	FString& OutReason) const
 {
 	bOutTransientShortage = false;
+	OutReason.Reset();
 	const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Entry.SourceInstanceId);
 	const FHKSourceInstance* Inst = Registry.FindInstance(Entry.SourceInstanceId);
 	const bool bDeathExExempt = Entry.bHistoricalDeathException
 		&& Inst && Inst->Spec.bDeathExclusive
 		&& Inst->bDeathSnapshotAvailable && !Inst->bDeathSnapshotConsumed;
-	if (!Spec || !Inst || (!Inst->bActive && !bDeathExExempt) || (!Inst->bOwnerAlive && !bDeathExExempt)
-		|| Inst->SourceGeneration != Entry.SourceGeneration || Inst->DisableTokens.Num() > 0)
+
+	// 1. 核对在位锚点：OwnerSeat + AnchorKey + SourceInstanceId + SourceGeneration，拦截跨席错锚与同名异槽顶替。
+	bool bAnchorValid = (Spec != nullptr) && (Inst != nullptr)
+		&& (Inst->bActive || bDeathExExempt)
+		&& (Inst->bOwnerAlive || bDeathExExempt)
+		&& (Inst->SourceGeneration == Entry.SourceGeneration)
+		&& (Inst->Spec.OwnerSeat == Entry.OwnerSeat)
+		&& (Entry.AnchorKey.IsEmpty() || Inst->Spec.AnchorKey == Entry.AnchorKey);
+	if (bAnchorValid && Inst->Spec.AnchorKey.StartsWith(TEXT("Loadout:")))
 	{
-		OutReason = TEXT("来源已离场/封锁/阵亡");
+		const FString ExpectedPrefix = FString::Printf(TEXT("Loadout:%d:"), Entry.OwnerSeat);
+		if (!Inst->Spec.AnchorKey.StartsWith(ExpectedPrefix))
+		{
+			bAnchorValid = false;
+		}
+	}
+	if (bAnchorValid && Inst->Spec.Category == EHKSourceCategory::MainSeal && Inst->Spec.HandlerId == TEXT("LOADOUT_SKILL"))
+	{
+		const FHKLoadoutSkillInstance* LoadoutSkill = LoadoutRuntime.FindSkill(Inst->SourceInstanceId);
+		if (!LoadoutSkill || LoadoutSkill->OwnerSeat != Entry.OwnerSeat)
+		{
+			bAnchorValid = false;
+		}
+	}
+	if (!bAnchorValid)
+	{
+		OutReason = TEXT("来源已不在位");
 		return false;
 	}
+
+	// 2. 核对来源封锁状态。
+	if (Inst->DisableTokens.Num() > 0)
+	{
+		OutReason = TEXT("来源已被封锁");
+		return false;
+	}
+
+	// 3. 核对唯一额度仲裁层。
+	const int32 QuotaTargetSeat = LockedOverride ? LockedOverride->TargetSeat : INDEX_NONE;
+	if (!HasAvailableQuotaWithSeals(*Inst, LockedOverride, QuotaTargetSeat))
+	{
+		OutReason = TEXT("次数额度已耗尽");
+		return false;
+	}
+
+	// 4. 核对强制加费、配装有效定义与临时费用牌是否足够。
 	if (IsMandatoryListenerBlockedByCost(*Spec, *Inst, Fact, OutReason))
 	{
 		return false;
 	}
-	if (Spec->Action == EHKFlowListenerAction::LoadoutSkill)
+	if (Spec->Action == EHKFlowListenerAction::LoadoutSkill && LockedOverride == nullptr)
 	{
 		FHKEffectiveSkill Effective;
 		if (!EvaluateLoadoutTrigger(*Inst, Fact, Effective, OutReason))
 		{
+			if (OutReason.IsEmpty())
+			{
+				OutReason = TEXT("来源已不在位");
+			}
 			return false;
 		}
 	}
-	if (!HasAvailableQuotaWithSeals(*Inst))
+	if (bCheckMandatoryAndCost)
 	{
-		OutReason = TEXT("来源本回合或整局限次已耗尽");
-		return false;
-	}
-	const int32 EffCost = GetEffectiveListenerCostCount(*Spec, *Inst, Fact);
-	if (EffCost > 0 && !CanSeatPayDiscardCost(Entry.OwnerSeat, EffCost))
-	{
-		bOutTransientShortage = true;
-		OutReason = TEXT("当前无可用手牌或装备牌支付监听费用");
-		return false;
+		const int32 EffCost = GetEffectiveListenerCostCount(*Spec, *Inst, Fact);
+		if (EffCost > 0 && !CanSeatPayDiscardCost(Entry.OwnerSeat, EffCost))
+		{
+			bOutTransientShortage = true;
+			OutReason = TEXT("当前无可用手牌或装备牌支付监听费用");
+			return false;
+		}
 	}
 	return true;
+}
+
+bool FHKBattleFlowKernel::IsListenerCandidateCurrentlyExecutable(const FHKCandidateEntry& Entry, const FHKAtomicFactRecord& Fact, bool& bOutTransientShortage, FString& OutReason) const
+{
+	return RevalidateListenerAnchorAndQuota(Entry, Fact, nullptr, true, bOutTransientShortage, OutReason);
 }
 
 void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(
@@ -364,7 +428,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 	{
 		FrameStack[FrameIdx].bHasChildResult = false;
 	}
-	if (Ctx->bWaitingConfirm || Ctx->bWaitingOrder)
+	if (Ctx->bWaitingConfirm || Ctx->bWaitingOrder || Ctx->bWaitingLoadoutEffectTarget)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
@@ -382,19 +446,20 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		Ctx = WindowPool.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
-	// B74：技能选牌费用移牌子树结清后，复核来源活跃态与唯一仲裁额度（防子树抢占额度），再执行本体效果。
+	// B74：技能选牌费用移牌子树结清后，复用统一锚点与额度重验函数核验来源在位/封锁/额度，再执行本体效果。
 	if (Ctx->bPendingExecuteAfterCost)
 	{
 		Ctx->bPendingExecuteAfterCost = false;
 		const FHKCandidateEntry Cand = Ctx->PendingCostCand;
+		const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
 		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
-		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
 		const FHKEffectiveSkill* LockedPtr = (Ctx->LockedLoadout.IsSet() && Ctx->LockedLoadout->SourceInstanceId == Cand.SourceInstanceId)
 			? &Ctx->LockedLoadout.GetValue() : nullptr;
-		if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Cand.SourceGeneration
-			|| Inst->DisableTokens.Num() > 0 || !HasAvailableQuotaWithSeals(*Inst, LockedPtr)
-			|| (Spec->Registration.bMandatory && GetEffectiveListenerCostCount(*Spec, *Inst, Ctx->Projections[Ctx->ProjIdx]) > 0))
+		bool bTransient = false;
+		FString InvalidReason;
+		if (!Spec || !RevalidateListenerAnchorAndQuota(Cand, FactCopy, LockedPtr, false, bTransient, InvalidReason))
 		{
+			LogIsolatedCandidate(Cand, FactCopy, InvalidReason.IsEmpty() ? FString(TEXT("来源已不在位")) : InvalidReason);
 			Ctx->LockedLoadout.Reset();
 			Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Invalidated);
 		}
@@ -402,7 +467,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		{
 			Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Completed);
 			const FHKFlowListenerSpec SpecCopy = *Spec;
-			const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
 			if (!ExecuteWindowListenerAction(Cand, SpecCopy, FactCopy, FrameEventId) || Outcome == EHKBattleOutcome::Faulted)
 			{
 				return EHKStepOutcome::Faulted;
@@ -428,10 +492,9 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		{
 			return true;
 		}
-		const FHKSourceInstance* Inst = Registry.FindInstance(Entry.SourceInstanceId);
-		if (Inst && !bOutTransient)
+		if (!bOutTransient)
 		{
-			LogIsolatedListener(*Inst, LiveFact, OutReason);
+			LogIsolatedCandidate(Entry, LiveFact, OutReason);
 		}
 		return false;
 	};
@@ -544,6 +607,36 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 	FWindowContext* Ctx = WindowPool.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("监听窗帧池槽已失效"); return false; }
 
+	if (Ctx->bWaitingLoadoutEffectTarget)
+	{
+		if (Sub.Kind != EHKFlowRequestKind::LoadoutEffectTargetSelect || !Sub.bAccept)
+		{
+			OutError = TEXT("配装技能已判定成功，必须选择合法效果目标，保留原请求");
+			return false;
+		}
+		const int32 TargetSeat = Sub.ChosenTargetSeat;
+		const bool bTargetValid = IsSeatAlive(TargetSeat)
+			&& !(Ctx->PendingLoadoutTargetRule == TEXT("Self") && TargetSeat != Ctx->PendingLoadoutTargetChooserSeat)
+			&& !(Ctx->PendingLoadoutTargetRule == TEXT("Other") && TargetSeat == Ctx->PendingLoadoutTargetChooserSeat);
+		if (!bTargetValid)
+		{
+			OutError = TEXT("配装技能效果目标非法，保留原请求");
+			return false;
+		}
+		for (FHKLoadoutEffectItem& Item : Ctx->LoadoutQueue)
+		{
+			Item.EffectSeat = TargetSeat;
+		}
+		OpenRequest.Reset();
+		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		Ctx->bWaitingLoadoutEffectTarget = false;
+		if (!RunLoadoutEffects(FrameEventId) || Outcome == EHKBattleOutcome::Faulted)
+		{
+			OutError = Diagnostic.Reason;
+			return false;
+		}
+		return true;
+	}
 	if (Ctx->bWaitingOrder)
 	{
 		TArray<uint64> Ordered;
@@ -615,19 +708,21 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			}
 			return true;
 		}
-		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
-		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
-		if (!Spec || !Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Cand.SourceGeneration
-			|| Inst->DisableTokens.Num() > 0 || !HasAvailableQuotaWithSeals(*Inst))
+		const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
+		bool bTransient = false;
+		FString InvalidReason;
+		if (!RevalidateListenerAnchorAndQuota(Cand, FactCopy, nullptr, false, bTransient, InvalidReason))
 		{
+			LogIsolatedCandidate(Cand, FactCopy, InvalidReason.IsEmpty() ? FString(TEXT("来源已不在位")) : InvalidReason);
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingConfirm = false;
 			Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Invalidated);
 			return true;
 		}
+		const FHKFlowListenerSpec* Spec = ListenersBySourceId.Find(Cand.SourceInstanceId);
+		const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
 		const FHKFlowListenerSpec SpecCopy = *Spec;
-		const FHKAtomicFactRecord FactCopy = Ctx->Projections[Ctx->ProjIdx];
 		// 配装技能在确认这一刻锁定唯一有效定义：费用、阈值、修正流水与收益全部取自同一份结果，之后换槽不再改写。
 		const bool bLoadoutSkill = SpecCopy.Action == EHKFlowListenerAction::LoadoutSkill;
 		FHKEffectiveSkill LockedSkill;

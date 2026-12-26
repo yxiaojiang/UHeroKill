@@ -76,26 +76,36 @@ bool FHKBattleFlowKernel::SyncLoadoutListeners(
 	return true;
 }
 
-bool FHKBattleFlowKernel::TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroKillSealSlot>& Slots, FString& OutError)
+bool FHKBattleFlowKernel::TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroKillSealSlot>& Slots, FHeroKillSealSlotError& OutSlotError)
 {
+	OutSlotError = FHeroKillSealSlotError{};
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
-		OutError = TEXT("对局未开始或已结束，无法修改印槽");
+		OutSlotError.Reason = TEXT("对局未开始或已结束，无法修改印槽");
 		return false;
 	}
 	// 运行期按席双向写前原子互斥：已启用手工主辅印绑定的席位严禁混用正式印槽接口。
 	if (SealLinkage.FindSeatBindings(Seat) != nullptr)
 	{
-		OutError = FString::Printf(TEXT("座位 %d 已启用手工主辅印绑定，禁止调用正式印槽修改接口"), Seat);
+		OutSlotError.Reason = FString::Printf(TEXT("座位 %d 已启用手工主辅印绑定，禁止调用正式印槽修改接口"), Seat);
 		return false;
 	}
 	FHKLoadoutRuntime NextRuntime = LoadoutRuntime;
 	FHKSourceRegistry NextRegistry = Registry;
 	TMap<uint64, FHKFlowListenerSpec> NextListeners = ListenersBySourceId;
 	uint64 CommitSeq = NextCommitSeq;
-	if (!NextRuntime.TrySetSlots(Seat, Slots, NextRegistry, CommitSeq, OutError)
-		|| !SyncLoadoutListeners(NextRuntime, NextRegistry, NextListeners, OutError))
+	FString Error;
+	if (!NextRuntime.TrySetSlots(Seat, Slots, NextRegistry, CommitSeq, Error, &OutSlotError))
 	{
+		if (OutSlotError.Reason.IsEmpty())
+		{
+			OutSlotError.Reason = Error;
+		}
+		return false;
+	}
+	if (!SyncLoadoutListeners(NextRuntime, NextRegistry, NextListeners, Error))
+	{
+		OutSlotError.Reason = Error;
 		return false;
 	}
 	LoadoutRuntime = MoveTemp(NextRuntime);
@@ -105,29 +115,63 @@ bool FHKBattleFlowKernel::TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroK
 	return true;
 }
 
-bool FHKBattleFlowKernel::TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealSlot& Slot, FString& OutError)
+bool FHKBattleFlowKernel::TrySetSeatLoadoutSlots(int32 Seat, const TArray<FHeroKillSealSlot>& Slots, FString& OutError)
 {
+	FHeroKillSealSlotError SlotError;
+	if (!TrySetSeatLoadoutSlots(Seat, Slots, SlotError))
+	{
+		OutError = SlotError.Reason;
+		return false;
+	}
+	OutError.Reset();
+	return true;
+}
+
+bool FHKBattleFlowKernel::TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealSlot& Slot, FHeroKillSealSlotError& OutSlotError)
+{
+	OutSlotError = FHeroKillSealSlotError{};
+	OutSlotError.Slot = Slot;
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress)
 	{
-		OutError = TEXT("对局未开始或已结束，无法修改印槽");
+		OutSlotError.Reason = TEXT("对局未开始或已结束，无法修改印槽");
 		return false;
 	}
 	if (SealLinkage.FindSeatBindings(Seat) != nullptr)
 	{
-		OutError = FString::Printf(TEXT("座位 %d 已启用手工主辅印绑定，禁止调用正式印槽修改接口"), Seat);
+		OutSlotError.Reason = FString::Printf(TEXT("座位 %d 已启用手工主辅印绑定，禁止调用正式印槽修改接口"), Seat);
 		return false;
 	}
 	const FHKSeatLoadoutConfig* Config = LoadoutRuntime.FindSeat(Seat);
 	if (!Config)
 	{
-		OutError = FString::Printf(TEXT("座位 %d 没有配装，无法修改印槽"), Seat);
+		OutSlotError.Reason = FString::Printf(TEXT("座位 %d 没有配装，无法修改印槽"), Seat);
 		return false;
 	}
 	TArray<FHeroKillSealSlot> Slots = Config->Slots;
 	Slots.RemoveAll([&Slot](const FHeroKillSealSlot& Item) { return Item.Category == Slot.Category && Item.SlotIndex == Slot.SlotIndex; });
 	// 卸空槽也交给校验器检查类别与槽位范围。
 	Slots.Add(Slot);
-	return TrySetSeatLoadoutSlots(Seat, Slots, OutError);
+	if (!TrySetSeatLoadoutSlots(Seat, Slots, OutSlotError))
+	{
+		if (OutSlotError.Slot.SealId.IsEmpty() && !Slot.SealId.IsEmpty())
+		{
+			OutSlotError.Slot = Slot;
+		}
+		return false;
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::TrySetSeatLoadoutSlot(int32 Seat, const FHeroKillSealSlot& Slot, FString& OutError)
+{
+	FHeroKillSealSlotError SlotError;
+	if (!TrySetSeatLoadoutSlot(Seat, Slot, SlotError))
+	{
+		OutError = SlotError.Reason;
+		return false;
+	}
+	OutError.Reset();
+	return true;
 }
 
 TArray<FHeroKillSealBindingDiagnostic> FHKBattleFlowKernel::GetSeatLoadoutDiagnostics(int32 Seat, int32 TargetSeat) const
@@ -247,6 +291,7 @@ bool FHKBattleFlowKernel::EvaluateLoadoutTrigger(const FHKSourceInstance& Inst, 
 	}
 	if (!HasAvailableQuotaWithSeals(Inst, &OutEffective, Roles.SupportTargetScopeSeat))
 	{
+		OutReason = TEXT("次数额度已耗尽");
 		return false;
 	}
 	if (Def.ReentryPolicy == EHeroKillSkillReentryPolicy::Deny)
@@ -351,11 +396,21 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 	Ctx->LockedLoadout.Reset();
 	const FHeroKillSkillDefinition& Def = Locked.Definition;
 	const FHKSourceInstance* Inst = Registry.FindInstance(Locked.SourceInstanceId);
-	// 费用子树可能让来源离场、被封锁或用掉额度；已付费用不退，但不再判定。
+	// 费用子树可能让来源离场、被封锁或用掉额度；已付费用不退，但不再判定，并记录明确失效原因。
 	if (!Inst || !Inst->bActive || !Inst->bOwnerAlive || Inst->SourceGeneration != Locked.SourceGeneration
-		|| !Inst->DisableTokens.IsEmpty() || !HasAvailableQuotaWithSeals(*Inst, &Locked, Locked.TargetSeat))
+		|| Inst->Spec.OwnerSeat != Locked.OwnerSeat)
 	{
-		ExecutionLog.Add(FString::Printf(TEXT("LoadoutSkillCancelled:%s:Seat=%d"), *Def.SkillId, Locked.OwnerSeat));
+		ExecutionLog.Add(FString::Printf(TEXT("LoadoutSkillCancelled:%s:Seat=%d:来源已不在位"), *Def.SkillId, Locked.OwnerSeat));
+		return true;
+	}
+	if (!Inst->DisableTokens.IsEmpty())
+	{
+		ExecutionLog.Add(FString::Printf(TEXT("LoadoutSkillCancelled:%s:Seat=%d:来源已被封锁"), *Def.SkillId, Locked.OwnerSeat));
+		return true;
+	}
+	if (!HasAvailableQuotaWithSeals(*Inst, &Locked, Locked.TargetSeat))
+	{
+		ExecutionLog.Add(FString::Printf(TEXT("LoadoutSkillCancelled:%s:Seat=%d:次数额度已耗尽"), *Def.SkillId, Locked.OwnerSeat));
 		return true;
 	}
 
@@ -426,6 +481,57 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 	for (const FHeroKillSealAppendedRuntimeEffect& Appended : Def.AppendedSealEffects)
 	{
 		Enqueue(Appended.Effect, true, Appended.SourceKey, Appended.ModifierId);
+	}
+	// 效果带 RequireTargetChoice=true 时，在判定成功后、效果队列执行前真实挂起选目标；挂起期间换槽/降级不改写已锁定队列。
+	bool bRequiresTargetChoice = false;
+	for (const FHeroKillEffectSpec& Effect : Def.Effects)
+	{
+		const FHeroKillEffectParamValue* ChoiceParam = Effect.Params.Find(TEXT("RequireTargetChoice"));
+		bool bFlag = false;
+		if (ChoiceParam && ChoiceParam->TryGetBool(bFlag) && bFlag)
+		{
+			bRequiresTargetChoice = true;
+			break;
+		}
+	}
+	if (bRequiresTargetChoice)
+	{
+		TArray<FHKRequestOption> TargetOptions;
+		for (int32 Off = 0; Off < SeatCount; ++Off)
+		{
+			const int32 CandidateSeat = GetSeatOffsetOrder(Locked.OwnerSeat, Off);
+			if (!IsSeatAlive(CandidateSeat))
+			{
+				continue;
+			}
+			if (Def.TargetRule == TEXT("Self") && CandidateSeat != Locked.OwnerSeat)
+			{
+				continue;
+			}
+			if (Def.TargetRule == TEXT("Other") && CandidateSeat == Locked.OwnerSeat)
+			{
+				continue;
+			}
+			FHKRequestOption Opt;
+			Opt.OpaqueToken = NextOpaqueToken++;
+			Opt.OptionKey = FString::Printf(TEXT("Seat:%d"), CandidateSeat);
+			Opt.PublicLabel = Opt.OptionKey;
+			TargetOptions.Add(MoveTemp(Opt));
+		}
+		if (TargetOptions.IsEmpty())
+		{
+			Ctx->LoadoutQueue.Reset();
+			Ctx->LoadoutCursor = 0;
+			Ctx->RunningLoadoutSourceId = 0ULL;
+			return true;
+		}
+		Ctx->bWaitingLoadoutEffectTarget = true;
+		Ctx->PendingLoadoutTargetChooserSeat = Locked.OwnerSeat;
+		Ctx->PendingLoadoutTargetRule = Def.TargetRule;
+		Ctx->PendingLoadoutTargetSourceId = Locked.SourceInstanceId;
+		Ctx->PendingLoadoutTargetSourceGen = Locked.SourceGeneration;
+		OpenFlowRequest(WindowEventId, Locked.OwnerSeat, EHKFlowRequestKind::LoadoutEffectTargetSelect, false, Def.SkillId, MoveTemp(TargetOptions));
+		return true;
 	}
 	return RunLoadoutEffects(WindowEventId);
 }

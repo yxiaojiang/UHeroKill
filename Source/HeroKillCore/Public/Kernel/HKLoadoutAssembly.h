@@ -128,6 +128,7 @@ public:
 
 	/**
 	 * 整席替换印槽。只改动发生变化的主槽：同槽同印改等级沿用原实例与计次，换印或卸印撤销对应贡献。
+	 * 参数：Seat - 席位；NewSlots - 目标槽位列表；InOutRegistry/InOutCommitSeq - 注册表与提交序号；OutError - 文本错误；OutSlotError - 可选结构化槽位错误（保留冲突槽回指）。
 	 * 返回值：失败返回 false，本对象、注册表与提交序号均不变。
 	 */
 	bool TrySetSlots(
@@ -135,12 +136,14 @@ public:
 		const TArray<FHeroKillSealSlot>& NewSlots,
 		FHKSourceRegistry& InOutRegistry,
 		uint64& InOutCommitSeq,
-		FString& OutError);
+		FString& OutError,
+		FHeroKillSealSlotError* OutSlotError = nullptr);
 
 	const FHKSeatLoadoutConfig* FindSeat(int32 Seat) const { return Seats.Find(Seat); }
 	const TArray<FHKLoadoutSkillInstance>& GetSkills() const { return Skills; }
 	const FHKLoadoutSkillInstance* FindSkill(uint64 SourceInstanceId) const;
 	const FHeroKillSkillDefinition* FindSkillDefinition(const FString& SkillId) const { return Catalog.SkillsById.Find(SkillId); }
+	const FHeroKillCardDefinition* FindCardDefinition(const FString& CardId) const { return Catalog.CardsById.Find(CardId); }
 
 	/** 查找本席可主动发动的同名技能；有多个独立实例时取本回合使用次数最少的，仍相同则取先装配的。 */
 	const FHKLoadoutSkillInstance* FindActiveModeSkill(int32 Seat, const FString& SkillId, const FHKSourceRegistry& Registry) const;
@@ -182,7 +185,7 @@ private:
 		FHeroKillSealModifierDefinition Modifier;
 	};
 
-	bool ValidateSlots(const FHKSeatLoadoutConfig& Config, FString& OutError) const;
+	bool ValidateSlots(const FHKSeatLoadoutConfig& Config, FString& OutError, FHeroKillSealSlotError* OutSlotError = nullptr) const;
 	bool RegisterGrant(
 		int32 Seat,
 		const FHeroKillSkillDefinition& Def,

@@ -230,6 +230,36 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			}
 		}
 	}
+	// 优先读取开局牌定义目录中的原定义参数（如 DrawCount / Damage），再叠加局内显式覆盖。
+	if (const FHeroKillCardDefinition* CatalogCard = LoadoutRuntime.FindCardDefinition(ResolvedCardId))
+	{
+		if (!CatalogCard->bEnabled)
+		{
+			OutError = TEXT("锦囊牌定义已禁用，写前零副作用拒绝");
+			return false;
+		}
+		for (const FHeroKillEffectSpec& Eff : CatalogCard->Effects)
+		{
+			if (RuleSpec.Kind == EHKTrickKind::NormalDraw && Eff.HandlerId == TEXT("EFF_DRAW_CARDS"))
+			{
+				const FHeroKillEffectParamValue* Param = Eff.Params.Find(TEXT("DrawCount"));
+				int32 DefDraw = 0;
+				if (Param && Param->TryGetInt(DefDraw) && DefDraw > 0)
+				{
+					RuleSpec.FixedAmount = DefDraw;
+				}
+			}
+			else if (RuleSpec.Kind == EHKTrickKind::NormalDamage && Eff.HandlerId == TEXT("EFF_DEAL_DAMAGE"))
+			{
+				const FHeroKillEffectParamValue* Param = Eff.Params.Find(TEXT("Damage"));
+				int32 DefDmg = 0;
+				if (Param && Param->TryGetInt(DefDmg) && DefDmg > 0)
+				{
+					RuleSpec.FixedAmount = DefDmg;
+				}
+			}
+		}
+	}
 	// 应用局内数据驱动的牌定义参数覆盖（禁用的牌或弃取 Count!=1 的非法定义在写前零副作用拒绝）。
 	if (const FHKCardEffectParamOverride* Override = CardEffectParamsByCardId.Find(ResolvedCardId))
 	{

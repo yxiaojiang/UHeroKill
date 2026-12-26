@@ -685,6 +685,7 @@ bool FHKSourceRegistry::EvaluateInstanceForFact(
 		Cand.SourceInstanceId = Inst.SourceInstanceId;
 		Cand.SourceGeneration = Inst.SourceGeneration;
 		Cand.OwnerSeat = Inst.Spec.OwnerSeat;
+		Cand.AnchorKey = Inst.Spec.AnchorKey;
 		Cand.SkillId = Inst.Spec.SkillId;
 		Cand.HandlerId = Inst.Spec.HandlerId;
 		Cand.HandlerIndex = Inst.Spec.HandlerIndex;
@@ -815,6 +816,7 @@ void FHKSourceRegistry::CollectCandidatesReferenceFullScan(
 				Cand.SourceInstanceId = Inst.SourceInstanceId;
 				Cand.SourceGeneration = Inst.SourceGeneration;
 				Cand.OwnerSeat = Seat;
+				Cand.AnchorKey = Inst.Spec.AnchorKey;
 				Cand.SkillId = Inst.Spec.SkillId;
 				Cand.HandlerId = Inst.Spec.HandlerId;
 				Cand.HandlerIndex = Inst.Spec.HandlerIndex;

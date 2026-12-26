@@ -87,10 +87,17 @@ bool FHKM5R7SlotsAndLevelTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("孤儿诊断携带槽位"), Diagnostics[0].Slot.SlotIndex, 0);
 	TestEqual(TEXT("孤儿诊断携带标签"), Diagnostics[0].Target, FString(TEXT("TestSeal")));
 
-	const auto CheckRejected = [&](const FHeroKillSealSlot& Slot, const TCHAR* Reason)
+	const auto CheckRejected = [&](const FHeroKillSealSlot& Slot, const TCHAR* Reason, bool bExpectConflictSupport = false)
 	{
-		TestFalse(FString::Printf(TEXT("非法印槽改动应拒绝：%s"), Reason), K.TrySetSeatLoadoutSlot(0, Slot, Err));
-		TestTrue(FString::Printf(TEXT("拒绝原因含“%s”，实际：%s"), Reason, *Err), Err.Contains(Reason));
+		FHeroKillSealSlotError SlotErr;
+		TestFalse(FString::Printf(TEXT("非法印槽改动应拒绝：%s"), Reason), K.TrySetSeatLoadoutSlot(0, Slot, SlotErr));
+		TestTrue(FString::Printf(TEXT("拒绝原因含“%s”，实际：%s"), Reason, *SlotErr.Reason), SlotErr.Reason.Contains(Reason));
+		if (bExpectConflictSupport)
+		{
+			TestTrue(TEXT("互斥错误回指原辅槽"), SlotErr.ConflictingSlot.IsSet()
+				&& SlotErr.ConflictingSlot->Category == EHeroKillSealCategory::Support
+				&& SlotErr.ConflictingSlot->SlotIndex == 0);
+		}
 		const auto& Slots = K.GetLoadoutRuntime().FindSeat(0)->Slots;
 		TestTrue(TEXT("原辅印槽保存完整"), Slots.Num() == 1 && Slots[0].SealId == TEXT("SUPPORT_S24_CONFLICT"));
 		TestTrue(TEXT("拒绝后没有新增技能来源"), K.GetLoadoutRuntime().GetSkills().IsEmpty());
@@ -99,7 +106,7 @@ bool FHKM5R7SlotsAndLevelTest::RunTest(const FString& Parameters)
 	CheckRejected(SupportSlot(1, MainId), TEXT("类别"));
 	CheckRejected(MainSlot(0, MainId, 2), TEXT("等级"));
 	CheckRejected(MainSlot(0, TEXT("MAIN_S24_FORBIDDEN")), TEXT("不适用"));
-	CheckRejected(MainSlot(0, TEXT("MAIN_S24_CONFLICT")), TEXT("互斥"));
+	CheckRejected(MainSlot(0, TEXT("MAIN_S24_CONFLICT")), TEXT("互斥"), true);
 
 	if (!TestTrue(TEXT("主槽装配后辅印自动绑定"), K.TrySetSeatLoadoutSlot(0, MainSlot(0, MainId), Err))) return false;
 	TestTrue(TEXT("目标出现后清除孤儿诊断"), K.GetSeatLoadoutDiagnostics(0).IsEmpty());
@@ -126,9 +133,10 @@ bool FHKM5R7MainLevelTest::RunTest(const FString& Parameters)
 {
 	using namespace HeroKillM5R7Loadout;
 	FString Err;
-	// 确认期间升级按新等级锁定；另一同名主槽保持独立。原例在选目标处挂起后降级，新内核配装技不支持选目标，这里改为判定结束后降级。
+	// 117 真实效果前挂起：确认期间升级按新等级锁定，判定成功后在效果队列执行前挂起选目标；挂起期降级不改写已锁定定义，另一同名主槽保持独立。
 	{
 		FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+		Request.SkillsById.FindChecked(SealSkill).Effects[0].Params.Add(TEXT("RequireTargetChoice"), FHeroKillEffectParamValue::MakeBool(true));
 		FHeroKillMainSealDefinition& Main = Request.MainSealsById.FindChecked(MainId);
 		Main.MaxLevel = 2;
 		FHeroKillSealLevelDefinition& Upgraded = Main.Levels.AddDefaulted_GetRef();
@@ -158,24 +166,41 @@ bool FHKM5R7MainLevelTest::RunTest(const FString& Parameters)
 		if (!TestTrue(TEXT("按原等级发出确认请求"), IsSkillAsk(K))
 			|| !TestTrue(TEXT("等待确认期间只升第一个主槽"), K.TrySetSeatLoadoutSlot(0, MainSlot(0, MainId, 2), Err))) return false;
 		K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
-		if (!TestTrue(TEXT("原实例确认后按新等级发动"), K.SubmitDecision(Reply(K, true), Err))) return false;
+		if (!TestTrue(TEXT("原实例确认后按新等级判定并在效果前挂起"), K.SubmitDecision(Reply(K, true), Err))) return false;
+		TestTrue(TEXT("判定成功后挂起于 LoadoutEffectTargetSelect"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::LoadoutEffectTargetSelect);
+		TestEqual(TEXT("挂起选目标前尚未摸牌"), K.GetZones().GetHandCards(0).Num(), HandBefore);
+		const uint64 TargetReqSeq = K.GetOpenRequest().RequestSeq;
+		// 非法目标与放弃均被零副作用拒绝，原请求号保留。
+		{
+			FHKFlowDecisionSubmission BadTarget = Reply(K, true);
+			BadTarget.ChosenTargetSeat = 1;
+			TestFalse(TEXT("Self 技能选他席被拒"), K.SubmitDecision(BadTarget, Err));
+			TestTrue(TEXT("拒绝后原选目标请求仍打开"), K.HasOpenRequest() && K.GetOpenRequest().RequestSeq == TargetReqSeq);
+		}
+		// 挂起期间降级不改写已锁定定义（实例、世代、锁级 3、阈值 6000、摸 2 张）。
+		if (!TestTrue(TEXT("挂起期间降级第一主槽"), K.TrySetSeatLoadoutSlot(0, MainSlot(0, MainId, 1), Err))) return false;
+		FHKFlowDecisionSubmission PickSelf = Reply(K, true);
+		PickSelf.ChosenTargetSeat = 0;
+		if (!TestTrue(TEXT("提交合法目标恢复执行锁定效果"), K.SubmitDecision(PickSelf, Err))) { AddError(Err); return false; }
 		const FHKProbJudgmentRecord First = K.GetProbabilityRuntime().GetRecords().Last();
-		TestTrue(TEXT("判定后降级"), K.TrySetSeatLoadoutSlot(0, MainSlot(0, MainId, 1), Err));
 		TestEqual(TEXT("换级沿用原技能实例"), First.SourceInstanceId, FirstId);
 		TestEqual(TEXT("按等级表锁定授予技能等级"), First.Level, 3);
 		TestEqual(TEXT("确认使用新等级基础万分比"), First.FinalThreshold, 6000);
-		TestEqual(TEXT("只增加当前主槽的摸牌数"), K.GetZones().GetHandCards(0).Num(), HandBefore + 2);
-		TestEqual(TEXT("降级不改写已锁定记录"), K.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 6000);
+		TestEqual(TEXT("恢复后按锁级只摸 2 张"), K.GetZones().GetHandCards(0).Num(), HandBefore + 2);
 		if (!TestTrue(TEXT("第二个主槽仍待确认"), IsSkillAsk(K))) return false;
 		K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
-		if (!TestTrue(TEXT("确认第二个主槽的技能"), K.SubmitDecision(Reply(K, true), Err))) return false;
+		if (!TestTrue(TEXT("确认第二个主槽的技能并在效果前挂起"), K.SubmitDecision(Reply(K, true), Err))) return false;
+		TestTrue(TEXT("第二主槽同样挂起于 LoadoutEffectTargetSelect"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::LoadoutEffectTargetSelect);
+		FHKFlowDecisionSubmission PickSelf2 = Reply(K, true);
+		PickSelf2.ChosenTargetSeat = 0;
+		if (!TestTrue(TEXT("提交第二主槽效果目标"), K.SubmitDecision(PickSelf2, Err))) { AddError(Err); return false; }
 		const FHKProbJudgmentRecord& Second = K.GetProbabilityRuntime().GetRecords().Last();
 		TestNotEqual(TEXT("另一主槽仍是独立实例"), Second.SourceInstanceId, FirstId);
 		TestEqual(TEXT("另一主槽等级仍为 1"), Second.Level, 1);
 		TestEqual(TEXT("另一主槽基础万分比未被改写"), Second.FinalThreshold, 3000);
-		TestEqual(TEXT("另一主槽仍只摸一张"), K.GetZones().GetHandCards(0).Num(), HandBefore + 3);
+		TestEqual(TEXT("另一主槽仍独立只摸一张"), K.GetZones().GetHandCards(0).Num(), HandBefore + 3);
 	}
-	// 确认前原主槽被替换：同名来源仍在位也不能顶替，费用、计次、随机流全部不动。
+	// 确认前原主槽被替换：同名来源仍在位也不能顶替，费用、计次、随机流全部不动，并记录明确失效原因。
 	{
 		FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
 		FHeroKillSkillDefinition& Skill = Request.SkillsById.FindChecked(SealSkill);
@@ -194,6 +219,7 @@ bool FHKM5R7MainLevelTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("旧请求不消耗随机流"), SkillDraws(K), Draws);
 		TestTrue(TEXT("旧来源不计次"), !K.GetRegistry().FindInstance(OldId) || K.GetRegistry().FindInstance(OldId)->UsedThisMatch == 0);
 		TestTrue(TEXT("旧请求没有执行"), LogLines(K, TEXT("WindowExec:")).IsEmpty());
+		TestTrue(TEXT("确认日志记录来源已不在位"), LogHas(K, SealSkill, TEXT("来源已不在位")));
 	}
 	return !HasAnyErrors();
 }
@@ -349,6 +375,14 @@ bool FHKM5R7StableKeysTest::RunTest(const FString& Parameters)
 		const TOptional<FHKEffectiveSkill> Eff = Resolve(K, FindSource(K, 0, SealSkill), 0);
 		if (!TestTrue(TEXT("存在主槽授予技能"), Eff.IsSet())) return false;
 		TestEqual(TEXT("独立策略保留每枚印的三项修正"), Eff->ProbModifiers.Num(), 6);
+		for (const int32 ExpectedAmt : { 4500, 5500 })
+		{
+			TestTrue(TEXT("两级 S24_PROB 覆盖值 4500/5500 均保留，未误回退 9000"),
+				Eff->ProbModifiers.ContainsByPredicate([ExpectedAmt](const FHeroKillProbModifier& M)
+				{
+					return M.ModifierId == TEXT("S24_PROB") && M.Amount == ExpectedAmt;
+				}));
+		}
 		for (const FHeroKillProbModifier& Mod : Eff->ProbModifiers)
 		{
 			if (Mod.ModifierId == TEXT("S24_CLAMP")) TestEqual(TEXT("限幅操作仅按自身 ID 取等级值"), Mod.Amount, 1000);

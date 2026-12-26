@@ -245,12 +245,21 @@ bool FHKM5R7CostTest::RunTest(const FString& Parameters)
 	Req.SupportSealsById.Add(TEXT("SEAL_OPT_ADD"), CostSeal(TEXT("SEAL_OPT_ADD"), OptId, TEXT("DiscardCount"), 1));
 	Req.Seat0Seals = { SupportSlot(0, TEXT("SEAL_CONV_FREE")) };
 	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, true);
-	Cfg.CardEffectParamsByCardId.FindOrAdd(TEXT("CARD_DEMO_DRAW_TWO")).DrawCount = 1; // 与原例 CARD_DRAW 一样只摸 1 张
+	// 123 改回原定义驱动：不手填 CardEffectParamsByCardId.DrawCount=1，直接读取 LoadoutCatalog 中 CARD_DEMO_DRAW_TWO 的 DrawCount=1。
+	FHKActiveSkillSpec DirectMand;
+	DirectMand.SkillId = TEXT("SKILL_S25_DIRECT_MAND");
+	DirectMand.OwnerSeat = 0;
+	DirectMand.LimitPerTurn = 1;
+	DirectMand.CostDiscardCount = 1;
+	DirectMand.DrawCount = 1;
+	DirectMand.bSelfTargetOnly = true;
+	DirectMand.bMandatory = true;
+	Cfg.ActiveSkills.Add(DirectMand);
 
 	FString Err;
 	FHKBattleFlowKernel K;
 	if (!TestTrue(TEXT("改费回归开局"), K.TryStart(Cfg, Err))) { AddError(Err); return false; }
-	// 1. 转化底牌由 1 减到 0。
+	// 1. 转化底牌由 1 减到 0（原牌定义 DrawCount=1 驱动）。
 	const TArray<int32> Hand0 = K.GetZones().GetHandCards(0);
 	FHKTrickActionInput Trick;
 	Trick.ActorSeat = 0;
@@ -266,9 +275,21 @@ bool FHKM5R7CostTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("拒绝后手牌零变更"), K.GetZones().GetHandCards(0) == Hand0);
 	Trick.BackingCardIds.Reset();
 	if (!TestTrue(TEXT("零底牌正式提交成功"), K.TryBeginTrick(Trick, Ev, Err)) || !TestTrue(TEXT("放弃无懈"), DeclineAll(K, Err))) { AddError(Err); return false; }
-	TestEqual(TEXT("零底牌转化摸牌手牌净 +1"), K.GetZones().GetHandCards(0).Num(), Hand0.Num() + 1);
+	TestEqual(TEXT("零底牌转化按原定义摸牌手牌净 +1"), K.GetZones().GetHandCards(0).Num(), Hand0.Num() + 1);
 
-	// 2. 强制技加费后触发入口明确拒绝；同一次阶段推进里可选技随后进入确认。
+	// 2a. 空栈直接强制触发拒绝：零牌、零计次、零随机流消耗。
+	{
+		const TArray<int32> HandDirect = K.GetZones().GetHandCards(0);
+		const uint64 DrawsDirect = SkillDraws(K);
+		TestEqual(TEXT("直接强制触发前事件栈为空"), K.TestOnly_GetFrameStackKinds().Num(), 0);
+		TestFalse(TEXT("空栈直接强制触发带费技能明确拒绝"), K.TryActivateActiveSkill(0, TEXT("SKILL_S25_DIRECT_MAND"), { HandDirect[0] }, 0, Err));
+		TestTrue(TEXT("拒绝原因指明强制触发技能不支持选牌费用"), Err.Contains(TEXT("强制触发技能")));
+		TestTrue(TEXT("空栈拒绝后手牌零变更"), K.GetZones().GetHandCards(0) == HandDirect);
+		TestEqual(TEXT("空栈拒绝后随机流零消耗"), SkillDraws(K), DrawsDirect);
+		TestEqual(TEXT("空栈拒绝后事件栈仍为空"), K.TestOnly_GetFrameStackKinds().Num(), 0);
+	}
+
+	// 2b. 栈内强制技加费后隔离跳过；同一次阶段推进里可选技随后进入确认。
 	if (!TestTrue(TEXT("换装强制加费辅印"), K.TrySetSeatLoadoutSlot(0, SupportSlot(0, TEXT("SEAL_MAND_ADD")), Err))) return false;
 	const TArray<int32> HandMand = K.GetZones().GetHandCards(0);
 	const uint64 Draws = SkillDraws(K);
@@ -481,7 +502,22 @@ bool FHKM5R7BudgetTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("主摸 1，第二条追加仅预算足够时摸 2"), K.GetZones().GetHandCards(0).Num(), HandBefore + (bEnough ? 3 : 1));
 		TestEqual(TEXT("第一条回血均已完成"), K.FindPlayer(0)->CurrentHp, 3);
 		const TArray<FString> Subs = LogLines(K, TEXT(":Appended="));
-		TestTrue(TEXT("高优回血在前"), Subs.Num() == (bEnough ? 2 : 1) && Subs[0].Contains(TEXT("SUB_HIGH_HEAL")));
+		TestEqual(TEXT("追加子效果轨迹条数"), Subs.Num(), bEnough ? 2 : 1);
+		if (Subs.Num() >= 1) TestTrue(TEXT("高优回血子项 SUB_HIGH_HEAL 在前"), Subs[0].Contains(TEXT("SUB_HIGH_HEAL")));
+		if (bEnough && Subs.Num() >= 2)
+		{
+			TestTrue(TEXT("低优摸牌子项 SUB_LOW_DRAW 在后"), Subs[1].Contains(TEXT("SUB_LOW_DRAW")));
+		}
+		if (!bEnough)
+		{
+			const FHKFlowDiagnostic& Diag = K.GetDiagnostic();
+			TestTrue(TEXT("预算超限诊断快照有效"), Diag.bValid);
+			TestEqual(TEXT("预算快照记录已用 2"), Diag.UsedBudget, 2);
+			TestEqual(TEXT("预算快照记录上限 2"), Diag.MaxBudget, 2);
+			TestEqual(TEXT("预算快照来源为追加效果"), Diag.LastSource, FString(TEXT("LoadoutAppendedEffect")));
+			TestTrue(TEXT("预算快照原因定位第二子项 SUB_LOW_DRAW"), Diag.Reason.Contains(TEXT("SUB_LOW_DRAW")));
+			TestTrue(TEXT("预算快照记录根事件号与对局种子"), Diag.RootEventId > 0ULL && Diag.BattleSeed == 2513001ULL);
+		}
 	}
 
 	// 父技主效果回血，触发可选子技挂起；恢复后才执行父技追加摸牌。原例用 EFF_TRIGGER_TIMING 开子时点，这里改用真实回复时点。
@@ -519,8 +555,14 @@ bool FHKM5R7BudgetTest::RunTest(const FString& Parameters)
 		if (bEnough)
 		{
 			TestEqual(TEXT("恢复后事件栈清空"), K.TestOnly_GetFrameStackKinds().Num(), 0);
+			TestFalse(TEXT("恢复后无残留子结果与开放请求"), K.TestOnly_HasPendingChildResult() || K.HasOpenRequest());
+			TestEqual(TEXT("父技只计次一次，未重复执行"), UsedMatch(K, ParentId), 1);
 			const TArray<FString> Effects = LogLines(K, TEXT("LoadoutEffect:"));
-			TestTrue(TEXT("子技先结算，父技追加最后"), Effects.Num() == (bAccept ? 3 : 2) && (!bAccept || Effects[1].Contains(ChildId)) && Effects.Last().Contains(TEXT("SUB_AFTER_NESTED_DRAW")));
+			TestTrue(TEXT("父生效轨迹完整：父主效果→子效果→父追加"), Effects.Num() == (bAccept ? 3 : 2)
+				&& Effects[0].Contains(ParentId) && Effects[0].Contains(TEXT("EFF_HEAL_HP"))
+				&& (!bAccept || Effects[1].Contains(ChildId))
+				&& Effects.Last().Contains(TEXT("SUB_AFTER_NESTED_DRAW")));
+			TestEqual(TEXT("子结果单次消费：父追加只执行 1 次"), LogLines(K, TEXT("SUB_AFTER_NESTED_DRAW")).Num(), 1);
 			const FHKAtomicFactRecord* AppendedDraw = nullptr;
 			for (int32 i = FactCount; i < K.GetPublishedFacts().Num(); ++i)
 			{
@@ -529,8 +571,21 @@ bool FHKM5R7BudgetTest::RunTest(const FString& Parameters)
 			if (TestNotNull(TEXT("追加摸牌事实"), AppendedDraw))
 			{
 				TestEqual(TEXT("追加摸牌挂在原父事件下"), AppendedDraw->ParentEventId, ParentEvent);
-				TestTrue(TEXT("追加摸牌事件号晚于嵌套事件"), AppendedDraw->EventId > HealEvent);
+				TestNotEqual(TEXT("追加摸牌父事件不是嵌套子事件"), AppendedDraw->ParentEventId, HealEvent);
+				TestEqual(TEXT("追加摸牌归属同一根事件"), AppendedDraw->RootEventId, ParentHeal->RootEventId);
+				TestTrue(TEXT("追加摸牌事件号晚于嵌套子事件"), AppendedDraw->EventId > HealEvent);
 			}
+		}
+		else
+		{
+			const FHKFlowDiagnostic& Diag = K.GetDiagnostic();
+			TestEqual(TEXT("跨响应预算超限终局为 Faulted"), K.GetOutcome(), EHKBattleOutcome::Faulted);
+			TestTrue(TEXT("跨响应预算超限快照有效"), Diag.bValid);
+			TestEqual(TEXT("跨响应预算快照已用 2"), Diag.UsedBudget, 2);
+			TestEqual(TEXT("跨响应预算快照上限 2"), Diag.MaxBudget, 2);
+			TestEqual(TEXT("跨响应预算快照来源为追加效果"), Diag.LastSource, FString(TEXT("LoadoutAppendedEffect")));
+			TestTrue(TEXT("跨响应预算快照指明父追加子项"), Diag.Reason.Contains(TEXT("SUB_AFTER_NESTED_DRAW")));
+			TestTrue(TEXT("跨响应预算快照保留根事件号"), Diag.RootEventId > 0ULL);
 		}
 		return true;
 	};
