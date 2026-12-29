@@ -1,223 +1,264 @@
 // 版权与工程归属：HeroKill
-// 职责：实现 Step 13 无头用例 HeroKill.S13.*。核验回复上限、伤害修正为 0 不派发伤害后事件、
-//       多次救援救回后父事件继续、救援牌不重复扣除，以及无人救回时离场且终局只结算一次。
-// 依赖：体力回复、伤害流水线和杀牌放弃防御。不覆盖摸牌、弃置或无懈。
-// 生命周期边界：Editor 测试运行期执行，纯内存。
+// 职责：Step 13 伤害来源/目标时序与零伤跳过、多次救援继续与单次死亡结算、回复上限截断与满血拒绝测试（M6 已等价切流至 FHKBattleFlowKernel）。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，原名与有效断言全量保留。
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "Effects/HeroKillDamagePlay.h"
-#include "Effects/HeroKillStrikePlay.h"
-#include "Effects/HeroKillVitality.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
-#include "Rules/HeroKillCombatRules.h"
 
-namespace HeroKillS13TestInternal
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS13KernelTests
 {
-	FHeroKillResponse MakeOpenResponse(const FHeroKillBattle& Battle, const TCHAR* Action, int32 CardId = 0)
-	{
-		FHeroKillResponse Response;
-		if (const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest())
-		{
-			Response.BattleId = Open->BattleId;
-			Response.RequestSeq = Open->RequestSeq;
-			Response.ResponderSeat = Open->ResponderSeat;
-			Response.Kind = Open->Kind;
-		}
-		Response.ChosenAction = Action;
-		Response.EntityCardId = CardId;
-		return Response;
-	}
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
 
-	bool StartToPlay(FHeroKillBattle& Battle, FString& Error)
+	static FHKBattleFlowStartConfig MakeConfig(uint64 Id, int32 SeatCount = 3, int32 Hp1 = 4)
 	{
-		FHeroKillBattleStartRequest Request;
-		Request.BattleId = 13001ULL;
-		Request.RuleSetId = TEXT("RULE_V1_DEMO");
-		Request.ContentVersion = TEXT("0.1.0-demo");
-		Request.Deck.DeckId = TEXT("DECK_S13");
-		Request.Deck.Name = TEXT("Step13测试牌表");
-		Request.Deck.Version = TEXT("0.1.0-test");
-		Request.Deck.bShuffle = false;
-		Request.Deck.bAllowDiscardRecycle = false;
-		Request.Deck.ExpectedTotalCount = 4;
-		FHeroKillDeckEntry Strike;
-		Strike.CardId = TEXT("CARD_DEMO_STRIKE");
-		Strike.Suit = EHeroKillCardSuit::Spade;
-		FHeroKillCardRank::TryCreatePhysical(7, Strike.Rank);
-		Strike.Count = 1;
-		FHeroKillDeckEntry PeachA;
-		PeachA.CardId = TEXT("CARD_DEMO_PEACH");
-		PeachA.Suit = EHeroKillCardSuit::Heart;
-		FHeroKillCardRank::TryCreatePhysical(2, PeachA.Rank);
-		PeachA.Count = 1;
-		FHeroKillDeckEntry PeachB;
-		PeachB.CardId = TEXT("CARD_DEMO_PEACH");
-		PeachB.Suit = EHeroKillCardSuit::Heart;
-		FHeroKillCardRank::TryCreatePhysical(3, PeachB.Rank);
-		PeachB.Count = 2;
-		Request.Deck.Entries.Add(MoveTemp(Strike));
-		Request.Deck.Entries.Add(MoveTemp(PeachA));
-		Request.Deck.Entries.Add(MoveTemp(PeachB));
-		FHeroKillCardDefinition PeachDef;
-		PeachDef.CardId = TEXT("CARD_DEMO_PEACH");
-		PeachDef.Name = TEXT("演武桃");
-		PeachDef.Category = EHeroKillCardCategory::Basic;
-		PeachDef.SubCategory = TEXT("Heal");
-		PeachDef.Timing = TEXT("PlayPhaseOrDying");
-		FHeroKillEffectSpec HealEff;
-		HealEff.HandlerId = TEXT("EFF_HEAL_HP");
-		HealEff.Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(1));
-		PeachDef.Effects.Add(MoveTemp(HealEff));
-		Request.CardsById.Add(PeachDef.CardId, MoveTemp(PeachDef));
-		Request.Seat0Hero.HeroId = TEXT("HERO_DEMO_VANGUARD");
-		Request.Seat0Hero.Name = TEXT("演武先锋");
-		Request.Seat0Hero.MaxHp = 4;
-		Request.Seat0Hero.InitialHp = 4;
-		Request.Seat0Hero.InnateSkillIds.Add(TEXT("SKILL_DEMO_ONCE_DRAW"));
-		Request.Seat1Hero.HeroId = TEXT("HERO_DEMO_STRATEGIST");
-		Request.Seat1Hero.Name = TEXT("演武谋士");
-		Request.Seat1Hero.MaxHp = 4;
-		Request.Seat1Hero.InitialHp = 4;
-		Request.Seat1Hero.InnateSkillIds.Add(TEXT("SKILL_DEMO_ONCE_DRAW"));
-		Request.OpeningCardsPerSeat = 1;
-		Request.DrawPerTurn = 1;
-		Request.MaxRounds = 200;
-		if (!Battle.TryStart(Request, Error))
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = Id;
+		Cfg.BattleSeed = Id;
+		Cfg.FirstActiveSeat = 0;
+		Cfg.OpeningCardsPerSeat = 2;
+		Cfg.bStartInPlayPhase = true;
+		Cfg.Deck.DeckId = TEXT("DECK_S13_NEW");
+		Cfg.Deck.Name = TEXT("S13 新内核生命测试牌表");
+		Cfg.Deck.Version = TEXT("1.0");
+		Cfg.Deck.bShuffle = false;
+		Cfg.Deck.bAllowDiscardRecycle = true;
+		for (int32 i = 0; i < 12; ++i)
 		{
-			return false;
+			FHeroKillDeckEntry E;
+			E.CardId = TEXT("CARD_PEACH");
+			E.Suit = EHeroKillCardSuit::Heart;
+			FHeroKillCardRank::TryCreatePhysical(7, E.Rank);
+			E.Count = 1;
+			Cfg.Deck.Entries.Add(E);
+			++Cfg.Deck.ExpectedTotalCount;
 		}
-		return Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error);
+		for (int32 s = 0; s < SeatCount; ++s)
+		{
+			FHKSeatStartConfig Seat;
+			Seat.Seat = s;
+			Seat.Faction = (s == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0);
+			Seat.MaxHp = 4;
+			Seat.InitialHp = (s == 1) ? Hp1 : 4;
+			Cfg.Seats.Add(Seat);
+		}
+		return Cfg;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS13RecoverTest,
-	"HeroKill.S13.Vitality.RecoverClampedAndFullRejected",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 回复量必须为正，结果不超过上限。满血时拒绝，体力不变。
- */
-bool FHeroKillS13RecoverTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS13DamageOrderTest, "HeroKill.S13.Damage.SourceThenTargetAndZeroSkipsAfter", HeroKillS13KernelTests::Flags)
+bool FHeroKillS13DamageOrderTest::RunTest(const FString& Parameters)
 {
-	FHeroKillBattle Battle;
-	FString Error;
-	TestTrue(TEXT("回复用例应进入出牌"), HeroKillS13TestInternal::StartToPlay(Battle, Error));
-	TestTrue(TEXT("先把体力降到 3"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 3, Error));
-	TestFalse(TEXT("回复量 0 应被拒绝"), FHeroKillBattleTestAccessor::TryRecoverHpForTest(Battle, 1, 0, Error));
-	TestEqual(TEXT("非法回复不改体力"), Battle.FindPlayer(1)->CurrentHp, 3);
-	TestTrue(TEXT("超量回复应成功"), FHeroKillBattleTestAccessor::TryRecoverHpForTest(Battle, 1, 5, Error));
-	TestEqual(TEXT("回复后应截断到上限 4"), Battle.FindPlayer(1)->CurrentHp, 4);
-	TestFalse(TEXT("满血不能再回复"), FHeroKillBattleTestAccessor::TryRecoverHpForTest(Battle, 1, 1, Error));
-	TestEqual(TEXT("满血拒绝后仍是 4"), Battle.FindPlayer(1)->CurrentHp, 4);
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS13KernelTests::MakeConfig(1301ULL), Err))) return false;
+	FHKDamageInput ZeroDmg; ZeroDmg.SourceSeat = 0; ZeroDmg.TargetSeat = 1; ZeroDmg.BaseAmount = 0; ZeroDmg.Category = EHKDamageCategory::Strike;
+	uint64 Ev0 = 0ULL;
+	TestTrue(TEXT("零伤调用不报错"), K.TryBeginDamage(ZeroDmg, Ev0, Err));
+	TestEqual(TEXT("零伤不产生实伤 H07"), K.CountFactsByMoment(EHKAtomicMoment::H07), 0);
+	TestEqual(TEXT("零伤不扣血"), K.FindPlayer(1)->CurrentHp, 4);
+
+	FHKDamageInput RealDmg; RealDmg.SourceSeat = 0; RealDmg.TargetSeat = 1; RealDmg.BaseAmount = 1; RealDmg.Category = EHKDamageCategory::Strike;
+	uint64 Ev1 = 0ULL;
+	TestTrue(TEXT("正伤生效"), K.TryBeginDamage(RealDmg, Ev1, Err));
+	TestEqual(TEXT("扣 1 血"), K.FindPlayer(1)->CurrentHp, 3);
+	int32 H08Idx = INDEX_NONE, H09Idx = INDEX_NONE;
+	for (int32 i = 0; i < K.GetPublishedFacts().Num(); ++i)
+	{
+		if (K.GetPublishedFacts()[i].Moment == EHKAtomicMoment::H08 && H08Idx == INDEX_NONE) H08Idx = i;
+		if (K.GetPublishedFacts()[i].Moment == EHKAtomicMoment::H09 && H09Idx == INDEX_NONE) H09Idx = i;
+	}
+	TestTrue(TEXT("来源造成伤害 H08 先于目标受伤 H09"), H08Idx != INDEX_NONE && H09Idx != INDEX_NONE && H08Idx < H09Idx);
+	for (int32 Bonus : {2, 0, -3, 1})
+	{
+		auto Config = HeroKillS13KernelTests::MakeConfig(13030 + Bonus, 2);
+		auto& Hero = Config.SeatLoadouts.FindOrAdd(1).Hero;
+		Hero.HeroId = TEXT("HERO_S13_DEF");
+		Hero.MaxHp = Hero.InitialHp = 4;
+		Hero.InnateSkillIds.Add(TEXT("SK_S13_DEF"));
+		auto& Skill = Config.LoadoutCatalog.SkillsById.Add(TEXT("SK_S13_DEF"));
+		Skill.SkillId = Skill.Name = TEXT("SK_S13_DEF");
+		Skill.bEnabled = true;
+		Skill.TriggerMode = EHeroKillSkillTriggerMode::Passive;
+		Skill.TargetRule = TEXT("Self");
+		Skill.Effects.Add(HKLoadoutParity::MakeEffect(TEXT("EFF_AURA_DAMAGE_MOD"), TEXT("TakeDamageDelta"), Bonus == 1 ? -2 : -1));
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("增减伤局开局"), B.TryStart(Config, Err))) return false;
+		auto Dmg = RealDmg;
+		Dmg.SourceBonus = Bonus;
+		TestTrue(TEXT("伤害计算"), B.TryBeginDamage(Dmg, Ev1, Err));
+		const int32 Actual = Bonus == 2 ? 2 : 0;
+		TestEqual(TEXT("增减伤与零下限"), B.FindPlayer(1)->CurrentHp, 4 - Actual);
+		TestEqual(TEXT("实伤派发"), B.CountFactsByMoment(EHKAtomicMoment::H07), Actual > 0 ? 1 : 0);
+		TestEqual(TEXT("来源伤后"), B.CountFactsByMoment(EHKAtomicMoment::H08), Actual > 0 ? 1 : 0);
+		TestEqual(TEXT("目标伤后"), B.CountFactsByMoment(EHKAtomicMoment::H09), Actual > 0 ? 1 : 0);
+		TestTrue(TEXT("无挂起"), !B.HasOpenRequest() && B.GetFrameStackDepth() == 0);
+	}
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS13DamageModifierTest,
-	"HeroKill.S13.Damage.SourceThenTargetAndZeroSkipsAfter",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 来源增伤后再做目标减伤。减到 0 时不扣血，也不派发伤害后事件。
- */
-bool FHeroKillS13DamageModifierTest::RunTest(const FString& Parameters)
-{
-	TestEqual(TEXT("基础 1、来源 +2、目标 -1 应为 2"), FHeroKillDamagePlay::ComputeFinalDamage(1, 2, -1), 2);
-	TestEqual(TEXT("目标减伤可以把最终伤害打到 0"), FHeroKillDamagePlay::ComputeFinalDamage(1, 1, -2), 0);
-	TestEqual(TEXT("来源减伤过多时下限仍是 0"), FHeroKillDamagePlay::ComputeFinalDamage(1, -5, 0), 0);
-
-	FHeroKillBattle Battle;
-	FString Error;
-	TestTrue(TEXT("伤害用例应进入出牌"), HeroKillS13TestInternal::StartToPlay(Battle, Error));
-	FHeroKillDamageRequest Bonus;
-	Bonus.SourceSeat = 0;
-	Bonus.TargetSeat = 1;
-	Bonus.BaseDamage = 1;
-	Bonus.SourceModifier = 2;
-	Bonus.TargetModifier = -1;
-	TestTrue(TEXT("增伤后的伤害应打出"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Bonus, Error));
-	TestEqual(TEXT("4 点应被扣成 2 点"), Battle.FindPlayer(1)->CurrentHp, 2);
-	TestEqual(TEXT("正伤害应派发一次伤害后事件"), Battle.GetPostDamageDispatchCount(), 1);
-
-	const int32 Hp = Battle.FindPlayer(1)->CurrentHp;
-	const int32 Posted = Battle.GetPostDamageDispatchCount();
-	FHeroKillDamageRequest Zeroed = Bonus;
-	Zeroed.BaseDamage = 1;
-	Zeroed.SourceModifier = 1;
-	Zeroed.TargetModifier = -2;
-	TestTrue(TEXT("减到 0 的伤害调用本身成功"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Zeroed, Error));
-	TestEqual(TEXT("减到 0 时体力不变"), Battle.FindPlayer(1)->CurrentHp, Hp);
-	TestEqual(TEXT("减到 0 时不派发伤害后事件"), Battle.GetPostDamageDispatchCount(), Posted);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS13DyingTest,
-	"HeroKill.S13.Dying.MultiRescueContinuesAndDeathSettlesOnce",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 两次救援才救回，父事件随后继续。同一张救援牌不能扣第二次。无人救则离场且终局只写一次。
- */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS13DyingTest, "HeroKill.S13.Dying.MultiRescueContinuesAndDeathSettlesOnce", HeroKillS13KernelTests::Flags)
 bool FHeroKillS13DyingTest::RunTest(const FString& Parameters)
 {
+	// 1. 跌至 -1，连续吃 2 颗药救回至 +1
 	{
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("救回用例应进入出牌"), HeroKillS13TestInternal::StartToPlay(Battle, Error));
-		TestTrue(TEXT("把目标打到 1 点"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 1, Error));
-		TestTrue(TEXT("进攻应开始"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 1, {}, 0, Error));
-		TestTrue(TEXT("应装上 source +1，使最终伤害为 2"), FHeroKillBattleTestAccessor::TryArmStrikeModifiers(Battle, 1, 0, Error));
-		TestTrue(TEXT("放弃防御应进入濒死"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
-		TestTrue(TEXT("求救尚未结束"), Battle.IsDying());
-		TestEqual(TEXT("1 点受到 2 点伤害后应为 -1"), Battle.FindPlayer(1)->CurrentHp, -1);
-		TestTrue(TEXT("濒死期间人还在场上"), Battle.FindPlayer(1)->bAlive);
-		TestEqual(TEXT("救回前不派发伤害后事件"), Battle.GetPostDamageDispatchCount(), 0);
-		TestEqual(TEXT("父事件应停在伤害后之前"), Battle.GetEventFrame(0)->ResumeCursor, 1);
-		TestEqual(TEXT("先问当前行动者"), Battle.GetOpenRequest()->ResponderSeat, 0);
-
-		TestTrue(TEXT("第一张桃应消耗"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Rescue"), 3), Error));
-		TestEqual(TEXT("第一张桃只加到 0，仍然濒死"), Battle.FindPlayer(1)->CurrentHp, 0);
-		TestTrue(TEXT("第一张桃之后仍在求救"), Battle.IsDying());
-		TestEqual(TEXT("第一张桃还没让父事件继续"), Battle.GetPostDamageDispatchCount(), 0);
-		TestFalse(TEXT("同一张桃不能再扣一次"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Rescue"), 3), Error));
-		TestEqual(TEXT("重复救援不改变体力"), Battle.FindPlayer(1)->CurrentHp, 0);
-		TestEqual(TEXT("这张桃只在弃牌堆出现一次"), Battle.GetZones().GetDiscardPile().Contains(3) ? 1 : 0, 1);
-
-		TestTrue(TEXT("第二张桃应救回"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Rescue"), 2), Error));
-		TestEqual(TEXT("救回应回到 1 点"), Battle.FindPlayer(1)->CurrentHp, 1);
-		TestFalse(TEXT("救回后不再濒死"), Battle.IsDying());
-		TestEqual(TEXT("父事件继续后才派发伤害后事件"), Battle.GetPostDamageDispatchCount(), 1);
-		TestEqual(TEXT("进攻事件应已收尾"), Battle.GetEventCount(), 0);
-		TestTrue(TEXT("杀和两张桃都在弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(1) && Battle.GetZones().GetDiscardPile().Contains(2) && Battle.GetZones().GetDiscardPile().Contains(3));
+		FHKBattleFlowKernel K; FString Err;
+		if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS13KernelTests::MakeConfig(13021ULL, 3, 1), Err))) return false;
+		FHKDamageInput Dmg; Dmg.SourceSeat = 0; Dmg.TargetSeat = 1; Dmg.BaseAmount = 2; Dmg.Category = EHKDamageCategory::Strike;
+		uint64 Ev = 0ULL;
+		TestTrue(TEXT("2 伤打至 -1"), K.TryBeginDamage(Dmg, Ev, Err));
+		TestEqual(TEXT("进入濒死求药"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
+		FHKFlowDecisionSubmission R1 = HKLoadoutParity::Reply(K, true);
+		R1.ChosenEntityCardId = K.GetZones().GetHandCards(K.GetOpenRequest().ResponderSeat)[0];
+		TestEqual(TEXT("濒死未派发伤后"), K.CountFactsByMoment(EHKAtomicMoment::H07), 0);
+		TestTrue(TEXT("第一药回至 0 仍濒死"), K.SubmitDecision(R1, Err));
+		const auto Original = K.GetOpenRequest().RequestSeq;
+		const auto Discard = K.GetZones().GetDiscardPile();
+		const auto Budget = K.GetBudget().UsedCount;
+		TestFalse(TEXT("旧号重复提交拒绝"), K.SubmitDecision(R1, Err));
+		auto Reused = HKLoadoutParity::Reply(K, true);
+		Reused.ChosenEntityCardId = R1.ChosenEntityCardId;
+		TestFalse(TEXT("原药不能再扣一次"), K.SubmitDecision(Reused, Err));
+		TestEqual(TEXT("保留救援请求"), K.GetOpenRequest().RequestSeq, Original);
+		TestEqual(TEXT("拒绝未扣预算"), K.GetBudget().UsedCount, Budget);
+		TestEqual(TEXT("没有重复弃置"), K.GetZones().GetDiscardPile(), Discard);
+		TestEqual(TEXT("第一张药后仍未派发伤后"), K.CountFactsByMoment(EHKAtomicMoment::H07), 0);
+		TestEqual(TEXT("仍处于濒死求药"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
+		TestEqual(TEXT("体力为 0"), K.FindPlayer(1)->CurrentHp, 0);
+		FHKFlowDecisionSubmission R2 = HKLoadoutParity::Reply(K, true);
+		R2.ChosenEntityCardId = K.GetZones().GetHandCards(K.GetOpenRequest().ResponderSeat)[0];
+		TestTrue(TEXT("第二药回至 1 脱险"), K.SubmitDecision(R2, Err));
+		TestEqual(TEXT("体力回到 1 且存活"), K.FindPlayer(1)->CurrentHp, 1);
+		TestTrue(TEXT("仍然存活"), K.FindPlayer(1)->bAlive);
+		TestEqual(TEXT("脱险后只派一次伤后"), K.CountFactsByMoment(EHKAtomicMoment::H07), 1);
+		TestEqual(TEXT("两次救援生效"), K.CountFactsByMoment(EHKAtomicMoment::L05), 2);
+		TestTrue(TEXT("两张实际药都在弃堆"), K.GetZones().GetDiscardPile().Contains(R1.ChosenEntityCardId)
+			&& K.GetZones().GetDiscardPile().Contains(R2.ChosenEntityCardId));
+		TestTrue(TEXT("父事件恢复完成"), K.GetFrameStackDepth() == 0 && !K.HasOpenRequest());
+	}
+	// 2. 放弃救援，死亡仅结算一次
+	{
+		FHKBattleFlowKernel K; FString Err;
+		if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS13KernelTests::MakeConfig(13022ULL, 3, 1), Err))) return false;
+		FHKDamageInput Dmg; Dmg.SourceSeat = 0; Dmg.TargetSeat = 1; Dmg.BaseAmount = 1; Dmg.Category = EHKDamageCategory::Strike;
+		uint64 Ev = 0ULL;
+		const auto DeadHand = K.GetZones().GetHandCards(1);
+		const int32 Delayed = DeadHand[0];
+		if (!TestTrue(TEXT("判定区布场"), K.TestOnly_MoveCardDirect(Delayed, FHeroKillCardLocation::MakeJudgment(1), Err))) return false;
+		TestTrue(TEXT("1 伤濒死"), K.TryBeginDamage(Dmg, Ev, Err));
+		while (K.HasOpenRequest()) { TestTrue(TEXT("放弃救援"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err)); }
+		TestFalse(TEXT("席 1 已阵亡"), K.FindPlayer(1)->bAlive);
+		TestEqual(TEXT("L09 死亡确认恰 1 次"), K.CountFactsByMoment(EHKAtomicMoment::L09), 1);
+		TestTrue(TEXT("非终局清区"), K.GetZones().GetHandCards(1).IsEmpty() && K.GetZones().GetJudgmentCards(1).IsEmpty());
+		TestEqual(TEXT("非终局继续"), K.GetOutcome(), EHKBattleOutcome::InProgress);
+		for (int32 Card : DeadHand) TestTrue(TEXT("实牌清区入弃堆"), K.GetZones().GetDiscardPile().Contains(Card));
+		TestEqual(TEXT("死亡清理恰一次"), K.CountFactsByMoment(EHKAtomicMoment::L11), 1);
+		TestTrue(TEXT("非终局守恒"), K.GetZones().VerifyConservation(Err));
 	}
 
+	// 原例双席牌序：首张杀，随后三张桃。来源增伤改由牌定义提供同等伤害。
+	for (bool bSelfRescue : {false, true})
 	{
-		FHeroKillBattle Battle;
+		auto Config = HeroKillS13KernelTests::MakeConfig(13001, 2, 1);
+		Config.OpeningCardsPerSeat = 1;
+		Config.BaseDrawPerTurn = 1;
+		Config.bStartInPlayPhase = false;
+		Config.Deck.bAllowDiscardRecycle = false;
+		Config.Deck.Entries.SetNum(4);
+		Config.Deck.ExpectedTotalCount = 4;
+		auto& StrikeCard = Config.Deck.Entries[0];
+		StrikeCard.CardId = TEXT("CARD_DEMO_STRIKE");
+		StrikeCard.Suit = EHeroKillCardSuit::Spade;
+		for (int32 i = 1; i < 4; ++i)
+		{
+			Config.Deck.Entries[i].CardId = TEXT("CARD_DEMO_PEACH");
+			FHeroKillCardRank::TryCreatePhysical(i == 1 ? 2 : 3, Config.Deck.Entries[i].Rank);
+		}
+		Config.CardEffectParamsByCardId.Add(StrikeCard.CardId).Damage = 2;
+		Config.CardEffectParamsByCardId.Add(TEXT("CARD_DEMO_PEACH")).Heal = 1;
+		FHKBattleFlowKernel B;
 		FString Error;
-		TestTrue(TEXT("死亡用例应进入出牌"), HeroKillS13TestInternal::StartToPlay(Battle, Error));
-		TestTrue(TEXT("桃先放到判定区，用来核对离场清理"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { 2 }, FHeroKillCardLocation::MakeHand(1), FHeroKillCardLocation::MakeJudgment(1), Error));
-		TestTrue(TEXT("死亡用例把目标打到 1 点"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 1, Error));
-		TestTrue(TEXT("死亡用例的进攻应开始"), FHeroKillBattleTestAccessor::TryBeginStrikeForTest(Battle, 1, 1, 2, {}, 0, Error));
-		TestTrue(TEXT("死亡用例放弃防御"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
-		TestTrue(TEXT("行动者放弃救援"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
-		TestTrue(TEXT("另一座位也放弃后应离场"), Battle.TrySubmitResponse(HeroKillS13TestInternal::MakeOpenResponse(Battle, TEXT("Pass"), 0), Error));
-		TestFalse(TEXT("离场后不再存活"), Battle.FindPlayer(1)->bAlive);
-		TestEqual(TEXT("离场后体力记为 0"), Battle.FindPlayer(1)->CurrentHp, 0);
-		TestEqual(TEXT("手牌应被清走"), Battle.GetZones().GetHandCards(1).Num(), 0);
-		TestEqual(TEXT("判定区应被清走"), Battle.GetZones().GetJudgmentCards(1).Num(), 0);
-		TestTrue(TEXT("判定区的牌进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(2));
-		TestTrue(TEXT("杀也进入弃牌堆"), Battle.GetZones().GetDiscardPile().Contains(1));
-		TestTrue(TEXT("胜者的手牌还在"), Battle.GetZones().GetHandCards(0).Contains(3));
-		TestEqual(TEXT("死亡不派发伤害后事件"), Battle.GetPostDamageDispatchCount(), 0);
-		TestEqual(TEXT("座位 0 获胜"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::Seat0Win);
-		TestEqual(TEXT("终局只写入一次"), Battle.GetDeathOutcomeAssignmentCount(), 1);
-		TestFalse(TEXT("再次结算终局应失败"), FHeroKillBattleTestAccessor::TrySettleDeathOutcome(Battle, Error));
-		TestEqual(TEXT("失败的再次结算不增加次数"), Battle.GetDeathOutcomeAssignmentCount(), 1);
-		TestEqual(TEXT("结局不被第二次改写"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::Seat0Win);
+		if (!TestTrue(TEXT("双席四牌开局"), B.TryStart(Config, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		TestEqual(TEXT("行动席持杀和桃"), B.GetZones().GetHandCards(0), TArray<int32>({1, 3}));
+		TestEqual(TEXT("目标持桃"), B.GetZones().GetHandCards(1), TArray<int32>({2}));
+		if (!bSelfRescue && !TestTrue(TEXT("死亡局判定区布场"), B.TestOnly_MoveCardDirect(2, FHeroKillCardLocation::MakeJudgment(1), Error))) return false;
+		FHKStrikeActionInput Strike;
+		Strike.AttackerSeat = 0;
+		Strike.TargetSeats = {1};
+		Strike.BackingCardIds = {1};
+		Strike.EffectiveCardId = StrikeCard.CardId;
+		uint64 Root = 0;
+		if (!TestTrue(TEXT("出杀与放弃防御"), B.TryBeginStrike(Strike, Root, Error)
+			&& B.SubmitDecision(HKLoadoutParity::Reply(B, false), Error))) return false;
+		if (!TestEqual(TEXT("濒死求药"), B.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue)) return false;
+		TestEqual(TEXT("实际伤害二"), B.FindPlayer(1)->CurrentHp, -1);
+		TestTrue(TEXT("求药期间仍存活"), B.FindPlayer(1)->bAlive);
+		TestEqual(TEXT("仅同阵营求药"), B.GetOpenRequest().ResponderSeat, 1);
+		TestEqual(TEXT("父攻击未结清"), B.GetBudget().ActiveRootEventId, Root);
+		const auto Seq = B.GetOpenRequest().RequestSeq;
+		const auto Move = B.GetZones().GetLastMoveSeq();
+		auto WrongCard = HKLoadoutParity::Reply(B, true);
+		WrongCard.ChosenEntityCardId = 3;
+		TestFalse(TEXT("自救者不能交敌方桃"), B.SubmitDecision(WrongCard, Error));
+		auto Enemy = HKLoadoutParity::Reply(B, true);
+		Enemy.ResponderSeat = 0;
+		Enemy.ChosenEntityCardId = 3;
+		TestFalse(TEXT("敌方普通桃被拒"), B.SubmitDecision(Enemy, Error));
+		TestEqual(TEXT("保留求药原号"), B.GetOpenRequest().RequestSeq, Seq);
+		TestEqual(TEXT("拒绝零移牌"), B.GetZones().GetLastMoveSeq(), Move);
+		if (bSelfRescue)
+		{
+			auto Self = HKLoadoutParity::Reply(B, true);
+			Self.ChosenEntityCardId = 2;
+			if (!TestTrue(TEXT("自救一张"), B.SubmitDecision(Self, Error))) return false;
+			TestEqual(TEXT("仍为零血"), B.FindPlayer(1)->CurrentHp, 0);
+			TestEqual(TEXT("同席继续求药"), B.GetOpenRequest().ResponderSeat, 1);
+			TestTrue(TEXT("自救桃入弃堆"), B.GetZones().GetDiscardPile().Contains(2));
+		}
+		if (!TestTrue(TEXT("放弃求药"), HKLoadoutParity::DeclineAll(B, Error))) return false;
+		TestEqual(TEXT("终局保留实际血量"), B.FindPlayer(1)->CurrentHp, bSelfRescue ? 0 : -1);
+		TestFalse(TEXT("死亡确认"), B.FindPlayer(1)->bAlive);
+		TestEqual(TEXT("目标阵营全灭"), B.GetOutcome(), EHKBattleOutcome::AllyWin);
+		TestEqual(TEXT("仅一次死亡"), B.CountFactsByMoment(EHKAtomicMoment::L09), 1);
+		TestEqual(TEXT("终局不清区"), B.CountFactsByMoment(EHKAtomicMoment::L11), 0);
+		TestEqual(TEXT("终局不派伤后"), B.CountFactsByMoment(EHKAtomicMoment::H08), 0);
+		TestTrue(TEXT("保留结算中的杀"), B.GetZones().GetSettlementPile().Contains(1));
+		TestTrue(TEXT("保留胜方桃"), B.GetZones().GetHandCards(0).Contains(3));
+		if (!bSelfRescue) TestTrue(TEXT("终局保留判定牌"), B.GetZones().GetJudgmentCards(1).Contains(2));
+		TestFalse(TEXT("终局后拒绝推进"), B.TryAdvancePhase(Error));
+		TestEqual(TEXT("胜负只写一次"), B.CountFactsByMoment(EHKAtomicMoment::G07), 1);
+		TestTrue(TEXT("终局清栈守恒"), !B.HasOpenRequest() && B.GetFrameStackDepth() == 0 && B.GetZones().VerifyConservation(Error));
+		AddInfo(FString::Printf(TEXT("双席自救%d，终局血量%d，弃堆%d，判定区%d，结算区%d"), bSelfRescue,
+			B.FindPlayer(1)->CurrentHp, B.GetZones().GetDiscardPile().Num(), B.GetZones().GetJudgmentCards(1).Num(), B.GetZones().GetSettlementPile().Num()));
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS13VitalityTest, "HeroKill.S13.Vitality.RecoverClampedAndFullRejected", HeroKillS13KernelTests::Flags)
+bool FHeroKillS13VitalityTest::RunTest(const FString& Parameters)
+{
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS13KernelTests::MakeConfig(1303ULL, 2, 4), Err))) return false;
+	const int32 Peach0 = K.GetZones().GetHandCards(0)[0];
+	TestFalse(TEXT("满血拒绝吃药"), K.TryPlayPeachCard(0, Peach0, { 0 }, Err));
+	TestEqual(TEXT("满血拒药不消耗手牌"), K.GetZones().GetHandCards(0).Num(), 2);
+
+	TestTrue(TEXT("扣至 3 血"), K.TestOnly_SetSeatHp(0, 3, Err));
+	int32 ActualRec = 0;
+	const auto Before = K.GetZones().GetLastMoveSeq();
+	TestFalse(TEXT("零回复拒绝"), K.TryRecoverHp(0, 0, TEXT("Zero"), ActualRec, Err));
+	TestEqual(TEXT("零回复不变血"), K.FindPlayer(0)->CurrentHp, 3);
+	TestEqual(TEXT("零回复无移牌"), K.GetZones().GetLastMoveSeq(), Before);
+	TestTrue(TEXT("回复 5 点截断至上限 4"), K.TryRecoverHp(0, 5, TEXT("ClampTest"), ActualRec, Err));
+	TestEqual(TEXT("实际回复仅 1 点"), ActualRec, 1);
+	TestEqual(TEXT("体力不超过上限 4"), K.FindPlayer(0)->CurrentHp, 4);
+	TestFalse(TEXT("恢复满血后再拒药"), K.TryPlayPeachCard(0, Peach0, {0}, Err));
+	TestEqual(TEXT("原药保留"), K.GetZones().GetLastMoveSeq(), Before);
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

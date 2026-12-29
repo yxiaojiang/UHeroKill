@@ -42,6 +42,46 @@ FString FHKBattleFlowKernel::EncodeWhitelistForDiagnostic(const FString& FieldPr
 	return Out;
 }
 
+int32 FHKBattleFlowKernel::CountFactsByMoment(EHKAtomicMoment Moment) const
+{
+	int32 Count = 0;
+	for (const FHKAtomicFactRecord& Fact : PublishedFacts)
+	{
+		if (Fact.Moment == Moment)
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+EHeroKillCardSuit FHKBattleFlowKernel::QueryEffectiveSuit(int32 HolderSeat, const FHeroKillEntityCard& Card) const
+{
+	return ResolveEffectiveSuitForSeat(Card.Suit, HolderSeat);
+}
+
+void FHKBattleFlowKernel::ResetDiagnosticAndCommand(const FString& CommandStr, const TArray<FString>& Inputs)
+{
+	StrikeIntent.Reset();
+	ActiveSkillIntent.Reset();
+	LastVirtualCard.Reset();
+	Diagnostic = FHKFlowDiagnostic();
+	Diagnostic.BattleSeed = BattleSeed;
+	Diagnostic.MaxBudget = Budget.MaxBudget;
+	Diagnostic.RootCommand = CommandStr;
+	Diagnostic.OperationInputs = Inputs;
+	Diagnostic.InputSequence.Reset();
+	Diagnostic.InputSequence.Add(CommandStr);
+	Budget.ActiveRootEventId = CurrentRootEventId;
+	Budget.UsedCount = 0;
+	Budget.ReservedCount = 0;
+}
+
+void FHKBattleFlowKernel::AppendDiagnosticInput(const FString& StepInput)
+{
+	Diagnostic.InputSequence.Add(StepInput);
+}
+
 int32 FHKBattleFlowKernel::GetActiveContextSlotCount() const
 {
 	return StrikePool.GetActiveCount() + DamagePool.GetActiveCount() + DyingPool.GetActiveCount()
@@ -108,9 +148,9 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 			if (C->Targets.IsValidIndex(C->CurrentTargetIdx))
 			{
 				const auto& Item = C->Targets[C->CurrentTargetIdx];
-				Mix((Item.bHitDispatched ? 1ULL : 0ULL) | (Item.bMenShenChecked ? 2ULL : 0ULL)
+				Mix((Item.bStrikeHitPublished ? 1ULL : 0ULL) | (Item.bMenShenChecked ? 2ULL : 0ULL)
 					| (Item.bChenYuChecked ? 4ULL : 0ULL) | (Item.bAfterDodgeAsked ? 8ULL : 0ULL) | (Item.bPreventAsked ? 16ULL : 0ULL)
-					| (Item.bFullDodgeLocked ? 32ULL : 0ULL) | (Item.bFullDodgeDispatched ? 64ULL : 0ULL));
+					| (Item.bTransferWindowPublished ? 128ULL : 0ULL) | (Item.bFullDodgeLocked ? 32ULL : 0ULL) | (Item.bFullDodgeDispatched ? 64ULL : 0ULL));
 			}
 		}
 		break;
@@ -120,6 +160,8 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 			Mix(static_cast<uint64>(C->CurrentTargetSeat + 2));
 			Mix(static_cast<uint64>(C->PostDamageProbStage));
 			Mix(static_cast<uint64>(C->PostDamageStageCursor));
+			Mix(C->CheckedTargetCount);
+			Mix((C->bCreatedPublished ? 1ULL : 0ULL) | (C->bFinalAmountLocked ? 2ULL : 0ULL) | (C->bFinishedPublished ? 4ULL : 0ULL));
 			Mix((C->bPrevented ? 1ULL : 0ULL) | (C->bSourceBonusApplied ? 2ULL : 0ULL) | (C->bTransferAsked ? 4ULL : 0ULL)
 				| (C->bHpCommitted ? 8ULL : 0ULL) | (C->bWaitingDying ? 16ULL : 0ULL) | (C->bPostDamageDispatched ? 32ULL : 0ULL)
 				| (C->bModifyDispatched ? 64ULL : 0ULL));
@@ -130,6 +172,10 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		if (const FDyingContext* C = DyingPool.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->RescueRound)); Mix(static_cast<uint64>(C->CursorOffset));
+			Mix(C->LastAskedOffset);
+			Mix(C->LastRecovery);
+			Mix((C->bRescuePrepared ? 1ULL : 0ULL) | (C->bRoundStarted ? 2ULL : 0ULL) | (C->bRoundEnded ? 4ULL : 0ULL)
+				| (C->bRescueFailed ? 8ULL : 0ULL) | (C->bRescueSucceeded ? 16ULL : 0ULL));
 			Mix((C->bFarewellAsked ? 1ULL : 0ULL) | (C->bPendingRecoverAfterPay ? 2ULL : 0ULL) | (C->bAnyRecoverThisRound ? 4ULL : 0ULL));
 		}
 		break;
@@ -154,6 +200,8 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		{
 			Mix(static_cast<uint64>(C->CurrentTargetIdx)); Mix(static_cast<uint64>(C->DuelTurnSeat + 2));
 			Mix(static_cast<uint64>(C->DuelProvidedSlash));
+			Mix(C->TargetStartCursor); Mix(C->TargetEndCursor); Mix(C->RewriteCursor); Mix(C->bCardClosed);
+			Mix(C->N01Cursor); Mix(C->N06Cursor); Mix(C->N07Cursor); Mix(C->bGroupPowerPublished);
 			Mix((C->bWaitingNullify ? 1ULL : 0ULL) | (C->bWaitingSubFrame ? 2ULL : 0ULL));
 		}
 		break;

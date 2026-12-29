@@ -6,6 +6,27 @@
 #include "Kernel/HKBattleFlowKernel.h"
 bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& Cand, const FHKFlowListenerSpec& Spec, const FHKAtomicFactRecord& Fact, uint64 WindowEventId)
 {
+	const int32 FrameIdx = FrameStack.Num() - 1;
+	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
+	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
+	auto* Window = WindowPool.Find(PoolIdx, PoolGen);
+	if (Window->SettlingSkill.IsEmpty())
+	{
+		Window->SettlingSkill = Cand.SkillId;
+		Window->SkillSourceId = Cand.SourceInstanceId;
+		Window->SkillParticipants.ActorSeat = Cand.OwnerSeat;
+		Window->SkillParticipants.AffectedSeat = Fact.Participants.AffectedSeat;
+		FString Error;
+		if (!PublishSkillMoment(EHKAtomicMoment::S07, Cand.OwnerSeat, Fact.Participants.AffectedSeat,
+			Cand.SourceInstanceId, Cand.SkillId, WindowEventId, 1, Error)) return false;
+		if (HasPushedChildAbove(FrameIdx, WindowEventId))
+		{
+			Window = WindowPool.Find(PoolIdx, PoolGen);
+			Window->PendingCostCand = Cand;
+			Window->bPendingExecuteAfterCost = true;
+			return true;
+		}
+	}
 	if (Spec.Action == EHKFlowListenerAction::LoadoutSkill)
 	{
 		return BeginLoadoutTrigger(Cand, Fact, WindowEventId);
@@ -46,13 +67,14 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 		return true;
 	}
 
+	Diagnostic.TriggerTrace.Add(FString::Printf(TEXT("%s:Fact=%llu:Event=%llu"), *Cand.SkillId, Fact.FactId, Fact.EventId));
 	ExecutionLog.Add(FString::Printf(TEXT("WindowExec:%s:Seat=%d:Fact=%llu"), *Cand.SkillId, Cand.OwnerSeat, Fact.FactId));
 	bool bActionSucceeded = false;
 	if (Spec.Action == EHKFlowListenerAction::SuspendConfirmOnly)
 	{
 		bActionSucceeded = true;
 	}
-	else if (Spec.Action == EHKFlowListenerAction::DrawCards)
+	else if (Spec.Action == EHKFlowListenerAction::DrawCards || Spec.Action == EHKFlowListenerAction::DrawOnTrickUse)
 	{
 		int32 Count = Spec.IntParam;
 		if (Spec.bScaleByMissingHp && Players.IsValidIndex(TargetSeat))
@@ -86,6 +108,39 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			DrawIn.ReasonTag = Spec.Tag.IsEmpty() ? Cand.SkillId : Spec.Tag;
 			FHKCardMoveWriteResult Res;
 			bActionSucceeded = CommitDrawCards(MoveTemp(DrawIn), true, Res, IgnoredErr) && Res.DrawnEntityIds.Num() > 0;
+		}
+	}
+	else if (Spec.Action == EHKFlowListenerAction::JudgmentDraw)
+	{
+		FHKJudgmentInput Judge;
+		Judge.JudgeSeat = Cand.OwnerSeat;
+		Judge.ReasonTag = Cand.SkillId;
+		Judge.RequiredColor = Spec.JudgmentColor;
+		Judge.DrawOnMatchCount = 1;
+		Judge.SourceInstanceId = Cand.SourceInstanceId;
+		Judge.ParentEventId = WindowEventId;
+		uint64 Ev = 0;
+		bActionSucceeded = BeginJudgmentInternal(Judge, true, Ev, IgnoredErr);
+	}
+	else if (Spec.Action == EHKFlowListenerAction::DiscardHitEquipment)
+	{
+		const auto Equip = Zones.GetAllEquipmentCards(TargetSeat);
+		if (!Equip.IsEmpty())
+		{
+			FHKCardMoveWriteInput Move;
+			Move.BattleId = BattleId;
+			Move.RootEventId = CurrentRootEventId;
+			Move.ParentEventId = WindowEventId;
+			Move.EventId = NextEventId++;
+			Move.BusinessBatchId = NextBatchId++;
+			Move.CommitSeq = NextCommitSeq++;
+			Move.ActorSeat = Cand.OwnerSeat;
+			Move.TurnOwnerSeat = TurnOwnerSeat;
+			Move.Reason = EHKCardMoveReason::DiscardEffect;
+			Move.ReasonTag = Cand.SkillId;
+			Move.BatchRequest.Items.Add({Equip[0], Zones.FindEntityCard(Equip[0])->Location, FHeroKillCardLocation::MakeDiscardPile()});
+			FHKCardMoveWriteResult Result;
+			bActionSucceeded = CommitCardMove(MoveTemp(Move), true, Result, IgnoredErr);
 		}
 	}
 	else if (Spec.Action == EHKFlowListenerAction::RecoverHp)
@@ -140,6 +195,11 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			ExecutionLog.Add(FString::Printf(TEXT("NormalDrawReplaced:Seat=%d:Skill=%s"), Cand.OwnerSeat, *Cand.SkillId));
 		}
 	}
+	else if (Spec.Action == EHKFlowListenerAction::ScheduleSkipSeatFullTurn)
+	{
+		ScheduledSkipFullTurns.Add(Spec.IntParam);
+		bActionSucceeded = true;
+	}
 	else if (Spec.Action == EHKFlowListenerAction::ModifyNormalDrawDelta)
 	{
 		PendingDrawModifierDelta += Spec.IntParam;
@@ -168,6 +228,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 						DC->bWaitingRevengeJudge = true;
 						DC->RevengeActorSeat = Cand.OwnerSeat;
 						DC->RevengeTargetSeat = TargetSeat;
+						DC->RevengeSourceInstanceId = Cand.SourceInstanceId;
 					}
 				}
 			}
@@ -198,6 +259,45 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			MoveIn.BatchRequest.Items.Add(Item);
 			FHKCardMoveWriteResult Res;
 			bActionSucceeded = CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
+		}
+	}
+	else if (Spec.Action == EHKFlowListenerAction::InheritDiscardedCards)
+	{
+		// 仅承接当前仍滞留在弃牌堆中的对应弃牌实体，已被他人取走或重洗离堆者绝不复制或追回。
+		TArray<int32> StillInDiscard;
+		for (int32 CId : Fact.EntityCardIds)
+		{
+			if (const FHeroKillEntityCard* C = Zones.FindEntityCard(CId))
+			{
+				if (C->Location.Zone == EHeroKillCardZone::DiscardPile)
+				{
+					StillInDiscard.Add(CId);
+				}
+			}
+		}
+		if (StillInDiscard.Num() > 0 && IsSeatAlive(Cand.OwnerSeat))
+		{
+			FHKCardMoveWriteInput MoveIn;
+			MoveIn.BattleId = BattleId;
+			MoveIn.RootEventId = CurrentRootEventId;
+			MoveIn.ParentEventId = WindowEventId;
+			MoveIn.EventId = NextEventId++;
+			MoveIn.BusinessBatchId = NextBatchId++;
+			MoveIn.CommitSeq = NextCommitSeq++;
+			MoveIn.ActorSeat = Cand.OwnerSeat;
+			MoveIn.TurnOwnerSeat = TurnOwnerSeat;
+			MoveIn.Reason = EHKCardMoveReason::StealTake;
+			MoveIn.ReasonTag = TEXT("InheritDiscardedCards");
+			for (int32 CId : StillInDiscard)
+			{
+				FHeroKillCardMoveItem It;
+				It.EntityCardId = CId;
+				It.FromLocation = FHeroKillCardLocation::MakeDiscardPile();
+				It.ToLocation = FHeroKillCardLocation::MakeHand(Cand.OwnerSeat);
+				MoveIn.BatchRequest.Items.Add(It);
+			}
+			FHKCardMoveWriteResult Res;
+			bActionSucceeded = CommitCardMove(MoveTemp(MoveIn), true, Res, IgnoredErr);
 		}
 	}
 	else if (Spec.Action == EHKFlowListenerAction::BeginTrick)
@@ -266,6 +366,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	{
 		return false;
 	}
+	if (auto* Live = WindowPool.Find(PoolIdx, PoolGen)) Live->bSkillApplied = bActionSucceeded;
 	if (Spec.bCountOnSuccessOnly && bActionSucceeded)
 	{
 		TryConsumeSourceQuotaUnified(Cand.SourceInstanceId, Cand.SourceGeneration, IgnoredErr, nullptr, INDEX_NONE, bAllowHistSnap);
@@ -285,6 +386,6 @@ uint64 FHKBattleFlowKernel::ResolveSettlementOwnerEventId(const FHKAtomicFactRec
 	{
 		return 0ULL;
 	}
-	// 3. 攻击命中（A02/A07）、翻牌等事件严格只查自身 EventId，底牌已取尽或零底牌时保持为空，绝不误读外层父事件。
+	// 3. 攻击与命中（A02/A07/A15）、翻牌等事件严格只查自身 EventId，底牌已取尽或零底牌时保持为空，绝不误读外层父事件。
 	return Fact.EventId;
 }

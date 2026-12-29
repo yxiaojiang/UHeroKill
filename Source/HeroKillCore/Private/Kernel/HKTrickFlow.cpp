@@ -22,6 +22,13 @@ namespace HKTrickFlowInternal
 	static bool TryResolveTrickCardRule(const FString& CardId, FHKTrickCardRuleSpec& OutRule)
 	{
 		OutRule = FHKTrickCardRuleSpec{};
+		if (CardId == TEXT("CARD_DRAW"))
+		{
+			OutRule.Kind = EHKTrickKind::NormalDraw;
+			OutRule.bSelfOnly = true;
+			OutRule.bSingleTargetOnly = true;
+			return true;
+		}
 		if (CardId == TEXT("CARD_DEMO_DRAW_TWO") || CardId == TEXT("CARD_WUZHONG")) { OutRule.Kind = EHKTrickKind::NormalDraw; OutRule.bSelfOnly = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 2; return true; }
 		if (CardId == TEXT("CARD_DEMO_DISCARD_ONE") || CardId == TEXT("CARD_FUDI")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_DEMO_STEAL_ONE") || CardId == TEXT("CARD_TANNANG")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bIsSteal = true; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.MaxDistance = 1; OutRule.FixedAmount = 1; return true; }
@@ -135,11 +142,11 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	const int32 ScopeSeat = EffectiveTargetSeats.Num() == 1 ? EffectiveTargetSeats[0] : INDEX_NONE;
 	const auto* Claimed = Registry.FindInstance(Input.SourceInstanceId);
 	const bool bImitation = Claimed && Claimed->Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::ImitateTrick);
-	if (bImitation && (bInternalCall || !bIsOtherAllGroup || Input.BackingCardIds.Num() != 1
+	if (bImitation && (bInternalCall || (!bIsOtherAllGroup && Input.Kind != EHKTrickKind::NormalDraw) || Input.BackingCardIds.Num() != 1
 		|| LastGroupTurn != TurnNumber || LastGroupActor != Input.ActorSeat
 		|| LastSettledGroupCard.IsEmpty() || LastSettledGroupCard != Input.EffectiveCardId))
 	{
-		OutError = TEXT("仿用须以一张新底牌使用本人本回合最近结清的群攻");
+		OutError = TEXT("仿用须以一张新底牌使用本人本回合最近结清的群攻或摸牌锦囊");
 		return false;
 	}
 	uint64 MatchedAuthSourceId = 0ULL;
@@ -268,6 +275,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 	}
 	// 优先读取开局牌定义目录中的原定义参数（如 DrawCount / Damage），再叠加局内显式覆盖。
+	TArray<int32> DrawByTarget;
 	if (const FHeroKillCardDefinition* CatalogCard = LoadoutRuntime.FindCardDefinition(ResolvedCardId))
 	{
 		if (!CatalogCard->bEnabled)
@@ -277,7 +285,21 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 		for (const FHeroKillEffectSpec& Eff : CatalogCard->Effects)
 		{
-			if (RuleSpec.Kind == EHKTrickKind::NormalDraw && Eff.HandlerId == TEXT("EFF_DRAW_CARDS"))
+			if (RuleSpec.Kind == EHKTrickKind::NormalDamage && Eff.HandlerId == TEXT("EFF_DRAW_CARDS") && Eff.Params.Contains(TEXT("TargetIndex")))
+			{
+				int32 Index = INDEX_NONE;
+				int32 Count = 0;
+				const auto* Amount = Eff.Params.Find(TEXT("DrawCount"));
+				if (DrawByTarget.IsEmpty()) DrawByTarget.Init(0, EffectiveTargetSeats.Num());
+				if (!Eff.Params.FindChecked(TEXT("TargetIndex")).TryGetInt(Index) || !DrawByTarget.IsValidIndex(Index)
+					|| DrawByTarget[Index] || !Amount || !Amount->TryGetInt(Count) || Count <= 0)
+				{
+					OutError = TEXT("逐目标摸牌定义的序号或张数无效，禁止重复指定同一项");
+					return false;
+				}
+				DrawByTarget[Index] = Count;
+			}
+			else if (RuleSpec.Kind == EHKTrickKind::NormalDraw && Eff.HandlerId == TEXT("EFF_DRAW_CARDS"))
 			{
 				const FHeroKillEffectParamValue* Param = Eff.Params.Find(TEXT("DrawCount"));
 				int32 DefDraw = 0;
@@ -315,6 +337,11 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 		if (RuleSpec.Kind == EHKTrickKind::NormalDraw && Override->DrawCount > 0) RuleSpec.FixedAmount = Override->DrawCount;
 		if (RuleSpec.Kind == EHKTrickKind::NormalDamage && Override->Damage > 0) RuleSpec.FixedAmount = Override->Damage;
+	}
+	if (RuleSpec.Kind == EHKTrickKind::NormalDraw && RuleSpec.FixedAmount <= 0)
+	{
+		OutError = TEXT("摸牌锦囊缺少有效摸牌数定义");
+		return false;
 	}
 	const TSet<int32> ExcludedBacking(Input.BackingCardIds);
 	const FString TrickSkillKey = Input.SourceKey.IsEmpty() ? ResolvedCardId : Input.SourceKey;
@@ -358,8 +385,9 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 	}
 	TSet<int32> SeenTargets;
-	for (int32 RawTarget : EffectiveTargetSeats)
+	for (int32 Index = 0; Index < EffectiveTargetSeats.Num(); ++Index)
 	{
+		const int32 RawTarget = EffectiveTargetSeats[Index];
 		if (!IsSeatAlive(RawTarget))
 		{
 			OutError = TEXT("锦囊包含非法或已阵亡目标，写前拒绝");
@@ -375,14 +403,21 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			OutError = TEXT("该锦囊牌定义仅允许指定行动席自身，写前拒绝");
 			return false;
 		}
-		if (RuleSpec.bRequireOtherTarget && RawTarget == Input.ActorSeat)
+		const bool bDrawItem = DrawByTarget.IsValidIndex(Index) && DrawByTarget[Index] > 0;
+		if (bDrawItem && RawTarget != Input.ActorSeat)
+		{
+			OutError = TEXT("锦囊的自摸项必须指向行动席");
+			return false;
+		}
+		if (RuleSpec.bRequireOtherTarget && !bDrawItem && RawTarget == Input.ActorSeat)
 		{
 			OutError = TEXT("该锦囊牌定义禁止指定行动席自身，写前拒绝");
 			return false;
 		}
 		if (RuleSpec.MaxDistance > 0)
 		{
-			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Input.ActorSeat, RawTarget, ExcludedBacking);
+			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Input.ActorSeat, RawTarget, ExcludedBacking,
+				GetAura(Input.ActorSeat, ExcludedBacking).Offensive + GetAura(RawTarget, ExcludedBacking).Defensive);
 			const int32 EffMaxDist = FMath::Max(1, RuleSpec.MaxDistance + TrickMods.ExtraDistanceAllowance);
 			if (Dist > EffMaxDist)
 			{
@@ -401,20 +436,25 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 
 	// B108/B173：写前按受信规则能力应用改写与完全免疫排除，若最终无合法目标则原子拒绝、底牌留手且零预算变动。
 	TArray<int32> PreResolvedTargets;
+	TArray<TPair<int32, int32>> RewrittenTargets;
 	TArray<FString> TargetResolveLogs;
-	for (int32 RawTarget : EffectiveTargetSeats)
+	TArray<int32> TargetDrawCounts;
+	for (int32 Index = 0; Index < EffectiveTargetSeats.Num(); ++Index)
 	{
+		const int32 RawTarget = EffectiveTargetSeats[Index];
 		int32 FinalTarget = RawTarget;
 		const int32 RuleRewriteTo = GetProfile(RawTarget).TrickRewriteTargetSeat;
 		if (RuleRewriteTo != INDEX_NONE && IsSeatAlive(RuleRewriteTo))
 		{
 			FinalTarget = RuleRewriteTo;
+			RewrittenTargets.Emplace(RawTarget, FinalTarget);
 			TargetResolveLogs.Add(FString::Printf(TEXT("TrickTargetRewritten:From=%d:To=%d"), RawTarget, FinalTarget));
 		}
 		const bool bRuleImmune = GetProfile(FinalTarget).bImmuneToTricks;
 		if (IsSeatAlive(FinalTarget) && !bRuleImmune)
 		{
 			PreResolvedTargets.Add(FinalTarget);
+			if (!DrawByTarget.IsEmpty()) TargetDrawCounts.Add(DrawByTarget[Index]);
 		}
 		else if (bRuleImmune)
 		{
@@ -471,6 +511,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	PreviewMoveIn.ActorSeat = Input.ActorSeat;
 	PreviewMoveIn.TurnOwnerSeat = TurnOwnerSeat;
 	PreviewMoveIn.Reason = EHKCardMoveReason::UseCard;
+	PreviewMoveIn.bActiveCardUse = !bInternalCall;
 	PreviewMoveIn.ReasonTag = TEXT("TrickUse");
 	FHKLogicalCardMeta TrickMeta;
 	TrickMeta.LogicalCardId = PreviewTrickEv;
@@ -497,15 +538,37 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	}
 
 	const TArray<FString> EffAllowedNullify = bInternalCall ? Input.AllowedNullifyCardIds : TArray<FString>{};
+	const int32 EffectiveAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : 1;
+	const bool bCanNullify = RuleSpec.bDefaultNullifiable && !(Input.Kind == EHKTrickKind::Duel && ActorProf.bHasUnnullifiableDuel);
 	if (bIsNewRoot)
 	{
 		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Nullify="), EffAllowedNullify);
-		const FString Cmd = FString::Printf(TEXT("BeginTrick(Actor=%d,Card=%s,%s)"),
-			Input.ActorSeat, *ResolvedCardId, *WlStr);
+		FString Targets;
+		for (int32 Index = 0; Index < PreResolvedTargets.Num(); ++Index)
+		{
+			const int32 Draw = TargetDrawCounts.IsValidIndex(Index) ? TargetDrawCounts[Index] : 0;
+			Targets += FString::Printf(TEXT("[Seat=%d,Kind=%d,Amount=%d]"), PreResolvedTargets[Index],
+				static_cast<int32>(Draw ? EHKTrickKind::NormalDraw : Input.Kind), Draw ? Draw : EffectiveAmount);
+		}
+		const FString Cmd = FString::Printf(TEXT("BeginTrick(Actor=%d,Card=%s,Targets=%s,CanNullify=%d,%s)"),
+			Input.ActorSeat, *ResolvedCardId, *Targets, bCanNullify, *WlStr);
 		if (!BeginFreshRootScope(Cmd, { WlStr }, false, OutError, false))
 		{
 			return false;
 		}
+	}
+
+	bool bDeferred = false;
+	if (!PublishActionPreflight(EHKAtomicMoment::C02, Input.ActorSeat, PreResolvedTargets.Num() == 1 ? PreResolvedTargets[0] : INDEX_NONE, ResolvedCardId,
+		[Input, bInternalCall](FHKBattleFlowKernel& Battle, FString& Error)
+		{
+			uint64 Event = 0;
+			return Battle.BeginTrickInternal(Input, bInternalCall, Event, Error);
+		}, bDeferred, OutError)) return false;
+	if (bDeferred)
+	{
+		OutRootEventId = CurrentRootEventId;
+		return true;
 	}
 
 	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0);
@@ -520,11 +583,13 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	Ctx.Input = Input;
 	Ctx.Input.AllowedNullifyCardIds = EffAllowedNullify;
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
-	Ctx.DerivedAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : 1;
+	Ctx.DerivedAmount = EffectiveAmount;
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
 	// 原生、转化、零底牌的可否无懈均由规则能力推导，绝不由外部输入自报覆盖。
-	Ctx.bDerivedCanBeNullified = (Input.Kind == EHKTrickKind::Duel && ActorProf.bHasUnnullifiableDuel) ? false : RuleSpec.bDefaultNullifiable;
+	Ctx.bDerivedCanBeNullified = bCanNullify;
 	Ctx.ResolvedTargets = MoveTemp(PreResolvedTargets);
+	Ctx.TargetDrawCounts = MoveTemp(TargetDrawCounts);
+	Ctx.RewrittenTargets = MoveTemp(RewrittenTargets);
 	if (Input.Kind == EHKTrickKind::Collateral)
 	{
 		Ctx.CollateralTargetSeat = Ctx.ResolvedTargets[0];
@@ -541,6 +606,17 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	}
 	ConsumeSourceAuthorization(MatchedAuthSourceId, false, ScopeSeat);
 	OutRootEventId = TrickEv;
+	if (bIsNewRoot && !Input.SourceKey.IsEmpty())
+	{
+		FHeroKillVirtualCard Virtual;
+		if (!FHeroKillVirtualCard::TryCreate(ResolvedCardId, Input.SourceKey, TrickEv, Input.BackingCardIds,
+			Zones.GetAllEntityCards(), Virtual, OutError))
+		{
+			SealFault(EHKFaultCode::InternalWriteFailure, Input.SourceKey, OutError);
+			return false;
+		}
+		LastVirtualCard = MoveTemp(Virtual);
+	}
 	bAnyProgressThisRound = true;
 
 	PreviewMoveIn.RootEventId = CurrentRootEventId;

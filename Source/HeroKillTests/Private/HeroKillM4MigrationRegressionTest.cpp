@@ -63,8 +63,9 @@ namespace HeroKillM4MigrationTests
 
 // 1. 正式核销 M2-D02：S19A.R4（逗号/引号边界）+ S19A.R5（嵌入 U+0000 与字面量 \u0000 无碰撞诊断）
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillM4DeferredM2D02Test, "HeroKill.M4.Deferred.M2D02_WhitelistBoundaryAndEmbeddedZero", HeroKillM4MigrationTests::Flags)
-bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
+bool RunS19AWhitelistCases(FAutomationTestBase& Test, bool bEmbeddedZero)
 {
+	if (!bEmbeddedZero)
 	// Part A: S19A.R4 逗号与引号边界通过真实杀与锦囊入口执行正负应答（实际提交真实闪/无懈验拒绝并保留原请求）与三路诊断无碰撞对比
 	for (bool bTrick : { false, true })
 	{
@@ -82,7 +83,7 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			TestAuth.AllowedAuthRoles = { bTrick ? EHKCardRole::Trick : EHKCardRole::Strike };
 			Cfg.AuthSources.Add(TestAuth);
 			FHKBattleFlowKernel K; FString Err;
-			TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
+			Test.TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
 			uint64 Ev = 0ULL;
 			uint64 AuthId = 0ULL; uint32 AuthGen = 0U;
 			for (const auto& Inst : K.GetRegistry().GetAllInstances())
@@ -92,48 +93,49 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			if (bTrick)
 			{
 				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE"); TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
-				TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
+				Test.TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
 				// 席 0 先放弃无懈，轮到持 CARD_DEMO_NULLIFY 的席 1
 				FHKFlowDecisionSubmission S0; S0.BattleId = 40099ULL; S0.RequestSeq = K.GetOpenRequest().RequestSeq; S0.ResponderSeat = K.GetOpenRequest().ResponderSeat; S0.Kind = K.GetOpenFlowRequestKind(); S0.bAccept = false;
-				TestTrue(Label + TEXT("席0放弃无懈"), K.SubmitDecision(S0, Err));
+				Test.TestTrue(Label + TEXT("席0放弃无懈"), K.SubmitDecision(S0, Err));
 				const uint64 Seq1 = K.GetOpenRequest().RequestSeq;
 				if (!bExpectRespAccepted)
 				{
 					FHKFlowDecisionSubmission TryN; TryN.BattleId = 40099ULL; TryN.RequestSeq = Seq1; TryN.ResponderSeat = 1; TryN.Kind = EHKFlowRequestKind::NullifyRespond; TryN.bAccept = true; TryN.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
-					TestFalse(Label + TEXT("含逗号/引号单项名单拒绝真实无懈"), K.SubmitDecision(TryN, Err));
-					TestTrue(Label + TEXT("拒绝后保留原无懈请求与原序号"), K.HasOpenRequest() && K.GetOpenRequest().RequestSeq == Seq1);
+					Test.TestFalse(Label + TEXT("含逗号/引号单项名单拒绝真实无懈"), K.SubmitDecision(TryN, Err));
+					Test.TestTrue(Label + TEXT("拒绝后保留原无懈请求与原序号"), K.HasOpenRequest() && K.GetOpenRequest().RequestSeq == Seq1);
 				}
 				FHKFlowDecisionSubmission Pass1; Pass1.BattleId = 40099ULL; Pass1.RequestSeq = Seq1; Pass1.ResponderSeat = 1; Pass1.Kind = EHKFlowRequestKind::NullifyRespond; Pass1.bAccept = false;
-				TestFalse(Label + TEXT("放行触发预算超限"), K.SubmitDecision(Pass1, Err));
+				Test.TestFalse(Label + TEXT("放行触发预算超限"), K.SubmitDecision(Pass1, Err));
 			}
 			else
 			{
 				FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.TargetSeats = { 1 }; SIn.SourceKey = TEXT("S19A_TEST"); SIn.SourceInstanceId = AuthId; SIn.SourceGeneration = AuthGen; SIn.AllowedResponseCardIds = Wl;
-				TestTrue(Label + TEXT("开杀"), K.TestOnly_BeginStrikeWithWhitelist(SIn, Ev, Err));
+				Test.TestTrue(Label + TEXT("开杀"), K.TestOnly_BeginStrikeWithWhitelist(SIn, Ev, Err));
 				const uint64 Seq1 = K.GetOpenRequest().RequestSeq;
 				if (!bExpectRespAccepted)
 				{
 					FHKFlowDecisionSubmission TryD; TryD.BattleId = 40099ULL; TryD.RequestSeq = Seq1; TryD.ResponderSeat = 1; TryD.Kind = EHKFlowRequestKind::StrikeDodge; TryD.bAccept = true; TryD.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
-					TestFalse(Label + TEXT("含逗号/引号单项名单拒绝真实闪"), K.SubmitDecision(TryD, Err));
-					TestTrue(Label + TEXT("拒绝后保留原出闪请求与原序号"), K.HasOpenRequest() && K.GetOpenRequest().RequestSeq == Seq1);
+					Test.TestFalse(Label + TEXT("含逗号/引号单项名单拒绝真实闪"), K.SubmitDecision(TryD, Err));
+					Test.TestTrue(Label + TEXT("拒绝后保留原出闪请求与原序号"), K.HasOpenRequest() && K.GetOpenRequest().RequestSeq == Seq1);
 				}
 				FHKFlowDecisionSubmission Pass; Pass.BattleId = 40099ULL; Pass.RequestSeq = Seq1; Pass.ResponderSeat = 1; Pass.Kind = EHKFlowRequestKind::StrikeDodge; Pass.bAccept = false;
-				TestFalse(Label + TEXT("放行触发预算超限"), K.SubmitDecision(Pass, Err));
+				Test.TestFalse(Label + TEXT("放行触发预算超限"), K.SubmitDecision(Pass, Err));
 			}
-			TestEqual(Label + TEXT("超限拦截后目标体力保持满血 4"), K.FindPlayer(1)->CurrentHp, 4);
-			TestTrue(Label + TEXT("超限后 InputSequence 保留触发决策记录"), K.GetDiagnostic().InputSequence.Num() >= 2);
+			Test.TestEqual(Label + TEXT("超限拦截后目标体力保持满血 4"), K.FindPlayer(1)->CurrentHp, 4);
+			Test.TestTrue(Label + TEXT("超限后 InputSequence 保留触发决策记录"), K.GetDiagnostic().InputSequence.Num() >= 2);
 			return K.GetDiagnostic();
 		};
 		const FHKFlowDiagnostic DComma = RunR4Overflow({ RespCard + TEXT(",CARD_OTHER") }, false);
 		const FHKFlowDiagnostic DTwo = RunR4Overflow({ RespCard, TEXT("CARD_OTHER") }, true);
 		const FHKFlowDiagnostic DQuote = RunR4Overflow({ RespCard + TEXT("\",\"CARD_OTHER") }, false);
-		TestTrue(Label + TEXT("三份真实超限诊断均有效"), DComma.bValid && DTwo.bValid && DQuote.bValid);
-		TestNotEqual(Label + TEXT("含逗号单项与两项 RootCommand 严格区分"), DComma.RootCommand, DTwo.RootCommand);
-		TestNotEqual(Label + TEXT("含引号单项与两项 RootCommand 严格区分"), DQuote.RootCommand, DTwo.RootCommand);
-		TestTrue(Label + TEXT("OperationInputs 可区分"), DComma.OperationInputs != DTwo.OperationInputs);
-		TestTrue(Label + TEXT("InputSequence 可区分"), DComma.InputSequence != DTwo.InputSequence);
+		Test.TestTrue(Label + TEXT("三份真实超限诊断均有效"), DComma.bValid && DTwo.bValid && DQuote.bValid);
+		Test.TestNotEqual(Label + TEXT("含逗号单项与两项 RootCommand 严格区分"), DComma.RootCommand, DTwo.RootCommand);
+		Test.TestNotEqual(Label + TEXT("含引号单项与两项 RootCommand 严格区分"), DQuote.RootCommand, DTwo.RootCommand);
+		Test.TestTrue(Label + TEXT("OperationInputs 可区分"), DComma.OperationInputs != DTwo.OperationInputs);
+		Test.TestTrue(Label + TEXT("InputSequence 可区分"), DComma.InputSequence != DTwo.InputSequence);
 	}
 
+	if (bEmbeddedZero)
 	// Part B: S19A.R5 真实杀与锦囊入口嵌入 U+0000 匹配隔离与三路诊断无碰撞
 	for (bool bTrick : { false, true })
 	{
@@ -143,7 +145,7 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 		const FString Prefix = bTrick ? TEXT("Nullify=") : TEXT("Responses=");
 		const FString EmbeddedZero = HeroKillM4MigrationTests::MakeEmbeddedZeroString(RespCard, TEXT('X'));
 		const FString LiteralEscape = RespCard + TEXT("\\u0000X");
-		TestEqual(Label + TEXT("带长度字符串保留 U+0000"), EmbeddedZero.Len(), RespCard.Len() + 2);
+		Test.TestEqual(Label + TEXT("带长度字符串保留 U+0000"), EmbeddedZero.Len(), RespCard.Len() + 2);
 
 		auto RunOverflow = [&](uint64 Id, const TArray<FString>& Wl, bool bGiveCard, int32 BudgetLimit, bool& bOutSubOk, bool& bOutStillOpen, uint64& OutOrigSeq, uint64& OutAfterSeq, int32& OutHandDelta, int32& OutTargetHp) -> FHKFlowDiagnostic
 		{
@@ -169,7 +171,7 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 				Cfg.Listeners.Add(ResponseMoveListener);
 			}
 			FHKBattleFlowKernel K; FString Err;
-			TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
+			Test.TestTrue(Label + TEXT("开局"), K.TryStart(Cfg, Err));
 			uint64 Ev = 0ULL;
 			uint64 AuthId = 0ULL; uint32 AuthGen = 0U;
 			for (const auto& Inst : K.GetRegistry().GetAllInstances())
@@ -179,18 +181,18 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			if (bTrick)
 			{
 				FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDamage; TIn.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE"); TIn.TargetSeats = { 1 }; TIn.Amount = 1; TIn.SourceKey = TEXT("S19A_TEST"); TIn.SourceInstanceId = AuthId; TIn.SourceGeneration = AuthGen; TIn.AllowedNullifyCardIds = Wl;
-				TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
+				Test.TestTrue(Label + TEXT("开锦囊"), K.TestOnly_BeginTrickWithWhitelist(TIn, Ev, Err));
 			}
 			else
 			{
 				FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.TargetSeats = { 1 }; SIn.SourceKey = TEXT("S19A_TEST"); SIn.SourceInstanceId = AuthId; SIn.SourceGeneration = AuthGen; SIn.AllowedResponseCardIds = Wl;
-				TestTrue(Label + TEXT("开杀"), K.TestOnly_BeginStrikeWithWhitelist(SIn, Ev, Err));
+				Test.TestTrue(Label + TEXT("开杀"), K.TestOnly_BeginStrikeWithWhitelist(SIn, Ev, Err));
 			}
 
 			if (bTrick && K.GetOpenRequest().ResponderSeat == 0)
 			{
 				FHKFlowDecisionSubmission Skip0; Skip0.BattleId = Id; Skip0.RequestSeq = K.GetOpenRequest().RequestSeq; Skip0.ResponderSeat = 0; Skip0.Kind = K.GetOpenFlowRequestKind(); Skip0.bAccept = false;
-				TestTrue(Label + TEXT("席0跳过无懈"), K.SubmitDecision(Skip0, Err));
+				Test.TestTrue(Label + TEXT("席0跳过无懈"), K.SubmitDecision(Skip0, Err));
 			}
 
 			const int32 HandBefore = K.GetZones().GetHandCards(1).Num();
@@ -215,12 +217,12 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 		bool bZeroOk = false, bZeroOpen = false; uint64 ZeroOrigSeq = 0ULL, ZeroAfterSeq = 0ULL; int32 ZeroDelta = 0, ZeroHp = 0;
 		RunOverflow(40100ULL, { RespCard }, true, 16, bPlainOk, bPlainOpen, PlainOrigSeq, PlainAfterSeq, PlainDelta, PlainHp);
 		RunOverflow(40100ULL, { EmbeddedZero }, true, 16, bZeroOk, bZeroOpen, ZeroOrigSeq, ZeroAfterSeq, ZeroDelta, ZeroHp);
-		TestTrue(Label + TEXT("普通白名单提交返回 true"), bPlainOk);
-		TestEqual(Label + TEXT("普通白名单精确消耗 1 张响应牌"), PlainDelta, 1);
-		TestFalse(Label + TEXT("含 U+0000 白名单拒绝交普通牌返回 false"), bZeroOk);
-		TestTrue(Label + TEXT("含 U+0000 白名单保持原请求与原序号不变"), bZeroOpen && ZeroAfterSeq == ZeroOrigSeq);
-		TestEqual(Label + TEXT("含 U+0000 拒绝后手牌零消耗"), ZeroDelta, 0);
-		TestEqual(Label + TEXT("拒绝交牌后目标体力保持 4"), ZeroHp, 4);
+		Test.TestTrue(Label + TEXT("普通白名单提交返回 true"), bPlainOk);
+		Test.TestEqual(Label + TEXT("普通白名单精确消耗 1 张响应牌"), PlainDelta, 1);
+		Test.TestFalse(Label + TEXT("含 U+0000 白名单拒绝交普通牌返回 false"), bZeroOk);
+		Test.TestTrue(Label + TEXT("含 U+0000 白名单保持原请求与原序号不变"), bZeroOpen && ZeroAfterSeq == ZeroOrigSeq);
+		Test.TestEqual(Label + TEXT("含 U+0000 拒绝后手牌零消耗"), ZeroDelta, 0);
+		Test.TestEqual(Label + TEXT("拒绝交牌后目标体力保持 4"), ZeroHp, 4);
 
 		// 2. 紧预算下交真实牌正负对照（M2-D02 R5 余项）：锦囊预算=2 时，普通白名单合法交无懈触发子操作预算超限封口，而含 U+0000 白名单在预算消费前即拒绝并保持原请求
 		if (bTrick)
@@ -229,10 +231,10 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			bool bTightZeroOk = false, bTightZeroOpen = false; uint64 TZSeq0 = 0ULL, TZSeq1 = 0ULL; int32 TZDelta = 0, TZHp = 0;
 			const FHKFlowDiagnostic TightPlainDiag = RunOverflow(40100ULL, { RespCard }, true, 2, bTightPlainOk, bTightPlainOpen, TPSeq0, TPSeq1, TPDelta, TPHp);
 			const FHKFlowDiagnostic TightZeroDiag = RunOverflow(40100ULL, { EmbeddedZero }, true, 2, bTightZeroOk, bTightZeroOpen, TZSeq0, TZSeq1, TZDelta, TZHp);
-			TestFalse(TEXT("R5紧预算普通白名单合法交无懈触发超限"), bTightPlainOk);
-			TestTrue(TEXT("R5紧预算普通白名单产出有效超限诊断"), TightPlainDiag.bValid && !bTightPlainOpen);
-			TestFalse(TEXT("R5紧预算含零字符白名单预检拒绝交普通无懈"), bTightZeroOk);
-			TestTrue(TEXT("R5紧预算含零字符白名单保持原请求且不触发故障"), bTightZeroOpen && TZSeq1 == TZSeq0 && !TightZeroDiag.bValid);
+			Test.TestFalse(TEXT("R5紧预算普通白名单合法交无懈触发超限"), bTightPlainOk);
+			Test.TestTrue(TEXT("R5紧预算普通白名单产出有效超限诊断"), TightPlainDiag.bValid && !bTightPlainOpen);
+			Test.TestFalse(TEXT("R5紧预算含零字符白名单预检拒绝交普通无懈"), bTightZeroOk);
+			Test.TestTrue(TEXT("R5紧预算含零字符白名单保持原请求且不触发故障"), bTightZeroOpen && TZSeq1 == TZSeq0 && !TightZeroDiag.bValid);
 		}
 		else
 		{
@@ -240,14 +242,14 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 			bool bTightZeroOk = false, bTightZeroOpen = false; uint64 TZSeq0 = 0ULL, TZSeq1 = 0ULL; int32 TZDelta = 0, TZHp = 0;
 			const FHKFlowDiagnostic TightPlainDiag = RunOverflow(40100ULL, { RespCard }, true, 1, bTightPlainOk, bTightPlainOpen, TPSeq0, TPSeq1, TPDelta, TPHp);
 			const FHKFlowDiagnostic TightZeroDiag = RunOverflow(40100ULL, { EmbeddedZero }, true, 1, bTightZeroOk, bTightZeroOpen, TZSeq0, TZSeq1, TZDelta, TZHp);
-			TestFalse(TEXT("R5紧预算杀合法交闪触发超限"), bTightPlainOk);
-			TestTrue(TEXT("R5紧预算杀合法交闪产出有效超限诊断并封口"), TightPlainDiag.bValid && !bTightPlainOpen);
-			TestEqual(TEXT("R5紧预算杀合法交闪失败不扣响应牌"), TPDelta, 0);
-			TestEqual(TEXT("R5紧预算杀合法交闪失败不扣目标体力"), TPHp, 4);
-			TestFalse(TEXT("R5紧预算杀含零字符白名单预检拒绝交闪"), bTightZeroOk);
-			TestTrue(TEXT("R5紧预算杀含零字符白名单保持原请求"), bTightZeroOpen && TZSeq1 == TZSeq0 && !TightZeroDiag.bValid);
-			TestEqual(TEXT("R5紧预算杀含零字符拒绝不扣响应牌"), TZDelta, 0);
-			TestEqual(TEXT("R5紧预算杀含零字符拒绝不扣目标体力"), TZHp, 4);
+			Test.TestFalse(TEXT("R5紧预算杀合法交闪触发超限"), bTightPlainOk);
+			Test.TestTrue(TEXT("R5紧预算杀合法交闪产出有效超限诊断并封口"), TightPlainDiag.bValid && !bTightPlainOpen);
+			Test.TestEqual(TEXT("R5紧预算杀合法交闪失败不扣响应牌"), TPDelta, 0);
+			Test.TestEqual(TEXT("R5紧预算杀合法交闪失败不扣目标体力"), TPHp, 4);
+			Test.TestFalse(TEXT("R5紧预算杀含零字符白名单预检拒绝交闪"), bTightZeroOk);
+			Test.TestTrue(TEXT("R5紧预算杀含零字符白名单保持原请求"), bTightZeroOpen && TZSeq1 == TZSeq0 && !TightZeroDiag.bValid);
+			Test.TestEqual(TEXT("R5紧预算杀含零字符拒绝不扣响应牌"), TZDelta, 0);
+			Test.TestEqual(TEXT("R5紧预算杀含零字符拒绝不扣目标体力"), TZHp, 4);
 		}
 
 		// 3. 同局号/种子超限对照：普通项、含零字符项、字面量项三者的 RootCommand / OperationInputs / InputSequence 两两可区分且零扣血
@@ -256,17 +258,22 @@ bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
 		const FHKFlowDiagnostic PlainDiag = RunOverflow(40100ULL, { RespCard }, false, OverBudget, bOk1, bTmp, S1, S2, D1, Hp1);
 		const FHKFlowDiagnostic ZeroDiag = RunOverflow(40100ULL, { EmbeddedZero }, false, OverBudget, bOk2, bTmp, S1, S2, D1, Hp2);
 		const FHKFlowDiagnostic LitDiag = RunOverflow(40100ULL, { LiteralEscape }, false, OverBudget, bOk3, bTmp, S1, S2, D1, Hp3);
-		TestTrue(Label + TEXT("三路超限均返回 false 并在扣血前拦截"), !bOk1 && !bOk2 && !bOk3 && Hp1 == 4 && Hp2 == 4 && Hp3 == 4);
+		Test.TestTrue(Label + TEXT("三路超限均返回 false 并在扣血前拦截"), !bOk1 && !bOk2 && !bOk3 && Hp1 == 4 && Hp2 == 4 && Hp3 == 4);
 
-		TestTrue(Label + TEXT("三份超限诊断均有效"), PlainDiag.bValid && ZeroDiag.bValid && LitDiag.bValid);
-		TestTrue(Label + TEXT("嵌入零字符编码保留 \\u0000X"), ZeroDiag.RootCommand.Contains(Prefix + TEXT("1:[\"") + RespCard + TEXT("\\u0000X\"]")));
-		TestTrue(Label + TEXT("字面量反斜杠双倍转义避免碰撞"), LitDiag.RootCommand.Contains(Prefix + TEXT("1:[\"") + RespCard + TEXT("\\\\u0000X\"]")));
-		TestNotEqual(Label + TEXT("普通与嵌入零 RootCommand 可区分"), PlainDiag.RootCommand, ZeroDiag.RootCommand);
-		TestNotEqual(Label + TEXT("嵌入零与字面量 RootCommand 可区分"), ZeroDiag.RootCommand, LitDiag.RootCommand);
-		TestTrue(Label + TEXT("OperationInputs 可区分"), PlainDiag.OperationInputs != ZeroDiag.OperationInputs && ZeroDiag.OperationInputs != LitDiag.OperationInputs);
-		TestTrue(Label + TEXT("InputSequence 可区分"), PlainDiag.InputSequence != ZeroDiag.InputSequence && ZeroDiag.InputSequence != LitDiag.InputSequence);
+		Test.TestTrue(Label + TEXT("三份超限诊断均有效"), PlainDiag.bValid && ZeroDiag.bValid && LitDiag.bValid);
+		Test.TestTrue(Label + TEXT("嵌入零字符编码保留 \\u0000X"), ZeroDiag.RootCommand.Contains(Prefix + TEXT("1:[\"") + RespCard + TEXT("\\u0000X\"]")));
+		Test.TestTrue(Label + TEXT("字面量反斜杠双倍转义避免碰撞"), LitDiag.RootCommand.Contains(Prefix + TEXT("1:[\"") + RespCard + TEXT("\\\\u0000X\"]")));
+		Test.TestNotEqual(Label + TEXT("普通与嵌入零 RootCommand 可区分"), PlainDiag.RootCommand, ZeroDiag.RootCommand);
+		Test.TestNotEqual(Label + TEXT("嵌入零与字面量 RootCommand 可区分"), ZeroDiag.RootCommand, LitDiag.RootCommand);
+		Test.TestTrue(Label + TEXT("OperationInputs 可区分"), PlainDiag.OperationInputs != ZeroDiag.OperationInputs && ZeroDiag.OperationInputs != LitDiag.OperationInputs);
+		Test.TestTrue(Label + TEXT("InputSequence 可区分"), PlainDiag.InputSequence != ZeroDiag.InputSequence && ZeroDiag.InputSequence != LitDiag.InputSequence);
 	}
 	return true;
+}
+
+bool FHeroKillM4DeferredM2D02Test::RunTest(const FString& Parameters)
+{
+	return RunS19AWhitelistCases(*this, false) && RunS19AWhitelistCases(*this, true);
 }
 
 // 2. 复验 M2-D03：05.16 跨类型混栈、05.18 同种请求跨帧隔离、05.22 终局全栈清零、05.23 非终局来源死亡 B76/B289

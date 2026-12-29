@@ -14,7 +14,7 @@ FString FHKAtomicFactRecord::ToCanonicalString() const
 			? FString::Printf(TEXT("TEST_%d"), ControlledTestKind)
 			: TEXT("NONE"));
 	return FString::Printf(
-		TEXT("f=%llu|e=%llu|r=%llu|p=%llu|m=%s|u=%u:%llu|act=%d|aff=%d|src=%d|fin=%d|amt=%d|cnt=%d"),
+		TEXT("f=%llu|e=%llu|r=%llu|p=%llu|m=%s|u=%u:%llu|act=%d|aff=%d|src=%d|fin=%d|amt=%d|cnt=%d|limit=%d|skill=%llu"),
 		FactId,
 		EventId,
 		RootEventId,
@@ -27,7 +27,7 @@ FString FHKAtomicFactRecord::ToCanonicalString() const
 		Participants.OriginalSourceSeat,
 		Participants.FinalDamagedSeat,
 		Amount,
-		EntityCardIds.Num());
+		EntityCardIds.Num(), RecoveryHpLimit, SkillSourceId);
 }
 
 bool FHKAtomicFactRecord::HasSamePayload(const FHKAtomicFactRecord& Other) const
@@ -44,9 +44,10 @@ bool FHKAtomicFactRecord::HasSamePayload(const FHKAtomicFactRecord& Other) const
 		&& Participants.TargetItemId == Other.Participants.TargetItemId && Participants.bExplicitSourceless == Other.Participants.bExplicitSourceless
 		&& EntityCardIds == Other.EntityCardIds && BackingCardIds == Other.BackingCardIds
 		&& FromZone == Other.FromZone && ToZone == Other.ToZone && FromOwnerSeat == Other.FromOwnerSeat && ToOwnerSeat == Other.ToOwnerSeat
+		&& SkillSourceId == Other.SkillSourceId && RecoveryHpLimit == Other.RecoveryHpLimit
 		&& PrevCount == Other.PrevCount && NewCount == Other.NewCount && Amount == Other.Amount && PointIndices == Other.PointIndices
 		&& EffectiveCardId == Other.EffectiveCardId && ReasonTag == Other.ReasonTag
-		&& bIsVirtualCard == Other.bIsVirtualCard && bIsPublicCard == Other.bIsPublicCard
+		&& bIsVirtualCard == Other.bIsVirtualCard && bIsImitation == Other.bIsImitation && bIsPublicCard == Other.bIsPublicCard
 		&& ControlledTestKind == Other.ControlledTestKind && ControlledIntTag == Other.ControlledIntTag;
 }
 
@@ -300,7 +301,7 @@ bool FHKAtomicFactBuilder::TryBuildMultiPointDamageProjections(
 			continue;
 		}
 		FHKAtomicFactRecord Frozen;
-		if (!TryBuildBusinessFact(MakeDamageDraft(Moments[Idx], BaseFactId + static_cast<uint64>(Idx)), Frozen, OutError))
+		if (!TryBuildBusinessFact(MakeDamageDraft(Moments[Idx], BaseFactId + static_cast<uint64>(OutProjections.Num())), Frozen, OutError))
 		{
 			OutProjections.Reset();
 			return false;

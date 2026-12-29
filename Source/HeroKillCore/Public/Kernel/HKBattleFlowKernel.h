@@ -1,4 +1,4 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：声明 Step M4 原生 C++ 全链路战斗内核 FHKBattleFlowKernel，统一承载攻防转移、伤害濒死、四步判定、多层无懈、锦囊与特殊交互帧栈。
 // 依赖：UE Core、HKBattleFlowTypes.h、HKWindowScheduler.h、HeroKillCardZoneManager.h、HeroKillPlayerState.h、HeroKillBattleRng.h。
 // 生命周期边界：纯 C++ 隔离战斗内核，热路径零 UObject、零浮点、零 I/O，零修改 HeroKillBattle.h 与旧测试。
@@ -71,6 +71,11 @@ public:
 	/** 只读获取当前全部活跃回合状态列表。 */
 	const TArray<FHKFlowTurnStatus>& GetActiveTurnStatuses() const { return ActiveTurnStatuses; }
 
+	/** 汇总 Seat 的生效光环，Excluded 为拟支付实体，非法或亡者席返回零修正。 */
+	FHKAuraTotals GetAura(int32 Seat, const TSet<int32>& Excluded = {}) const;
+	/** 返回 Seat 当前手牌上限，非法或亡者席返回零。 */
+	int32 GetHandLimit(int32 Seat) const;
+
 	/**
 	 * 依法绑定或解绑门神保护关系（随指定者死亡或回合到点自动清理）。
 	 * @param ProtectorSeat 门神保护者席位号。
@@ -91,6 +96,12 @@ public:
 	 * @return 成功提交并返回（含挂起或完成）返回 true；拒绝或故障返回 false。
 	 */
 	bool TryActivateActiveSkill(int32 ActorSeat, const FString& SkillId, const TArray<int32>& CostCardIds, int32 TargetSeat, FString& OutError);
+	/** 只读预检、暂存、取消与提交主动技能意图（与 TryActivateActiveSkill 共用同一预检与执行链）。 */
+	bool PreviewActiveSkillEligibility(int32 ActorSeat, const FString& SkillId, const TArray<int32>& CostCardIds, int32 TargetSeat, FString& OutError) const;
+	bool TrySetActiveSkillIntent(const FHKActiveSkillIntent& Input, FString& OutError);
+	bool TryCancelActiveSkillIntent(int32 Seat, FString& OutError);
+	bool TryCommitActiveSkillIntent(int32 Seat, FString& OutError);
+	const TOptional<FHKActiveSkillIntent>& GetActiveSkillIntent() const { return ActiveSkillIntent; }
 
 	/**
 	 * 发起攻击杀（外部仅允许出牌阶段主动杀，受限额外杀由内部规则路径发起；执行模拟支付预检与来源授权校验）。
@@ -108,6 +119,20 @@ public:
 	 * @return 合法返回 true，否则返回 false；全程零写入、零扣牌、零扣次、零抽样。
 	 */
 	bool PreviewStrikeEligibility(const FHKStrikeActionInput& Input, FString& OutError) const;
+
+	/** 暂存已通过预检的攻击意图 Input，失败写 OutError 并保留原意图。 */
+	bool TrySetStrikeIntent(const FHKStrikeActionInput& Input, FString& OutError);
+	/** 取消 Seat 的攻击意图，错误席位或无意图返回 false 并写 OutError。 */
+	bool TryCancelStrikeIntent(int32 Seat, FString& OutError);
+	/** 重新校验并提交 Seat 的意图，成功返回根事件号，失败返回 false、Root 为零并写 OutError。 */
+	bool TryCommitStrikeIntent(int32 Seat, uint64& Root, FString& OutError);
+
+	/**
+	 * 从当前出牌席手牌装入装备，按已启用定义确定槽位，同槽旧牌整批弃置。
+	 * ActorSeat 为行动席，EntityCardId 为手牌实体，OutError 接收拒绝或故障原因。
+	 * 成功或挂起返回 true，非法输入写前拒绝，预算故障封口并返回 false。
+	 */
+	bool TryPlayEquipment(int32 ActorSeat, int32 EntityCardId, FString& OutError);
 
 	/**
 	 * 出牌阶段主动使用实体药牌（校验启用与合法回复定义、自身目标、非满血；消费实体产 C03 并回复体力）。
@@ -188,6 +213,8 @@ public:
 	// 只读状态查询
 	bool IsStarted() const { return bStarted; }
 	uint64 GetBattleId() const { return BattleId; }
+	/** 返回开局时复制的内容版本，未开局时为空。 */
+	const FString& GetContentVersion() const { return ContentVersion; }
 	int32 GetTurnOwnerSeat() const { return TurnOwnerSeat; }
 	EHeroKillTurnPhase GetPhase() const { return CurrentPhase; }
 	int32 GetRoundNumber() const { return RoundNumber; }
@@ -218,12 +245,22 @@ public:
 	EHeroKillCardSuit QueryEffectiveSuit(int32 HolderSeat, const FHeroKillEntityCard& Card) const;
 
 	/** 只读读取最近一次攻防/伤害/判定/拼点/五谷结果摘要（便于业务验证与回归断言）。 */
+	/** 返回最近一次根操作的虚拟牌快照，未转化时为空，下一根操作清理。 */
+	const TOptional<FHeroKillVirtualCard>& GetLastVirtualCard() const { return LastVirtualCard; }
 	int32 GetLastAttackId() const { return static_cast<int32>(LastAttackEventId); }
 	EHKJudgmentOutcome GetLastJudgmentOutcome() const { return LastJudgmentOutcome; }
 	int32 GetLastJudgmentResultCode() const { return static_cast<int32>(LastJudgmentOutcome); }
 	int32 GetLastPindianWinnerSeat() const { return LastPindianWinnerSeat; }
 	bool WasLastNullifyNegated() const { return bLastNullifyNegated; }
 	const TArray<int32>& GetActiveHarvestPool() const { return ActiveHarvestPool; }
+	/** 只读查询指定席位本回合是否已排程跳过指定阶段（等价原 ShouldSkipPlayThisTurn 等阶段跳过观察）。 */
+	bool IsPhaseScheduledToSkip(int32 Seat, EHeroKillTurnPhase Phase) const
+	{
+		const TMap<EHeroKillTurnPhase, TArray<FString>>* SeatMap = ScheduledSkipPhases.Find(Seat);
+		return SeatMap != nullptr && SeatMap->Contains(Phase);
+	}
+	/** 只读查询指定席位是否已排程跳过其下一整回合。 */
+	bool IsFullTurnScheduledToSkip(int32 Seat) const { return ScheduledSkipFullTurns.Contains(Seat); }
 
 #if WITH_DEV_AUTOMATION_TESTS
 	/** 以下为规则内部隔离验证入口，仅自动化测试可见，生产包禁止外部玩家直接触发。 */
@@ -253,16 +290,19 @@ public:
 	bool TestOnly_BeginGongxinWithHeldCard(const FHKSpecialInteractionInput& Input, uint64& OutRootEventId, FString& OutError);
 
 	/** 仅测试读取事件、事实、批次、提交、请求、伤害、目标项与令牌的下一编号。 */
-	TArray<uint64> TestOnly_GetNextIds() const
-	{
-		return {NextEventId, NextFactId, NextBatchId, NextCommitSeq, NextRequestSeq, NextDamageId, NextTargetItemId, NextOpaqueToken};
-	}
+	TArray<uint64> TestOnly_GetNextIds() const;
+	/** 夹具调整存活席体力上限并同步当前体力，Seat 为席位，NewMax 为正值。无变化返回成功，非法或故障返回 false 并写 OutError。 */
+	bool TestOnly_ChangeMaxHp(int32 Seat, int32 NewMax, FString& OutError);
 	bool TestOnly_SetSeatHp(int32 Seat, int32 NewHp, FString& OutError);
 	bool TestOnly_SetTurnOwnerSeat(int32 Seat, FString& OutError);
 	bool TestOnly_SetSeatAliveTransition(int32 Seat, bool bAlive, FString& OutError);
 	bool TestOnly_SetMaxRootBudget(int32 NewBudget, FString& OutError);
 	bool TestOnly_SetSeatProfile(int32 Seat, const FHKSeatCombatProfile& Profile, FString& OutError);
 	bool TestOnly_AddListener(const FHKFlowListenerSpec& Spec, uint64& OutSourceId, FString& OutError);
+	/** 在空闲对局以指定原因提交一批合法移牌，驱动正式写点和监听，失败返回错误。 */
+	bool TestOnly_CommitMoveBatch(FHKCardMoveWriteInput Move, FHKCardMoveWriteResult& Result, FString& OutError);
+	/** 将原根已发布的事实重新递交给正式调度入口，验证同载荷幂等和冲突拒绝。 */
+	bool TestOnly_ReplayFact(const FHKAtomicFactRecord& Fact, FString& OutError);
 	bool TestOnly_MoveCardDirect(int32 EntityCardId, const FHeroKillCardLocation& ToLoc, FString& OutError);
 	bool TestOnly_ForceMarkSeatDeadForTerminal(int32 Seat, FString& OutError);
 	bool TestOnly_SetSeatSpecialDeathTransfer(int32 DyingSeat, int32 ReceiverSeat, FString& OutError);
@@ -270,24 +310,30 @@ public:
 	int32 TestOnly_GetWindowPoolCapacity() const { return WindowPool.GetSlotCapacity(); }
 	int32 TestOnly_GetWindowPoolPeakActive() const { return WindowPool.GetPeakActiveCount(); }
 	bool TestOnly_IsPoolSlotValid(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 Generation) const;
+	uint64 TestOnly_GetTopProgress() const { return ComputeTopFrameProgressFingerprint(); }
+	/** 读取开局解析后的装备规则，供测试查询实际牌面修正，引用随本局有效。 */
+	const TMap<FString, FHKCardEquipRuleInfo>& TestOnly_GetEquipRules() const { return EquipRulesByCardId; }
 	EHKFlowFrameKind TestOnly_GetTopFrameKind() const { return FrameStack.Num() > 0 ? FrameStack.Last().Kind : EHKFlowFrameKind::None; }
-	TArray<EHKFlowFrameKind> TestOnly_GetFrameStackKinds() const
-	{
-		TArray<EHKFlowFrameKind> Kinds;
-		for (const FFlowFrame& F : FrameStack) { Kinds.Add(F.Kind); }
-		return Kinds;
-	}
-	bool TestOnly_HasPendingChildResult() const
-	{
-		for (const FFlowFrame& F : FrameStack) { if (F.bHasChildResult) return true; }
-		return false;
-	}
-	bool TestOnly_HasPendingContinuations() const { return HasPendingRootContinuation() || TurnResumeStep != EFlowTurnResumeStep::None; }
+	TArray<EHKFlowFrameKind> TestOnly_GetFrameStackKinds() const;
+	/** 返回完整帧栈各层内容摘要（含非顶层帧的步骤、根/父/子事件号与槽位世代），供拒绝前后快照比对。 */
+	FString TestOnly_GetFrameStackSnapshot() const;
+	/** 读取挂起攻击的目标项和顺次弃置进度。两帧均有效时返回真，否则返回假。 */
+	bool TestOnly_GetDiscardProgress(uint64& OutTargetItemId, int32& OutTargetIndex, int32& OutCompleted) const;
+	bool TestOnly_HasPendingChildResult() const;
+	bool TestOnly_HasPendingContinuations() const;
 	bool TestOnly_PushDeathFinalizeForTerminalProbe(int32 DyingSeat, int32 KillerSeat, FString& OutError);
 	bool TestOnly_PushLoseHpForTerminalProbe(int32 TargetSeat, FString& OutError);
 	bool TestOnly_PushDelayedSettleForTerminalProbe(int32 OwnerSeat, FString& OutError);
 	/** 仅下一次配装技能判定使用指定强制结果，记为强制测试，不进自然分母。 */
 	void TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce Force) { NextLoadoutRollForce = Force; }
+	/** 仅测试：下一次 SubmitDecision 受理并发布事实后、续体推进前注入一次不可恢复故障。 */
+	void TestOnly_SetFailAfterDecisionCommit(bool bEnable);
+	/** 仅测试：向底层牌区注入一次回收完成但补摸前失败的故障标志。 */
+	void TestOnly_SetFailAfterRecycle(bool bEnable);
+	void TestOnly_SetFailBeforeDelayedDraw(bool bEnable);
+	bool TestOnly_ValidateAndPlaceCustomDelayed(int32 ActorSeat, int32 TargetSeat, int32 EntityCardId, const FHKTestDelayedSpec& Spec, FString& OutError);
+	bool TestOnly_AddTempStatusContributor(int32 Seat, const FString& SkillId, const FString& StatusId, EHeroKillSameNameConflictPolicy Policy, int32 BonusBp, uint64& OutSourceId, FString& OutError);
+	bool TestOnly_RemoveTempStatusContributor(int32 Seat, const FString& SkillId, const FString& StatusId, FString& OutError);
 	void TestOnly_AddEffectiveSuitRule(const FHKEffectiveSuitRule& Rule) { EffectiveSuitRules.Add(Rule); }
 #endif
 
@@ -420,65 +466,10 @@ public:
 	FHeroKillBattleRng& GetMutableBattleRng() { return Rng; }
 
 private:
-	/** 回合阶段显式续点枚举（保证任一阶段/摸牌/轮末窗口挂起后均可无损按序恢复）。 */
-	enum class EFlowTurnResumeStep : uint8
-	{
-		None = 0,
-		Phase_AfterT05,
-		Phase_AfterT06,
-		Phase_AfterT07,
-		Phase_AfterT03,
-		Phase_AfterT04,
-		Draw_AfterD01,
-		Draw_AfterD03,
-		Draw_AfterD04,
-		Turn_AfterT08,
-		Turn_AfterT09,
-		Turn_AfterT11,
-		Turn_AfterS09,
-		Round_AfterG06,
-		Round_AfterG05,
-		Turn_AfterT01,
-		Turn_AfterT10,
-		Turn_AfterT02
-	};
-
-	/** 主动实体药同根续点枚举（先结算支付子树，再执行回复与 H15 子树，最后唯一收尾）。 */
-	enum class EFlowPeachResumeStep : uint8
-	{
-		None = 0,
-		AfterPayment,
-		AfterRecover
-	};
-
-	/** 主动判定摸牌同根续点枚举（先结算支付子树，再执行判定与摸牌子树，最后唯一收尾）。 */
-	enum class EFlowJudgmentDrawResumeStep : uint8
-	{
-		None = 0,
-		AfterPayment,
-		AfterJudgment
-	};
-
-	/** 帧栈单帧轻量头（按类型索引独立池槽并校验世代号）。 */
-	struct FFlowFrame
-	{
-		uint64 RootEventId = 0ULL;
-		uint64 ParentEventId = 0ULL;
-		uint64 EventId = 0ULL;
-		uint64 ExpectedChildEventId = 0ULL;
-		EHKFlowFrameKind Kind = EHKFlowFrameKind::None;
-		int32 PoolIndex = INDEX_NONE;
-		uint32 PoolGeneration = 0U;
-		uint16 Step = 0U;
-		uint8 FaultProbeMode = 0U; // 0=常规；1=停滞探针；2=空等待探针（仅测试入口置位）
-		bool bExitCleaned = false;
-		bool bAbortCleaned = false;
-		bool bHasChildResult = false;
-		uint64 ChildResultEventId = 0ULL;
-		bool bChildSucceeded = false;
-		bool bChildAborted = false;
-		int32 ChildNumericValue = 0;
-	};
+	using EFlowTurnResumeStep = EHKFlowTurnResumeStep;
+	using EFlowPeachResumeStep = EHKFlowPeachResumeStep;
+	using EFlowJudgmentDrawResumeStep = EHKFlowJudgmentDrawResumeStep;
+	using FFlowFrame = FHKFlowFrame;
 
 	using FStrikeContext = FHKStrikeContext;
 	using FDamageContext = FHKDamageContext;
@@ -520,7 +511,7 @@ private:
 	bool PreviewDrawNeedsWindow(const FHKDrawWriteInput& Input, bool bPushWindow, bool& bOutNeedsWindow, FString& OutError) const;
 	bool HasPendingRootContinuation() const
 	{
-		return bPendingActiveSkillDraw
+		return PendingActiveSource != 0 || bPendingActiveSkillDraw
 			|| PendingActiveSkillAppendedCursor < PendingActiveSkillSnap.OrderedAppendedEffectIds.Num()
 			|| PeachResumeStep != EFlowPeachResumeStep::None
 			|| JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None;
@@ -535,33 +526,20 @@ private:
 	void ExpireSpecialInteractionOpportunities();
 	static bool HasExplicitSourceFields(const FHKFlowDecisionSubmission& Sub, bool bIgnoreActionKey = false);
 	/** 统一决策提交策略门禁：按请求种类写前校验转化标志、特化标志与来源字段一致性。 */
-	static bool ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError);
+	static bool ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError, bool bAllowExplicitJudgeSource = false);
 	/** 统一装备监听生命周期同步：装备入槽自动绑定监听与新世代，离槽/替换注销旧实例。 */
-	void SyncEquipmentListenersForCardMove(const FHKCardMoveWriteInput& Input);
+	bool SyncEquipmentListenersForCardMove(const FHKCardMoveWriteInput& Input, FHKSourceRegistry& Sources,
+		TMap<int32, TArray<uint64>>& Bound, TMap<uint64, FHKFlowListenerSpec>& Listeners, uint64& Seq, FString& OutError) const;
 	/** 统一授权底牌约束校验（数量上下限、装备区许可、有效花色与颜色），供主动转化与响应收集共用。 */
-	bool ValidateAuthorizedBackingCardConstraints(
-		int32 Seat,
-		uint64 MatchedAuthSourceId,
-		const TArray<const FHeroKillEntityCard*>& BackingCards,
-		FString& OutError, int32 ScopeSeat = INDEX_NONE) const;
+	bool ValidateAuthorizedBackingCardConstraints(int32 Seat, uint64 MatchedAuthSourceId, const TArray<const FHeroKillEntityCard*>& BackingCards, FString& OutError, int32 ScopeSeat = INDEX_NONE) const;
 	/** 统一响应底牌收集与授权预检：禁双报、原生仅收单实体牌，授权转化支持单/多底牌整批原子校验。 */
-	bool TryCollectAuthorizedResponseBackingCards(
-		int32 Seat,
-		const FHKFlowDecisionSubmission& Sub,
-		EHKCardRole RequiredRole,
-		EHKSourceAuthPurpose Purpose,
-		const FString& EffectiveCardId,
-		bool bAllowEquipmentOnConvert,
-		TArray<const FHeroKillEntityCard*>& OutCards,
-		uint64& OutMatchedAuthId,
-		FString& OutError,
-		uint64 ExplicitOpportunitySeq = 0ULL,
-		const TArray<FString>* OptionalNativeWhitelist = nullptr) const;
+	bool TryCollectAuthorizedResponseBackingCards(int32 Seat, const FHKFlowDecisionSubmission& Sub, EHKCardRole RequiredRole, EHKSourceAuthPurpose Purpose, const FString& EffectiveCardId, bool bAllowEquipmentOnConvert, TArray<const FHeroKillEntityCard*>& OutCards, uint64& OutMatchedAuthId, FString& OutError, uint64 ExplicitOpportunitySeq = 0ULL, const TArray<FString>* OptionalNativeWhitelist = nullptr) const;
 	bool TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const;
 	bool BeginDamageInternal(const FHKDamageInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool LoseHpInternal(int32 TargetSeat, int32 Amount, const FString& ReasonTag, bool bInternalCall, FString& OutError);
 	bool BeginJudgmentInternal(const FHKJudgmentInput& Input, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
 	bool BeginDelayedJudgmentPhaseInternal(int32 OwnerSeat, bool bInternalCall, uint64& OutRootEventId, FString& OutError);
+	bool CommitRecovery(int32 TargetSeat, int32 Amount, const FString& ReasonTag, uint64 ParentEventId, int32& OutActualRecovered, FString& OutError);
 	bool ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 Amount, const FString& ReasonTag, uint64 ParentEventId, int32& OutActualRecovered, FString& OutError);
 	bool BeginFreshRootScope(const FString& CommandStr, const TArray<FString>& Inputs, bool bChargeInitialRootBudget, FString& OutError, bool bMarkTurnLifecycle = false);
 	void PumpTurnLifecycle();
@@ -575,45 +553,19 @@ private:
 	void ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 PoolGen);
 	void AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome);
 	bool CheckAndTriggerImmediateTerminal();
+	EHKStepOutcome OpenResponseRequest(uint64 SourceEventId, int32 Seat, EHKFlowRequestKind Kind, const FString& Key, TArray<FHKRequestOption> Options = {});
+	bool PublishActionPreflight(EHKAtomicMoment Moment, int32 Actor, int32 Target, const FString& Key,
+		TFunction<bool(FHKBattleFlowKernel&, FString&)> Resume, bool& bDeferred, FString& Error);
+	bool PublishSkillMoment(EHKAtomicMoment Moment, int32 Actor, int32 Target, uint64 SourceId,
+		const FString& Skill, uint64 Parent, int32 Result, FString& Error);
 	void OpenFlowRequest(uint64 SourceEventId, int32 ResponderSeat, EHKFlowRequestKind FlowKind, bool bCanDecline, const FString& PromptKey, TArray<FHKRequestOption> Options);
-	bool PublishAndPushWindow(
-		const TArray<FHKAtomicFactRecord>& Projections,
-		uint64 ParentEventId,
-		bool bChargeBudget,
-		FString& OutError,
-		bool bUseReservedSlot = false,
-		const TArray<TArray<FHKCandidateEntry>>* FrozenCandidates = nullptr);
-	bool PublishSingleFact(
-		EHKAtomicMoment Moment,
-		EHKUnitKind UnitKind,
-		uint64 UnitIndex,
-		const FHKFactParticipants& Participants,
-		int32 Amount,
-		const FString& ReasonTag,
-		uint64 FactParentEventId,
-		uint64 ExplicitEventId,
-		uint64 ExplicitDamageId,
-		bool bPushWindow,
-		bool bChargeBudget,
-		FString& OutError,
-		bool bUseReservedSlot = false,
-		uint64 ExplicitWindowParentEventId = 0ULL);
+	bool PublishAndPushWindow(const TArray<FHKAtomicFactRecord>& Projections, uint64 ParentEventId, bool bChargeBudget, FString& OutError, bool bUseReservedSlot = false, const TArray<TArray<FHKCandidateEntry>>* FrozenCandidates = nullptr);
+	bool PublishSingleFact(EHKAtomicMoment Moment, EHKUnitKind UnitKind, uint64 UnitIndex, const FHKFactParticipants& Participants, int32 Amount, const FString& ReasonTag, uint64 FactParentEventId, uint64 ExplicitEventId, uint64 ExplicitDamageId, bool bPushWindow, bool bChargeBudget, FString& OutError, bool bUseReservedSlot = false, uint64 ExplicitWindowParentEventId = 0ULL);
 	bool RecycleSettlementCardsForEvent(uint64 OwnerEventId, int32 ActorSeat, FString& OutError, bool bPushWindow = true);
 	bool CommitCardMove(FHKCardMoveWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError, bool bUsePreReservedSlot = false);
 	bool CommitDrawCards(FHKDrawWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError);
 	EHKCardRole ResolveNativeCardRole(const FString& CardId) const;
-	bool ValidateSourceAuthorization(
-		int32 Seat,
-		const FString& SourceKey,
-		uint64 SourceInstanceId,
-		uint32 SourceGeneration,
-		EHKSourceAuthPurpose Purpose,
-		EHKCardRole RequiredRole,
-		const FString& EffectiveCardId,
-		bool bIsZeroBacking,
-		uint64 CurrentOpportunitySeq,
-		uint64* OutMatchedInstanceId = nullptr,
-		bool bCheckQuota = true, int32 ScopeSeat = INDEX_NONE) const;
+	bool ValidateSourceAuthorization(int32 Seat, const FString& SourceKey, uint64 SourceInstanceId, uint32 SourceGeneration, EHKSourceAuthPurpose Purpose, EHKCardRole RequiredRole, const FString& EffectiveCardId, bool bIsZeroBacking, uint64 CurrentOpportunitySeq, uint64* OutMatchedInstanceId = nullptr, bool bCheckQuota = true, int32 ScopeSeat = INDEX_NONE) const;
 	void ConsumeSourceAuthorization(uint64 SourceInstanceId, bool bQuotaHandledByListener = false, int32 ScopeSeat = INDEX_NONE);
 	bool IsConvertSourceAuthorizedForRole(int32 Seat, const FString& SourceKey, EHKCardRole RequiredRole, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr, uint64 ExplicitOpportunitySeq = 0ULL, int32 ScopeSeat = INDEX_NONE) const;
 	bool IsCardAuthorizedForRole(int32 Seat, const FHeroKillEntityCard& Card, EHKCardRole RequiredRole, const FString& SourceKey, bool bUseVirtualConvert, EHKSourceAuthPurpose Purpose = EHKSourceAuthPurpose::None, uint64 SourceInstanceId = 0ULL, uint32 SourceGeneration = 0U, const FString& EffectiveCardId = TEXT(""), uint64* OutMatchedInstanceId = nullptr, uint64 ExplicitOpportunitySeq = 0ULL, int32 ScopeSeat = INDEX_NONE) const;
@@ -666,112 +618,31 @@ private:
 	EHKStepOutcome StepSpecialInterFrame(int32 FrameIdx);
 	bool HandleSpecialInterDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 
-	// 多来源四象限与统一概率运行期战斗接入助手（实现于 HKBattleFlowSealsAndProb.cpp 与 HKBattleFlowQuotaAndModifiers.cpp）
-	bool InitializeStartSealsAndProb(
-		const FHKBattleFlowStartConfig& Config,
-		int32 LocalSeatCount,
-		FHKSourceRegistry& LocalRegistry,
-		const FHKLoadoutRuntime& LocalLoadout,
-		const TMap<uint64, FHKFlowListenerSpec>& LocalListeners,
-		uint64& InOutLocalCommitSeq,
-		FHKSealLinkageRuntime& OutLocalSealLinkage,
-		TArray<FHKProbSourceSpec>& OutLocalProbSources,
-		FString& OutError) const;
-	bool PrepareOpeningStateAndFacts(
-		const FHKBattleFlowStartConfig& Config,
-		const TArray<FHeroKillPlayerState>& LocalPlayers,
-		FHeroKillCardZoneManager& LocalZones,
-		FHKSourceRegistry& LocalRegistry,
-		uint64& InOutLocalCommitSeq,
-		uint64& InOutLocalNextFactId,
-		TMap<FString, FHKActiveSkillSpec>& OutActiveSkills,
-		TMap<FString, uint64>& OutActiveSkillSourceIds,
-		TArray<FHKAtomicFactRecord>& OutOpeningFacts,
-		FString& OutError) const;
-	bool TryBindAndValidateProbSource(
-		const FHKProbSourceSpec& Spec,
-		int32 LocalSeatCount,
-		FHKSourceRegistry& TargetRegistry,
-		const FHKLoadoutRuntime& TargetLoadout,
-		const FHKSealLinkageRuntime& TargetSealLinkage,
-		const TMap<uint64, FHKFlowListenerSpec>& TargetListeners,
-		FHKLoadoutRuntime::FIsSeatAlive IsAlive,
-		uint64& InOutCommitSeq,
-		const TArray<FHKProbSourceSpec>& ExistingSources,
-		FHKProbSourceSpec& OutBound,
-		FString& OutError) const;
-	static FHKSourceQuotaPolicy ResolveSourceQuotaPolicyWithState(
-		const FHKSourceInstance& Inst,
-		const FHKSourceRegistry& TargetRegistry,
-		const FHKLoadoutRuntime& TargetLoadout,
-		const FHKSealLinkageRuntime& TargetSealLinkage,
-		const TMap<uint64, FHKFlowListenerSpec>& TargetListeners,
-		FHKLoadoutRuntime::FIsSeatAlive IsAlive,
-		const FHKEffectiveSkill* LockedOverride = nullptr,
-		int32 TargetSeat = INDEX_NONE);
-	FHKSourceQuotaPolicy ResolveSourceQuotaPolicy(
-		const FHKSourceInstance& Inst,
-		const FHKEffectiveSkill* LockedOverride = nullptr,
-		int32 TargetSeat = INDEX_NONE) const;
+	// 多来源四象限与统一概率运行期战斗接入助手（HKBattleFlowSealsAndProb / HKBattleFlowCombatProb / HKBattleFlowQuotaAndModifiers）
+	bool InitializeStartSealsAndProb(const FHKBattleFlowStartConfig& Config, int32 LocalSeatCount, FHKSourceRegistry& LocalRegistry, const FHKLoadoutRuntime& LocalLoadout, const TMap<uint64, FHKFlowListenerSpec>& LocalListeners, uint64& InOutLocalCommitSeq, FHKSealLinkageRuntime& OutLocalSealLinkage, TArray<FHKProbSourceSpec>& OutLocalProbSources, FString& OutError) const;
+	bool PrepareOpeningStateAndFacts(const FHKBattleFlowStartConfig& Config, const TArray<FHeroKillPlayerState>& LocalPlayers, FHeroKillCardZoneManager& LocalZones, FHKSourceRegistry& LocalRegistry, uint64& InOutLocalCommitSeq, uint64& InOutLocalNextFactId, TMap<FString, FHKActiveSkillSpec>& OutActiveSkills, TMap<FString, uint64>& OutActiveSkillSourceIds, TArray<FHKAtomicFactRecord>& OutOpeningFacts, FString& OutError) const;
+	bool TryBindAndValidateProbSource(const FHKProbSourceSpec& Spec, int32 LocalSeatCount, FHKSourceRegistry& TargetRegistry, const FHKLoadoutRuntime& TargetLoadout, const FHKSealLinkageRuntime& TargetSealLinkage, const TMap<uint64, FHKFlowListenerSpec>& TargetListeners, FHKLoadoutRuntime::FIsSeatAlive IsAlive, uint64& InOutCommitSeq, const TArray<FHKProbSourceSpec>& ExistingSources, FHKProbSourceSpec& OutBound, FString& OutError) const;
+	static FHKSourceQuotaPolicy ResolveSourceQuotaPolicyWithState(const FHKSourceInstance& Inst, const FHKSourceRegistry& TargetRegistry, const FHKLoadoutRuntime& TargetLoadout, const FHKSealLinkageRuntime& TargetSealLinkage, const TMap<uint64, FHKFlowListenerSpec>& TargetListeners, FHKLoadoutRuntime::FIsSeatAlive IsAlive, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE);
+	FHKSourceQuotaPolicy ResolveSourceQuotaPolicy(const FHKSourceInstance& Inst, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE) const;
 	static bool HasAvailableQuotaForPolicy(const FHKSourceInstance& Inst, const FHKSourceQuotaPolicy& Policy, int32 PendingReservedCount = 0);
 	bool HasAvailableQuotaWithSeals(const FHKSourceInstance& Inst, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE) const;
 	/** 按唯一额度仲裁层核验来源在位、世代、封锁与有效额度并立即实扣一次；失败返回 false 且零写入。 */
-	bool TryConsumeSourceQuotaUnified(
-		uint64 SourceInstanceId,
-		uint32 SourceGeneration,
-		FString& OutError,
-		const FHKEffectiveSkill* LockedOverride = nullptr,
-		int32 TargetSeat = INDEX_NONE,
-		bool bAllowHistoricalSnapshot = false);
-	EHKProbQuotaLockResult TryLockProbQuotaBeforeRoll(
-		const FHKProbSourceSpec& Spec,
-		const FHKEffectiveSkill* LockedOverride = nullptr,
-		int32 TargetSeat = INDEX_NONE);
-	bool FinalizeProbQuotaAfterRoll(
-		const FHKProbSourceSpec& Spec,
-		bool bSuccess,
-		FString& OutError,
-		const FHKEffectiveSkill* LockedOverride = nullptr,
-		int32 TargetSeat = INDEX_NONE);
+	bool TryConsumeSourceQuotaUnified(uint64 SourceInstanceId, uint32 SourceGeneration, FString& OutError, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE, bool bAllowHistoricalSnapshot = false);
+	EHKProbQuotaLockResult TryLockProbQuotaBeforeRoll(const FHKProbSourceSpec& Spec, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE);
+	bool FinalizeProbQuotaAfterRoll(const FHKProbSourceSpec& Spec, bool bSuccess, FString& OutError, const FHKEffectiveSkill* LockedOverride = nullptr, int32 TargetSeat = INDEX_NONE);
 	/** 统一支付后动作修正视图：为出杀、锦囊、主动技能与转化授权提供一致的距离、目标数与限次修正。 */
-	FHKSeatActionModifiers ResolveSeatActionModifiers(
-		int32 ActorSeat,
-		const FString& ActionSkillKey,
-		uint64 SourceInstanceId,
-		int32 TargetSeat,
-		const TSet<int32>& ExcludedCardIds) const;
-	void CollectActiveProbSourcesForHooks(
-		const TArray<EHKProbHookKind>& Hooks,
-		int32 AttackerSeat,
-		int32 DefenderSeat,
-		TArray<FHKProbSourceSpec>& OutSources) const;
-	bool EvaluateCombatProbBatchWithQuota(
-		const TArray<FHKProbSourceSpec>& BatchSources,
-		const FHKProbOpportunityContext& ProbCtx,
-		const TCHAR* FaultTag,
-		TArray<FHKProbJudgmentRecord>& OutNewRecs);
+	FHKSeatActionModifiers ResolveSeatActionModifiers(int32 ActorSeat, const FString& ActionSkillKey, uint64 SourceInstanceId, int32 TargetSeat, const TSet<int32>& ExcludedCardIds) const;
+	void CollectActiveProbSourcesForHooks(const TArray<EHKProbHookKind>& Hooks, int32 AttackerSeat, int32 DefenderSeat, TArray<FHKProbSourceSpec>& OutSources) const;
+	bool EvaluateCombatProbBatchWithQuota(const TArray<FHKProbSourceSpec>& BatchSources, const FHKProbOpportunityContext& ProbCtx, const TCHAR* FaultTag, TArray<FHKProbJudgmentRecord>& OutNewRecs);
 	bool EvaluateCombatStrikeDefenseProb(FStrikeContext& Ctx, FHKStrikeTargetItem& Item, uint64 StrikeEventId);
 	bool EvaluateCombatStrikeEmpowerProb(FStrikeContext& Ctx, FHKStrikeTargetItem& Item, uint64 StrikeEventId, int32& OutEmpowerBonus);
 	bool EvaluateCombatPostDamageProb(int32 FrameIdx, int32 PoolIdx, uint32 PoolGen, uint64 DamageEventId, bool& bOutPushedChild);
 	bool EvaluateCombatGroupTrickProb(FTrickContext& Ctx, uint64 TrickEventId);
-	bool ExecuteNextAppendedSubEffectInBattle(
-		const FHKSealEffectiveSnapshot& Snap,
-		int32& InOutCursor,
-		int32 ActorSeat,
-		int32 TargetSeat,
-		uint64 ParentEventId,
-		bool& bOutPushedChild,
-		FString& OutStopReason);
+	bool ExecuteNextAppendedSubEffectInBattle(const FHKSealEffectiveSnapshot& Snap, int32& InOutCursor, int32 ActorSeat, int32 TargetSeat, uint64 ParentEventId, bool& bOutPushedChild, FString& OutStopReason);
 	bool HasAnyNullifyAuthSource(int32 Seat) const;
 
-	// 配装技能装配、确认锁定与效果队列（实现于 HKLoadoutFlow.cpp 与 HKActiveSkillFlow.cpp）
-	bool InitializeStartLoadouts(
-		const FHKBattleFlowStartConfig& Config,
-		FHKSourceRegistry& LocalRegistry,
-		uint64& InOutLocalCommitSeq,
-		TMap<uint64, FHKFlowListenerSpec>& InOutListeners,
-		FHKLoadoutRuntime& OutRuntime,
-		FString& OutError) const;
+	// 配装技能装配、确认锁定与效果队列（HKLoadoutFlow / HKActiveSkillFlow）
+	bool InitializeStartLoadouts(const FHKBattleFlowStartConfig& Config, FHKSourceRegistry& LocalRegistry, uint64& InOutLocalCommitSeq, TMap<uint64, FHKFlowListenerSpec>& InOutListeners, FHKLoadoutRuntime& OutRuntime, FString& OutError) const;
 	static bool SyncLoadoutListeners(const FHKLoadoutRuntime& Runtime, const FHKSourceRegistry& SourceRegistry, TMap<uint64, FHKFlowListenerSpec>& InOutListeners, FString& OutError);
 	/** 解析配装技能对指定目标的有效定义，并核验在位、目标规则、条件、效果、额度；失败时给出原因且无副作用。 */
 	bool EvaluateLoadoutSkill(const FHKSourceInstance& Inst, int32 TargetSeat, FHKEffectiveSkill& OutEffective, FString& OutReason) const;
@@ -790,6 +661,7 @@ private:
 	bool bStarted = false;
 	uint64 BattleId = 0ULL;
 	uint64 BattleSeed = 0ULL;
+	FString ContentVersion;
 	int32 SeatCount = 2;
 	int32 FirstActiveSeat = 0;
 	int32 TurnOwnerSeat = 0;
@@ -800,6 +672,9 @@ private:
 	int32 CompletedRounds = 0;
 	int32 TurnNumber = 1;
 	// 仅根用牌结清后可仿用，响应不覆盖，下一张主动牌占位。
+	TOptional<FHKStrikeActionInput> StrikeIntent;
+	TOptional<FHKActiveSkillIntent> ActiveSkillIntent;
+	TOptional<FHeroKillVirtualCard> LastVirtualCard;
 	FString LastSettledGroupCard;
 	int32 LastGroupTurn = INDEX_NONE;
 	int32 LastGroupActor = INDEX_NONE;
@@ -821,6 +696,7 @@ private:
 
 	uint64 NextEventId = 1ULL;
 	uint64 NextFactId = 1ULL;
+	TMap<uint64, int32> DispatchedFactIndices;
 	uint64 NextBatchId = 1ULL;
 	uint64 NextCommitSeq = 1ULL;
 	uint64 NextRequestSeq = 1ULL;
@@ -845,6 +721,10 @@ private:
 	TMap<FString, FHKCardEffectParamOverride> CardEffectParamsByCardId;
 	TMap<FString, FHKActiveSkillSpec> ActiveSkillsByKey;
 	TMap<FString, uint64> ActiveSkillSourceIdsByKey;
+	bool bResumingAction = false;
+	bool bResumingOpportunity = false;
+	bool bPendingActiveSkillStart = false;
+	uint64 PendingActiveSource = 0;
 	bool bPendingActiveSkillDraw = false;
 	int32 PendingActiveSkillActor = INDEX_NONE;
 	int32 PendingActiveSkillTarget = INDEX_NONE;
@@ -869,6 +749,10 @@ private:
 	FHKSealLinkageRuntime SealLinkage;
 	FHKLoadoutRuntime LoadoutRuntime;
 	EHeroKillPermyriadForce NextLoadoutRollForce = EHeroKillPermyriadForce::None;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bTestFailAfterDecisionCommit = false;
+	bool bTestFailBeforeDelayedDraw = false;
+#endif
 	TMap<uint64, int32> PendingOnSuccessQuotaReservations; // 按成功计次来源在抽样前的逻辑预占数
 	TArray<FHKProbSourceSpec> RegisteredProbSources;
 	TArray<FString> LastAppendedEffectsExecuted;

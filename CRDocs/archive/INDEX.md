@@ -4,6 +4,10 @@
 
 | 归档目录 | 内容 | 查找入口 |
 | --- | --- | --- |
+| `2026-12-29_StepM6_第4至6轮当前快照` | 第 4、5 轮 REJECTED；第 6 轮第 1～2 批阶段放行，整体仍 REJECTED | [INDEX.md](2026-12-29_StepM6_第4至6轮当前快照/INDEX.md) |
+| `2026-12-26_StepM6_第3轮整改与独立复审` | Step M6 第 3 轮 L2 REJECTED，01/02/03/04/06 仍 OPEN，停工复盘与拆旧门禁 | [INDEX.md](2026-12-26_StepM6_第3轮整改与独立复审/INDEX.md) |
+| `2026-12-27_StepM6_第2轮独立复审` | Step M6 第 2 轮 L2 REJECTED，05 核销，其余五项 OPEN | [INDEX.md](2026-12-27_StepM6_第2轮独立复审/INDEX.md) |
+| `2026-12-26_StepM6_第1轮切流与独立审核` | Step M6 第 1 轮 L2 REJECTED，01～06 OPEN，切流与拆旧 | [INDEX.md](2026-12-26_StepM6_第1轮切流与独立审核/INDEX.md) |
 | `2026-12-26_StepM5_第7至9轮整改与单机口径独立复审通过审核` | Step M5 第 7～9 轮 L2，第 9 轮按 010 独立复评 APPROVED，483/483，03、10 为 P2 DEFERRED | [INDEX.md](2026-12-26_StepM5_第7至9轮整改与单机口径独立复审通过审核/INDEX.md) |
 | `2026-12-25_StepM5_第6轮整改与独立复审审核` | Step M5 第 6 轮 L2 REJECTED，01/03 OPEN，SharedBatchQuota | [INDEX.md](2026-12-25_StepM5_第6轮整改与独立复审审核/INDEX.md) |
 | `2026-12-25_StepM5_第5轮整改与独立复审审核` | Step M5 第 5 轮（`8db7ee1` 加第 5 轮工作树：整改 `M5-R1-01`/`03`），L2 独立复审 `REJECTED`（保留 `01`/`03` OPEN 与 `M2-D04` 运行期未核销，独立全量 446/446、`StaticGuard` 313 文件 0 错 0 警，副本新增 `AuditR5.ProbabilityQuota` 失败），写入第 8 轮前按三轮规则完整归档 | [`INDEX.md`](2026-12-25_StepM5_第5轮整改与独立复审审核/INDEX.md) |

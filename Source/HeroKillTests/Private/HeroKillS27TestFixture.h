@@ -6,7 +6,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
+#include "HeroKillS21Fixture.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "Misc/Guid.h"
@@ -178,14 +178,14 @@ namespace HeroKillS27TestInternal
 		return Snap;
 	}
 
-	inline FHeroKillBattleStartRequest MakeS27BattleRequest(
+	inline FHKLoadoutTestRequest MakeS27BattleRequest(
 		const FHeroKillGameDataSnapshot& Snap,
 		EHeroKillLoadoutMode Mode,
 		int32 Star,
 		int32 Level,
 		const TArray<FHeroKillSealSlot>& Seat0Slots)
 	{
-		FHeroKillBattleStartRequest Req;
+		FHKLoadoutTestRequest Req;
 		Req.BattleId = 1ULL;
 		Req.BattleSeed = 12345ULL;
 		Req.RuleSetId = Snap.RuleSetId;

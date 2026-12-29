@@ -165,7 +165,8 @@ bool FHeroKillS28C01_04Test::RunTest(const FString& Parameters)
 		else if (Desc.WritePointStatus == EHKWritePointStatus::FixtureOnly) ++FixtureCnt;
 		else ++PlannedCnt;
 	}
-	TestTrue(TEXT("区分已接入、待接入与仅夹具三类状态"), ImplementedCnt > 0 && PlannedCnt > 0 && FixtureCnt > 0);
+	// M6 全量落实后，除仅夹具预留项（如 L12 复活、H16 上限变化）外全部 164 项均已在新内核实现，无悬空待接入项。
+	TestTrue(TEXT("M6 全量落实：已接入与仅夹具均非空且无待接入项"), ImplementedCnt > 0 && FixtureCnt > 0 && PlannedCnt == 0);
 	TestEqual(TEXT("三类之和精确等于 164"), ImplementedCnt + PlannedCnt + FixtureCnt, 164);
 	return true;
 }

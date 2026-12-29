@@ -1,22 +1,24 @@
 // 版权与工程归属：HeroKill
-// 职责：实现 Step 19B 30 局固定种子无头随机动作回归门禁 HeroKill.S19B.Fuzz.RandomActionsInvariant。
-// 依赖：HeroKillCore、HeroKillData、PCG32 与 UE 自动化测试框架。
-// 生命周期边界：仅在 Editor 测试模块运行，每步动作后核验终态/守恒/装备派生/零变更探针，并逐一复跑全部 30 个固定种子。
+// 职责：Step 19B / M6 随机行为不变量模糊测试（加载正式演示快照与原三组 30 固定种子，直跑 FHKBattleFlowKernel；A 组 20 局 MaxRounds=12 零截断终局，B 组 10 局 MaxRounds=Snapshot.MaxRounds 单列合法截断；覆盖五类零突变探针、真实机制命中、三随机流与完整规范轨迹确定性重放）。
+// 依赖：AutomationTest、GameData/HeroKillGameDataLoader.h、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头模糊与不变量回归，原名与有效断言全量保留。
 
-#include "Battle/HeroKillBattle.h"
-#include "Effects/HeroKillCardPlayDispatcher.h"
-#include "Effects/HeroKillEquipmentPlay.h"
+#include "CoreMinimal.h"
+#include "StaticData/HeroKillGameDataLoader.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
-#include "Probability/HeroKillPcg32.h"
-#include "StaticData/HeroKillGameDataLoader.h"
 
-namespace HeroKillS19BFuzzInternal
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS19BFuzzKernelInternal
 {
-	/** 四分列单局结果类别。 */
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+
 	enum class EFuzzOutcomeCategory : uint8
 	{
-		NormalOutcome = 0,
+		NormalOutcome,
 		TruncatedByStepCap,
 		BudgetExceeded,
 		DeadlockOrFault
@@ -33,804 +35,685 @@ namespace HeroKillS19BFuzzInternal
 		}
 	}
 
-	/** 完整状态快照，用于断言非法探针拒绝前后全部牌区顺序、事件帧、请求内容、状态与随机流 100% 零变更。 */
-	struct FBattleInvariantSnapshot
-	{
-		int32 Seat0Hp = 0;
-		int32 Seat1Hp = 0;
-		bool bSeat0Alive = false;
-		bool bSeat1Alive = false;
-		int32 Seat0CompletedTurns = 0;
-		int32 Seat1CompletedTurns = 0;
-		int32 Seat0PerTurnCounter = 0;
-		int32 Seat1PerTurnCounter = 0;
-		TArray<FString> Seat0Statuses;
-		TArray<FString> Seat1Statuses;
-
-		int32 ActiveSeat = -1;
-		EHeroKillTurnPhase Phase = EHeroKillTurnPhase::None;
-		EHeroKillMatchOutcome Outcome = EHeroKillMatchOutcome::None;
-		bool bInternalFaulted = false;
-		int32 RoundCount = 0;
-		int32 CompletedRounds = 0;
-		int32 OperationEventCount = 0;
-		bool bOperationActive = false;
-		int32 PostDamageCount = 0;
-		int32 DeathAssignCount = 0;
-		bool bDying = false;
-		bool bSkipPlay = false;
-		int32 InputHistoryCount = 0;
-
-		// 完整事件帧栈
-		TArray<FString> EventFrames;
-
-		// 完整挂起请求内容
-		bool bOpenRequest = false;
-		uint64 OpenBattleId = 0ULL;
-		uint64 OpenSeq = 0ULL;
-		EHeroKillRequestKind OpenKind = EHeroKillRequestKind::None;
-		int32 OpenResponderSeat = -1;
-		uint64 OpenSourceEventId = 0ULL;
-		int32 OpenTargetSeat = -1;
-		TArray<FString> OpenAllowedActions;
-		TArray<FString> OpenCandidates;
-
-		// 全七大区域完整实体序列（含顺序）
-		TArray<int32> DrawPile;
-		TArray<int32> DiscardPile;
-		TArray<int32> RemovedPile;
-		TArray<int32> SettlementPile;
-		TArray<int32> Seat0Hand;
-		TArray<int32> Seat1Hand;
-		TArray<int32> Seat0Equip;
-		TArray<int32> Seat1Equip;
-		TArray<int32> Seat0Judge;
-		TArray<int32> Seat1Judge;
-
-		// 三路随机流消费步数
-		uint64 ShuffleDraws = 0ULL;
-		uint64 SkillDraws = 0ULL;
-		uint64 AiDraws = 0ULL;
-
-		static TArray<FString> CaptureStatuses(const FHeroKillPlayerState* P)
-		{
-			TArray<FString> Out;
-			if (P != nullptr)
-			{
-				for (const FHeroKillOngoingStatus& St : P->OngoingStatuses)
-				{
-					Out.Add(FString::Printf(TEXT("%s:%d:%d"), *St.StatusId, St.StackCount, St.bExpiresAtTurnEnd ? 1 : 0));
-				}
-			}
-			return Out;
-		}
-
-		static FBattleInvariantSnapshot Capture(const FHeroKillBattle& B)
-		{
-			FBattleInvariantSnapshot S;
-			const FHeroKillPlayerState* P0 = B.FindPlayer(0);
-			const FHeroKillPlayerState* P1 = B.FindPlayer(1);
-			S.Seat0Hp = P0->CurrentHp;
-			S.Seat1Hp = P1->CurrentHp;
-			S.bSeat0Alive = P0->bAlive;
-			S.bSeat1Alive = P1->bAlive;
-			S.Seat0CompletedTurns = P0->CompletedTurnCount;
-			S.Seat1CompletedTurns = P1->CompletedTurnCount;
-			S.Seat0PerTurnCounter = P0->PerTurnCounter;
-			S.Seat1PerTurnCounter = P1->PerTurnCounter;
-			S.Seat0Statuses = CaptureStatuses(P0);
-			S.Seat1Statuses = CaptureStatuses(P1);
-
-			S.ActiveSeat = B.GetActiveSeat();
-			S.Phase = B.GetPhase();
-			S.Outcome = B.GetMatchOutcome();
-			S.bInternalFaulted = B.IsInternalFaulted();
-			S.RoundCount = B.GetRoundCount();
-			S.CompletedRounds = B.GetCompletedRounds();
-			S.OperationEventCount = B.GetOperationEventCount();
-			S.bOperationActive = B.IsOperationActive();
-			S.PostDamageCount = B.GetPostDamageDispatchCount();
-			S.DeathAssignCount = B.GetDeathOutcomeAssignmentCount();
-			S.bDying = B.IsDying();
-			S.bSkipPlay = B.ShouldSkipPlayThisTurn();
-			S.InputHistoryCount = B.GetInputHistory().Num();
-
-			const int32 FrameCount = B.GetEventCount();
-			S.EventFrames.Reserve(FrameCount);
-			for (int32 i = 0; i < FrameCount; ++i)
-			{
-				if (const FHeroKillEventFrame* F = B.GetEventFrame(i))
-				{
-					S.EventFrames.Add(FString::Printf(
-						TEXT("%llu:%llu:%d:%d"),
-						F->EventId,
-						F->ParentEventId,
-						F->ResumeCursor,
-						F->bSuspended ? 1 : 0));
-				}
-			}
-
-			if (const FHeroKillDecisionRequest* Req = B.GetOpenRequest())
-			{
-				S.bOpenRequest = true;
-				S.OpenBattleId = Req->BattleId;
-				S.OpenSeq = Req->RequestSeq;
-				S.OpenKind = Req->Kind;
-				S.OpenResponderSeat = Req->ResponderSeat;
-				S.OpenSourceEventId = Req->SourceEventId;
-				S.OpenTargetSeat = Req->TargetSeat;
-				S.OpenAllowedActions = Req->AllowedActions;
-				for (const FHeroKillSelectCandidate& Cand : Req->SelectCandidates)
-				{
-					S.OpenCandidates.Add(FString::Printf(
-						TEXT("%u:%d:%d"),
-						static_cast<uint32>(Cand.Zone),
-						Cand.HandOpaqueToken,
-						Cand.PublicEntityCardId));
-				}
-			}
-
-			const FHeroKillCardZoneManager& Z = B.GetZones();
-			S.DrawPile = Z.GetDrawPile();
-			S.DiscardPile = Z.GetDiscardPile();
-			S.RemovedPile = Z.GetRemovedPile();
-			S.SettlementPile = Z.GetSettlementPile();
-			S.Seat0Hand = Z.GetHandCards(0);
-			S.Seat1Hand = Z.GetHandCards(1);
-			S.Seat0Equip = Z.GetAllEquipmentCards(0);
-			S.Seat1Equip = Z.GetAllEquipmentCards(1);
-			S.Seat0Judge = Z.GetJudgmentCards(0);
-			S.Seat1Judge = Z.GetJudgmentCards(1);
-
-			S.ShuffleDraws = B.GetRng().GetShuffleStream().GetRawDrawsConsumed();
-			S.SkillDraws = B.GetRng().GetSkillStream().GetRawDrawsConsumed();
-			S.AiDraws = B.GetRng().GetAiStream().GetRawDrawsConsumed();
-			return S;
-		}
-
-		bool Equals(const FBattleInvariantSnapshot& Other) const
-		{
-			return Seat0Hp == Other.Seat0Hp
-				&& Seat1Hp == Other.Seat1Hp
-				&& bSeat0Alive == Other.bSeat0Alive
-				&& bSeat1Alive == Other.bSeat1Alive
-				&& Seat0CompletedTurns == Other.Seat0CompletedTurns
-				&& Seat1CompletedTurns == Other.Seat1CompletedTurns
-				&& Seat0PerTurnCounter == Other.Seat0PerTurnCounter
-				&& Seat1PerTurnCounter == Other.Seat1PerTurnCounter
-				&& Seat0Statuses == Other.Seat0Statuses
-				&& Seat1Statuses == Other.Seat1Statuses
-				&& ActiveSeat == Other.ActiveSeat
-				&& Phase == Other.Phase
-				&& Outcome == Other.Outcome
-				&& bInternalFaulted == Other.bInternalFaulted
-				&& RoundCount == Other.RoundCount
-				&& CompletedRounds == Other.CompletedRounds
-				&& OperationEventCount == Other.OperationEventCount
-				&& bOperationActive == Other.bOperationActive
-				&& PostDamageCount == Other.PostDamageCount
-				&& DeathAssignCount == Other.DeathAssignCount
-				&& bDying == Other.bDying
-				&& bSkipPlay == Other.bSkipPlay
-				&& InputHistoryCount == Other.InputHistoryCount
-				&& EventFrames == Other.EventFrames
-				&& bOpenRequest == Other.bOpenRequest
-				&& OpenBattleId == Other.OpenBattleId
-				&& OpenSeq == Other.OpenSeq
-				&& OpenKind == Other.OpenKind
-				&& OpenResponderSeat == Other.OpenResponderSeat
-				&& OpenSourceEventId == Other.OpenSourceEventId
-				&& OpenTargetSeat == Other.OpenTargetSeat
-				&& OpenAllowedActions == Other.OpenAllowedActions
-				&& OpenCandidates == Other.OpenCandidates
-				&& DrawPile == Other.DrawPile
-				&& DiscardPile == Other.DiscardPile
-				&& RemovedPile == Other.RemovedPile
-				&& SettlementPile == Other.SettlementPile
-				&& Seat0Hand == Other.Seat0Hand
-				&& Seat1Hand == Other.Seat1Hand
-				&& Seat0Equip == Other.Seat0Equip
-				&& Seat1Equip == Other.Seat1Equip
-				&& Seat0Judge == Other.Seat0Judge
-				&& Seat1Judge == Other.Seat1Judge
-				&& ShuffleDraws == Other.ShuffleDraws
-				&& SkillDraws == Other.SkillDraws
-				&& AiDraws == Other.AiDraws;
-		}
-	};
-
-	/** 30 局累计探针覆盖统计。 */
 	struct FFuzzProbeCounters
 	{
 		int32 LegalProgressCount = 0;
 		int32 StaleSeqProbeCount = 0;
 		int32 WrongSeatProbeCount = 0;
+		int32 WrongEndPlayCount = 0;
 		int32 PlayDuringPendingProbeCount = 0;
 		int32 PostOutcomeProbeCount = 0;
 	};
 
-	/** 单局运行摘要与复现信息。 */
 	struct FFuzzMatchSummary
 	{
 		EFuzzOutcomeCategory Category = EFuzzOutcomeCategory::DeadlockOrFault;
-		EHeroKillMatchOutcome FinalOutcome = EHeroKillMatchOutcome::None;
+		EHKBattleOutcome FinalOutcome = EHKBattleOutcome::InProgress;
 		int32 StepsExecuted = 0;
+		int32 Deaths = 0;
+		int32 Skips = 0;
+		int32 MultiTargets = 0;
+		int32 NestedHits = 0;
+		int32 EmptyHands = 0;
+		int32 Judgments = 0;
+		int32 Recoveries = 0;
+		int32 Equipped = 0;
+		int32 Removed = 0;
+		uint64 ShuffleDraws = 0ULL;
+		uint64 SkillDraws = 0ULL;
+		uint64 AiDraws = 0ULL;
 		TArray<FString> ActionLog;
+		FString FinalSnapshot;
 		FString FailureDetail;
 	};
 
-	/** 使用无偏拒绝采样抽取 [0, Bound) 内的均匀整数。 */
-	static uint32 DrawUniform(FHeroKillPcg32& Rng, uint32 Bound)
+	static FString SnapshotKernel(const FHKBattleFlowKernel& K, int32 SeatCount)
 	{
-		uint32 Val = 0U;
-		Rng.TryNextUniform(static_cast<uint64>(Bound), Val);
-		return Val;
+		FString S = FString::Printf(TEXT("O=%d;R=%d;T=%d;P=%d;A=%d;Seq=%llu;Draw=%d;Disc=%d;F=%d;Rng=(%llu,%llu,%llu);Req=%d/%llu/%d;"),
+			static_cast<int32>(K.GetOutcome()), K.GetRoundNumber(), K.GetTurnNumber(), static_cast<int32>(K.GetPhase()),
+			K.GetTurnOwnerSeat(), K.GetZones().GetLastMoveSeq(),
+			K.GetZones().GetDrawPile().Num(), K.GetZones().GetDiscardPile().Num(), K.GetPublishedFacts().Num(),
+			K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle),
+			K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill),
+			K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI),
+			K.HasOpenRequest() ? 1 : 0, K.GetOpenRequest().RequestSeq, K.GetOpenRequest().ResponderSeat);
+		for (int32 i = 0; i < SeatCount; ++i)
+		{
+			if (const FHeroKillPlayerState* P = K.FindPlayer(i))
+			{
+				S += FString::Printf(TEXT("[%d:%d/%d:%d:"), i, P->CurrentHp, P->MaxHp, P->bAlive ? 1 : 0);
+				for (int32 CId : K.GetZones().GetHandCards(i)) { S += FString::Printf(TEXT("%d,"), CId); }
+				S += TEXT("]");
+			}
+		}
+		const auto& Zones = K.GetZones();
+		const auto& Req = K.GetOpenRequest();
+		const auto& Budget = K.GetBudget();
+		S += FString::Printf(TEXT("B=%llu:%d:%d;R=%llu:%llu:%d:%d:%d:%s;N=%d:%d:%d:%d;"),
+			Budget.ActiveRootEventId, Budget.UsedCount, Budget.ReservedCount, Req.BattleId, Req.SourceEventId,
+			static_cast<int32>(Req.SourceFrameKind), static_cast<int32>(K.GetOpenFlowRequestKind()), Req.bCanDecline, *Req.PromptKey,
+			K.GetStrikesUsedThisTurn(), K.GetActiveContextSlotCount(), K.GetProbabilityRuntime().GetRecords().Num(), K.GetExecutionLog().Num());
+		for (uint64 Id : K.TestOnly_GetNextIds()) S += FString::Printf(TEXT("%llu,"), Id);
+		for (const auto& Opt : Req.Options)
+		{
+			S += FString::Printf(TEXT("O%llu:%d:%d:%d:%s:%s;"), Opt.OpaqueToken, static_cast<int32>(Opt.Zone),
+				Opt.bPublicCard, Opt.PublicEntityCardId, *Opt.PublicLabel, *Opt.OptionKey);
+		}
+		for (const auto& Inst : K.GetRegistry().GetAllInstances())
+		{
+			S += FString::Printf(TEXT("I%llu:%u:%d:%d:%d:%d:%d;"), Inst.SourceInstanceId, Inst.SourceGeneration,
+				Inst.bActive, Inst.bOwnerAlive, Inst.UsedThisTurn, Inst.UsedThisMatch, Inst.DisableTokens.Num());
+		}
+		auto AppendZone = [&](const TArray<int32>& Ids)
+		{
+			S += TEXT("|");
+			for (int32 Id : Ids) S += FString::Printf(TEXT("%d,"), Id);
+		};
+		AppendZone(Zones.GetDrawPile());
+		AppendZone(Zones.GetDiscardPile());
+		AppendZone(Zones.GetSettlementPile());
+		AppendZone(Zones.GetRemovedPile());
+		for (int32 Seat = 0; Seat < SeatCount; ++Seat)
+		{
+			AppendZone(Zones.GetJudgmentCards(Seat));
+			AppendZone(Zones.GetAllEquipmentCards(Seat));
+			const auto* P = K.FindPlayer(Seat);
+			S += FString::Printf(TEXT("P%d:%d:%d:%d;"), P->CompletedTurnCount, P->bSkipFullTurn,
+				P->PerTurnCounter, K.IsPhaseScheduledToSkip(Seat, EHeroKillTurnPhase::Play));
+		}
+		for (const auto& Pair : Zones.GetAllEntityCards())
+		{
+			const auto& Loc = Pair.Value.Location;
+			S += FString::Printf(TEXT("C%d:%d:%d:%d;"), Pair.Key, static_cast<int32>(Loc.Zone), Loc.OwnerSeat, static_cast<int32>(Loc.EquipmentSlot));
+		}
+		S += FString::Printf(TEXT("Progress=%llu;"), K.TestOnly_GetTopProgress());
+		for (const auto& Status : K.GetActiveTurnStatuses())
+		{
+			S += FString::Printf(TEXT("Status=%s:%d:%d:%d:%d:%d;"), *Status.StatusId, Status.OwnerSeat,
+				Status.AnchorSeat, Status.bClearAtTurnEnd, Status.bExpireOnAnchorTurnArrive, Status.bPersistAcrossTurns);
+		}
+		S += K.TestOnly_GetFrameStackSnapshot();
+		return S;
 	}
 
-	/** 校验全区实体牌总量守恒且无一牌两区。 */
-	static bool CheckCardConservation(const FHeroKillBattle& Battle, int32 ExpectedTotal, FString& OutError)
+	static bool CheckEquipment(const FHKBattleFlowKernel& K, const FHKBattleFlowStartConfig& Config, FString& Error)
 	{
-		TSet<int32> Seen;
-		auto Collect = [&](const TArray<int32>& List) -> bool
+		const auto& Zones = K.GetZones();
+		const auto& Rules = Config.EquipRulesByCardId;
+		TArray<FHeroKillPlayerState> Players;
+		TArray<int32> Live;
+		for (int32 Seat = 0; Seat < Config.Seats.Num(); ++Seat)
 		{
-			for (const int32 Id : List)
+			Players.Add(*K.FindPlayer(Seat));
+			if (Players.Last().bAlive) Live.Add(Seat);
+		}
+		const TSet<int32> Excluded;
+		for (int32 Seat = 0; Seat < Players.Num(); ++Seat)
+		{
+			int32 Range = 1, Off = 0;
+			for (int32 Id : Zones.GetAllEquipmentCards(Seat))
 			{
-				if (Seen.Contains(Id))
+				const auto* Card = Zones.FindEntityCard(Id);
+				const auto* Rule = Card ? Rules.Find(Card->CardId) : nullptr;
+				if (!Rule || !Rule->bIsEquipment || Rule->Slot != Card->Location.EquipmentSlot
+					|| Zones.GetEquipmentCardInSlot(Seat, Rule->Slot) != Id)
 				{
-					OutError = FString::Printf(TEXT("检测到实体牌 %d 同时出现在两个区域"), Id);
+					Error = TEXT("装备实体与槽位定义不一致");
 					return false;
 				}
-				Seen.Add(Id);
+				if (Rule->Slot == EHeroKillEquipmentSlot::Weapon) Range = Rule->AttackRange;
+				if (Rule->Slot == EHeroKillEquipmentSlot::OffensiveHorse) Off = Rule->OffensiveDistanceDelta;
 			}
-			return true;
-		};
-		const FHeroKillCardZoneManager& Z = Battle.GetZones();
-		if (!Collect(Z.GetDrawPile())
-			|| !Collect(Z.GetDiscardPile())
-			|| !Collect(Z.GetRemovedPile())
-			|| !Collect(Z.GetSettlementPile())
-			|| !Collect(Z.GetHandCards(0))
-			|| !Collect(Z.GetHandCards(1))
-			|| !Collect(Z.GetAllEquipmentCards(0))
-			|| !Collect(Z.GetAllEquipmentCards(1))
-			|| !Collect(Z.GetJudgmentCards(0))
-			|| !Collect(Z.GetJudgmentCards(1)))
-		{
-			return false;
-		}
-		if (Seen.Num() != ExpectedTotal)
-		{
-			OutError = FString::Printf(TEXT("实体牌总数守恒破坏：实际 %d != 预期 %d"), Seen.Num(), ExpectedTotal);
-			return false;
-		}
-		return true;
-	}
-
-	/** 校验装备区全部子槽派生属性（攻击范围、进攻/防御距离修正与基础距离）与 GetDistance 一致。 */
-	static bool CheckEquipmentConsistency(const FHeroKillBattle& Battle, FString& OutError)
-	{
-		auto SumDistanceDeltaInSlot = [&](int32 Seat, EHeroKillEquipmentSlot Slot) -> int32
-		{
-			int32 Delta = 0;
-			const int32 CardId = Battle.GetZones().GetEquipmentCardInSlot(Seat, Slot);
-			if (CardId > 0)
+			int32 ActualRange = 0, Remaining = 0;
+			bool bUnlimited = false;
+			FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, Rules, Seat, Excluded, 1,
+				K.GetStrikesUsedThisTurn(), ActualRange, bUnlimited, Remaining);
+			if (ActualRange != Range) { Error = TEXT("武器射程与槽位不一致"); return false; }
+			for (int32 Target : Live)
 			{
-				const FHeroKillEntityCard* E = Battle.GetZones().FindEntityCard(CardId);
-				const FHeroKillCardDefinition* D = E ? Battle.FindCardDefinition(E->CardId) : nullptr;
-				if (D != nullptr)
+				if (!Players[Seat].bAlive || Seat == Target) continue;
+				const int32 Gap = FMath::Abs(Live.IndexOfByKey(Seat) - Live.IndexOfByKey(Target));
+				const int32 Base = FMath::Min(Gap, Live.Num() - Gap);
+				const int32 Horse = Zones.GetEquipmentCardInSlot(Target, EHeroKillEquipmentSlot::DefensiveHorse);
+				const auto* Card = Zones.FindEntityCard(Horse);
+				const int32 Def = Card ? Rules.FindChecked(Card->CardId).DefensiveDistanceDelta : 0;
+				if (FHKPrecheckService::ComputeBaseAliveRingDistance(Players, Seat, Target) != Base
+					|| FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, Rules, Seat, Target, Excluded) != FMath::Max(1, Base + Off + Def))
 				{
-					for (const FHeroKillEffectSpec& Eff : D->Effects)
-					{
-						int32 Val = 0;
-						if (Eff.HandlerId == TEXT("EFF_STAT_DISTANCE_OFFSET")
-							&& Eff.Params.Contains(TEXT("DistanceDelta"))
-							&& Eff.Params[TEXT("DistanceDelta")].TryGetInt(Val))
-						{
-							Delta += Val;
-						}
-					}
+					Error = TEXT("存活环基础距离或坐骑修正不一致");
+					return false;
 				}
-			}
-			return Delta;
-		};
-
-		for (int32 Attacker = 0; Attacker <= 1; ++Attacker)
-		{
-			const int32 Defender = 1 - Attacker;
-			const FHeroKillDistanceInput Derived = FHeroKillEquipmentPlay::GetDistance(Battle, Attacker, Defender);
-
-			int32 ExpectedRange = 1;
-			const int32 WeaponId = Battle.GetZones().GetEquipmentCardInSlot(Attacker, EHeroKillEquipmentSlot::Weapon);
-			if (WeaponId > 0)
-			{
-				const FHeroKillEntityCard* E = Battle.GetZones().FindEntityCard(WeaponId);
-				const FHeroKillCardDefinition* D = E ? Battle.FindCardDefinition(E->CardId) : nullptr;
-				if (D != nullptr)
-				{
-					for (const FHeroKillEffectSpec& Eff : D->Effects)
-					{
-						int32 Val = 0;
-						if (Eff.HandlerId == TEXT("EFF_STAT_ATTACK_RANGE") && Eff.Params.Contains(TEXT("AttackRange"))
-							&& Eff.Params[TEXT("AttackRange")].TryGetInt(Val) && Val > 0)
-						{
-							ExpectedRange = Val;
-						}
-					}
-				}
-			}
-			const int32 ExpectedOffMod = SumDistanceDeltaInSlot(Attacker, EHeroKillEquipmentSlot::OffensiveHorse);
-			const int32 ExpectedDefMod = SumDistanceDeltaInSlot(Defender, EHeroKillEquipmentSlot::DefensiveHorse);
-
-			if (Derived.BaseDistance != 1)
-			{
-				OutError = FString::Printf(TEXT("座位 %d->%d 基础距离异常：%d"), Attacker, Defender, Derived.BaseDistance);
-				return false;
-			}
-			if (Derived.AttackRange != ExpectedRange)
-			{
-				OutError = FString::Printf(TEXT("座位 %d 武器攻击范围不一致：实际 %d != 预期 %d"), Attacker, Derived.AttackRange, ExpectedRange);
-				return false;
-			}
-			if (Derived.OffensiveModifier != ExpectedOffMod)
-			{
-				OutError = FString::Printf(TEXT("座位 %d 进攻距离修正不一致：实际 %d != 预期 %d"), Attacker, Derived.OffensiveModifier, ExpectedOffMod);
-				return false;
-			}
-			if (Derived.DefensiveModifier != ExpectedDefMod)
-			{
-				OutError = FString::Printf(TEXT("座位 %d 防御距离修正不一致：实际 %d != 预期 %d"), Defender, Derived.DefensiveModifier, ExpectedDefMod);
-				return false;
 			}
 		}
 		return true;
 	}
 
-	/** 构造一条合法响应，确保挂起请求存在时必定可推进。 */
-	static FHeroKillResponse BuildLegalResponse(const FHeroKillBattle& Battle, const FHeroKillDecisionRequest& Req, FHeroKillPcg32& DriverRng)
+	static FHKBattleFlowStartConfig MakeFuzzConfig(
+		const FHeroKillGameDataSnapshot& Snapshot,
+		const FHeroKillDeckDefinition& DemoDeck,
+		uint64 MatchSeed,
+		int32 SeatCount,
+		int32 MaxRounds, bool bOriginal, uint64 BattleId)
 	{
-		FHeroKillResponse Resp;
-		Resp.BattleId = Req.BattleId;
-		Resp.RequestSeq = Req.RequestSeq;
-		Resp.ResponderSeat = Req.ResponderSeat;
-		Resp.Kind = Req.Kind;
-
-		if (Req.Kind == EHeroKillRequestKind::SelectTargetCard && Req.SelectCandidates.Num() > 0)
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = 19900ULL + (MatchSeed & 0xFFFFULL);
+		Cfg.BattleSeed = MatchSeed;
+		Cfg.ContentVersion = Snapshot.ContentVersion;
+		Cfg.FirstActiveSeat = static_cast<int32>(MatchSeed % static_cast<uint64>(SeatCount));
+		Cfg.OpeningCardsPerSeat = 2;
+		Cfg.BaseDrawPerTurn = 2;
+		Cfg.MaxRounds = MaxRounds;
+		Cfg.MaxRootBudget = 256;
+		Cfg.bStartInPlayPhase = false;
+		Cfg.Deck = DemoDeck;
+		for (const auto& Pair : Snapshot.CardsById)
 		{
-			const int32 PickIdx = static_cast<int32>(DrawUniform(DriverRng, static_cast<uint32>(Req.SelectCandidates.Num())));
-			const FHeroKillSelectCandidate& Cand = Req.SelectCandidates[PickIdx];
-			Resp.ChosenAction = TEXT("SelectCard");
-			Resp.TargetZone = Cand.Zone;
-			Resp.TargetSlotOrEntityId = (Cand.Zone == EHeroKillCardZone::Hand) ? Cand.HandOpaqueToken : Cand.PublicEntityCardId;
-			return Resp;
-		}
-		if (Req.Kind == EHeroKillRequestKind::StrikeDefend)
-		{
-			// 50% 概率尝试交合法闪，否则 Pass。
-			if ((DriverRng.NextUInt32() & 1U) == 0U)
+			for (const auto& Effect : Pair.Value.Effects)
 			{
-				for (const int32 CardId : Battle.GetZones().GetHandCards(Req.ResponderSeat))
+				const auto* Range = Effect.Params.Find(TEXT("AttackRange"));
+				const auto* Delta = Effect.Params.Find(TEXT("DistanceDelta"));
+				if (!Range && !Delta) continue;
+				auto& Rule = Cfg.EquipRulesByCardId.FindOrAdd(Pair.Key);
+				Rule.CardId = Pair.Key;
+				Rule.bIsEquipment = true;
+				if (Range) Range->TryGetInt(Rule.AttackRange);
+				if (Delta)
 				{
-					const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(CardId);
-					if (C != nullptr && C->CardId == TEXT("CARD_DEMO_DODGE"))
-					{
-						Resp.ChosenAction = TEXT("Defend");
-						Resp.EntityCardId = CardId;
-						return Resp;
-					}
+					Rule.Slot = EHeroKillEquipmentSlot::OffensiveHorse;
+					Delta->TryGetInt(Rule.OffensiveDistanceDelta);
 				}
 			}
-			Resp.ChosenAction = TEXT("Pass");
-			return Resp;
 		}
-		if (Req.Kind == EHeroKillRequestKind::DyingRescue)
+
+		FHKCardEffectParamOverride PeachDef;
+		PeachDef.bEnabled = true;
+		PeachDef.Heal = 1;
+		Cfg.CardEffectParamsByCardId.Add(TEXT("CARD_DEMO_PEACH"), PeachDef);
+
+		if (bOriginal)
 		{
-			const TArray<FString> RescueIds = Battle.GetSharedRescueCardIds();
-			for (const int32 CardId : Battle.GetZones().GetHandCards(Req.ResponderSeat))
+			Cfg.BattleId = BattleId;
+			Cfg.FirstActiveSeat = 0;
+			Cfg.Deck.bShuffle = true;
+			Cfg.OpeningCardsPerSeat = Snapshot.InitialHandSize;
+			Cfg.BaseDrawPerTurn = Snapshot.DrawPerTurn;
+			Cfg.MaxRootBudget = Snapshot.EventStackBudget;
+			Cfg.LoadoutCatalog.CardsById = Snapshot.CardsById;
+			Cfg.LoadoutCatalog.SkillsById = Snapshot.SkillsById;
+			TArray<FHeroKillHeroDefinition> Heroes;
+			Snapshot.HeroesById.GenerateValueArray(Heroes);
+			Heroes.Sort([](const auto& A, const auto& B) { return A.HeroId < B.HeroId; });
+			for (int32 Seat = 0; Seat < 2; ++Seat)
 			{
-				const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(CardId);
-				if (C != nullptr && RescueIds.Contains(C->CardId))
-				{
-					Resp.ChosenAction = TEXT("Rescue");
-					Resp.EntityCardId = CardId;
-					return Resp;
-				}
+				const auto& Hero = Heroes[Seat];
+				Cfg.SeatLoadouts.FindOrAdd(Seat).Hero = Hero;
+				auto& Player = Cfg.Seats.AddDefaulted_GetRef();
+				Player.Seat = Seat;
+				Player.bIsHuman = Seat == 0;
+				Player.Faction = Seat == 0 ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+				Player.MaxHp = Hero.MaxHp;
+				Player.InitialHp = Hero.InitialHp;
 			}
-			Resp.ChosenAction = TEXT("Pass");
-			return Resp;
+			return Cfg;
 		}
-		if (Req.Kind == EHeroKillRequestKind::SkillConfirm)
+		for (int32 s = 0; s < SeatCount; ++s)
 		{
-			Resp.ChosenAction = TEXT("Decline");
-			return Resp;
+			FHKSeatStartConfig Seat;
+			Seat.Seat = s;
+			Seat.Faction = (s % 2 == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0);
+			Seat.MaxHp = (MaxRounds <= 12) ? 2 : 3;
+			Seat.InitialHp = Seat.MaxHp;
+			Cfg.Seats.Add(Seat);
+
+			FHKSeatCombatProfile& Prof = Cfg.SeatProfiles.FindOrAdd(s);
+			Prof.bStrikeIgnoreDistance = true;
+			Prof.MaxStrikeTargets = (s == 0 && SeatCount >= 3) ? 2 : 1;
 		}
-		if (Req.Kind == EHeroKillRequestKind::TrickNullify)
-		{
-			Resp.ChosenAction = TEXT("Resolve");
-			return Resp;
-		}
-		Resp.ChosenAction = Req.AllowedActions.Num() > 0 ? Req.AllowedActions[0] : TEXT("Pass");
-		return Resp;
+
+		// 空手摸 1（M07）+ 伤后可选嵌套摸 1（H09），覆盖嵌套与空手链
+		FHKFlowListenerSpec EmptyDraw;
+		EmptyDraw.Registration.Category = EHKSourceCategory::Innate;
+		EmptyDraw.Registration.OwnerSeat = 0;
+		EmptyDraw.Registration.SkillId = TEXT("SK_FUZZ_EMPTY");
+		EmptyDraw.Registration.HandlerId = TEXT("EFF_DRAW_CARDS");
+		EmptyDraw.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
+		EmptyDraw.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+		EmptyDraw.Registration.ListenMoment = EHKAtomicMoment::M07;
+		EmptyDraw.Registration.bMandatory = true;
+		EmptyDraw.Registration.LimitPerTurn = 1;
+		EmptyDraw.Action = EHKFlowListenerAction::DrawCards;
+		EmptyDraw.IntParam = 1;
+		Cfg.Listeners.Add(EmptyDraw);
+
+		FHKFlowListenerSpec HitDraw;
+		HitDraw.Registration.Category = EHKSourceCategory::Innate;
+		HitDraw.Registration.OwnerSeat = 1;
+		HitDraw.Registration.SkillId = TEXT("SK_FUZZ_HIT");
+		HitDraw.Registration.HandlerId = TEXT("EFF_DRAW_CARDS");
+		HitDraw.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
+		HitDraw.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+		HitDraw.Registration.ListenMoment = EHKAtomicMoment::H09;
+		HitDraw.Registration.bMandatory = false;
+		HitDraw.bAskConfirm = true;
+		HitDraw.Registration.LimitPerTurn = 1;
+		HitDraw.Action = EHKFlowListenerAction::DrawCards;
+		HitDraw.IntParam = 1;
+		Cfg.Listeners.Add(HitDraw);
+		return Cfg;
 	}
 
-	/** 从行动方手牌中寻找一张在出牌阶段原本可主动打出的实体牌，供“挂起中插牌”探针使用。 */
-	static bool TryPickActivePlayableCard(
-		const FHeroKillBattle& Battle,
-		int32 ActiveSeat,
-		int32& OutEntityCardId,
-		TArray<int32>& OutTargets)
-	{
-		OutEntityCardId = 0;
-		OutTargets.Reset();
-		if (ActiveSeat != 0 && ActiveSeat != 1)
-		{
-			return false;
-		}
-		const int32 Opponent = 1 - ActiveSeat;
-		for (const int32 CardId : Battle.GetZones().GetHandCards(ActiveSeat))
-		{
-			const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(CardId);
-			const FHeroKillCardDefinition* Def = C ? Battle.FindCardDefinition(C->CardId) : nullptr;
-			if (Def == nullptr || !Def->bEnabled)
-			{
-				continue;
-			}
-			if (Def->Timing != TEXT("PlayPhase") && Def->Timing != TEXT("PlayPhaseOrDying"))
-			{
-				continue;
-			}
-			OutEntityCardId = CardId;
-			if (Def->MinTargets == 1)
-			{
-				OutTargets.Add(Def->CardId == TEXT("CARD_DEMO_PEACH") ? ActiveSeat : Opponent);
-			}
-			return true;
-		}
-		return false;
-	}
-
-	/** 格式化最近若干步动作用于失败诊断输出。 */
-	static FString FormatRecentActions(const TArray<FString>& Log)
-	{
-		const int32 Start = FMath::Max(0, Log.Num() - 8);
-		TArray<FString> Tail;
-		for (int32 i = Start; i < Log.Num(); ++i)
-		{
-			Tail.Add(Log[i]);
-		}
-		return FString::Join(Tail, TEXT(" -> "));
-	}
-
-	/** 在每步动作后统一评估故障、预算、守恒、装备一致与正常终局（含第 500 步终局并执行终局后探针）。 */
-	static bool EvaluatePostActionState(
-		FHeroKillBattle& Battle,
-		int32 TotalCards,
-		int32 StepIndex,
-		FFuzzProbeCounters& InOutCounters,
-		FFuzzMatchSummary& InOutSummary,
-		bool& bOutFinished)
-	{
-		bOutFinished = false;
-		if (Battle.IsInternalFaulted())
-		{
-			InOutSummary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-			InOutSummary.FailureDetail = FString::Printf(TEXT("步 %d 进入内部故障：%s"), StepIndex, *Battle.GetInternalFaultReason());
-			bOutFinished = true;
-			return false;
-		}
-		if (Battle.GetMatchOutcome() == EHeroKillMatchOutcome::BudgetExceeded)
-		{
-			InOutSummary.Category = EFuzzOutcomeCategory::BudgetExceeded;
-			InOutSummary.FinalOutcome = EHeroKillMatchOutcome::BudgetExceeded;
-			InOutSummary.FailureDetail = FString::Printf(TEXT("步 %d 意外触发 BudgetExceeded"), StepIndex);
-			bOutFinished = true;
-			return false;
-		}
-		FString InvErr;
-		if (!CheckCardConservation(Battle, TotalCards, InvErr) || !CheckEquipmentConsistency(Battle, InvErr))
-		{
-			InOutSummary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-			InOutSummary.FailureDetail = FString::Printf(TEXT("步 %d 不变量破坏：%s"), StepIndex, *InvErr);
-			bOutFinished = true;
-			return false;
-		}
-		if (Battle.GetMatchOutcome() != EHeroKillMatchOutcome::None)
-		{
-			// 到达正常终局后，立即追加一次“终局后操作”探针，断言拒绝且完整状态快照零变更。
-			const FBattleInvariantSnapshot PrePostOp = FBattleInvariantSnapshot::Capture(Battle);
-			FString PostErr;
-			const bool bPostAccepted = Battle.TryAdvancePhase(PostErr);
-			const FBattleInvariantSnapshot PostPostOp = FBattleInvariantSnapshot::Capture(Battle);
-			++InOutCounters.PostOutcomeProbeCount;
-			InOutSummary.ActionLog.Add(TEXT("Probe:PostOutcomeAdvance"));
-			if (bPostAccepted || !PrePostOp.Equals(PostPostOp))
-			{
-				InOutSummary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-				InOutSummary.FailureDetail = FString::Printf(TEXT("步 %d 终局后操作未被拒绝或破坏了终局零变更锁定"), StepIndex);
-				bOutFinished = true;
-				return false;
-			}
-			InOutSummary.Category = EFuzzOutcomeCategory::NormalOutcome;
-			InOutSummary.FinalOutcome = Battle.GetMatchOutcome();
-			bOutFinished = true;
-			return true;
-		}
-		return true;
-	}
-
-	/** 运行单局固定种子随机动作回归（70% 合法推进 + 30% 非法探针 + 终局后探针）。 */
 	static FFuzzMatchSummary RunSingleMatch(
 		const FHeroKillGameDataSnapshot& Snapshot,
-		const FHeroKillDeckDefinition& Deck,
-		uint64 BaseSeed,
-		int32 MatchIndex,
+		const FHeroKillDeckDefinition& DemoDeck,
 		uint64 MatchSeed,
-		int32 MaxRoundsOverride,
-		FFuzzProbeCounters& InOutCounters)
+		int32 SeatCount,
+		int32 MaxRounds,
+		FFuzzProbeCounters& InOutProbes, bool bOriginal = false, uint64 BattleId = 0)
 	{
-		FFuzzMatchSummary Summary;
-		FHeroKillBattleStartRequest Start;
-		Start.BattleId = 199000ULL + static_cast<uint64>(MatchIndex) + (BaseSeed % 1000ULL) * 100ULL;
-		Start.BattleSeed = MatchSeed;
-		Start.RuleSetId = Snapshot.RuleSetId;
-		Start.ContentVersion = Snapshot.ContentVersion;
-		Start.CardsById = Snapshot.CardsById;
-		Start.SkillsById = Snapshot.SkillsById;
-		Start.Deck = Deck;
-		Start.Deck.bShuffle = true;
-		Start.OpeningCardsPerSeat = Snapshot.InitialHandSize;
-		Start.DrawPerTurn = Snapshot.DrawPerTurn;
-		Start.MaxRounds = MaxRoundsOverride;
-		Start.EventStackBudget = Snapshot.EventStackBudget;
-
-		// 取演示快照中的前两位英雄（或兜底测试英雄）。
-		TArray<FHeroKillHeroDefinition> Heroes;
-		Snapshot.HeroesById.GenerateValueArray(Heroes);
-		Heroes.Sort([](const FHeroKillHeroDefinition& A, const FHeroKillHeroDefinition& B) { return A.HeroId < B.HeroId; });
-		Start.Seat0Hero = Heroes[0];
-		Start.Seat1Hero = Heroes.Num() > 1 ? Heroes[1] : Heroes[0];
-
-		FHeroKillBattle Battle;
-		FString Error;
-		if (!Battle.TryStart(Start, Error))
+		FFuzzMatchSummary Out;
+		FHKBattleFlowKernel K;
+		FString Err;
+		const auto Config = MakeFuzzConfig(Snapshot, DemoDeck, MatchSeed, SeatCount, MaxRounds, bOriginal, BattleId);
+		if (!K.TryStart(Config, Err) || !CheckEquipment(K, Config, Err))
 		{
-			Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-			Summary.FailureDetail = FString::Printf(TEXT("开局失败：%s"), *Error);
-			return Summary;
+			Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+			Out.FailureDetail = FString::Printf(TEXT("开局失败: %s"), *Err);
+			return Out;
 		}
-		const int32 TotalCards = Deck.ExpectedTotalCount;
+		const int32 TotalCards = K.GetZones().GetTotalEntityCardCount();
+		uint64 Rng = MatchSeed * 6364136223846793005ULL + 1442695040888963407ULL;
+		auto NextRand = [&Rng]() -> uint32 { Rng = Rng * 6364136223846793005ULL + 1ULL; return static_cast<uint32>(Rng >> 32); };
+
+		uint64 LastSeenSeq = 0ULL;
+		constexpr int32 StepCap = 500;
+		for (int32 Step = 0; Step < StepCap && K.GetOutcome() == EHKBattleOutcome::InProgress; ++Step)
 		{
-			bool bFinished = false;
-			if (!EvaluatePostActionState(Battle, TotalCards, 0, InOutCounters, Summary, bFinished) || bFinished)
+			++Out.StepsExecuted;
+			if (K.HasOpenRequest())
 			{
-				return Summary;
-			}
-		}
-
-		FHeroKillPcg32 DriverRng(MatchSeed ^ 0xA5A5A5A5A5A5A5A5ULL, 199ULL);
-
-		constexpr int32 MaxSteps = 500;
-		for (int32 Step = 0; Step < MaxSteps; ++Step)
-		{
-			Summary.StepsExecuted = Step + 1;
-
-			// 30% 概率注入非法探针（过期序号 / 错座位 / 挂起中真实出牌插牌），校验拒绝且完整状态快照零变更。
-			const uint32 Roll100 = DrawUniform(DriverRng, 100U);
-			if (Roll100 < 30U)
-			{
-				const FBattleInvariantSnapshot Before = FBattleInvariantSnapshot::Capture(Battle);
-				FString ProbeErr;
-				bool bProbeAccepted = false;
-				if (const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest())
+				if (K.TestOnly_GetFrameStackKinds().Num() >= 2)
 				{
-					const uint32 Sub = DrawUniform(DriverRng, 3U);
-					int32 PlayableCardId = 0;
-					TArray<int32> PlayableTargets;
-					if (Sub == 2U && TryPickActivePlayableCard(Battle, Battle.GetActiveSeat(), PlayableCardId, PlayableTargets))
+					++Out.NestedHits;
+				}
+				const FString PreSnap = SnapshotKernel(K, SeatCount);
+				const uint64 CurSeq = K.GetOpenRequest().RequestSeq;
+				const int32 Resp = K.GetOpenRequest().ResponderSeat;
+				FString IgnErr;
+
+				// 探针 1：过期序号零突变拒绝
+				{
+					FHKFlowDecisionSubmission Stale = HKLoadoutParity::Reply(K, false);
+					Stale.RequestSeq = (LastSeenSeq > 0ULL && LastSeenSeq != CurSeq) ? LastSeenSeq : (CurSeq + 77ULL);
+					if (K.SubmitDecision(Stale, IgnErr) || SnapshotKernel(K, SeatCount) != PreSnap)
 					{
-						bProbeAccepted = FHeroKillCardPlayDispatcher::TryPlayCard(
-							Battle,
-							Battle.GetActiveSeat(),
-							PlayableCardId,
-							PlayableTargets,
-							ProbeErr);
-						if (!bProbeAccepted && !ProbeErr.Contains(TEXT("待响应请求")))
+						Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+						Out.FailureDetail = TEXT("过期序号探针未零突变拒绝");
+						return Out;
+					}
+					++InOutProbes.StaleSeqProbeCount;
+				}
+				// 探针 2：错席应答零突变拒绝
+				{
+					FHKFlowDecisionSubmission WrongSeat = HKLoadoutParity::Reply(K, false);
+					WrongSeat.ResponderSeat = (Resp + 1) % SeatCount;
+					if (K.SubmitDecision(WrongSeat, IgnErr) || SnapshotKernel(K, SeatCount) != PreSnap)
+					{
+						Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+						Out.FailureDetail = TEXT("错席探针未零突变拒绝");
+						return Out;
+					}
+					++InOutProbes.WrongSeatProbeCount;
+				}
+				// 仅在出牌阶段存在合法实体牌时计入插牌，结束出牌另计。
+				const int32 Active = K.GetTurnOwnerSeat();
+				const auto* P = K.FindPlayer(Active);
+				if (P && P->bAlive && K.GetPhase() == EHeroKillTurnPhase::Play)
+				{
+					for (int32 Id : K.GetZones().GetHandCards(Active))
+					{
+						const auto* Card = K.GetZones().FindEntityCard(Id);
+						bool bAccepted = false;
+						IgnErr.Reset();
+						if (Config.EquipRulesByCardId.Contains(Card->CardId))
 						{
-							Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-							Summary.FailureDetail = FString::Printf(TEXT("步 %d 挂起插牌拒绝原因不符：%s"), Step + 1, *ProbeErr);
-							return Summary;
+							bAccepted = K.TryPlayEquipment(Active, Id, IgnErr);
 						}
-						++InOutCounters.PlayDuringPendingProbeCount;
-						Summary.ActionLog.Add(FString::Printf(TEXT("Probe:PlayDuringPending(S%d,E=%d)"), Battle.GetActiveSeat(), PlayableCardId));
-					}
-					else if (Sub == 1U)
-					{
-						FHeroKillResponse WrongSeat = BuildLegalResponse(Battle, *Open, DriverRng);
-						WrongSeat.ResponderSeat = 1 - Open->ResponderSeat;
-						bProbeAccepted = Battle.TrySubmitResponse(WrongSeat, ProbeErr);
-						++InOutCounters.WrongSeatProbeCount;
-						Summary.ActionLog.Add(FString::Printf(TEXT("Probe:WrongSeatResp(R=%d)"), WrongSeat.ResponderSeat));
-					}
-					else
-					{
-						FHeroKillResponse Stale = BuildLegalResponse(Battle, *Open, DriverRng);
-						Stale.RequestSeq = Open->RequestSeq + 99ULL;
-						bProbeAccepted = Battle.TrySubmitResponse(Stale, ProbeErr);
-						++InOutCounters.StaleSeqProbeCount;
-						Summary.ActionLog.Add(FString::Printf(TEXT("Probe:StaleSeq(Seq=%llu)"), Stale.RequestSeq));
-					}
-				}
-				else
-				{
-					const int32 WrongSeat = 1 - Battle.GetActiveSeat();
-					bProbeAccepted = Battle.TryEndPlay(WrongSeat, ProbeErr);
-					++InOutCounters.WrongSeatProbeCount;
-					Summary.ActionLog.Add(FString::Printf(TEXT("Probe:WrongSeatEndPlay(S%d)"), WrongSeat));
-				}
-				const FBattleInvariantSnapshot After = FBattleInvariantSnapshot::Capture(Battle);
-				if (bProbeAccepted || !Before.Equals(After))
-				{
-					Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-					Summary.FailureDetail = FString::Printf(TEXT("步 %d 非法探针未拒绝或破坏完整状态零变更"), Step + 1);
-					return Summary;
-				}
-				bool bFinished = false;
-				if (!EvaluatePostActionState(Battle, TotalCards, Step + 1, InOutCounters, Summary, bFinished) || bFinished)
-				{
-					return Summary;
-				}
-				continue;
-			}
-
-			// 70% 合法推进分支。
-			if (const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest())
-			{
-				const FHeroKillResponse Resp = BuildLegalResponse(Battle, *Open, DriverRng);
-				FString RespErr;
-				if (!Battle.TrySubmitResponse(Resp, RespErr))
-				{
-					Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-					Summary.FailureDetail = FString::Printf(TEXT("步 %d 挂起请求合法响应推进失败：%s"), Step + 1, *RespErr);
-					return Summary;
-				}
-				++InOutCounters.LegalProgressCount;
-				Summary.ActionLog.Add(FString::Printf(
-					TEXT("Resp:%s(R=%d,C=%d,Z=%u,Slot=%d)"),
-					*Resp.ChosenAction,
-					Resp.ResponderSeat,
-					Resp.EntityCardId,
-					static_cast<uint32>(Resp.TargetZone),
-					Resp.TargetSlotOrEntityId));
-			}
-			else
-			{
-				const int32 Seat = Battle.GetActiveSeat();
-				const int32 Opponent = 1 - Seat;
-				const EHeroKillTurnPhase Phase = Battle.GetPhase();
-
-				if (Phase == EHeroKillTurnPhase::Play)
-				{
-					// 在手牌中随机挑一张尝试经统一派发器打出；若当前无法打出则结束出牌阶段。
-					const TArray<int32> Hand = Battle.GetZones().GetHandCards(Seat);
-					bool bPlayed = false;
-					if (Hand.Num() > 0 && DrawUniform(DriverRng, 100U) < 75U)
-					{
-						const int32 StartIdx = static_cast<int32>(DrawUniform(DriverRng, static_cast<uint32>(Hand.Num())));
-						for (int32 Offset = 0; Offset < Hand.Num(); ++Offset)
+						else if (Card->CardId == TEXT("CARD_DEMO_PEACH") && P->CurrentHp < P->MaxHp)
 						{
-							const int32 CardId = Hand[(StartIdx + Offset) % Hand.Num()];
-							const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(CardId);
-							const FHeroKillCardDefinition* Def = C ? Battle.FindCardDefinition(C->CardId) : nullptr;
-							if (Def == nullptr || !Def->bEnabled) { continue; }
-							TArray<int32> Targets;
-							if (Def->MinTargets == 1)
+							bAccepted = K.TryPlayPeachCard(Active, Id, {Active}, IgnErr);
+						}
+						else if (Card->CardId == TEXT("CARD_DEMO_DRAW_TWO"))
+						{
+							FHKTrickActionInput Trick;
+							Trick.ActorSeat = Active;
+							Trick.Kind = EHKTrickKind::NormalDraw;
+							Trick.EffectiveCardId = Card->CardId;
+							Trick.BackingCardIds = {Id};
+							Trick.TargetSeats = {Active};
+							Trick.Amount = 2;
+							uint64 Event = 0;
+							bAccepted = K.TryBeginTrick(Trick, Event, IgnErr);
+						}
+						else if (Card->CardId == TEXT("CARD_DEMO_STRIKE") && K.GetStrikesUsedThisTurn() == 0)
+						{
+							int32 Target = (Active + 1) % SeatCount;
+							while (Target != Active && !K.FindPlayer(Target)->bAlive) Target = (Target + 1) % SeatCount;
+							if (Target == Active) continue;
+							FHKStrikeActionInput Strike;
+							Strike.AttackerSeat = Active;
+							Strike.BackingCardIds = {Id};
+							Strike.TargetSeats = {Target};
+							uint64 Event = 0;
+							bAccepted = K.TryBeginStrike(Strike, Event, IgnErr);
+						}
+						else continue;
+						if (bAccepted || !IgnErr.Contains(TEXT("挂起")) || SnapshotKernel(K, SeatCount) != PreSnap)
+						{
+							Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+							Out.FailureDetail = TEXT("挂起中插牌拒绝或状态不符：") + IgnErr;
+							return Out;
+						}
+						Out.ActionLog.Add(FString::Printf(TEXT("PendingPlay:seat=%d:card=%d:key=%s:seq=%llu"), Active, Id, *Card->CardId, CurSeq));
+						++InOutProbes.PlayDuringPendingProbeCount;
+						break;
+					}
+				}
+				LastSeenSeq = CurSeq;
+
+				const EHKFlowRequestKind Kind = K.GetOpenFlowRequestKind();
+				FHKFlowDecisionSubmission Sub = HKLoadoutParity::Reply(K, false);
+				if (Kind == EHKFlowRequestKind::SequentialDiscardSelect && !K.GetOpenRequest().Options.IsEmpty())
+				{
+					Sub.bAccept = true;
+					const auto& Options = K.GetOpenRequest().Options;
+					const auto* Equip = Options.FindByPredicate([](const auto& Option)
+					{
+						return Option.Zone == EHeroKillCardZone::Equipment && Option.bPublicCard;
+					});
+					Sub.ChosenToken = Equip ? Equip->OpaqueToken : Options[0].OpaqueToken;
+				}
+				else if (Kind == EHKFlowRequestKind::StrikeDodge && (NextRand() % 2 == 0))
+				{
+					for (int32 CId : K.GetZones().GetHandCards(Resp))
+					{
+						if (const FHeroKillEntityCard* C = K.GetZones().FindEntityCard(CId))
+						{
+							if (C->CardId == TEXT("CARD_DEMO_DODGE")) { Sub.bAccept = true; Sub.ChosenEntityCardId = CId; break; }
+						}
+					}
+				}
+				else if (Kind == EHKFlowRequestKind::DyingRescue && (NextRand() % 2 == 0))
+				{
+					for (int32 CId : K.GetZones().GetHandCards(Resp))
+					{
+						if (const FHeroKillEntityCard* C = K.GetZones().FindEntityCard(CId))
+						{
+							if (C->CardId == TEXT("CARD_DEMO_PEACH")) { Sub.bAccept = true; Sub.ChosenEntityCardId = CId; break; }
+						}
+					}
+				}
+				else if (Kind == EHKFlowRequestKind::WindowSkillConfirm)
+				{
+					Sub.bAccept = (NextRand() % 2 == 0);
+					const auto* Skill = Snapshot.SkillsById.Find(K.GetOpenRequest().PromptKey);
+					if (Sub.bAccept && Skill && Skill->Cost.DiscardCount > 0)
+					{
+						const auto& Cards = K.GetZones().GetHandCards(Resp);
+						if (Cards.Num() < Skill->Cost.DiscardCount) Sub.bAccept = false;
+						else for (int32 i = 0; i < Skill->Cost.DiscardCount; ++i) Sub.ChosenEntityCardIds.Add(Cards[i]);
+					}
+				}
+				for (int32 Id : Sub.ChosenEntityCardIds) Out.ActionLog.Add(FString::Printf(TEXT("Cost:%d"), Id));
+				if (!K.SubmitDecision(Sub, Err))
+				{
+					Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+					Out.FailureDetail = FString::Printf(TEXT("合法应答失败: %s"), *Err);
+					return Out;
+				}
+				++InOutProbes.LegalProgressCount;
+				Out.ActionLog.Add(FString::Printf(TEXT("Resp:seq=%llu:seat=%d:kind=%d:acc=%d:card=%d:tok=%llu"),
+					CurSeq, Resp, static_cast<int32>(Kind), Sub.bAccept ? 1 : 0, Sub.ChosenEntityCardId, Sub.ChosenToken));
+			}
+			else if (K.GetPhase() == EHeroKillTurnPhase::Play)
+			{
+				const int32 Actor = K.GetTurnOwnerSeat();
+				const FString Before = SnapshotKernel(K, SeatCount);
+				if (K.TryEndPlay((Actor + 1) % SeatCount, Err) || SnapshotKernel(K, SeatCount) != Before)
+				{
+					Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+					Out.FailureDetail = TEXT("错席结束出牌未零变更拒绝");
+					return Out;
+				}
+				++InOutProbes.WrongEndPlayCount;
+				bool bActed = false;
+				const TArray<int32> Hand = K.GetZones().GetHandCards(Actor);
+				const uint32 Roll = NextRand() % 5;
+				if (Roll != 4 && !Hand.IsEmpty())
+				{
+					TArray<int32> AliveTargets;
+					for (int32 Off = 1; Off < SeatCount; ++Off)
+					{
+						const int32 T = (Actor + Off) % SeatCount;
+						if (K.FindPlayer(T) && K.FindPlayer(T)->bAlive) { AliveTargets.Add(T); }
+					}
+					for (int32 CId : Hand)
+					{
+						const FHeroKillEntityCard* C = K.GetZones().FindEntityCard(CId);
+						if (!C) continue;
+						uint64 Ev = 0ULL; FString TryErr;
+						if (Config.EquipRulesByCardId.Contains(C->CardId))
+						{
+							if (K.TryPlayEquipment(Actor, CId, TryErr))
 							{
-								Targets.Add(Def->CardId == TEXT("CARD_DEMO_PEACH") ? Seat : Opponent);
+								bActed = true;
+								Out.ActionLog.Add(FString::Printf(TEXT("Equip:seat=%d:card=%d"), Actor, CId));
+								break;
 							}
-							FString PlayErr;
-							if (FHeroKillCardPlayDispatcher::TryPlayCard(Battle, Seat, CardId, Targets, PlayErr))
+						}
+						else if (C->CardId == TEXT("CARD_DEMO_STRIKE") && !AliveTargets.IsEmpty())
+						{
+							FHKStrikeActionInput In;
+							In.AttackerSeat = Actor;
+							In.BackingCardIds = { CId };
+							const int32 T1 = AliveTargets[NextRand() % static_cast<uint32>(AliveTargets.Num())];
+							In.TargetSeats.Add(T1);
+							if (Actor == 0 && AliveTargets.Num() >= 2)
 							{
-								bPlayed = true;
-								++InOutCounters.LegalProgressCount;
-								const int32 TargetSeat = Targets.Num() > 0 ? Targets[0] : -1;
-								Summary.ActionLog.Add(FString::Printf(TEXT("Play:%s(S%d,E=%d,T=%d)"), *Def->CardId, Seat, CardId, TargetSeat));
+								for (int32 Cand : AliveTargets) { if (Cand != T1) { In.TargetSeats.Add(Cand); break; } }
+							}
+							if (K.TryBeginStrike(In, Ev, TryErr))
+							{
+								bActed = true;
+								if (In.TargetSeats.Num() >= 2) { ++Out.MultiTargets; }
+								FString TgtStr;
+								for (int32 t : In.TargetSeats) { TgtStr += FString::Printf(TEXT("%d,"), t); }
+								Out.ActionLog.Add(FString::Printf(TEXT("Strike:seat=%d:card=%d:tgts=[%s]"), Actor, CId, *TgtStr));
+								break;
+							}
+						}
+						else if (C->CardId == TEXT("CARD_DEMO_PEACH"))
+						{
+							if (K.TryPlayPeachCard(Actor, CId, { Actor }, TryErr))
+							{
+								bActed = true;
+								Out.ActionLog.Add(FString::Printf(TEXT("Peach:seat=%d:card=%d"), Actor, CId));
+								break;
+							}
+						}
+						else if (C->CardId == TEXT("CARD_DEMO_DRAW_TWO"))
+						{
+							FHKTrickActionInput TIn;
+							TIn.ActorSeat = Actor;
+							TIn.Kind = EHKTrickKind::NormalDraw;
+							TIn.EffectiveCardId = C->CardId;
+							TIn.BackingCardIds = { CId };
+							TIn.TargetSeats = { Actor };
+							TIn.Amount = 2;
+							if (K.TryBeginTrick(TIn, Ev, TryErr))
+							{
+								bActed = true;
+								Out.ActionLog.Add(FString::Printf(TEXT("TrickDraw:seat=%d:card=%d"), Actor, CId));
+								break;
+							}
+						}
+						else if (bOriginal && !AliveTargets.IsEmpty()
+							&& (C->CardId == TEXT("CARD_DEMO_STEAL_ONE") || C->CardId == TEXT("CARD_DEMO_DISCARD_ONE")))
+						{
+							FHKTrickActionInput Trick;
+							Trick.ActorSeat = Actor;
+							Trick.Kind = EHKTrickKind::NormalDiscardOrSteal;
+							Trick.EffectiveCardId = C->CardId;
+							Trick.BackingCardIds = {CId};
+							Trick.TargetSeats = {AliveTargets[0]};
+							if (K.TryBeginTrick(Trick, Ev, TryErr))
+							{
+								bActed = true;
+								Out.ActionLog.Add(FString::Printf(TEXT("Trick:seat=%d:card=%d:tgt=%d"), Actor, CId, AliveTargets[0]));
+								break;
+							}
+						}
+						else if (C->CardId == TEXT("CARD_DEMO_DELAY_SKIP") && !AliveTargets.IsEmpty())
+						{
+							const int32 T1 = AliveTargets[NextRand() % static_cast<uint32>(AliveTargets.Num())];
+							if (K.TryPlaceDelayedTrick(Actor, T1, CId, C->CardId, false, TryErr))
+							{
+								bActed = true;
+								Out.ActionLog.Add(FString::Printf(TEXT("DelaySkip:seat=%d:card=%d:tgt=%d"), Actor, CId, T1));
 								break;
 							}
 						}
 					}
-					if (!bPlayed)
-					{
-						FString EndErr;
-						if (!Battle.TryEndPlay(Seat, EndErr))
-						{
-							Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-							Summary.FailureDetail = FString::Printf(TEXT("步 %d 结束出牌失败：%s"), Step + 1, *EndErr);
-							return Summary;
-						}
-						++InOutCounters.LegalProgressCount;
-						Summary.ActionLog.Add(FString::Printf(TEXT("EndPlay(S%d)"), Seat));
-					}
 				}
-				else if (Phase == EHeroKillTurnPhase::Discard)
+				else if (Roll == 4)
 				{
-					const FHeroKillPlayerState* P = Battle.FindPlayer(Seat);
-					const TArray<int32> Hand = Battle.GetZones().GetHandCards(Seat);
-					const int32 Limit = FMath::Max(0, P->CurrentHp);
-					if (Hand.Num() > Limit)
+					FHKJudgmentInput JIn;
+					JIn.JudgeSeat = Actor;
+					JIn.RequiredColor = EHeroKillCardColor::Red;
+					uint64 Ev = 0ULL; FString TryErr;
+					if (K.TryBeginJudgment(JIn, Ev, TryErr))
 					{
-						TArray<int32> DiscardIds;
-						TArray<FString> DiscardIdStrs;
-						const int32 Excess = Hand.Num() - Limit;
-						for (int32 i = 0; i < Excess; ++i)
-						{
-							DiscardIds.Add(Hand[i]);
-							DiscardIdStrs.Add(FString::FromInt(Hand[i]));
-						}
-						FString DiscErr;
-						if (!Battle.TryDiscardForTurn(Seat, DiscardIds, DiscErr))
-						{
-							Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-							Summary.FailureDetail = FString::Printf(TEXT("步 %d 弃牌失败：%s"), Step + 1, *DiscErr);
-							return Summary;
-						}
-						++InOutCounters.LegalProgressCount;
-						Summary.ActionLog.Add(FString::Printf(TEXT("Discard(S%d,Ids=%s)"), Seat, *FString::Join(DiscardIdStrs, TEXT("|"))));
-					}
-					else
-					{
-						FString AdvErr;
-						if (!Battle.TryAdvancePhase(AdvErr))
-						{
-							Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-							Summary.FailureDetail = FString::Printf(TEXT("步 %d 弃牌直过失败：%s"), Step + 1, *AdvErr);
-							return Summary;
-						}
-						++InOutCounters.LegalProgressCount;
-						Summary.ActionLog.Add(FString::Printf(TEXT("Advance(S%d,Discard)"), Seat));
+						bActed = true;
+						Out.ActionLog.Add(FString::Printf(TEXT("Judge:seat=%d"), Actor));
 					}
 				}
-				else
+				if (!bActed)
 				{
-					FString AdvErr;
-					if (!Battle.TryAdvancePhase(AdvErr))
+					if (!K.TryEndPlay(Actor, Err))
 					{
-						Summary.Category = EFuzzOutcomeCategory::DeadlockOrFault;
-						Summary.FailureDetail = FString::Printf(TEXT("步 %d 推进阶段失败：%s"), Step + 1, *AdvErr);
-						return Summary;
+						Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+						Out.FailureDetail = FString::Printf(TEXT("EndPlay 失败: %s"), *Err);
+						return Out;
 					}
-					++InOutCounters.LegalProgressCount;
-					Summary.ActionLog.Add(FString::Printf(TEXT("Advance(S%d,P%u)"), Seat, static_cast<uint32>(Phase)));
+					Out.ActionLog.Add(FString::Printf(TEXT("EndPlay:seat=%d"), Actor));
 				}
+				++InOutProbes.LegalProgressCount;
+			}
+			else if (K.GetPhase() == EHeroKillTurnPhase::Discard)
+			{
+				const int32 Actor = K.GetTurnOwnerSeat();
+				const FHeroKillPlayerState* P = K.FindPlayer(Actor);
+				const TArray<int32>& Hand = K.GetZones().GetHandCards(Actor);
+				const int32 Limit = P ? K.GetHandLimit(Actor) : 0;
+				if (Hand.Num() > Limit)
+				{
+					TArray<int32> Disc;
+					FString DiscStr;
+					for (int32 i = 0; i < Hand.Num() - Limit; ++i)
+					{
+						Disc.Add(Hand[i]);
+						DiscStr += FString::Printf(TEXT("%d,"), Hand[i]);
+					}
+					if (!K.TryDiscardForTurn(Actor, Disc, Err))
+					{
+						Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+						Out.FailureDetail = FString::Printf(TEXT("Discard 失败: %s"), *Err);
+						return Out;
+					}
+					Out.ActionLog.Add(FString::Printf(TEXT("Discard:seat=%d:cards=[%s]"), Actor, *DiscStr));
+				}
+				if (!K.TryAdvancePhase(Err))
+				{
+					Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+					Out.FailureDetail = FString::Printf(TEXT("弃牌后推进失败: %s"), *Err);
+					return Out;
+				}
+				Out.ActionLog.Add(FString::Printf(TEXT("Advance:seat=%d:toPhase=%d"), K.GetTurnOwnerSeat(), static_cast<int32>(K.GetPhase())));
+				++InOutProbes.LegalProgressCount;
+			}
+			else
+			{
+				const int32 PrevSeat = K.GetTurnOwnerSeat();
+				const int32 PrevPhase = static_cast<int32>(K.GetPhase());
+				if (!K.TryAdvancePhase(Err))
+				{
+					Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+					Out.FailureDetail = FString::Printf(TEXT("阶段推进失败: %s"), *Err);
+					return Out;
+				}
+				Out.ActionLog.Add(FString::Printf(TEXT("Phase:from=%d/%d:to=%d/%d"),
+					PrevSeat, PrevPhase, K.GetTurnOwnerSeat(), static_cast<int32>(K.GetPhase())));
+				++InOutProbes.LegalProgressCount;
 			}
 
-			// 每步动作执行后立即检查终态、故障、预算与不变量（含恰在第 500 步终局并补做终局探针）。
-			bool bFinished = false;
-			if (!EvaluatePostActionState(Battle, TotalCards, Step + 1, InOutCounters, Summary, bFinished) || bFinished)
+			if (bOriginal) Out.ActionLog.Add(SnapshotKernel(K, SeatCount));
+			if (K.GetZones().GetTotalEntityCardCount() != TotalCards || !K.GetZones().VerifyConservation(Err) || !CheckEquipment(K, Config, Err))
 			{
-				return Summary;
+				Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+				Out.FailureDetail = FString::Printf(TEXT("实体守恒失败: %s"), *Err);
+				return Out;
 			}
 		}
 
-		// 500 步全部执行完且第 500 步后仍处于合法未终局状态，单列为 TruncatedByStepCap。
-		Summary.Category = EFuzzOutcomeCategory::TruncatedByStepCap;
-		Summary.FinalOutcome = Battle.GetMatchOutcome();
-		return Summary;
+		Out.FinalOutcome = K.GetOutcome();
+		if (Out.FinalOutcome == EHKBattleOutcome::Faulted)
+		{
+			Out.Category = (K.GetDiagnostic().Code == EHKFaultCode::BudgetExceeded)
+				? EFuzzOutcomeCategory::BudgetExceeded
+				: EFuzzOutcomeCategory::DeadlockOrFault;
+			Out.FailureDetail = K.GetDiagnostic().Reason;
+			return Out;
+		}
+
+		if (Out.FinalOutcome == EHKBattleOutcome::InProgress)
+		{
+			Out.Category = EFuzzOutcomeCategory::TruncatedByStepCap;
+		}
+		else
+		{
+			Out.Category = EFuzzOutcomeCategory::NormalOutcome;
+			// 探针 5：终局后任何操作必须零突变拒绝
+			const FString TermSnap = SnapshotKernel(K, SeatCount);
+			FString IgnErr;
+			if (K.TryAdvancePhase(IgnErr) || K.TryEndPlay(0, IgnErr) || SnapshotKernel(K, SeatCount) != TermSnap)
+			{
+				Out.Category = EFuzzOutcomeCategory::DeadlockOrFault;
+				Out.FailureDetail = TEXT("终局后操作探针未零突变拒绝");
+				return Out;
+			}
+			++InOutProbes.PostOutcomeProbeCount;
+		}
+
+		Out.Equipped = K.CountFactsByMoment(EHKAtomicMoment::M14);
+		Out.Removed = K.CountFactsByMoment(EHKAtomicMoment::M13);
+		Out.Deaths = K.CountFactsByMoment(EHKAtomicMoment::L09);
+		// 仅统计真实跳过事件（T07 阶段跳过 + T10 整回合跳过），不混计 T08 正常回合结束
+		Out.Skips = K.CountFactsByMoment(EHKAtomicMoment::T07) + K.CountFactsByMoment(EHKAtomicMoment::T10);
+		Out.EmptyHands = K.CountFactsByMoment(EHKAtomicMoment::M07);
+		Out.Judgments = K.CountFactsByMoment(EHKAtomicMoment::J04);
+		Out.Recoveries = K.CountFactsByMoment(EHKAtomicMoment::H15);
+		Out.ShuffleDraws = K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
+		Out.SkillDraws = K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
+		Out.AiDraws = K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI);
+		Out.FinalSnapshot = SnapshotKernel(K, SeatCount);
+		return Out;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS19BFuzzRandomActionsTest,
-	"HeroKill.S19B.Fuzz.RandomActionsInvariant",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * Step 19B 固定种子 30 局无头随机动作压测门禁：
- * - A 组（前 20 局，MaxRounds=12）必须在 500 步内全部正常终局；
- * - B 组（后 10 局，MaxRounds=200）允许合法截断单列为 TruncatedByStepCap；
- * - 全量 30 局 BudgetExceeded 与 DeadlockOrFault 均为 0，五类必测探针覆盖均 > 0，且 30 个固定种子逐一复跑动作参数与结局完全一致。
- */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS19BFuzzRandomActionsTest, "HeroKill.S19B.Fuzz.RandomActionsInvariant", HeroKillS19BFuzzKernelInternal::Flags)
 bool FHeroKillS19BFuzzRandomActionsTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS19BFuzzInternal;
+	using namespace HeroKillS19BFuzzKernelInternal;
 
 	const FString Root = FPaths::Combine(FPaths::ProjectContentDir(), TEXT("GameData"));
 	const FHeroKillDataLoadResult Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(Root, FHeroKillDataBatchRequest());
@@ -845,16 +728,21 @@ bool FHeroKillS19BFuzzRandomActionsTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+	if (!TestTrue(TEXT("双席演示英雄齐备"), Snapshot.HeroesById.Num() >= 2)) return false;
 	const FHeroKillDeckDefinition& DemoDeck = Decks[0];
 
 	const uint64 BaseSeeds[3] = { 20261213ULL, 20261214ULL, 20261215ULL };
+	const int32 SeatCounts[5] = { 2, 3, 4, 3, 5 };
 	int32 NormalOutcomeCount = 0;
 	int32 GroupATruncatedCount = 0;
 	int32 GroupBTruncatedCount = 0;
 	int32 BudgetExceededCount = 0;
 	int32 DeadlockOrFaultCount = 0;
-	FFuzzProbeCounters ProbeCounters;
+	int32 TotDeaths = 0, TotSkips = 0, TotMulti = 0, TotNested = 0, TotEmpty = 0, TotJudge = 0, TotRecov = 0;
+	FFuzzProbeCounters Probes;
 
+	int32 OriginalEquips = 0, OriginalRemovals = 0, OriginalFinished = 0;
+	int32 OriginalPendingPlays = 0, OriginalStale = 0, OriginalWrongSeat = 0;
 	int32 GlobalIdx = 0;
 	for (int32 SeedGroup = 0; SeedGroup < 3; ++SeedGroup)
 	{
@@ -864,24 +752,38 @@ bool FHeroKillS19BFuzzRandomActionsTest::RunTest(const FString& Parameters)
 			const uint64 MatchSeed = BaseSeed ^ (static_cast<uint64>(MatchIndex + 1) * 0x9E3779B97F4A7C15ULL);
 			const bool bGroupA = (GlobalIdx < 20);
 			const int32 MaxRounds = bGroupA ? 12 : Snapshot.MaxRounds;
+			const int32 Seats = bGroupA ? (2 + (GlobalIdx % 2)) : SeatCounts[GlobalIdx % UE_ARRAY_COUNT(SeatCounts)];
 
-			const FFuzzMatchSummary Summary = RunSingleMatch(Snapshot, DemoDeck, BaseSeed, MatchIndex, MatchSeed, MaxRounds, ProbeCounters);
-
+			const uint64 BattleId = 199000ULL + MatchIndex + (BaseSeed % 1000ULL) * 100ULL;
+			FFuzzProbeCounters OriginalProbes, OriginalReplayProbes;
+			const auto Original = RunSingleMatch(Snapshot, DemoDeck, MatchSeed, 2, MaxRounds, OriginalProbes, true, BattleId);
+			const auto Replayed = RunSingleMatch(Snapshot, DemoDeck, MatchSeed, 2, MaxRounds, OriginalReplayProbes, true, BattleId);
+			if (Original.Category == EFuzzOutcomeCategory::NormalOutcome) ++OriginalFinished;
+			else if (bGroupA || Original.Category != EFuzzOutcomeCategory::TruncatedByStepCap)
+				AddError(FString::Printf(TEXT("双席种子 %llu 步 %d 失败：%s"), MatchSeed, Original.StepsExecuted, *Original.FailureDetail));
+			TestEqual(TEXT("双席逐步动作与状态"), Replayed.ActionLog, Original.ActionLog);
+			TestEqual(TEXT("双席终态"), Replayed.FinalSnapshot, Original.FinalSnapshot);
+			TestEqual(TEXT("双席终局分类"), static_cast<int32>(Replayed.Category), static_cast<int32>(Original.Category));
+			TestEqual(TEXT("双席重放步数"), Replayed.StepsExecuted, Original.StepsExecuted);
+			TestEqual(TEXT("双席重放洗牌流"), Replayed.ShuffleDraws, Original.ShuffleDraws);
+			TestEqual(TEXT("双席重放技能流"), Replayed.SkillDraws, Original.SkillDraws);
+			TestEqual(TEXT("双席重放电脑流"), Replayed.AiDraws, Original.AiDraws);
+			TestEqual(TEXT("双席挂起插牌数"), OriginalReplayProbes.PlayDuringPendingProbeCount, OriginalProbes.PlayDuringPendingProbeCount);
+			OriginalPendingPlays += OriginalProbes.PlayDuringPendingProbeCount;
+			OriginalStale += OriginalProbes.StaleSeqProbeCount;
+			OriginalWrongSeat += OriginalProbes.WrongSeatProbeCount;
+			OriginalEquips += Original.Equipped;
+			OriginalRemovals += Original.Removed;
+			const FFuzzMatchSummary Summary = RunSingleMatch(Snapshot, DemoDeck, MatchSeed, Seats, MaxRounds, Probes);
 			switch (Summary.Category)
 			{
-			case EFuzzOutcomeCategory::NormalOutcome:
-				++NormalOutcomeCount;
-				break;
+			case EFuzzOutcomeCategory::NormalOutcome: ++NormalOutcomeCount; break;
 			case EFuzzOutcomeCategory::TruncatedByStepCap:
 				if (bGroupA) { ++GroupATruncatedCount; }
 				else { ++GroupBTruncatedCount; }
 				break;
-			case EFuzzOutcomeCategory::BudgetExceeded:
-				++BudgetExceededCount;
-				break;
-			default:
-				++DeadlockOrFaultCount;
-				break;
+			case EFuzzOutcomeCategory::BudgetExceeded: ++BudgetExceededCount; break;
+			default: ++DeadlockOrFaultCount; break;
 			}
 
 			if (Summary.Category == EFuzzOutcomeCategory::BudgetExceeded
@@ -889,61 +791,51 @@ bool FHeroKillS19BFuzzRandomActionsTest::RunTest(const FString& Parameters)
 				|| (bGroupA && Summary.Category == EFuzzOutcomeCategory::TruncatedByStepCap))
 			{
 				AddError(FString::Printf(
-					TEXT("Fuzz 失败 BaseSeed=%llu MatchIndex=%d MatchSeed=%llu StepIndex=%d OutcomeCategory=%s LastError=%s RecentActions=[%s]"),
-					BaseSeed,
-					MatchIndex,
-					MatchSeed,
-					Summary.StepsExecuted,
-					OutcomeCategoryName(Summary.Category),
-					*Summary.FailureDetail,
-					*FormatRecentActions(Summary.ActionLog)));
+					TEXT("Fuzz 失败 BaseSeed=%llu MatchIndex=%d MatchSeed=%llu Step=%d Cat=%s Detail=%s"),
+					BaseSeed, MatchIndex, MatchSeed, Summary.StepsExecuted, OutcomeCategoryName(Summary.Category), *Summary.FailureDetail));
 			}
 
-			// 逐一复跑全部 30 个固定种子，比对结局类别、终局枚举、步数与每步实际动作参数序列。
-			FFuzzProbeCounters ReplayCounters;
-			const FFuzzMatchSummary Replay = RunSingleMatch(Snapshot, DemoDeck, BaseSeed, MatchIndex, MatchSeed, MaxRounds, ReplayCounters);
-			if (Replay.Category != Summary.Category
-				|| Replay.FinalOutcome != Summary.FinalOutcome
-				|| Replay.StepsExecuted != Summary.StepsExecuted
-				|| Replay.ActionLog != Summary.ActionLog)
-			{
-				AddError(FString::Printf(
-					TEXT("Fuzz 复跑不一致 BaseSeed=%llu MatchIndex=%d MatchSeed=%llu StepIndex=%d OutcomeCategory=%s ReplayCategory=%s LastError=同种子复跑动作或结局不一致 RecentActions=[%s]"),
-					BaseSeed,
-					MatchIndex,
-					MatchSeed,
-					Summary.StepsExecuted,
-					OutcomeCategoryName(Summary.Category),
-					OutcomeCategoryName(Replay.Category),
-					*FormatRecentActions(Summary.ActionLog)));
-			}
+			FFuzzProbeCounters ReplayProbes;
+			const FFuzzMatchSummary Replay = RunSingleMatch(Snapshot, DemoDeck, MatchSeed, Seats, MaxRounds, ReplayProbes);
+			TestEqual(FString::Printf(TEXT("Seed %llu 复跑结局类别一致"), MatchSeed), static_cast<int32>(Replay.Category), static_cast<int32>(Summary.Category));
+			TestEqual(FString::Printf(TEXT("Seed %llu 复跑终局一致"), MatchSeed), static_cast<int32>(Replay.FinalOutcome), static_cast<int32>(Summary.FinalOutcome));
+			TestEqual(FString::Printf(TEXT("Seed %llu 复跑步数一致"), MatchSeed), Replay.StepsExecuted, Summary.StepsExecuted);
+			TestEqual(FString::Printf(TEXT("Seed %llu 复跑完整动作轨迹一致"), MatchSeed), Replay.ActionLog, Summary.ActionLog);
+			TestEqual(FString::Printf(TEXT("Seed %llu 复跑终态快照一致"), MatchSeed), Replay.FinalSnapshot, Summary.FinalSnapshot);
+			TestEqual(FString::Printf(TEXT("Seed %llu Shuffle流一致"), MatchSeed), Replay.ShuffleDraws, Summary.ShuffleDraws);
+			TestEqual(FString::Printf(TEXT("Seed %llu Skill流一致"), MatchSeed), Replay.SkillDraws, Summary.SkillDraws);
+			TestEqual(FString::Printf(TEXT("Seed %llu AI流一致"), MatchSeed), Replay.AiDraws, Summary.AiDraws);
+
+			TotDeaths += Summary.Deaths; TotSkips += Summary.Skips; TotMulti += Summary.MultiTargets;
+			TotNested += Summary.NestedHits; TotEmpty += Summary.EmptyHands; TotJudge += Summary.Judgments; TotRecov += Summary.Recoveries;
 		}
 	}
 
-	const int32 TruncatedByStepCapCount = GroupATruncatedCount + GroupBTruncatedCount;
+	AddInfo(FString::Printf(TEXT("原双席 30 局，终局 %d，截断 %d，装入 %d，离槽 %d"), OriginalFinished, 30 - OriginalFinished, OriginalEquips, OriginalRemovals));
+	AddInfo(FString::Printf(TEXT("原双席挂起插牌%d，过期%d，错席%d"), OriginalPendingPlays, OriginalStale, OriginalWrongSeat));
+	TestTrue(TEXT("原双席非法操作确实命中"), OriginalPendingPlays > 0 && OriginalStale > 0 && OriginalWrongSeat > 0);
+	TestTrue(TEXT("原双席实际装卸"), OriginalEquips > 0 && OriginalRemovals > 0);
+	const int32 TruncatedTotal = GroupATruncatedCount + GroupBTruncatedCount;
 	TestEqual(TEXT("30 局总计 BudgetExceeded 必须为 0"), BudgetExceededCount, 0);
 	TestEqual(TEXT("30 局总计 DeadlockOrFault 必须为 0"), DeadlockOrFaultCount, 0);
 	TestEqual(TEXT("A 组前 20 局 TruncatedByStepCap 必须为 0"), GroupATruncatedCount, 0);
-	TestEqual(TEXT("四分列总计必须等于 30 局"), NormalOutcomeCount + TruncatedByStepCapCount + BudgetExceededCount + DeadlockOrFaultCount, 30);
+	TestEqual(TEXT("四分列总计必须等于 30 局"), NormalOutcomeCount + TruncatedTotal + BudgetExceededCount + DeadlockOrFaultCount, 30);
 
-	TestTrue(TEXT("必测探针：合法推进次数 > 0"), ProbeCounters.LegalProgressCount > 0);
-	TestTrue(TEXT("必测探针：过期序号次数 > 0"), ProbeCounters.StaleSeqProbeCount > 0);
-	TestTrue(TEXT("必测探针：错座位次数 > 0"), ProbeCounters.WrongSeatProbeCount > 0);
-	TestTrue(TEXT("必测探针：挂起中插牌次数 > 0"), ProbeCounters.PlayDuringPendingProbeCount > 0);
-	TestTrue(TEXT("必测探针：终局后操作次数 > 0"), ProbeCounters.PostOutcomeProbeCount > 0);
+	TestTrue(TEXT("必测探针：合法推进次数 > 0"), Probes.LegalProgressCount > 0);
+	TestTrue(TEXT("必测探针：过期序号次数 > 0"), Probes.StaleSeqProbeCount > 0);
+	TestTrue(TEXT("必测探针：错座位次数 > 0"), Probes.WrongSeatProbeCount > 0);
+	TestTrue(TEXT("错席结束出牌次数 > 0"), Probes.WrongEndPlayCount > 0);
+	AddInfo(FString::Printf(TEXT("错席结束出牌=%d"), Probes.WrongEndPlayCount));
+	TestTrue(TEXT("必测探针：挂起中插牌次数 > 0"), Probes.PlayDuringPendingProbeCount > 0);
+	TestTrue(TEXT("必测探针：终局后操作次数 > 0"), Probes.PostOutcomeProbeCount > 0);
+	TestTrue(TEXT("真实命中死亡/多目标/空手/判定机制"), TotDeaths > 0 && TotMulti > 0 && TotEmpty > 0 && TotJudge > 0);
 
 	AddInfo(FString::Printf(
-		TEXT("Step 19B 30局压测汇总：NormalOutcome=%d, TruncatedByStepCap=%d (GroupATruncated=%d, GroupBTruncated=%d), BudgetExceeded=%d, DeadlockOrFault=%d | Replay30=30/30 | Probes(Legal=%d, StaleSeq=%d, WrongSeat=%d, PendingPlay=%d, PostOutcome=%d)"),
-		NormalOutcomeCount,
-		TruncatedByStepCapCount,
-		GroupATruncatedCount,
-		GroupBTruncatedCount,
-		BudgetExceededCount,
-		DeadlockOrFaultCount,
-		ProbeCounters.LegalProgressCount,
-		ProbeCounters.StaleSeqProbeCount,
-		ProbeCounters.WrongSeatProbeCount,
-		ProbeCounters.PlayDuringPendingProbeCount,
-		ProbeCounters.PostOutcomeProbeCount));
+		TEXT("Step 19B 30局压测汇总：NormalOutcome=%d, TruncatedByStepCap=%d (GroupATruncated=%d, GroupBTruncated=%d), BudgetExceeded=%d, DeadlockOrFault=%d | Replay30=30/30 | Probes(Legal=%d, StaleSeq=%d, WrongSeat=%d, PendingPlay=%d, PostOutcome=%d) | Hits(Death=%d, Skip=%d, Multi=%d, Nested=%d, Empty=%d, Judge=%d, Recov=%d)"),
+		NormalOutcomeCount, TruncatedTotal, GroupATruncatedCount, GroupBTruncatedCount, BudgetExceededCount, DeadlockOrFaultCount,
+		Probes.LegalProgressCount, Probes.StaleSeqProbeCount, Probes.WrongSeatProbeCount, Probes.PlayDuringPendingProbeCount, Probes.PostOutcomeProbeCount,
+		TotDeaths, TotSkips, TotMulti, TotNested, TotEmpty, TotJudge, TotRecov));
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

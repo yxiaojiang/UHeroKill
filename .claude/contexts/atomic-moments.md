@@ -1,5 +1,7 @@
 # 原子时刻与新内核模块当前态
 
+2026-12-28 · M6 第 5 轮第二批 99 项已收口（[扩大定向 325/325](../../AutomationReports/Run_20261228_163349_91b769/index.json)，待确认进入第三批）。主树已拆旧 64 文件，隔离副本保留旧核（待第三批同步）。HKBattleFlowStartup、HKBattleFlowCardIO、HKBattleFlowAuth 负责正式装配、装备支付与来源同步。本批治本修复 5 处内核缺口：B191 技能判定取消本回合封锁（`SourceInstanceId` 透传与 `JudgeCancelTurnLock`）、B220/B274 门神重叠两刀独立沉鱼转移、B310 原生无懈逻辑底牌先入结算区再回收并触发响应方妙计且不覆盖行动方主动记录、`HKDecisionPolicy` 放弃夹带及分支窗目标席守卫、以及 `HKBattleFlowWindowStep` 仅在全部原候选均阵亡时按目标失效结清（对齐 M5 R9 契约）。详见[第二批收口报告](../../CRDocs/IMPLEMENTATION.md#第二批收口与扩大回归)与[99 项处置表](../../CRDocs/M6_R5_RECHECK.md#第二批-99-项处置汇总)。
+
 2026-12-26 · [009 第 2 轮已采纳](../../PlanDocs/HK-CORE-009/STATUS.md)，继续 007 路线 B-Clean。M1～M4 及跨阶段加固已验收（`37d3cdf`，376/376）。M5 第 9 轮按 [010](../../PlanDocs/HK-CORE-010/PROPOSAL.md) 独立 L2 复评通过，保留旧战斗入口与 174 项批准回归。
 
 [架构说明](../../docs/GameAtomicMoments.md) · [007 定稿](../../PlanDocs/HK-CORE-007/STATUS.md) · [006 目录](../../PlanDocs/HK-CORE-006/CATALOG.md) · [对象反查](../../PlanDocs/HK-CORE-006/MAPPING.md) · [174 测试迁移台账](../../PlanDocs/HK-CORE-007/TEST_MIGRATION_REGISTER.md) · [延期清单](../../CRDocs/DEFERRED.md)
@@ -12,4 +14,4 @@
 - **已通过并归档｜008 第二段**　`9000a89`，405/405。A6 来源授权与决斗逐轮复算、B1/B2 鸩杀射程和普通救援阵营、A7 监听白名单已验收。
 - **M5 已验收**　[第 7～9 轮归档](../../CRDocs/archive/2026-12-26_StepM5_第7至9轮整改与单机口径独立复审通过审核/INDEX.md)。本步覆盖来源与五处窗口、B3、B6～B10、拼点共同结算 S12/S13 和按席 M06/M07、B4 与借刀双局脱敏、有效花色、四象限、概率漏斗及 28C-10/11。
 - **交互复验**　S14 目标先猜，发动者手牌盲抽暂存后 S15 揭示，猜错独立伤 1，救回交目标、非终局死亡退发动者。009-R2-N1 舍身 S16/S17 核真实选择、非法分配后原序号重试、回收和耗尽、实际受益者与零中转。正式英雄复验按 [006 映射](../../PlanDocs/HK-CORE-006/MAPPING.md)分别归 32D、32I。
-- **延期边界**　D01～D03 已核销。D04 运行期（含[印与限次](seals.md)的 009-R2-N2）已在 M5 核销，两项 P2 见[延期清单](../../CRDocs/DEFERRED.md)，持久化归 M6，D05 归 39。M6 未启动。
+- **延期边界**　D01～D03 已核销。D04 运行期（含[印与限次](seals.md)的 009-R2-N2）已在 M5 核销，两项 P2 见[延期清单](../../CRDocs/DEFERRED.md)，持久化已在 M6 第 2 轮核销，D05 归 39。M6 第 5 轮整改中，详见[审查状态](../../CRDocs/STATUS.md)。

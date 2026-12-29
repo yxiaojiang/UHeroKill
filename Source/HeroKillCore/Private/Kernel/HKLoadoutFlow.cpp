@@ -26,7 +26,9 @@ bool FHKBattleFlowKernel::InitializeStartLoadouts(
 	OutRuntime.Reset();
 	if (Config.SeatLoadouts.IsEmpty())
 	{
-		return true;
+		// 即便没有英雄配装，装备授予的被动与转化仍须读取本局定义。
+		return OutRuntime.TryInitialize(Config.LoadoutCatalog, Config.SeatLoadouts, Config.Seats.Num(),
+			LocalRegistry, InOutLocalCommitSeq, OutError);
 	}
 	for (const TPair<int32, FHKSeatLoadoutConfig>& Pair : Config.SeatLoadouts)
 	{
@@ -201,6 +203,20 @@ bool FHKBattleFlowKernel::EvaluateLoadoutSkill(const FHKSourceInstance& Inst, in
 	{
 		OutReason = FString::Printf(TEXT("技能 %s 的目标不满足目标规则"), *Def.SkillId);
 		return false;
+	}
+	if (Def.Effects.Num() == 1)
+	{
+		const FString& Handler = Def.Effects[0].HandlerId;
+		const bool bSwap = Handler == TEXT("EFF_SWAP_HANDS");
+		if (bSwap || Handler == TEXT("EFF_GIVE_HAND"))
+		{
+			const int32 Count = Zones.GetHandCards(Inst.Spec.OwnerSeat).Num();
+			if (Count == 0 || !IsSeatAlive(TargetSeat) || (bSwap && Count != Zones.GetHandCards(TargetSeat).Num()))
+			{
+				OutReason = TEXT("转交须有手牌，整手交换须双方手牌非空且等量");
+				return false;
+			}
+		}
 	}
 	OutEffective.EffectBeneficiarySeat = (Def.TargetRule == TEXT("None") || TargetSeat == INDEX_NONE)
 		? Inst.Spec.OwnerSeat
@@ -550,6 +566,7 @@ void FHKBattleFlowKernel::FinishLoadoutEffects(FWindowContext& Window)
 		const bool bClosed = ProbRuntime.FinalizeDeferredEffect(Key, Window.bLoadoutApplied, Error);
 		checkf(bClosed, TEXT("配装判定键失效：%s"), *Error);
 	}
+	Window.bSkillApplied = Window.bLoadoutApplied;
 	Window.LoadoutQueue.Reset();
 	Window.LoadoutCursor = 0;
 	Window.RunningLoadoutSourceId = 0ULL;
@@ -568,7 +585,12 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
 	while (FWindowContext* Ctx = WindowPool.Find(PoolIdx, PoolGen))
 	{
-		if (Ctx->LoadoutCursor >= Ctx->LoadoutQueue.Num() || !IsSeatAlive(Ctx->LoadoutQueue[Ctx->LoadoutCursor].OwnerSeat))
+		const auto* Next = Ctx->LoadoutQueue.IsValidIndex(Ctx->LoadoutCursor) ? &Ctx->LoadoutQueue[Ctx->LoadoutCursor] : nullptr;
+		// B289 只允许自减后的这一项在非终局继续，不能放行其他持有者已死亡的效果。
+		const bool bContinueAfterLoss = Next && Next->Effect.HandlerId == TEXT("EFF_DEAL_DAMAGE")
+			&& Ctx->LoadoutCursor == 1 && Ctx->LoadoutQueue[0].Effect.HandlerId == TEXT("EFF_LOSE_HP")
+			&& GetProfile(Next->OwnerSeat).bHasB289SingleTargetExempt;
+		if (!Next || (!IsSeatAlive(Next->OwnerSeat) && !bContinueAfterLoss))
 		{
 			FinishLoadoutEffects(*Ctx);
 			return true;
@@ -596,7 +618,49 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 			}
 		}
 		bool bExecuted = true;
-		if (Item.Effect.HandlerId == TEXT("EFF_DRAW_CARDS"))
+		if (Item.Effect.HandlerId == TEXT("EFF_GIVE_HAND") || Item.Effect.HandlerId == TEXT("EFF_SWAP_HANDS"))
+		{
+			const bool bSwap = Item.Effect.HandlerId == TEXT("EFF_SWAP_HANDS");
+			const auto& Hand = Zones.GetHandCards(Item.OwnerSeat);
+			const auto& Other = Zones.GetHandCards(Item.EffectSeat);
+			if (Hand.IsEmpty() || (bSwap && Hand.Num() != Other.Num())) continue;
+			FHKCardMoveWriteInput Move;
+			Move.BattleId = BattleId;
+			Move.RootEventId = CurrentRootEventId;
+			Move.ParentEventId = WindowEventId;
+			Move.EventId = NextEventId++;
+			Move.BusinessBatchId = NextBatchId++;
+			Move.CommitSeq = NextCommitSeq++;
+			Move.ActorSeat = Item.OwnerSeat;
+			Move.TurnOwnerSeat = TurnOwnerSeat;
+			Move.Reason = bSwap ? EHKCardMoveReason::BatchSwap : EHKCardMoveReason::GiveGift;
+			Move.ReasonTag = Item.SkillId;
+			const auto From = FHeroKillCardLocation::MakeHand(Item.OwnerSeat);
+			const auto To = FHeroKillCardLocation::MakeHand(Item.EffectSeat);
+			for (int32 Id : Hand) Move.BatchRequest.Items.Add({Id, From, To});
+			if (bSwap)
+			{
+				for (int32 Id : Other) Move.BatchRequest.Items.Add({Id, To, From});
+			}
+			FHKCardMoveWriteResult Result;
+			bExecuted = CommitCardMove(MoveTemp(Move), true, Result, Error);
+		}
+		else if (Item.Effect.HandlerId == TEXT("EFF_LOSE_HP"))
+		{
+			bExecuted = LoseHpInternal(Item.OwnerSeat, HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("HpLoss"), 0), Item.SkillId, true, Error);
+		}
+		else if (Item.Effect.HandlerId == TEXT("EFF_DEAL_DAMAGE"))
+		{
+			FHKDamageInput Hit;
+			Hit.SourceSeat = Item.OwnerSeat;
+			Hit.TargetSeat = Item.EffectSeat;
+			Hit.BaseAmount = HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("Damage"), 0);
+			Hit.Category = EHKDamageCategory::IndependentSkill;
+			Hit.ParentEventId = WindowEventId;
+			uint64 Event = 0;
+			bExecuted = BeginDamageInternal(Hit, true, Event, Error);
+		}
+		else if (Item.Effect.HandlerId == TEXT("EFF_DRAW_CARDS"))
 		{
 			const int32 Count = HKLoadoutFlowInternal::GetIntParam(Item.Effect, TEXT("DrawCount"), 1);
 			if (Count > 0)
@@ -631,6 +695,22 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 			{
 				bExecuted = ExecuteRecoverHpInCurrentRoot(Item.EffectSeat, Heal, Item.SkillId, WindowEventId, Actual, Error);
 			}
+		}
+		else if (Item.Effect.HandlerId == TEXT("EFF_TRIGGER_TIMING"))
+		{
+			FString Timing;
+			bool bEmpty = false;
+			EHKAtomicMoment Child = EHKAtomicMoment::None;
+			const auto* Param = Item.Effect.Params.Find(TEXT("ChildTiming"));
+			if (!Param || !Param->TryGetString(Timing) || !FHKAtomicCatalog::TryParseBusinessTiming(Timing, Child, bEmpty, Error))
+			{
+				SealFault(EHKFaultCode::InternalWriteFailure, Item.SkillId, TEXT("非法子时点"));
+				return false;
+			}
+			auto Participants = Fact.Participants;
+			Participants.ActorSeat = Item.EffectSeat;
+			bExecuted = PublishSingleFact(Child, EHKUnitKind::PerOpportunity, Fact.FactId, Participants, 1,
+				Item.SkillId, WindowEventId, 0, 0, true, true, Error);
 		}
 		else if (Item.Effect.HandlerId == TEXT("EFF_MODIFY_DAMAGE"))
 		{

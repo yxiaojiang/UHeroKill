@@ -96,6 +96,20 @@ namespace HKCardMoveWriteInternal
 				&& (Loc.Zone == EHeroKillCardZone::Hand || Loc.Zone == EHeroKillCardZone::Equipment);
 		};
 
+		if (Input.Reason == EHKCardMoveReason::EquipInstall || Input.Reason == EHKCardMoveReason::EquipReplace)
+		{
+			const auto& Items = Input.BatchRequest.Items;
+			const bool bReplace = Input.Reason == EHKCardMoveReason::EquipReplace;
+			if (Meta.bIsZeroBacking || Items.Num() != (bReplace ? 2 : 1) || Meta.OrderedBackingCardIds.Num() != 1
+				|| Items.Last().EntityCardId != Meta.OrderedBackingCardIds[0]
+				|| Items.Last().FromLocation != FHeroKillCardLocation::MakeHand(Input.ActorSeat)
+				|| Items.Last().ToLocation.Zone != EHeroKillCardZone::Equipment || Items.Last().ToLocation.OwnerSeat != Input.ActorSeat
+				|| (bReplace && (Items[0].FromLocation != Items.Last().ToLocation || Items[0].ToLocation.Zone != EHeroKillCardZone::DiscardPile)))
+			{
+				OutError = TEXT("装备底牌与同槽移牌批次不一致");
+				return false;
+			}
+		}
 		if (Meta.bIsZeroBacking)
 		{
 			if (!Meta.OrderedBackingCardIds.IsEmpty() || Meta.SourceKey.IsEmpty())
@@ -161,7 +175,8 @@ namespace HKCardMoveWriteInternal
 		}
 
 		EHKAtomicMoment LogicalMoment = EHKAtomicMoment::None;
-		if (Input.Reason == EHKCardMoveReason::UseCard) LogicalMoment = EHKAtomicMoment::C03;
+		if (Input.Reason == EHKCardMoveReason::UseCard || Input.Reason == EHKCardMoveReason::EquipInstall
+			|| Input.Reason == EHKCardMoveReason::EquipReplace) LogicalMoment = EHKAtomicMoment::C03;
 		else if (Input.Reason == EHKCardMoveReason::RespondCard) LogicalMoment = EHKAtomicMoment::C05;
 		else if (Input.Reason == EHKCardMoveReason::ProvideCard) LogicalMoment = EHKAtomicMoment::C06;
 		else if (Input.Reason == EHKCardMoveReason::CostPayment) LogicalMoment = EHKAtomicMoment::C09;
@@ -186,6 +201,7 @@ namespace HKCardMoveWriteInternal
 			Draft.BackingCardIds = Meta.OrderedBackingCardIds;
 			Draft.EntityCardIds = Meta.OrderedBackingCardIds;
 			Draft.bIsVirtualCard = Meta.bIsConversion || Meta.bIsImitation || Meta.bIsZeroBacking;
+			Draft.bIsImitation = Meta.bIsImitation;
 			Draft.Amount = Meta.OrderedBackingCardIds.Num();
 			FHKAtomicFactRecord Frozen;
 			if (!FHKAtomicFactBuilder::TryBuildBusinessFact(Draft, Frozen, OutError))

@@ -1,6 +1,6 @@
 // 版权与工程归属：HeroKill
 // 职责：提供 M1 最小骨架试点的声明式脚本测试工具、完整状态快照比对、因果树闭合校验与 B437 隔离配置构造器。
-// 依赖：HeroKillCore/Public/Kernel/*、HeroKillBattle.h 与 UE Core。仅在 Editor 测试模块使用。
+// 依赖：HeroKillCore/Public/Kernel/*、HeroKillPlayerState.h 与 UE Core。仅在 Editor 测试模块使用。
 // 生命周期边界：纯头文件测试夹具，不进入正式运行包。
 
 #pragma once
@@ -11,7 +11,7 @@
 #include "HAL/PlatformTime.h"
 #include "UObject/UObjectArray.h"
 #include "Kernel/HKCombatKernel.h"
-#include "Battle/HeroKillBattle.h"
+#include "Players/HeroKillPlayerState.h"
 
 namespace HeroKillKernelPilotTestInternal
 {

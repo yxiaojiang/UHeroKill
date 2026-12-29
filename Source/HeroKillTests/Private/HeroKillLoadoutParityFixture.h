@@ -11,7 +11,7 @@
 namespace HKLoadoutParity
 {
 	/** 复制开局请求：体力、牌表、种子、技能、主辅印与印槽逐字段照搬。SeatCount 大于 2 时补无配装的敌方席位。 */
-	inline FHKBattleFlowStartConfig MakeConfig(const FHeroKillBattleStartRequest& Req, bool bStartInPlay, int32 SeatCount = 2)
+	inline FHKBattleFlowStartConfig MakeConfig(const FHKLoadoutTestRequest& Req, bool bStartInPlay, int32 SeatCount = 2)
 	{
 		FHKBattleFlowStartConfig Cfg;
 		Cfg.BattleId = Req.BattleId;

@@ -370,3 +370,56 @@ FHKSealEffectiveSnapshot FHKBattleFlowKernel::ResolveSeatSkillSnapshot(
 	return SealLinkage.ResolveEffectiveSnapshot(
 		OwnerSeat, SkillId, BaseLimitPerTurn, BaseCostDiscardCount, bIsMandatorySkill, Registry);
 }
+
+
+FHKAuraTotals FHKBattleFlowKernel::GetAura(int32 Seat, const TSet<int32>& Excluded) const
+{
+	FHKAuraTotals Result;
+	if (!IsSeatAlive(Seat)) return Result;
+	for (const auto& Source : Registry.GetAllInstances())
+	{
+		if (Source.Spec.OwnerSeat != Seat || Source.Spec.Channel != EHKSourceChannel::Aura
+			|| !Source.bActive || !Source.bOwnerAlive || !Source.DisableTokens.IsEmpty()) continue;
+		if (Source.Spec.Category == EHKSourceCategory::Equipment)
+		{
+			bool bRemoved = false;
+			for (int32 Id : Excluded)
+			{
+				const auto* Bound = EquipBoundSourceIdsByEntityId.Find(Id);
+				if (Bound && Bound->Contains(Source.SourceInstanceId)) bRemoved = true;
+			}
+			if (bRemoved) continue;
+		}
+		const auto* Def = LoadoutRuntime.FindSkillDefinition(Source.Spec.SkillId);
+		if (!Def || !Def->bEnabled || Def->TriggerMode != EHeroKillSkillTriggerMode::Passive) continue;
+		for (const auto& Effect : Def->Effects)
+		{
+			auto Read = [&Effect](const TCHAR* Name)
+			{
+				int32 Value = 0;
+				if (const auto* Param = Effect.Params.Find(Name)) Param->TryGetInt(Value);
+				return Value;
+			};
+			if (Effect.HandlerId == TEXT("EFF_AURA_ATTACK_RANGE")) Result.Range += Read(TEXT("AttackRangeDelta"));
+			else if (Effect.HandlerId == TEXT("EFF_AURA_DISTANCE_OFFSET"))
+			{
+				Result.Offensive += Read(TEXT("OffensiveDelta"));
+				Result.Defensive += Read(TEXT("DefensiveDelta"));
+			}
+			else if (Effect.HandlerId == TEXT("EFF_AURA_HAND_LIMIT")) Result.HandLimit += Read(TEXT("HandLimitDelta"));
+			else if (Effect.HandlerId == TEXT("EFF_AURA_STRIKE_LIMIT")) Result.Strikes += Read(TEXT("StrikeLimitDelta"));
+			else if (Effect.HandlerId == TEXT("EFF_AURA_DAMAGE_MOD"))
+			{
+				Result.DealDamage += Read(TEXT("DealDamageDelta"));
+				Result.TakeDamage += Read(TEXT("TakeDamageDelta"));
+			}
+			else if (Effect.HandlerId == TEXT("EFF_AURA_IGNORE_ARMOR")) Result.bIgnoreArmor = true;
+		}
+	}
+	return Result;
+}
+
+int32 FHKBattleFlowKernel::GetHandLimit(int32 Seat) const
+{
+	return IsSeatAlive(Seat) ? FMath::Max(0, Players[Seat].CurrentHp + GetAura(Seat).HandLimit) : 0;
+}

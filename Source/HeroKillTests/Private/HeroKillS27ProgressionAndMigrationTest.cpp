@@ -4,15 +4,13 @@
 // 生命周期边界：所有测试均在 Saved/TempS27Tests 隔离目录运行，绝不触碰真实 %LOCALAPPDATA%\HeroKill。
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
+#include "HeroKillLoadoutParityFixture.h"
 #include "HeroKillPureV1TestFixture.h"
-#include "HeroKillS21Fixture.h"
 #include "HeroKillS27TestFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Seals/HeroKillSingleHeroLoadout.h"
-#include "Skills/HeroKillSkillExecutor.h"
 #include "Storage/HeroKillLoadoutValidator.h"
 #include "Storage/HeroKillProgressionService.h"
 #include "Storage/HeroKillStorageService.h"
@@ -75,8 +73,17 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 	const auto AiL10 = FHeroKillProgressionService::ValidateAiVirtualLoadout(TEXT("HERO_S27_A"), 5, 10, OfficialL10, Snap);
 	const auto DataL10 = FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Official, TEXT("HERO_S27_A"), 5, 10, OfficialL10, Snap);
 	const auto PersistL10 = Prog.EquipSealToHero(TEXT("HERO_S27_A"), EHeroKillSealCategory::Support, 0, OfficialSupInst, Snap, true);
-	FHeroKillBattle OfficialBattle;
-	const bool bStartedL10 = OfficialBattle.TryStart(MakeS27BattleRequest(Snap, EHeroKillLoadoutMode::Official, 5, 10, OfficialL10), Err);
+	auto MakeS27KernelCfg = [](const FHeroKillGameDataSnapshot& InSnap, EHeroKillLoadoutMode Mode, int32 Star, int32 Lv, const TArray<FHeroKillSealSlot>& Slots)
+	{
+		FHeroKillGameDataSnapshot CopySnap = InSnap;
+		if (FHeroKillSkillDefinition* Sk = CopySnap.SkillsById.Find(TEXT("SKILL_INNATE_A")))
+		{
+			Sk->ListenTiming = TEXT("OnPhaseStart");
+		}
+		return HKLoadoutParity::MakeConfig(MakeS27BattleRequest(CopySnap, Mode, Star, Lv, Slots), false);
+	};
+	FHKBattleFlowKernel OfficialBattle;
+	const bool bStartedL10 = OfficialBattle.TryStart(MakeS27KernelCfg(Snap, EHeroKillLoadoutMode::Official, 5, 10, OfficialL10), Err);
 	TestTrue(TEXT("正式 Core 预览通过 10 级独立辅印且激活"), CoreL10.bValid && CoreL10.ActiveSupportModifierCount == 1 && CoreL10.BindingDiagnostics.IsEmpty());
 	TestTrue(TEXT("正式 AI 预检通过 10 级辅印"), AiL10.bValid);
 	TestTrue(TEXT("正式 Data 预检通过 10 级辅印"), DataL10.bValid);
@@ -86,29 +93,29 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 	// 3. 正式模式无主印时，独立辅印实际触发并应用正式万分比阈值（1000 + 3900 = 4900）
 	if (bStartedL10)
 	{
-		TestTrue(TEXT("无主印正式局对局绑定诊断为空"), OfficialBattle.GetSealBindingDiagnostics(0).IsEmpty());
+		TestTrue(TEXT("无主印正式局对局绑定诊断为空"), OfficialBattle.GetSeatLoadoutDiagnostics(0).IsEmpty());
 		const int32 HandBefore = OfficialBattle.GetZones().GetHandCards(0).Num();
-		if (TestTrue(TEXT("推进至出牌阶段"), HeroKillS21TestInternal::AdvanceToPlay(OfficialBattle, Err)))
+		if (TestTrue(TEXT("推进至技能确认窗口"), HKLoadoutParity::AdvanceToSkillAsk(OfficialBattle, Err)))
 		{
-			FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(OfficialBattle, EHeroKillPermyriadForce::Success);
-			TestTrue(TEXT("触发自带技能监听时点"), FHeroKillSkillExecutor::TryTriggerTiming(OfficialBattle, TEXT("OnS27OfficialTest"), true, 0, {}, Err));
-			TestTrue(TEXT("确认发动自带技能"), HeroKillS21TestInternal::SubmitSimpleResponse(OfficialBattle, TEXT("Activate"), Err));
-			if (TestTrue(TEXT("产生执行日志"), !OfficialBattle.GetSkillExecutionLog().IsEmpty()))
+			OfficialBattle.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+			TestTrue(TEXT("确认发动自带技能"), OfficialBattle.SubmitDecision(HKLoadoutParity::Reply(OfficialBattle, true), Err));
+			if (TestTrue(TEXT("产生执行日志"), !OfficialBattle.GetProbabilityRuntime().GetRecords().IsEmpty()))
 			{
-				const FHeroKillSkillExecutionRecord& Rec = OfficialBattle.GetSkillExecutionLog().Last();
+				const FHKProbJudgmentRecord& Rec = OfficialBattle.GetProbabilityRuntime().GetRecords().Last();
 				TestEqual(TEXT("正式模式实际阈值应用公式 1000+3900=4900"), Rec.FinalThreshold, 4900);
 				TestTrue(TEXT("锁定修正日志包含 MOD_OFF_ACT_PROB"), FString::Join(Rec.LockedModifierLog, TEXT(" ")).Contains(TEXT("MOD_OFF_ACT_PROB")));
 			}
+			TestTrue(TEXT("推进至出牌阶段"), HKLoadoutParity::AdvanceToPlay(OfficialBattle, Err));
 			TestEqual(TEXT("独立辅印辅助触发后额外摸 1 牌"), OfficialBattle.GetZones().GetHandCards(0).Num(), HandBefore + 2);
 		}
 	}
 
 	// 4. 负例四入口一致拒绝（原生专属、重自带技能、跨星同种叠装、超等级辅印）
 	const TArray<FHeroKillSealSlot> ExSlots = { { EHeroKillSealCategory::Main, 0, TEXT("MSEAL_EX"), 1 } };
-	FHeroKillBattle BadBattle;
+	FHKBattleFlowKernel BadBattle;
 	const auto ExReport = FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Official, TEXT("HERO_S27_A"), 5, 10, ExSlots, Snap);
 	TestFalse(TEXT("正式 Data 拒绝原生专属"), ExReport.bValid);
-	TestFalse(TEXT("正式 TryStart 拒绝原生专属"), BadBattle.TryStart(MakeS27BattleRequest(Snap, EHeroKillLoadoutMode::Official, 5, 10, ExSlots), Err));
+	TestFalse(TEXT("正式 TryStart 拒绝原生专属"), BadBattle.TryStart(MakeS27KernelCfg(Snap, EHeroKillLoadoutMode::Official, 5, 10, ExSlots), Err));
 	TestEqual(TEXT("专属错误码"), ExReport.SlotIssues[0].IssueCode, FString(TEXT("InnateExclusiveForbidden")));
 
 	const TArray<FHeroKillSealSlot> DupInnate = { { EHeroKillSealCategory::Main, 0, TEXT("MSEAL_DUP_INNATE"), 1 } };
@@ -116,7 +123,7 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 		FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Official, TEXT("HERO_S27_A"), 5, 10, DupInnate, Snap).SlotIssues[0].IssueCode,
 		FString(TEXT("DuplicateInnateSkill")));
 	TestFalse(TEXT("持久化写入拒绝重自带技能主印"), Prog.EquipSealToHero(TEXT("HERO_S27_A"), EHeroKillSealCategory::Main, 0, DupInnateInst, Snap, true).bSuccess);
-	TestFalse(TEXT("TryStart 拒绝重自带技能主印"), BadBattle.TryStart(MakeS27BattleRequest(Snap, EHeroKillLoadoutMode::Official, 5, 10, DupInnate), Err));
+	TestFalse(TEXT("TryStart 拒绝重自带技能主印"), BadBattle.TryStart(MakeS27KernelCfg(Snap, EHeroKillLoadoutMode::Official, 5, 10, DupInnate), Err));
 
 	TestTrue(TEXT("清空原辅槽0后装入1星杀之贪"), Prog.DetachSealFromHero(TEXT("HERO_S27_A"), EHeroKillSealCategory::Support, 0, true).bSuccess);
 	TestTrue(TEXT("持久化装入1星杀之贪"), Prog.EquipSealToHero(TEXT("HERO_S27_A"), EHeroKillSealCategory::Support, 0, Greed1Inst, Snap, true).bSuccess);
@@ -128,7 +135,7 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("拒绝跨星同种叠装"),
 		FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Official, TEXT("HERO_S27_A"), 5, 10, CrossStarDup, Snap).SlotIssues[0].IssueCode,
 		FString(TEXT("DuplicateSupportSealKind")));
-	TestFalse(TEXT("TryStart 拒绝跨星同种叠装"), BadBattle.TryStart(MakeS27BattleRequest(Snap, EHeroKillLoadoutMode::Official, 5, 10, CrossStarDup), Err));
+	TestFalse(TEXT("TryStart 拒绝跨星同种叠装"), BadBattle.TryStart(MakeS27KernelCfg(Snap, EHeroKillLoadoutMode::Official, 5, 10, CrossStarDup), Err));
 
 	const TArray<FHeroKillSealSlot> OverLv = { { EHeroKillSealCategory::Support, 0, TEXT("SSEAL_GREED_1"), 12 } };
 	TestEqual(TEXT("拒绝超英雄等级辅印"),
@@ -146,10 +153,10 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 		ScopeSnap.SupportSealsById.Add(GlobalSup.SealId, GlobalSup);
 		const TArray<FHeroKillSealSlot> GlobalSlots = { { EHeroKillSealCategory::Support, 0, TEXT("SSEAL_GLOBAL_NO_SRC"), 1 } };
 		const auto GlobalPreview = FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Official, TEXT("HERO_S27_A"), 2, 1, GlobalSlots, ScopeSnap);
-		FHeroKillBattle GlobalBattle;
-		if (!TestTrue(TEXT("无来源 Global 辅印演示开局成功"), GlobalBattle.TryStart(MakeS27BattleRequest(ScopeSnap, EHeroKillLoadoutMode::Official, 2, 1, GlobalSlots), Err))) return false;
+		FHKBattleFlowKernel GlobalBattle;
+		if (!TestTrue(TEXT("无来源 Global 辅印演示开局成功"), GlobalBattle.TryStart(MakeS27KernelCfg(ScopeSnap, EHeroKillLoadoutMode::Official, 2, 1, GlobalSlots), Err))) return false;
 		TestEqual(TEXT("Global 无实际来源时预览必须报告 1 条诊断"), GlobalPreview.BindingDiagnostics.Num(), 1);
-		TestEqual(TEXT("Global 无实际来源时对局同样报告 1 条诊断"), GlobalBattle.GetSealBindingDiagnostics(0).Num(), 1);
+		TestEqual(TEXT("Global 无实际来源时对局同样报告 1 条诊断"), GlobalBattle.GetSeatLoadoutDiagnostics(0).Num(), 1);
 		if (GlobalPreview.BindingDiagnostics.Num() == 1)
 		{
 			TestEqual(TEXT("Global 预览给出上下文依赖诊断"), GlobalPreview.BindingDiagnostics[0].Reason, FString(TEXT("Inactive: GlobalSourceContextRequired")));
@@ -161,11 +168,11 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 			{ EHeroKillSealCategory::Support, 0, TEXT("SSEAL_GLOBAL_NO_SRC"), 1 }
 		};
 		const auto GlobalOkPreview = FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Official, TEXT("HERO_S27_A"), 3, 1, GlobalWithMain, ScopeSnap);
-		FHeroKillBattle GlobalOkBattle;
+		FHKBattleFlowKernel GlobalOkBattle;
 		TestTrue(TEXT("Global 有本将主印来源时预览零诊断"), GlobalOkPreview.bValid && GlobalOkPreview.BindingDiagnostics.IsEmpty());
 		TestTrue(TEXT("Global 有本将主印来源时对局零诊断"),
-			GlobalOkBattle.TryStart(MakeS27BattleRequest(ScopeSnap, EHeroKillLoadoutMode::Official, 3, 1, GlobalWithMain), Err)
-			&& GlobalOkBattle.GetSealBindingDiagnostics(0).IsEmpty());
+			GlobalOkBattle.TryStart(MakeS27KernelCfg(ScopeSnap, EHeroKillLoadoutMode::Official, 3, 1, GlobalWithMain), Err)
+			&& GlobalOkBattle.GetSeatLoadoutDiagnostics(0).IsEmpty());
 
 		// Target 作用域在单将预览无目标上下文时给出 TargetContextRequired；目标定义不存在时给出 TargetSkillMissing
 		const TArray<FHeroKillSealSlot> TargetSlots = { { EHeroKillSealCategory::Support, 0, TEXT("SSEAL_GREED_1"), 1 } };
@@ -205,9 +212,9 @@ bool FHeroKillS27DualModeSingleHeroTest::RunTest(const FString& Parameters)
 	UnsupSnap.SupportSealsById.Add(UnsupSeal.SealId, UnsupSeal);
 	const TArray<FHeroKillSealSlot> UnsupSlots = { { EHeroKillSealCategory::Support, 0, TEXT("SSEAL_UNSUP_NUM"), 1 } };
 	const auto PreviewUnsup = FHeroKillLoadoutValidator::ValidateSingleHero(EHeroKillLoadoutMode::Demo, TEXT("HERO_S27_A"), 1, 1, UnsupSlots, UnsupSnap);
-	FHeroKillBattle UnsupBattle;
-	if (!TestTrue(TEXT("含未消费数值参数演示局开局成功"), UnsupBattle.TryStart(MakeS27BattleRequest(UnsupSnap, EHeroKillLoadoutMode::Demo, 1, 1, UnsupSlots), Err))) return false;
-	const auto BattleUnsupDiags = UnsupBattle.GetSealBindingDiagnostics(0);
+	FHKBattleFlowKernel UnsupBattle;
+	if (!TestTrue(TEXT("含未消费数值参数演示局开局成功"), UnsupBattle.TryStart(MakeS27KernelCfg(UnsupSnap, EHeroKillLoadoutMode::Demo, 1, 1, UnsupSlots), Err))) return false;
+	const auto BattleUnsupDiags = UnsupBattle.GetSeatLoadoutDiagnostics(0);
 	TestEqual(TEXT("单将预览报告 1 条 UnsupportedNumericParam"), PreviewUnsup.BindingDiagnostics.Num(), 1);
 	TestEqual(TEXT("对局绑定诊断数量一致"), BattleUnsupDiags.Num(), 1);
 	if (PreviewUnsup.BindingDiagnostics.Num() == 1 && BattleUnsupDiags.Num() == 1)

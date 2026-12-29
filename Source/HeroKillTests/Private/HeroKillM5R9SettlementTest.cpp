@@ -42,7 +42,7 @@ bool FHKM5TargetQuota::RunTest(const FString& Parameters)
 		Skill.LimitPerMatch = 0;
 		Skill.CountPolicy = EHeroKillSkillCountPolicy::OnActivate;
 
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { SkillId }, {}, { { SkillId, Skill } });
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { SkillId }, {}, { { SkillId, Skill } });
 
 		Req.Seat1Hero.SupportSealSlotCount = 1;
 		auto Aux = MakeIntSeal(TEXT("SUP_Q"), SkillId, EHeroKillSealModifierKind::QuotaCostCondition,

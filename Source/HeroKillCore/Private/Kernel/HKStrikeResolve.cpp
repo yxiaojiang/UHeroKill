@@ -1,4 +1,4 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：处理攻击目标、防御及应答，依赖战斗内核帧与来源状态，随攻击帧结清。
 // 依赖：HKBattleFlowKernel.h、HKPrecheckService.h。
 // 生命周期边界：纯 C++ 隔离战斗内核编译单元，热路径零 UObject、零浮点、零 I/O。
@@ -24,67 +24,6 @@ namespace HKStrikeFlowInternal
 	}
 }
 
-void FHKBattleFlowKernel::LockStrikeTargetSnapshots(FStrikeContext& Ctx)
-{
-	Ctx.Targets.Reset();
-	const FHKSeatCombatProfile AttProfile = GetProfile(Ctx.Input.AttackerSeat);
-	for (int32 Seat : Ctx.Input.TargetSeats)
-	{
-		FHKStrikeTargetItem Item;
-		Item.TargetItemId = NextTargetItemId++;
-		Item.OriginalTargetSeat = Seat;
-		Item.CurrentTargetSeat = Seat;
-		Item.TransferVisitedSeats.Add(Seat);
-		Item.RequiredDodgeCount = Ctx.Input.bIsThreeAxe ? 2 : FMath::Max(1, Ctx.Input.RequiredDodgeCount);
-		Item.BaseDamage = Ctx.Input.bIsThreeAxe ? 2 : FMath::Max(1, Ctx.Input.BaseDamage);
-		Item.bIsThreeAxeStrike = Ctx.Input.bIsThreeAxe;
-		Item.bIgnoreArmor = Ctx.Input.bIgnoreArmor;
-		Item.bB289SurviveSourceDeath = Ctx.Input.bB289SingleTargetExempt;
-		// 首人响应前按指定时快照锁定所有目标的豹头结果，禁止轮到下一人时才读取其变化后的手牌数。
-		if (AttProfile.bHasBaoTouSnapshot && Zones.GetHandCards(Seat).Num() <= AttProfile.BaoTouHandThreshold)
-		{
-			Item.bSnapshotForceHit = true;
-		}
-		EvaluateStrikeTargetDefenseMarks(Ctx, Item);
-		Ctx.Targets.Add(MoveTemp(Item));
-	}
-	Ctx.bTargetsLocked = true;
-}
-
-void FHKBattleFlowKernel::EvaluateStrikeTargetDefenseMarks(FStrikeContext& Ctx, FHKStrikeTargetItem& Item)
-{
-	const FHKSeatCombatProfile AttProfile = GetProfile(Ctx.Input.AttackerSeat);
-	const FHKSeatCombatProfile TgtProfile = GetProfile(Item.CurrentTargetSeat);
-
-	Item.bPrecisionForceHit = false;
-	Item.bNegatedByColorShield = false;
-
-	// 强命优先序：豹头快照 / 按张强命（刺秦红/红杀反击）→ 精准 → 适用颜色盾（无色跳过双盾）。
-	const bool bAlreadyForceHit = Item.bSnapshotForceHit || Ctx.Input.bForceHitByCard;
-	if (bAlreadyForceHit)
-	{
-		return;
-	}
-	if (AttProfile.bHasPrecision)
-	{
-		if (AttProfile.bPrecisionSucceeds)
-		{
-			Item.bPrecisionForceHit = true;
-			return;
-		}
-	}
-	if (Ctx.EffectiveColor == EHeroKillCardColor::Red && TgtProfile.bHasRedStrikeShield)
-	{
-		Item.bNegatedByColorShield = true;
-	}
-	else if (Ctx.EffectiveColor == EHeroKillCardColor::Black && TgtProfile.bHasBlackStrikeShield)
-	{
-		Item.bNegatedByColorShield = true;
-	}
-	// 接入统一概率运行期：执行精准（先）与红/黑杀盾（后）的真实概率判定与批内条件推进。
-	EvaluateCombatStrikeDefenseProb(Ctx, Item, LastAttackEventId);
-}
-
 EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 {
 	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
@@ -102,14 +41,12 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
-
 	if (FrameStack[FrameIdx].bHasChildResult)
 	{
 		const uint64 ChildEv = FrameStack[FrameIdx].ChildResultEventId;
 		const bool bChildOk = FrameStack[FrameIdx].bChildSucceeded;
 		const int32 ChildVal = FrameStack[FrameIdx].ChildNumericValue;
 		FrameStack[FrameIdx].bHasChildResult = false;
-
 		if (Ctx->bWaitingArmorJudge && ChildEv == Ctx->ActiveArmorJudgeEventId)
 		{
 			Ctx->bWaitingArmorJudge = false;
@@ -182,18 +119,16 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			Ctx->FinishTarget(EHKStrikeTargetOutcome::HitDamaged);
 		}
 	}
-
-	while (!Ctx->bA02Dispatched && Ctx->A02Cursor < Ctx->Targets.Num())
+	if (!Ctx->bA02Dispatched && Ctx->A02Cursor < Ctx->Targets.Num())
 	{
-		const FHKStrikeTargetItem TItem = Ctx->Targets[Ctx->A02Cursor++];
+		Ctx->A02Cursor = Ctx->Targets.Num();
 		const int32 AttSeatVal = Ctx->Input.AttackerSeat;
 		const FString EffCardVal = Ctx->Input.EffectiveCardId;
 		FHKFactParticipants AP;
 		AP.ActorSeat = AttSeatVal;
-		AP.AffectedSeat = TItem.CurrentTargetSeat;
-		AP.TargetItemId = TItem.TargetItemId;
+		AP.AffectedSeat = Ctx->Targets.Num() == 1 ? Ctx->Targets[0].CurrentTargetSeat : INDEX_NONE;
 		FString A02Err;
-		if (!PublishSingleFact(EHKAtomicMoment::A02, EHKUnitKind::PerTargetItem, TItem.TargetItemId, AP, 1, EffCardVal, FrameParentId, FrameEventId, 0ULL, true, true, A02Err))
+		if (!PublishSingleFact(EHKAtomicMoment::A02, EHKUnitKind::PerCard, FrameEventId, AP, Ctx->Targets.Num(), EffCardVal, FrameParentId, FrameEventId, 0ULL, true, true, A02Err))
 		{
 			return EHKStepOutcome::Faulted;
 		}
@@ -203,44 +138,45 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx = StrikePool.Find(PoolIdx, PoolGen);
-		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
-	Ctx->bA02Dispatched = true;
-
-	while (Ctx->CurrentTargetIdx < Ctx->Targets.Num())
+	// 攻击号在首个目标进入防御前固定，追击与借刀各有独立攻击号。
+	if (!Ctx->bA02Dispatched)
 	{
-		FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
-
-		// 完全闪避已最终确定（未改判命中）时发布一次 A14，子树结清后再收束本目标。
-		if (Item.bFullDodgeLocked)
+		Ctx->bA02Dispatched = true;
+		FHKFactParticipants P;
+		P.ActorSeat = P.OriginalSourceSeat = Ctx->Input.AttackerSeat;
+		P.AffectedSeat = Ctx->Targets.Num() == 1 ? Ctx->Targets[0].CurrentTargetSeat : INDEX_NONE;
+		FString Error;
+		if (!PublishSingleFact(EHKAtomicMoment::A07, EHKUnitKind::PerCard, FrameEventId, P,
+			static_cast<int32>(Ctx->Input.UsageKind), Ctx->Input.EffectiveCardId,
+			FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+	}
+	while (true)
+	{
+		if (Ctx->TargetEndCursor < Ctx->CurrentTargetIdx)
 		{
-			if (!Item.bFullDodgeDispatched)
+			const auto& Finished = Ctx->Targets[Ctx->TargetEndCursor++];
+			if (Finished.bTargetStarted)
 			{
-				Item.bFullDodgeDispatched = true;
-				FHKFactParticipants DodgeP;
-				DodgeP.ActorSeat = Ctx->Input.AttackerSeat;
-				DodgeP.AffectedSeat = Item.CurrentTargetSeat;
-				DodgeP.TargetItemId = Item.TargetItemId;
-				FString DodgeErr;
-				if (!PublishSingleFact(EHKAtomicMoment::A14, EHKUnitKind::PerTargetItem, Item.TargetItemId, DodgeP, Item.ProvidedDodgeCount,
-					TEXT("StrikeFullyDodged"), FrameParentId, FrameEventId, 0ULL, true, true, DodgeErr))
-				{
-					return EHKStepOutcome::Faulted;
-				}
-				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
-				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-				if (HasPushedChildAbove(FrameIdx, FrameEventId))
-				{
-					return EHKStepOutcome::PushedChild;
-				}
-				Ctx = StrikePool.Find(PoolIdx, PoolGen);
-				if (!Ctx) return EHKStepOutcome::Faulted;
+				FHKFactParticipants P;
+				P.ActorSeat = Ctx->Input.AttackerSeat;
+				P.AffectedSeat = Finished.CurrentTargetSeat;
+				P.TargetItemId = Finished.TargetItemId;
+				FString Error;
+				if (!PublishSingleFact(EHKAtomicMoment::C11, EHKUnitKind::PerTargetItem, P.TargetItemId, P,
+					1, Ctx->Input.EffectiveCardId, FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 			}
+		}
+		if (Ctx->CurrentTargetIdx >= Ctx->Targets.Num()) break;
+		FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
+		if (Item.bFullDodgeLocked && Item.bFullDodgeDispatched)
+		{
 			Ctx->FinishTarget(EHKStrikeTargetOutcome::FullyDodged);
 			continue;
 		}
-
 		if (!IsSeatAlive(Ctx->Input.AttackerSeat) && !Item.bB289SurviveSourceDeath)
 		{
 			Ctx->FinishTarget(EHKStrikeTargetOutcome::SkippedByRule);
@@ -251,7 +187,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			Ctx->FinishTarget(EHKStrikeTargetOutcome::SkippedByRule);
 			continue;
 		}
-
 		if (!Item.bMenShenChecked)
 		{
 			Item.bMenShenChecked = true;
@@ -272,15 +207,50 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			}
 			if (MenShenSeat != INDEX_NONE)
 			{
+				Ctx->LastSpecifiedSeat = Item.CurrentTargetSeat;
 				Item.CurrentTargetSeat = MenShenSeat;
 				Item.TransferVisitedSeats.Add(MenShenSeat);
 				const FHKSeatCombatProfile AttProfile = GetProfile(Ctx->Input.AttackerSeat);
 				Item.bSnapshotForceHit = (AttProfile.bHasBaoTouSnapshot && Zones.GetHandCards(MenShenSeat).Num() <= AttProfile.BaoTouHandThreshold);
 				EvaluateStrikeTargetDefenseMarks(*Ctx, Item);
 				ExecutionLog.Add(FString::Printf(TEXT("MenShenMandatoryTakeover:Item=%llu:NewTarget=%d"), Item.TargetItemId, MenShenSeat));
+				continue;
 			}
 		}
-
+		if (Ctx->LastSpecifiedSeat != Item.CurrentTargetSeat)
+		{
+			const bool bChanged = Ctx->LastSpecifiedSeat != INDEX_NONE;
+			const auto Moment = bChanged && Ctx->LastChangedSeat != Item.CurrentTargetSeat
+				? EHKAtomicMoment::A05 : EHKAtomicMoment::A03;
+			if (Moment == EHKAtomicMoment::A05) Ctx->LastChangedSeat = Item.CurrentTargetSeat;
+			else Ctx->LastSpecifiedSeat = Item.CurrentTargetSeat;
+			FHKFactParticipants AP;
+			AP.ActorSeat = Ctx->Input.AttackerSeat;
+			AP.AffectedSeat = Item.CurrentTargetSeat;
+			AP.TargetItemId = Item.TargetItemId;
+			FString Error;
+			if (!PublishSingleFact(Moment, EHKUnitKind::PerTargetItem, Item.TargetItemId,
+				AP, 1, Ctx->Input.EffectiveCardId, FrameParentId, FrameEventId, 0ULL, true, true, Error))
+				return EHKStepOutcome::Faulted;
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			continue;
+		}
+		if (!Item.bTransferWindowPublished)
+		{
+			Item.bTransferWindowPublished = true;
+			FHKFactParticipants P;
+			P.ActorSeat = P.OriginalSourceSeat = Ctx->Input.AttackerSeat;
+			P.AffectedSeat = Item.CurrentTargetSeat;
+			P.TargetItemId = Item.TargetItemId;
+			FString Error;
+			if (!PublishSingleFact(EHKAtomicMoment::A04, EHKUnitKind::PerOpportunity, Item.TransferVisitedSeats.Num(),
+				P, 1, Ctx->Input.EffectiveCardId, FrameParentId, FrameEventId, 0, true, true, Error))
+				return EHKStepOutcome::Faulted;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			continue;
+		}
 		if (!Item.bChenYuChecked)
 		{
 			Item.bChenYuChecked = true;
@@ -292,19 +262,66 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			}
 		}
 
+		const bool bForceHit = Item.bSnapshotForceHit || Item.bPrecisionForceHit || Ctx->Input.bForceHitByCard;
+		EHKAtomicMoment Pending = EHKAtomicMoment::None;
+		int32 Amount = 1;
+		if (Item.bFullDodgeLocked)
+		{
+			Item.bFullDodgeDispatched = true;
+			Amount = Item.ProvidedDodgeCount;
+			Pending = EHKAtomicMoment::A14;
+		}
+		else if (!Item.bTargetStarted) { Item.bTargetStarted = true; Pending = EHKAtomicMoment::C10; }
+		else if (!Item.bTargetLockedPublished) { Item.bTargetLockedPublished = true; Pending = EHKAtomicMoment::A06; }
+		else if (!Item.bForceCheckPublished) { Item.bForceCheckPublished = true; Pending = EHKAtomicMoment::A08; }
+		else if (!bForceHit && !Item.bShieldCheckPublished) { Item.bShieldCheckPublished = true; Pending = EHKAtomicMoment::A09; }
+		else if (Item.bNegatedByColorShield && !Item.bShieldResultPublished) { Item.bShieldResultPublished = true; Pending = EHKAtomicMoment::A10; }
+		else if (Item.bNegatedByColorShield && !Item.bTargetNullified) { Item.bTargetNullified = true; Pending = EHKAtomicMoment::C12; }
+		else if (!bForceHit && !Item.bNegatedByColorShield && !Item.bDefenseDeclared) { Item.bDefenseDeclared = true; Pending = EHKAtomicMoment::A18; }
+		else if (Item.DodgeProvided < Item.ProvidedDodgeCount) { Amount = ++Item.DodgeProvided; Pending = EHKAtomicMoment::A12; }
+		else if (Item.bDodgeFailed && !Item.bDodgeFailurePublished) { Item.bDodgeFailurePublished = true; Amount = Item.ProvidedDodgeCount; Pending = EHKAtomicMoment::A13; }
+		else if (!bForceHit && !Item.bNegatedByColorShield && Item.DodgeAsked < Item.RequiredDodgeCount && Item.DodgeAsked == Item.ProvidedDodgeCount)
+		{
+			Amount = ++Item.DodgeAsked;
+			Pending = EHKAtomicMoment::A11;
+		}
+		else if ((bForceHit || Item.bDodgeFailed) && !Item.bStrikeHitPublished)
+		{
+			Item.bStrikeHitPublished = true;
+			Pending = EHKAtomicMoment::A15;
+		}
+		else if (Item.bStrikeHitPublished && Ctx->Input.bEnablePreventReplace && !Item.bDamageReplacePublished)
+		{
+			Item.bDamageReplacePublished = true;
+			Pending = EHKAtomicMoment::A16;
+		}
+		if (Pending != EHKAtomicMoment::None)
+		{
+			FHKFactParticipants P;
+			P.ActorSeat = P.OriginalSourceSeat = Ctx->Input.AttackerSeat;
+			P.AffectedSeat = Item.CurrentTargetSeat;
+			if (Pending == EHKAtomicMoment::A11 || Pending == EHKAtomicMoment::A12 || Pending == EHKAtomicMoment::A13)
+				P.ResponderSeat = Item.CurrentTargetSeat;
+			P.TargetItemId = Item.TargetItemId;
+			FString Error;
+			const bool bDodge = Pending == EHKAtomicMoment::A11 || Pending == EHKAtomicMoment::A12;
+			if (!PublishSingleFact(Pending, bDodge ? EHKUnitKind::PerOpportunity : EHKUnitKind::PerTargetItem,
+				bDodge ? static_cast<uint64>(Amount) : Item.TargetItemId, P, Amount, Ctx->Input.EffectiveCardId,
+				FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			continue;
+		}
 		if (Item.bNegatedByColorShield)
 		{
 			ExecutionLog.Add(FString::Printf(TEXT("StrikeNegatedByShield:Item=%llu:Target=%d"), Item.TargetItemId, Item.CurrentTargetSeat));
 			Ctx->FinishTarget(EHKStrikeTargetOutcome::NegatedByShield);
 			continue;
 		}
-
-		const bool bForceHit = Item.bSnapshotForceHit || Item.bPrecisionForceHit || Ctx->Input.bForceHitByCard;
 		if (!bForceHit && Item.ProvidedDodgeCount < Item.RequiredDodgeCount)
 		{
 			Ctx->bWaitingDecision = true;
-			OpenFlowRequest(FrameEventId, Item.CurrentTargetSeat, EHKFlowRequestKind::StrikeDodge, true, TEXT("StrikeDodge"), {});
-			return EHKStepOutcome::WaitingInput;
+			return OpenResponseRequest(FrameEventId, Item.CurrentTargetSeat, EHKFlowRequestKind::StrikeDodge, TEXT("StrikeDodge"));
 		}
 
 		if (!bForceHit && Item.ProvidedDodgeCount >= Item.RequiredDodgeCount)
@@ -344,7 +361,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			Item.bFullDodgeLocked = true;
 			continue;
 		}
-		// 强化按每个有效命中目标（防伤替代之后、实伤之前）独立判定一次，原笔加伤。
 		if (!Item.bDamagePreventedLocked && !Item.bEmpowerProbEvaluated)
 		{
 			int32 EmpowerBonus = 0;
@@ -359,32 +375,12 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			}
 		}
 
-		if (!Item.bHitDispatched)
-		{
-			Item.bHitDispatched = true;
-			FHKFactParticipants HitP;
-			HitP.ActorSeat = Ctx->Input.AttackerSeat;
-			HitP.AffectedSeat = Item.CurrentTargetSeat;
-			HitP.TargetItemId = Item.TargetItemId;
-			FString HitErr;
-			if (!PublishSingleFact(EHKAtomicMoment::A07, EHKUnitKind::PerTargetItem, Item.TargetItemId, HitP, FinalDmg, TEXT("StrikeHit"), FrameParentId, FrameEventId, 0ULL, true, true, HitErr))
-			{
-				return EHKStepOutcome::Faulted;
-			}
-			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
-			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-			if (HasPushedChildAbove(FrameIdx, FrameEventId))
-			{
-				return EHKStepOutcome::PushedChild;
-			}
-			Ctx = StrikePool.Find(PoolIdx, PoolGen);
-			if (!Ctx) return EHKStepOutcome::Faulted;
-		}
 		FHKDamageInput DmgIn;
 		DmgIn.SourceSeat = Ctx->Input.AttackerSeat;
 		DmgIn.TargetSeat = Ctx->Targets[Ctx->CurrentTargetIdx].CurrentTargetSeat;
 		DmgIn.Category = EHKDamageCategory::Strike;
 		DmgIn.BaseAmount = FinalDmg;
+		DmgIn.bIgnoreArmor = Item.bIgnoreArmor;
 		DmgIn.BackingCardIds = Ctx->Input.BackingCardIds;
 		DmgIn.ParentEventId = FrameEventId;
 		uint64 DmgEvId = 0ULL;
@@ -417,6 +413,18 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 			return EHKStepOutcome::PushedChild;
 		}
 	}
+	while (!Ctx->bCardClosed)
+	{
+		const auto Moment = Ctx->bAttackClosed ? EHKAtomicMoment::C13 : EHKAtomicMoment::A17;
+		Ctx->bCardClosed = Ctx->bAttackClosed;
+		Ctx->bAttackClosed = true;
+		FHKFactParticipants P;
+		P.ActorSeat = Ctx->Input.AttackerSeat;
+		FString Error;
+		if (!PublishSingleFact(Moment, EHKUnitKind::PerCard, FrameEventId, P, Ctx->Targets.Num(),
+			Ctx->Input.EffectiveCardId, FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+	}
 	return EHKStepOutcome::Completed;
 }
 
@@ -447,7 +455,10 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			}
 			for (int32 idx = 0; idx < Ctx->Targets.Num(); ++idx)
 			{
-				if (idx != Ctx->CurrentTargetIdx && Ctx->Targets[idx].CurrentTargetSeat == NewTarget)
+				// B220/B274：禁止转入本牌原始目标或尚未结清的其他目标，但已结清的重叠项不影响下一项独立转移链。
+				const bool bOtherPending = (idx > Ctx->CurrentTargetIdx && Ctx->Targets[idx].CurrentTargetSeat == NewTarget);
+				const bool bOtherOriginal = (Ctx->Targets[idx].OriginalTargetSeat == NewTarget);
+				if (idx != Ctx->CurrentTargetIdx && (bOtherPending || bOtherOriginal))
 				{
 					OutError = TEXT("沉鱼禁止将目标转入本攻击已锁定的其他目标席位");
 					return false;
@@ -470,8 +481,9 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			}
 			int32 EffRange = 1; bool bUnlim = false; int32 RemQ = 0;
 			FHKPrecheckService::QueryAttackRangeAndStrikeQuota(Zones, EquipRulesByCardId, Sub.ResponderSeat, ExcludedPayCards, 1, 0, EffRange, bUnlim, RemQ);
-			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Sub.ResponderSeat, NewTarget, ExcludedPayCards);
-			if (Dist == INDEX_NONE || Dist > EffRange)
+			const int32 Dist = FHKPrecheckService::ComputeEffectiveDistance(Players, Zones, EquipRulesByCardId, Sub.ResponderSeat, NewTarget, ExcludedPayCards,
+				GetAura(Sub.ResponderSeat, ExcludedPayCards).Offensive + GetAura(NewTarget).Defensive);
+			if (Dist == INDEX_NONE || Dist > FMath::Max(1, EffRange + GetAura(Sub.ResponderSeat, ExcludedPayCards).Range))
 			{
 				OutError = TEXT("沉鱼模拟支付后新目标不在沉鱼发动者真实攻击范围内，保留原请求");
 				return false;
@@ -506,6 +518,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 
 			FHKStrikeTargetItem& LiveItem = Ctx->Targets[Ctx->CurrentTargetIdx];
 			LiveItem.CurrentTargetSeat = NewTarget;
+			LiveItem.bTransferWindowPublished = false;
 			LiveItem.bChenYuChecked = false;
 			LiveItem.TransferVisitedSeats.Add(NewTarget);
 			const FHKSeatCombatProfile AttProfile = GetProfile(Ctx->Input.AttackerSeat);
@@ -528,6 +541,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
+			Item.bDodgeFailed = true;
 			Item.RequiredDodgeCount = Item.ProvidedDodgeCount;
 			Item.bSnapshotForceHit = true;
 			return true;
@@ -605,7 +619,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			FHeroKillCardMoveItem MItem;
 			MItem.EntityCardId = DCard->EntityCardId;
 			MItem.FromLocation = DCard->Location;
-			MItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+			MItem.ToLocation = FHeroKillCardLocation::MakeSettlement(MoveIn.EventId);
 			MoveIn.BatchRequest.Items.Add(MItem);
 		}
 		MoveIn.LogicalCard = DodgeMeta;
@@ -711,8 +725,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 				}
 				return false;
 			}
-			// 追杀会向 StrikePool 申请槽位并可能扩容，必须按索引与世代重新获取上下文。
-			if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+				if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
 			{
 				RefCtx->Targets[RefCtx->CurrentTargetIdx].bFullDodgeLocked = true;
 			}

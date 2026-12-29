@@ -1,4 +1,4 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：逐行验收 28C-09 伤害、体力与生死事件矩阵（09.01～09.12，含 09.02 伤害类型及反击资格 A～E 五子案）。
 // 依赖：AutomationTest、HKBattleFlowKernel.h。
 // 生命周期边界：纯内存无头测试，不修改既有 174 项旧测试与 HeroKillBattle.h。
@@ -61,6 +61,12 @@ bool FHeroKillS28C09_01_Test::RunTest(const FString& Parameters)
 	TestEqual(TEXT("扣血一次共 2 点"), K.FindPlayer(2)->CurrentHp, 2);
 	TestEqual(TEXT("按次 H07 恰好 1 条"), K.CountFactsByMoment(EHKAtomicMoment::H07), 1);
 
+	const TArray<EHKAtomicMoment> Expected = {EHKAtomicMoment::H01, EHKAtomicMoment::H02, EHKAtomicMoment::H03,
+		EHKAtomicMoment::H06, EHKAtomicMoment::H07, EHKAtomicMoment::H08, EHKAtomicMoment::H09,
+		EHKAtomicMoment::H10, EHKAtomicMoment::H13, EHKAtomicMoment::H13, EHKAtomicMoment::H17};
+	TArray<EHKAtomicMoment> Actual;
+	for (const auto& Fact : K.GetPublishedFacts()) if (Fact.DamageId != 0) Actual.Add(Fact.Moment);
+	TestTrue(TEXT("创建、修正、受击、锁定、实伤、逐点减少、结清顺序"), Actual == Expected);
 	uint64 SharedDmgId = 0ULL;
 	int32 ExpandedH10Points = 0;
 	for (const FHKAtomicFactRecord& F : K.GetPublishedFacts())
@@ -114,6 +120,9 @@ bool FHeroKillS28C09_02_Test::RunTest(const FString& Parameters)
 	TestTrue(TEXT("防伤"), K.TryBeginDamage(PrevD, Ev, Err));
 	TestEqual(TEXT("零伤/防伤无实伤"), K.CountFactsByMoment(EHKAtomicMoment::H07), 0);
 
+	TestEqual(TEXT("防伤只有一次"), K.CountFactsByMoment(EHKAtomicMoment::H05), 1);
+	TestEqual(TEXT("防伤不锁定实伤"), K.CountFactsByMoment(EHKAtomicMoment::H06), 0);
+	TestEqual(TEXT("防伤无扣血事实"), K.CountFactsByMoment(EHKAtomicMoment::H13), 0);
 	// 2. 支付不能减至 0，合法支付减 1
 	TestFalse(TEXT("支付 4 点减至 0 被拒绝"), K.TryPayHp(0, 4, TEXT("PayTooMuch"), Err));
 	TestTrue(TEXT("合法支付 1 点"), K.TryPayHp(0, 1, TEXT("PayOne"), Err));
@@ -288,6 +297,13 @@ bool FHeroKillS28C09_05_Test::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("回至 1 血脱险"), K.FindPlayer(1)->CurrentHp, 1);
+	TestEqual(TEXT("求药前一次"), K.CountFactsByMoment(EHKAtomicMoment::L02), 1);
+	TestEqual(TEXT("两轮求药"), K.CountFactsByMoment(EHKAtomicMoment::L03), 2);
+	TestEqual(TEXT("三次询问"), K.CountFactsByMoment(EHKAtomicMoment::L04), 3);
+	TestEqual(TEXT("三次救援实际生效"), K.CountFactsByMoment(EHKAtomicMoment::L05), 3);
+	TestEqual(TEXT("两轮结束"), K.CountFactsByMoment(EHKAtomicMoment::L06), 2);
+	TestEqual(TEXT("一次脱险"), K.CountFactsByMoment(EHKAtomicMoment::L07), 1);
+	TestEqual(TEXT("无救援失败"), K.CountFactsByMoment(EHKAtomicMoment::L08), 0);
 	TestEqual(TEXT("脱险后恢复 H07 恰好一次"), K.CountFactsByMoment(EHKAtomicMoment::H07), 1);
 	return true;
 }
@@ -400,6 +416,15 @@ bool FHeroKillS28C09_08_Test::RunTest(const FString& Parameters)
 			FHKFlowDecisionSubmission No; No.BattleId = 9081ULL; No.RequestSeq = K.GetOpenRequest().RequestSeq; No.ResponderSeat = K.GetOpenRequest().ResponderSeat; No.Kind = K.GetOpenFlowRequestKind(); No.bAccept = false;
 			TestTrue(TEXT("放弃求药"), K.SubmitDecision(No, Err));
 		}
+		TestEqual(TEXT("专属移交一次"), K.CountFactsByMoment(EHKAtomicMoment::L10), 1);
+		TestEqual(TEXT("清区完成一次"), K.CountFactsByMoment(EHKAtomicMoment::L11), 1);
+		uint64 BeforeTransfer = 0, AfterCleanup = 0;
+		for (const auto& F : K.GetPublishedFacts())
+		{
+			if (F.Moment == EHKAtomicMoment::L10) BeforeTransfer = F.FactId;
+			if (F.Moment == EHKAtomicMoment::L11) AfterCleanup = F.FactId;
+		}
+		TestTrue(TEXT("先移交后清区"), BeforeTransfer && BeforeTransfer < AfterCleanup);
 		TestEqual(TEXT("非终局先专属交接给席 0"), K.GetZones().GetHandCards(0).Num(), S0Before + S1Before);
 		TestEqual(TEXT("死者手牌清空"), K.GetZones().GetHandCards(1).Num(), 0);
 	}
@@ -420,6 +445,8 @@ bool FHeroKillS28C09_08_Test::RunTest(const FString& Parameters)
 			TestTrue(TEXT("放弃求药"), K.SubmitDecision(No, Err));
 		}
 		TestEqual(TEXT("真人阵亡即判敌方胜"), K.GetOutcome(), EHKBattleOutcome::EnemyWin);
+		TestEqual(TEXT("终局无专属移交机会"), K.CountFactsByMoment(EHKAtomicMoment::L10), 0);
+		TestEqual(TEXT("终局无清区事实"), K.CountFactsByMoment(EHKAtomicMoment::L11), 0);
 		TestEqual(TEXT("终局停止专属交接"), K.GetZones().GetHandCards(1).Num(), S1Cards);
 		TestEqual(TEXT("终局冻结牌区不清余牌"), K.GetZones().GetHandCards(0).Num(), S0Cards);
 		TestEqual(TEXT("终局释放全部帧上下文"), K.GetActiveContextSlotCount(), 0);

@@ -1,9 +1,10 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：逐行验收 28C-08 攻击与防御事件矩阵（08.01～08.12），覆盖主动/响应杀、模拟支付、末手多目标、门神重叠与沉鱼豹头快照、强命/精准/色盾/鱼肠剑、双闪空手补摸、防具判定、三板斧、追杀/强行命中、B437防伤与B76/N2。
-// 依赖：AutomationTest、HKBattleFlowKernel.h。
+// 依赖：AutomationTest、HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
 // 生命周期边界：纯内存无头测试，不修改既有 174 项旧测试与 HeroKillBattle.h。
 
 #include "CoreMinimal.h"
+#include "HeroKillLoadoutParityFixture.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 
@@ -80,6 +81,40 @@ bool FHeroKillS28C08_01_Test::RunTest(const FString& Parameters)
 	TestTrue(TEXT("主动杀开启攻击链"), K.TryBeginStrike(ActIn, Ev1, Err));
 	TestEqual(TEXT("主动杀计额 1 次"), K.GetStrikesUsedThisTurn(), 1);
 	TestTrue(TEXT("打开出闪请求"), K.HasOpenRequest() && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::StrikeDodge);
+
+	Deck[1].Key = TEXT("CARD_DODGE");
+	auto Config = HeroKillS28C08Tests::MakeConfig(8011, 2, 1, Deck);
+	FHKFlowListenerSpec Wait;
+	Wait.Registration.OwnerSeat = 1;
+	Wait.Registration.SkillId = TEXT("SK_RESPONSE_WAIT");
+	Wait.Registration.HandlerId = TEXT("EFF_DRAW_CARDS");
+	Wait.Registration.ListenMoment = EHKAtomicMoment::C05;
+	Wait.Registration.SubscriptionRelation = EHKSubscriptionRelation::Actor;
+	Wait.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+	Wait.Action = EHKFlowListenerAction::DrawCards;
+	Wait.bAskConfirm = true;
+	Wait.IntParam = 1;
+	Config.Listeners.Add(Wait);
+	FHKBattleFlowKernel B;
+	if (!TestTrue(TEXT("响应结算局"), B.TryStart(Config, Err) && B.TryBeginStrike(ActIn, Ev1, Err))) return false;
+	auto Defend = HKLoadoutParity::Reply(B, true);
+	Defend.ChosenEntityCardId = 2;
+	if (!TestTrue(TEXT("交闪挂起"), B.SubmitDecision(Defend, Err) && B.HasOpenRequest()
+		&& B.GetOpenRequest().PromptKey == Wait.Registration.SkillId)) return false;
+	const auto* Response = B.GetPublishedFacts().FindByPredicate([](const auto& F){return F.Moment == EHKAtomicMoment::C05;});
+	if (!TestNotNull(TEXT("响应事实"), Response)) return false;
+	const uint64 ResponseEvent = Response->EventId;
+	TestTrue(TEXT("各自归属独立事件"), ResponseEvent != Ev1 && B.GetZones().GetSettlementCardsByEvent(ResponseEvent).Contains(2)
+		&& B.GetZones().GetSettlementCardsByEvent(Ev1).Contains(1));
+	TestFalse(TEXT("挂起时拒绝重复交闪"), B.SubmitDecision(Defend, Err));
+	TestTrue(TEXT("确认后恢复"), B.SubmitDecision(HKLoadoutParity::Reply(B, true), Err));
+	TestEqual(TEXT("只响应一次"), B.CountFactsByMoment(EHKAtomicMoment::C05), 1);
+	TestEqual(TEXT("结算回收不算弃置"), B.CountFactsByMoment(EHKAtomicMoment::M08), 0);
+	TestEqual(TEXT("闪避无伤"), B.FindPlayer(1)->CurrentHp, 4);
+	TestEqual(TEXT("监听摸牌一次"), B.GetZones().GetHandCards(1).Num(), 1);
+	TestTrue(TEXT("响应与攻击各结清一次"), B.GetZones().GetSettlementPile().IsEmpty()
+		&& B.GetZones().GetDiscardPile().Num() == 2 && B.GetFrameStackDepth() == 0 && !B.HasOpenRequest());
+	TestTrue(TEXT("守恒"), B.GetZones().VerifyConservation(Err));
 	return true;
 }
 
@@ -235,6 +270,14 @@ bool FHeroKillS28C08_05_Test::RunTest(const FString& Parameters)
 	TestTrue(TEXT("精准失败红杀"), K1.TryBeginStrike(In1, Ev, Err));
 	TestFalse(TEXT("色盾免杀无闪请求"), K1.HasOpenRequest());
 	TestEqual(TEXT("色盾免杀零伤"), K1.FindPlayer(1)->CurrentHp, 4);
+	TestEqual(TEXT("强命检查一次"), K1.CountFactsByMoment(EHKAtomicMoment::A08), 1);
+	TestEqual(TEXT("免杀检查一次"), K1.CountFactsByMoment(EHKAtomicMoment::A09), 1);
+	TestEqual(TEXT("整杀免除一次"), K1.CountFactsByMoment(EHKAtomicMoment::A10), 1);
+	TestEqual(TEXT("目标抵消一次"), K1.CountFactsByMoment(EHKAtomicMoment::C12), 1);
+	TestEqual(TEXT("免杀不宣告防御"), K1.CountFactsByMoment(EHKAtomicMoment::A18), 0);
+	TestEqual(TEXT("免杀不进入伤害替换"), K1.CountFactsByMoment(EHKAtomicMoment::A16), 0);
+	TestEqual(TEXT("单项结清"), K1.CountFactsByMoment(EHKAtomicMoment::C11), 1);
+	TestEqual(TEXT("整牌结清"), K1.CountFactsByMoment(EHKAtomicMoment::C13), 1);
 
 	// 2. 无色杀（一红一黑，芦叶枪授权转化）-> 跳过红黑双盾，直接问闪
 	FHKSourceRegistrationSpec LuyeAuth;
@@ -252,6 +295,10 @@ bool FHeroKillS28C08_05_Test::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("无色杀跳过双盾"), K2.TryBeginStrike(In2, Ev, Err));
 	TestTrue(TEXT("无色杀进入出闪请求"), K2.HasOpenRequest() && K2.GetOpenFlowRequestKind() == EHKFlowRequestKind::StrikeDodge);
+	TestEqual(TEXT("无色不免杀"), K2.CountFactsByMoment(EHKAtomicMoment::A10), 0);
+	TestEqual(TEXT("防御宣告一次"), K2.CountFactsByMoment(EHKAtomicMoment::A18), 1);
+	TestEqual(TEXT("响应前不结清"), K2.CountFactsByMoment(EHKAtomicMoment::C11), 0);
+	TestEqual(TEXT("两张底牌进入结算区"), K2.CountFactsByMoment(EHKAtomicMoment::M18), 2);
 	return true;
 }
 
@@ -327,6 +374,10 @@ bool FHeroKillS28C08_07_Test::RunTest(const FString& Parameters)
 	FHKFlowDecisionSubmission D2; D2.BattleId = 807ULL; D2.RequestSeq = K.GetOpenRequest().RequestSeq; D2.ResponderSeat = 1; D2.Kind = EHKFlowRequestKind::StrikeDodge; D2.bAccept = true; D2.ChosenEntityCardId = NewDodge;
 	TestTrue(TEXT("新摸到的闪可供第二闪"), K.SubmitDecision(D2, Err));
 	TestEqual(TEXT("完全闪避零伤害"), K.FindPlayer(1)->CurrentHp, 4);
+	TestEqual(TEXT("两次闪需"), K.CountFactsByMoment(EHKAtomicMoment::A11), 2);
+	TestEqual(TEXT("两次提供"), K.CountFactsByMoment(EHKAtomicMoment::A12), 2);
+	TestEqual(TEXT("无闪不足"), K.CountFactsByMoment(EHKAtomicMoment::A13), 0);
+	TestEqual(TEXT("收尾一次"), K.CountFactsByMoment(EHKAtomicMoment::A17), 1);
 	return true;
 }
 
@@ -503,6 +554,7 @@ bool FHeroKillS28C08_11_Test::RunTest(const FString& Parameters)
 		TestTrue(TEXT("命中问防伤"), K.TryBeginStrike(In, Ev, Err));
 		FHKFlowDecisionSubmission Dec; Dec.BattleId = 8111ULL; Dec.RequestSeq = K.GetOpenRequest().RequestSeq; Dec.ResponderSeat = 0; Dec.Kind = EHKFlowRequestKind::DamagePreventConfirm; Dec.bAccept = false;
 		TestTrue(TEXT("确认前放弃"), K.SubmitDecision(Dec, Err));
+		TestEqual(TEXT("只询问一次替换"), K.CountFactsByMoment(EHKAtomicMoment::A16), 1);
 		TestEqual(TEXT("放弃防伤正常扣 1 血"), K.FindPlayer(1)->CurrentHp, 3);
 	}
 	// 确认后进入顺次弃牌 -> 取消拒绝，弃完零伤

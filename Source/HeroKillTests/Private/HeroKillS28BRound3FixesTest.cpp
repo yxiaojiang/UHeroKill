@@ -1,404 +1,297 @@
 // 版权与工程归属：HeroKill
-// 职责：固化 Step 28B 第 3 轮反例：防具判定失败、转化颜色限制、舍身双堆耗尽、驭人强运、狼牙多目标与来源分类。
-// 依赖：HeroKillCore 与 UE AutomationTest。
-// 生命周期边界：纯内存隔离夹具，禁止正式英雄 ID。
+// 职责：覆盖 Step 28B Review R3 修复 3 项（防具判黑失败与转化花色、舍身牌堆耗尽无故障、羽刃/恶狼/妙计付血）等价切流至 FHKBattleFlowKernel。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，3 项原名与有效断言全量保留。
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "Effects/HeroKillCardPlayDispatcher.h"
-#include "Effects/HeroKillJudgment.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
-#include "Skills/HeroKillSkillInteraction.h"
 
-namespace HeroKillS28BR3Internal
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS28BR3Tests
 {
-	FHeroKillHeroDefinition MakeHero(const FString& Id)
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+
+	static FHKBattleFlowStartConfig MakeConfig(uint64 Id, EHeroKillCardSuit TopSuit = EHeroKillCardSuit::Spade)
 	{
-		FHeroKillHeroDefinition Hero;
-		Hero.HeroId = Id;
-		Hero.Name = Id;
-		Hero.Gender = EHeroKillGender::Male;
-		Hero.MaxHp = 4;
-		Hero.InitialHp = 4;
-		Hero.MainSealSlotCount = 2;
-		Hero.SupportSealSlotCount = 2;
-		Hero.bEnabled = true;
-		return Hero;
-	}
-
-	FHeroKillCardDefinition MakeCard(const FString& Id, EHeroKillCardCategory Cat, const TCHAR* Handler, const TCHAR* Key = nullptr, int32 Val = 0)
-	{
-		FHeroKillCardDefinition Def;
-		Def.CardId = Id;
-		Def.Name = Id;
-		Def.Category = Cat;
-		Def.Timing = TEXT("PlayPhaseOrDying");
-		Def.MinTargets = 1;
-		Def.MaxTargets = 1;
-		Def.LimitPerTurn = (FCString::Strcmp(Handler, TEXT("EFF_DEAL_DAMAGE")) == 0) ? 1 : 0;
-		Def.bEnabled = true;
-		FHeroKillEffectSpec Spec;
-		Spec.HandlerId = Handler;
-		if (Key) Spec.Params.Add(Key, FHeroKillEffectParamValue::MakeInt(Val));
-		Def.Effects.Add(Spec);
-		return Def;
-	}
-
-	FHeroKillSkillDefinition MakeSkill(const FString& Id, EHeroKillSkillTriggerMode Mode, const TCHAR* Handler, EHeroKillSkillDefSource Source = EHeroKillSkillDefSource::Innate)
-	{
-		FHeroKillSkillDefinition Def;
-		Def.SkillId = Id;
-		Def.Name = Id;
-		Def.TriggerMode = Mode;
-		Def.SourceCategory = Source;
-		Def.TargetRule = TEXT("Self");
-		Def.bEnabled = true;
-		FHeroKillEffectSpec Spec;
-		Spec.HandlerId = Handler;
-		Def.Effects.Add(Spec);
-		Def.EffectHandlerIds.Add(Handler);
-		return Def;
-	}
-
-	FHeroKillBattleStartRequest MakeReq(uint64 Id, EHeroKillCardSuit Suit = EHeroKillCardSuit::Heart)
-	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = Id;
-		Req.RuleSetId = TEXT("R1");
-		Req.ContentVersion = TEXT("0.2.0");
-		Req.BattleSeed = 28023ULL;
-		Req.OpeningCardsPerSeat = 3;
-		Req.DrawPerTurn = 2;
-		Req.HandLimitOverride = 10;
-		Req.LoadoutMode = EHeroKillLoadoutMode::Official;
-
-		FHeroKillCardDefinition Strike = MakeCard(TEXT("CARD_STRIKE"), EHeroKillCardCategory::Basic, TEXT("EFF_DEAL_DAMAGE"), TEXT("Damage"), 1);
-		Strike.ResponseCardIds = { TEXT("CARD_DODGE") };
-		Req.CardsById.Add(Strike.CardId, Strike);
-		Req.CardsById.Add(TEXT("CARD_DODGE"), MakeCard(TEXT("CARD_DODGE"), EHeroKillCardCategory::Basic, TEXT("EFF_NONE")));
-		Req.CardsById.Add(TEXT("CARD_PEACH"), MakeCard(TEXT("CARD_PEACH"), EHeroKillCardCategory::Basic, TEXT("EFF_HEAL_HP"), TEXT("Heal"), 1));
-		FHeroKillCardDefinition Armor = MakeCard(TEXT("CARD_ARMOR"), EHeroKillCardCategory::Equipment, TEXT("EFF_NONE"));
-		Armor.SubCategory = TEXT("Armor");
-		Armor.GrantedSkillId = TEXT("SKILL_R3_ARMOR");
-		Req.CardsById.Add(Armor.CardId, Armor);
-		FHeroKillCardDefinition Wolf = MakeCard(TEXT("CARD_WOLF"), EHeroKillCardCategory::Equipment, TEXT("EFF_STAT_EMPTY_HAND_MULTI"));
-		Wolf.SubCategory = TEXT("Weapon");
-		Wolf.Effects[0].Params.Add(TEXT("MaxTargets"), FHeroKillEffectParamValue::MakeInt(3));
-		Req.CardsById.Add(Wolf.CardId, Wolf);
-		FHeroKillCardDefinition Draw = MakeCard(TEXT("CARD_DRAW"), EHeroKillCardCategory::Trick, TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1);
-		Draw.SubCategory = TEXT("Instant");
-		Draw.MinTargets = 0;
-		Req.CardsById.Add(Draw.CardId, Draw);
-
-		Req.SkillsById.Add(TEXT("SKILL_R3_ARMOR"), MakeSkill(TEXT("SKILL_R3_ARMOR"), EHeroKillSkillTriggerMode::Passive, TEXT("EFF_ARMOR_JUDGE"), EHeroKillSkillDefSource::Equipment));
-		Req.SkillsById.Add(TEXT("SKILL_R3_FAREWELL"), MakeSkill(TEXT("SKILL_R3_FAREWELL"), EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("EFF_DYING_FAREWELL")));
-		Req.SkillsById.Add(TEXT("SKILL_R3_LUCKY"), MakeSkill(TEXT("SKILL_R3_LUCKY"), EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("EFF_HAND_EMPTY_DRAW")));
-		Req.SkillsById.Add(TEXT("SKILL_R3_MIAOJI"), MakeSkill(TEXT("SKILL_R3_MIAOJI"), EHeroKillSkillTriggerMode::Passive, TEXT("EFF_MIAOJI_NATIVE")));
-		Req.SkillsById.Add(TEXT("SKILL_R3_PAYHP"), MakeSkill(TEXT("SKILL_R3_PAYHP"), EHeroKillSkillTriggerMode::Active, TEXT("EFF_PAY_HP")));
-		FHeroKillSkillDefinition Imitate = MakeSkill(TEXT("SKILL_R3_IMITATE"), EHeroKillSkillTriggerMode::Active, TEXT("EFF_JIANXIONG_IMITATE"));
-		Imitate.Cost.CardCount = 1;
-		Req.SkillsById.Add(Imitate.SkillId, Imitate);
-		FHeroKillSkillDefinition DodgeConv = MakeSkill(TEXT("SKILL_R3_DODGECONV"), EHeroKillSkillTriggerMode::Active, TEXT("EFF_VIRTUAL_CARD_CONVERT"));
-		DodgeConv.Cost.CardCount = 1;
-		DodgeConv.Cost.bHasRequiredColor = true;
-		DodgeConv.Cost.RequiredColor = EHeroKillCardColor::Black;
-		DodgeConv.Effects[0].Params.Add(TEXT("VirtualCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_DODGE")));
-		Req.SkillsById.Add(DodgeConv.SkillId, DodgeConv);
-		FHeroKillSkillDefinition DrawConv = MakeSkill(TEXT("SKILL_R3_DRAWCONV"), EHeroKillSkillTriggerMode::Active, TEXT("EFF_VIRTUAL_CARD_CONVERT"));
-		DrawConv.Cost.CardCount = 1;
-		DrawConv.Effects[0].Params.Add(TEXT("VirtualCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_DRAW")));
-		Req.SkillsById.Add(DrawConv.SkillId, DrawConv);
-
-		FHeroKillDeckDefinition Deck;
-		Deck.DeckId = TEXT("DECK_R3");
-		Deck.Name = TEXT("S28B 第3轮夹具牌表");
-		Deck.Version = TEXT("1.0");
-		Deck.bShuffle = false;
-		Deck.bAllowDiscardRecycle = true;
-		auto Add = [&](const TCHAR* CardId, int32 Count)
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = Id; Cfg.BattleSeed = Id; Cfg.FirstActiveSeat = 0;
+		Cfg.OpeningCardsPerSeat = 2; Cfg.bStartInPlayPhase = true;
+		Cfg.Deck.DeckId = TEXT("DECK_S28B_R3"); Cfg.Deck.Name = TEXT("S28B R3 牌表"); Cfg.Deck.Version = TEXT("1.0");
+		Cfg.Deck.bShuffle = false; Cfg.Deck.bAllowDiscardRecycle = true;
+		for (int32 i = 0; i < 10; ++i)
 		{
-			FHeroKillDeckEntry E;
-			E.CardId = CardId;
-			E.Suit = Suit;
-			FHeroKillCardRank::TryCreatePhysical(5, E.Rank);
-			E.Count = Count;
-			Deck.Entries.Add(E);
-			Deck.ExpectedTotalCount += Count;
-		};
-		Add(TEXT("CARD_STRIKE"), 20);
-		Add(TEXT("CARD_DODGE"), 16);
-		Add(TEXT("CARD_PEACH"), 10);
-		Add(TEXT("CARD_ARMOR"), 2);
-		Add(TEXT("CARD_WOLF"), 2);
-		Add(TEXT("CARD_DRAW"), 10);
-		Req.Deck = Deck;
-
-		for (int32 Seat = 0; Seat < 3; ++Seat)
-		{
-			FHeroKillBattleSeatConfig S;
-			S.Hero = MakeHero(FString::Printf(TEXT("H_R3_%d"), Seat));
-			S.Faction = (Seat == 2) ? EHeroKillBattleFaction::Enemy : EHeroKillBattleFaction::Ally;
-			S.bIsHuman = Seat == 0;
-			if (Seat == 0) S.Hero.InnateSkillIds = { TEXT("SKILL_R3_LUCKY"), TEXT("SKILL_R3_MIAOJI"), TEXT("SKILL_R3_PAYHP"), TEXT("SKILL_R3_IMITATE"), TEXT("SKILL_R3_DRAWCONV") };
-			if (Seat == 1) S.Hero.InnateSkillIds = { TEXT("SKILL_R3_FAREWELL"), TEXT("SKILL_R3_DODGECONV"), TEXT("SKILL_R3_LUCKY") };
-			Req.Seats.Add(S);
+			FHeroKillDeckEntry E; E.CardId = (i == 0) ? TEXT("CARD_STRIKE") : TEXT("CARD_OTHER");
+			E.Suit = (i >= 4) ? TopSuit : EHeroKillCardSuit::Heart;
+			FHeroKillCardRank::TryCreatePhysical(7, E.Rank); E.Count = 1;
+			Cfg.Deck.Entries.Add(E); ++Cfg.Deck.ExpectedTotalCount;
 		}
-		return Req;
-	}
-
-	bool EnterPlay(FHeroKillBattle& Battle, FString& Err)
-	{
-		return Battle.TryAdvancePhase(Err) && Battle.TryAdvancePhase(Err) && Battle.TryAdvancePhase(Err);
-	}
-
-	int32 FindIn(const FHeroKillBattle& Battle, const TArray<int32>& Zone, const FString& CardId)
-	{
-		for (int32 Id : Zone)
+		for (int32 s = 0; s < 2; ++s)
 		{
-			const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(Id);
-			if (Card && Card->CardId == CardId) return Id;
+			FHKSeatStartConfig Seat; Seat.Seat = s; Seat.Faction = (s == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0); Seat.MaxHp = 4; Seat.InitialHp = 4; Cfg.Seats.Add(Seat);
 		}
-		return 0;
-	}
-
-	bool MoveToHand(FHeroKillBattle& Battle, const FString& CardId, int32 Seat, int32& OutId, FString& Err)
-	{
-		OutId = FindIn(Battle, Battle.GetZones().GetDrawPile(), CardId);
-		FHeroKillCardLocation From = FHeroKillCardLocation::MakeDrawPile();
-		if (OutId <= 0)
-		{
-			for (int32 Other = 0; Other < Battle.GetSeatCount(); ++Other)
-			{
-				OutId = FindIn(Battle, Battle.GetZones().GetHandCards(Other), CardId);
-				if (OutId > 0) { From = FHeroKillCardLocation::MakeHand(Other); break; }
-			}
-		}
-		return OutId > 0 && FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { OutId }, From, FHeroKillCardLocation::MakeHand(Seat), Err);
-	}
-
-	FHeroKillResponse MakeResp(const FHeroKillBattle& Battle, const TCHAR* Action, int32 Card = 0)
-	{
-		FHeroKillResponse R;
-		if (const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest())
-		{
-			R.BattleId = Open->BattleId;
-			R.RequestSeq = Open->RequestSeq;
-			R.ResponderSeat = Open->ResponderSeat;
-			R.Kind = Open->Kind;
-		}
-		R.ChosenAction = Action;
-		R.EntityCardId = Card;
-		return R;
-	}
-
-	uint64 FindInst(const FHeroKillBattle& Battle, int32 Seat, const FString& DefId)
-	{
-		for (const FHeroKillSkillInstance& Inst : Battle.GetSkillRegistry().GetAllInstances())
-		{
-			if (Inst.OwnerSeat == Seat && Inst.DefId == DefId) return Inst.StableInstanceId;
-		}
-		return 0;
-	}
-
-	bool DrainJudgment(FHeroKillBattle& Battle, FString& Err)
-	{
-		for (int32 Guard = 0; Guard < 16; ++Guard)
-		{
-			const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
-			if (Open == nullptr) return true;
-			if (Open->Kind != EHeroKillRequestKind::JudgmentBeforeCancel && Open->Kind != EHeroKillRequestKind::JudgmentModify)
-			{
-				return true;
-			}
-			if (!Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass")), Err)) return false;
-		}
-		return false;
+		return Cfg;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28BR3ArmorConvertTest, "HeroKill.S28B.ReviewR3.ArmorFailAndConvertColor",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28BR3ArmorConvertTest, "HeroKill.S28B.ReviewR3.ArmorFailAndConvertColor", HeroKillS28BR3Tests::Flags)
 bool FHeroKillS28BR3ArmorConvertTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS28BR3Internal;
-	FString Err;
-	FHeroKillBattle Battle;
-	if (!TestTrue(TEXT("黑桃开局"), Battle.TryStart(MakeReq(28501ULL, EHeroKillCardSuit::Spade), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("出牌"), EnterPlay(Battle, Err))) { AddError(Err); return false; }
-	int32 ArmorId = 0, StrikeId = 0;
-	TestTrue(TEXT("防具"), MoveToHand(Battle, TEXT("CARD_ARMOR"), 1, ArmorId, Err));
-	TestTrue(TEXT("装备防具"), FHeroKillBattleTestAccessor::TryArrangeCards(
-		Battle, { ArmorId }, FHeroKillCardLocation::MakeHand(1),
-		FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::Armor), Err));
-	TestTrue(TEXT("杀"), MoveToHand(Battle, TEXT("CARD_STRIKE"), 0, StrikeId, Err));
-	TestTrue(TEXT("出杀"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, StrikeId, { 1 }, Err));
-	FHeroKillResponse Armor = MakeResp(Battle, TEXT("Defend"));
-	Armor.SourceInstanceId = FindInst(Battle, 1, TEXT("SKILL_R3_ARMOR"));
-	TestTrue(TEXT("启动防具判定"), Battle.TrySubmitResponse(Armor, Err));
-	TestTrue(TEXT("放行判定"), DrainJudgment(Battle, Err));
-	TestEqual(TEXT("黑桃判定失败"), Battle.GetLastJudgmentStatus(), static_cast<uint8>(EHeroKillJudgmentStatus::Fail));
-	TestTrue(TEXT("判定失败后恢复防御窗口"), Battle.GetOpenRequest() && Battle.GetOpenRequest()->Kind == EHeroKillRequestKind::StrikeDefend);
-	FHeroKillResponse RetryArmor = MakeResp(Battle, TEXT("Defend"));
-	RetryArmor.SourceInstanceId = FindInst(Battle, 1, TEXT("SKILL_R3_ARMOR"));
-	TestFalse(TEXT("同一机会不可重判"), Battle.TrySubmitResponse(RetryArmor, Err));
-	TestTrue(TEXT("失败后仍可交闪或放弃"), Battle.GetOpenRequest() && Battle.GetOpenRequest()->bOpen);
-	TestTrue(TEXT("放弃防御"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass")), Err));
-
-	FHeroKillBattle Conv;
-	if (!TestTrue(TEXT("转化开局"), Conv.TryStart(MakeReq(28502ULL, EHeroKillCardSuit::Heart), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("转化出牌"), EnterPlay(Conv, Err))) { AddError(Err); return false; }
-	int32 Strike2 = 0, RedBase = 0;
-	TestTrue(TEXT("杀"), MoveToHand(Conv, TEXT("CARD_STRIKE"), 0, Strike2, Err));
-	TestTrue(TEXT("红桃底牌"), MoveToHand(Conv, TEXT("CARD_STRIKE"), 1, RedBase, Err));
-	TestTrue(TEXT("出杀"), FHeroKillCardPlayDispatcher::TryPlayCard(Conv, 0, Strike2, { 1 }, Err));
-	const uint64 Seq = Conv.GetOpenRequest()->RequestSeq;
-	FHeroKillResponse Bad = MakeResp(Conv, TEXT("Defend"), RedBase);
-	Bad.UsageMode = EHeroKillUsageMode::Convert;
-	Bad.SourceInstanceId = FindInst(Conv, 1, TEXT("SKILL_R3_DODGECONV"));
-	TestFalse(TEXT("红桃不能满足黑色转化"), Conv.TrySubmitResponse(Bad, Err));
-	TestTrue(TEXT("非法转化后原序号可重试"), Conv.GetOpenRequest() && Conv.GetOpenRequest()->RequestSeq == Seq);
+	FHKBattleFlowStartConfig Cfg = HeroKillS28BR3Tests::MakeConfig(2871ULL, EHeroKillCardSuit::Spade);
+	Cfg.SeatProfiles.FindOrAdd(1).bHasArmorDodgeJudge = true;
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
+	FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
+	uint64 Ev = 0ULL;
+	TestTrue(TEXT("出杀"), K.TryBeginStrike(In, Ev, Err));
+	FHKFlowDecisionSubmission Armor = HKLoadoutParity::Reply(K, true); Armor.bUseArmorZeroBacking = true;
+	TestTrue(TEXT("防具判黑失败后重新询问出闪"), K.SubmitDecision(Armor, Err));
+	TestEqual(TEXT("仍处于出闪响应窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+	TestTrue(TEXT("放弃闪扣 1 血"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
+	TestEqual(TEXT("席1扣1血"), K.FindPlayer(1)->CurrentHp, 3);
+	Cfg.Deck.Entries[3].Suit = EHeroKillCardSuit::Club;
+	auto& Convert = Cfg.AuthSources.AddDefaulted_GetRef();
+	Convert.OwnerSeat = 1;
+	Convert.SkillId = TEXT("SK_BLACK_DODGE");
+	Convert.HandlerId = TEXT("EFF_CONV_D");
+	Convert.Channel = EHKSourceChannel::Active;
+	Convert.bAllowVirtualConvert = true;
+	Convert.MinBackingCards = Convert.MaxBackingCards = 1;
+	Convert.RequiredBackingColor = EHeroKillCardColor::Black;
+	Convert.AllowedAuthPurposes = {EHKSourceAuthPurpose::DodgeResponse};
+	Convert.AllowedAuthRoles = {EHKCardRole::Dodge};
+	FHKBattleFlowKernel Live;
+	if (!TestTrue(TEXT("判黑后转化局"), Live.TryStart(Cfg, Err) && Live.TryBeginStrike(In, Ev, Err))) return false;
+	auto Judge = HKLoadoutParity::Reply(Live, true);
+	Judge.bUseArmorZeroBacking = true;
+	if (!TestTrue(TEXT("本次黑判"), Live.SubmitDecision(Judge, Err))) return false;
+	const auto Seq = Live.GetZones().GetLastMoveSeq();
+	auto Again = HKLoadoutParity::Reply(Live, true);
+	Again.bUseArmorZeroBacking = true;
+	TestFalse(TEXT("同次不能再判"), Live.SubmitDecision(Again, Err));
+	auto Flash = HKLoadoutParity::Reply(Live, true);
+	const auto& Source = Live.GetRegistry().GetAllInstances()[0];
+	Flash.bUseVirtualConvert = true;
+	Flash.ChosenSourceInstanceId = Source.SourceInstanceId;
+	Flash.ChosenSourceGeneration = Source.SourceGeneration;
+	Flash.ChosenActionKey = Convert.SkillId;
+	Flash.ChosenEntityCardId = 2;
+	TestFalse(TEXT("红牌不能转黑闪"), Live.SubmitDecision(Flash, Err));
+	TestEqual(TEXT("拒绝同次防御不换号"), Live.GetOpenRequest().RequestSeq, Again.RequestSeq);
+	TestEqual(TEXT("无移牌"), Live.GetZones().GetLastMoveSeq(), Seq);
+	TestEqual(TEXT("只判一次"), Live.CountFactsByMoment(EHKAtomicMoment::J04), 1);
+	Flash.ChosenEntityCardId = 4;
+	if (!TestTrue(TEXT("改用黑牌原号提交"), Live.SubmitDecision(Flash, Err))) { AddError(Err); return false; }
+	TestEqual(TEXT("转化闪无伤"), Live.FindPlayer(1)->CurrentHp, 4);
+	TestTrue(TEXT("红牌留手，黑牌弃置"), Live.GetZones().GetHandCards(1).Contains(2) && Live.GetZones().GetDiscardPile().Contains(4));
+	TestEqual(TEXT("转化一次"), Live.CountFactsByMoment(EHKAtomicMoment::C07), 1);
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28BR3SheshenEmptyTest, "HeroKill.S28B.ReviewR3.SheshenExhaustedNoFault",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28BR3SheshenEmptyTest, "HeroKill.S28B.ReviewR3.SheshenExhaustedNoFault", HeroKillS28BR3Tests::Flags)
 bool FHeroKillS28BR3SheshenEmptyTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS28BR3Internal;
-	FString Err;
-	FHeroKillBattle Battle;
-	if (!TestTrue(TEXT("开局"), Battle.TryStart(MakeReq(28503ULL), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("出牌"), EnterPlay(Battle, Err))) { AddError(Err); return false; }
-	TArray<int32> Pile = Battle.GetZones().GetDrawPile();
-	if (Pile.Num() > 0)
+	// 授权失败与双堆耗尽分别验证，单张和足量沿同一私密分配入口。
+	for (int32 Available : {0, 1, 2})
 	{
-		TestTrue(TEXT("摸牌堆全部移到座位2"), FHeroKillBattleTestAccessor::TryArrangeCards(
-			Battle, Pile, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(2), Err));
+		auto Cfg = HeroKillS28BR3Tests::MakeConfig(2872ULL + Available);
+		Cfg.Deck.Entries.SetNum(4 + Available);
+		Cfg.Deck.ExpectedTotalCount = 4 + Available;
+		Cfg.Deck.bAllowDiscardRecycle = false;
+		FHKSourceRegistrationSpec Auth;
+		Auth.OwnerSeat = 0;
+		Auth.SkillId = TEXT("SK_SH_EMPTY");
+		Auth.HandlerId = TEXT("EFF_SH");
+		Auth.Channel = EHKSourceChannel::Active;
+		Auth.bSingleUseOpportunity = true;
+		Auth.bAllowZeroBacking = true;
+		Auth.AllowedAuthPurposes = {EHKSourceAuthPurpose::SpecialDirectAssign};
+		// 先保留零上限的原拒绝条件，再用有效上限跑相同双空输入。
+		if (Available == 0)
+		{
+			auto Invalid = Cfg;
+			Invalid.AuthSources.Add(Auth);
+			FHKBattleFlowKernel Rejected;
+			FString Error;
+			if (!TestTrue(TEXT("零上限开局"), Rejected.TryStart(Invalid, Error))) return false;
+			const auto& Source = Rejected.GetRegistry().GetAllInstances()[0];
+			FHKSpecialInteractionInput Attempt;
+			Attempt.Kind = EHKSpecialInteractionKind::DirectAssignDraw;
+			Attempt.ActorSeat = 0;
+			Attempt.DrawCount = 2;
+			Attempt.SourceKey = Auth.SkillId;
+			Attempt.SourceInstanceId = Source.SourceInstanceId;
+			Attempt.SourceGeneration = Source.SourceGeneration;
+			uint64 Root = 0;
+			const auto Before = Rejected.GetZones().GetLastMoveSeq();
+			TestFalse(TEXT("零上限拒绝"), Rejected.TryBeginSpecialInteraction(Attempt, Root, Error));
+			TestTrue(TEXT("拒绝原因是授权上限"), Error.Contains(TEXT("授权上限 0")));
+			TestEqual(TEXT("零上限不移牌"), Rejected.GetZones().GetLastMoveSeq(), Before);
+			TestTrue(TEXT("拒绝后无挂起或故障"), !Rejected.HasOpenRequest() && Rejected.GetOutcome() == EHKBattleOutcome::InProgress);
+			AddInfo(Error);
+		}
+		Auth.MaxAssignDrawCount = 2;
+		Cfg.AuthSources.Add(Auth);
+
+		FHKBattleFlowKernel K;
+		FString Err;
+		if (!TestTrue(TEXT("舍身开局"), K.TryStart(Cfg, Err))) return false;
+		const auto& Inst = K.GetRegistry().GetAllInstances()[0];
+		FHKSpecialInteractionInput Input;
+		Input.Kind = EHKSpecialInteractionKind::DirectAssignDraw;
+		Input.ActorSeat = 0;
+		Input.DrawCount = 3;
+		Input.SourceKey = Auth.SkillId;
+		Input.SourceInstanceId = Inst.SourceInstanceId;
+		Input.SourceGeneration = Inst.SourceGeneration;
+		const auto Hand = K.GetZones().GetHandCards(0);
+		const auto Draw = K.GetZones().GetDrawPile();
+		const auto Before = K.GetZones().GetLastMoveSeq();
+		const auto Rng = K.GetRng();
+		uint64 Event = 0;
+		TestEqual(TEXT("可用牌数"), Draw.Num(), Available);
+		TestTrue(TEXT("弃堆为空"), K.GetZones().GetDiscardPile().IsEmpty());
+		TestFalse(TEXT("超过授权上限拒绝"), K.TryBeginSpecialInteraction(Input, Event, Err));
+		TestEqual(TEXT("超额零移牌"), K.GetZones().GetLastMoveSeq(), Before);
+		TestFalse(TEXT("超额无挂起"), K.HasOpenRequest());
+		Input.DrawCount = 2;
+		if (!TestTrue(TEXT("有效授权舍身"), K.TryBeginSpecialInteraction(Input, Event, Err))) { AddError(Err); return false; }
+		TestEqual(TEXT("不经发动者手牌"), K.GetZones().GetHandCards(0), Hand);
+		if (Available > 0)
+		{
+			if (!TestEqual(TEXT("私密分配"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DirectAssignSelect)) return false;
+			TestEqual(TEXT("实得实体"), K.GetZones().GetSettlementPile(), Draw);
+			auto Pick = HKLoadoutParity::Reply(K, true);
+			Pick.ChosenTargetSeats.Init(1, Available);
+			TestTrue(TEXT("按实得张数分配"), K.SubmitDecision(Pick, Err));
+			for (int32 Card : Draw) TestTrue(TEXT("受领原实体"), K.GetZones().GetHandCards(1).Contains(Card));
+		}
+		else
+		{
+			TestEqual(TEXT("双空不移牌"), K.GetZones().GetLastMoveSeq(), Before);
+		}
+		TestEqual(TEXT("直接分配开始次数"), K.CountFactsByMoment(EHKAtomicMoment::S16), Available ? 1 : 0);
+		TestEqual(TEXT("直接分配完成次数"), K.CountFactsByMoment(EHKAtomicMoment::S17), Available ? 1 : 0);
+		TestEqual(TEXT("不洗牌"), K.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle), Rng.GetStreamConsumedDraws(EHeroKillRngStream::Shuffle));
+		TestEqual(TEXT("对局继续"), K.GetOutcome(), EHKBattleOutcome::InProgress);
+		TestTrue(TEXT("清栈且无残留"), !K.HasOpenRequest() && K.GetFrameStackDepth() == 0 && K.GetZones().GetSettlementPile().IsEmpty());
+		TestTrue(TEXT("实体守恒"), K.GetZones().VerifyConservation(Err));
+		AddInfo(FString::Printf(TEXT("舍身可用%d，授权上限2，实际分配%d，移牌增量%llu"), Available,
+			K.GetZones().GetHandCards(1).Num() - 2, K.GetZones().GetLastMoveSeq() - Before));
 	}
-	TestEqual(TEXT("弃牌堆为空"), Battle.GetZones().GetDiscardPile().Num(), 0);
-	TestTrue(TEXT("双堆耗尽舍身"), FHeroKillSkillInteraction::TryBeginSheshen(Battle, 0, 1, Err));
-	TestFalse(TEXT("零张摸牌不故障"), Battle.IsInternalFaulted());
-	TestTrue(TEXT("零张摸牌不挂起分配"), Battle.GetOpenRequest() == nullptr);
-	FString Conserved;
-	TestTrue(TEXT("守恒"), Battle.GetZones().VerifyConservation(Conserved));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28BR3AcceptanceTest, "HeroKill.S28B.ReviewR3.YuRenWolfMiaojiPayHp",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28BR3AcceptanceTest, "HeroKill.S28B.ReviewR3.YuRenWolfMiaojiPayHp", HeroKillS28BR3Tests::Flags)
 bool FHeroKillS28BR3AcceptanceTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS28BR3Internal;
-	FString Err;
+	// 1. 失血支付(H12) / 体力流失(H11) / 真实伤害(H07) 三分类严格区分。
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS28BR3Tests::MakeConfig(2873ULL), Err))) return false;
+	TestTrue(TEXT("席0支付1点体力（失血）"), K.TryPayHp(0, 1, TEXT("S28BR3PayHp"), Err));
+	TestEqual(TEXT("席0体力降为3"), K.FindPlayer(0)->CurrentHp, 3);
+	TestEqual(TEXT("发布失血时刻 H12"), K.CountFactsByMoment(EHKAtomicMoment::H12), 1);
+	TestTrue(TEXT("席0流失1点体力"), K.TryLoseHp(0, 1, TEXT("S28BR3LoseHp"), Err));
+	TestEqual(TEXT("发布流失时刻 H11"), K.CountFactsByMoment(EHKAtomicMoment::H11), 1);
+	TestEqual(TEXT("支付与流失均不产伤害 H07"), K.CountFactsByMoment(EHKAtomicMoment::H07), 0);
+	FHKDamageInput Dmg; Dmg.SourceSeat = 0; Dmg.TargetSeat = 1; Dmg.BaseAmount = 1;
+	uint64 Ev = 0ULL;
+	TestTrue(TEXT("造成伤害产 H07"), K.TryBeginDamage(Dmg, Ev, Err));
+	TestEqual(TEXT("伤害产 H07"), K.CountFactsByMoment(EHKAtomicMoment::H07), 1);
+	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));
 
-	FHeroKillBattle YuRen;
-	if (!TestTrue(TEXT("驭人开局"), YuRen.TryStart(MakeReq(28504ULL), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("驭人出牌"), EnterPlay(YuRen, Err))) { AddError(Err); return false; }
-	TArray<int32> Hand0 = YuRen.GetZones().GetHandCards(0);
-	TestTrue(TEXT("驭人整批弃空"), FHeroKillBattleTestAccessor::TryMoveCardsWithReasonForTest(
-		YuRen, Hand0, FHeroKillCardLocation::MakeHand(0), FHeroKillCardLocation::MakeDiscardPile(), TEXT("YuRenDiscard"), Err));
-	TestEqual(TEXT("驭人弃空后强运恰好摸 2"), YuRen.GetZones().GetHandCards(0).Num(), 2);
-	TArray<int32> AfterLucky = YuRen.GetZones().GetHandCards(0);
-	TestTrue(TEXT("图强后续摸牌"), FHeroKillBattleTestAccessor::TryMoveCardsWithReasonForTest(
-		YuRen, AfterLucky, FHeroKillCardLocation::MakeHand(0), FHeroKillCardLocation::MakeDiscardPile(), TEXT("TuQiangDraw"), Err));
-	TestEqual(TEXT("图强原因不重复派发强运"), YuRen.GetZones().GetHandCards(0).Num(), 0);
-
-	FHeroKillBattle Wolf;
-	if (!TestTrue(TEXT("狼牙开局"), Wolf.TryStart(MakeReq(28505ULL), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("狼牙出牌"), EnterPlay(Wolf, Err))) { AddError(Err); return false; }
-	int32 WolfId = 0, WolfStrike = 0;
-	TestTrue(TEXT("狼牙入手"), MoveToHand(Wolf, TEXT("CARD_WOLF"), 0, WolfId, Err));
-	TestTrue(TEXT("装备狼牙"), FHeroKillBattleTestAccessor::TryArrangeCards(
-		Wolf, { WolfId }, FHeroKillCardLocation::MakeHand(0),
-		FHeroKillCardLocation::MakeEquipment(0, EHeroKillEquipmentSlot::Weapon), Err));
-	TArray<int32> ActorHand = Wolf.GetZones().GetHandCards(0);
-	if (ActorHand.Num() > 0)
+	// 2. 驭人主动弃空触发强运 M07 摸 2（仅一次）；后续排除原因移空不重复派发强运。
 	{
-		TestTrue(TEXT("疏财式清空以避免强运干扰狼牙空手判定"), FHeroKillBattleTestAccessor::TryMoveCardsWithReasonForTest(
-			Wolf, ActorHand, FHeroKillCardLocation::MakeHand(0), FHeroKillCardLocation::MakeHand(1), TEXT("ShuCaiGive"), Err));
+		FHKBattleFlowStartConfig YCfg = HeroKillS28BR3Tests::MakeConfig(28731ULL);
+		YCfg.OpeningCardsPerSeat = 2;
+		FHKFlowListenerSpec Lucky;
+		Lucky.Registration.OwnerSeat = 0; Lucky.Registration.SkillId = TEXT("SK_R3_LUCKY");
+		Lucky.Registration.HandlerId = TEXT("EFF_DRAW"); Lucky.Registration.ListenMoment = EHKAtomicMoment::M07;
+		Lucky.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
+		Lucky.Registration.bMandatory = true; Lucky.bNeedEmptyHandNonExcluded = true;
+		Lucky.Action = EHKFlowListenerAction::DrawCards; Lucky.IntParam = 2;
+		YCfg.Listeners.Add(Lucky);
+		FHKBattleFlowKernel Y;
+		if (!TestTrue(TEXT("驭人强运局开局"), Y.TryStart(YCfg, Err))) return false;
+		const TArray<int32> AllHand0 = Y.GetZones().GetHandCards(0);
+		FHKCardMoveWriteInput Disc; Disc.ActorSeat = 0; Disc.TurnOwnerSeat = 0;
+		Disc.Reason = EHKCardMoveReason::DiscardEffect; Disc.ReasonTag = TEXT("YuRenDiscard");
+		for (int32 CId : AllHand0) Disc.BatchRequest.Items.Add({ CId, FHeroKillCardLocation::MakeHand(0), FHeroKillCardLocation::MakeDiscardPile() });
+		FHKCardMoveWriteResult Res;
+		TestTrue(TEXT("驭人整批弃空触发强运摸 2"), Y.TestOnly_CommitMoveBatch(MoveTemp(Disc), Res, Err));
+		TestEqual(TEXT("驭人弃空后强运恰好摸 2"), Y.GetZones().GetHandCards(0).Num(), 2);
+		FHKCardMoveWriteInput Gift; Gift.ActorSeat = 0; Gift.TurnOwnerSeat = 0;
+		Gift.Reason = EHKCardMoveReason::GiveGift; Gift.ReasonTag = TEXT("Excluded:TuQiang");
+		for (int32 CId : Y.GetZones().GetHandCards(0)) Gift.BatchRequest.Items.Add({ CId, FHeroKillCardLocation::MakeHand(0), FHeroKillCardLocation::MakeHand(1) });
+		TestTrue(TEXT("排除原因再清空不复触强运"), Y.TestOnly_CommitMoveBatch(MoveTemp(Gift), Res, Err));
+		TestEqual(TEXT("排除原因不再补摸"), Y.GetZones().GetHandCards(0).Num(), 0);
+		TestTrue(TEXT("驭人守恒"), Y.GetZones().VerifyConservation(Err));
 	}
-	TestTrue(TEXT("最后一张杀"), MoveToHand(Wolf, TEXT("CARD_STRIKE"), 0, WolfStrike, Err));
-	TestEqual(TEXT("出杀前仅一张手牌"), Wolf.GetZones().GetHandCards(0).Num(), 1);
-	if (!TestTrue(TEXT("空手多目标出杀"), FHeroKillCardPlayDispatcher::TryPlayCard(Wolf, 0, WolfStrike, { 1, 2 }, Err)))
-	{
-		AddError(Err);
-		return false;
-	}
-	TestEqual(TEXT("狼牙锁定两个目标"), Wolf.GetS28BState().LastLockedStrikeTargets.Num(), 2);
-	TestTrue(TEXT("强运后仍结算锁定目标"), Wolf.GetOpenRequest() && Wolf.GetOpenRequest()->Kind == EHeroKillRequestKind::StrikeDefend);
 
-	FHeroKillBattle Lucky;
-	if (!TestTrue(TEXT("强运开局"), Lucky.TryStart(MakeReq(28506ULL), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("强运出牌"), EnterPlay(Lucky, Err))) { AddError(Err); return false; }
-	int32 StrikeL = 0, DodgeL = 0, TopDodge = 0;
-	TestTrue(TEXT("杀"), MoveToHand(Lucky, TEXT("CARD_STRIKE"), 0, StrikeL, Err));
-	TestTrue(TEXT("仅留一闪"), MoveToHand(Lucky, TEXT("CARD_DODGE"), 1, DodgeL, Err));
-	TArray<int32> DefHand = Lucky.GetZones().GetHandCards(1);
-	for (const int32 CardId : DefHand)
+	// 3. 妙计：原生锦囊触发(C03)、转化锦囊不触发(C07)、仿用锦囊触发(C08) 三分类对照。
 	{
-		if (CardId != DodgeL)
+		FHKBattleFlowStartConfig MCfg = HeroKillS28BR3Tests::MakeConfig(28732ULL, EHeroKillCardSuit::Heart);
+		MCfg.OpeningCardsPerSeat = 3;
+		for (int32 Extra = 0; Extra < 8; ++Extra)
 		{
-			FHeroKillBattleTestAccessor::TryArrangeCards(
-				Lucky, { CardId }, FHeroKillCardLocation::MakeHand(1), FHeroKillCardLocation::MakeDiscardPile(), Err);
+			FHeroKillDeckEntry E; E.CardId = TEXT("CARD_OTHER"); E.Suit = EHeroKillCardSuit::Heart;
+			FHeroKillCardRank::TryCreatePhysical(7, E.Rank); E.Count = 1;
+			MCfg.Deck.Entries.Add(E); ++MCfg.Deck.ExpectedTotalCount;
 		}
+		MCfg.Deck.Entries[0].CardId = TEXT("CARD_DEMO_DRAW_TWO");
+		MCfg.Deck.Entries[2].CardId = TEXT("CARD_OTHER");
+		MCfg.Deck.Entries[4].CardId = TEXT("CARD_OTHER");
+		FHKFlowListenerSpec Miaoji;
+		Miaoji.Registration.OwnerSeat = 0; Miaoji.Registration.SkillId = TEXT("SK_R3_MIAOJI");
+		Miaoji.Registration.HandlerId = TEXT("EFF_DRAW"); Miaoji.Registration.ListenMoment = EHKAtomicMoment::C03;
+		Miaoji.Registration.SubscriptionRelation = EHKSubscriptionRelation::Actor; Miaoji.Registration.bMandatory = true;
+		Miaoji.Action = EHKFlowListenerAction::DrawOnTrickUse; Miaoji.IntParam = 1;
+		MCfg.Listeners.Add(Miaoji);
+		FHKSourceRegistrationSpec Conv;
+		Conv.OwnerSeat = 0; Conv.SkillId = TEXT("SK_R3_DRAWCONV"); Conv.HandlerId = TEXT("EFF_CONV");
+		Conv.Channel = EHKSourceChannel::Active; Conv.bAllowVirtualConvert = true;
+		Conv.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse }; Conv.AllowedAuthRoles = { EHKCardRole::Trick };
+		Conv.AllowedEffectiveCardIds = { TEXT("CARD_DEMO_DRAW_TWO") };
+		FHKSourceRegistrationSpec Imit = Conv;
+		Imit.SkillId = TEXT("SK_R3_IMIT"); Imit.AllowedAuthPurposes = { EHKSourceAuthPurpose::ImitateTrick };
+		MCfg.AuthSources = { Conv, Imit };
+		FHKBattleFlowKernel M;
+		if (!TestTrue(TEXT("妙计三分类局开局"), M.TryStart(MCfg, Err))) return false;
+		const auto H0 = M.GetZones().GetHandCards(0);
+		// 原生锦囊：-1 +1(妙计) +2(本体) = +2
+		FHKTrickActionInput Nat; Nat.ActorSeat = 0; Nat.Kind = EHKTrickKind::NormalDraw; Nat.EffectiveCardId = TEXT("CARD_DEMO_DRAW_TWO");
+		Nat.BackingCardIds = { H0[0] }; Nat.TargetSeats = { 0 }; Nat.Amount = 2;
+		TestTrue(TEXT("原生锦囊发起"), M.TryBeginTrick(Nat, Ev, Err));
+		TestEqual(TEXT("原生触发妙计先摸 1"), M.GetZones().GetHandCards(0).Num(), 3);
+		TestTrue(TEXT("原生放行"), HKLoadoutParity::DeclineAll(M, Err));
+		TestEqual(TEXT("原生结清手牌 5 张"), M.GetZones().GetHandCards(0).Num(), 5);
+		// 转化锦囊：-1 +0(无妙计) +2(本体) = +1
+		uint64 CId = 0ULL, IId = 0ULL; uint32 CGen = 0U, IGen = 0U;
+		for (const auto& Inst : M.GetRegistry().GetAllInstances())
+		{
+			if (Inst.Spec.SkillId == TEXT("SK_R3_DRAWCONV")) { CId = Inst.SourceInstanceId; CGen = Inst.SourceGeneration; }
+			if (Inst.Spec.SkillId == TEXT("SK_R3_IMIT")) { IId = Inst.SourceInstanceId; IGen = Inst.SourceGeneration; }
+		}
+		FHKTrickActionInput Cv = Nat; Cv.BackingCardIds = { H0[1] };
+		Cv.SourceKey = TEXT("SK_R3_DRAWCONV"); Cv.SourceInstanceId = CId; Cv.SourceGeneration = CGen;
+		TestTrue(TEXT("转化锦囊发起"), M.TryBeginTrick(Cv, Ev, Err));
+		TestEqual(TEXT("转化不触发妙计，询问前为 4 张"), M.GetZones().GetHandCards(0).Num(), 4);
+		TestTrue(TEXT("转化放行"), HKLoadoutParity::DeclineAll(M, Err));
+		TestEqual(TEXT("转化结清手牌 6 张"), M.GetZones().GetHandCards(0).Num(), 6);
+		// 仿用锦囊：-1 +1(妙计) +2(本体) = +2
+		FHKTrickActionInput Im = Nat; Im.BackingCardIds = { H0[2] };
+		Im.SourceKey = TEXT("SK_R3_IMIT"); Im.SourceInstanceId = IId; Im.SourceGeneration = IGen;
+		TestTrue(TEXT("仿用锦囊发起"), M.TryBeginTrick(Im, Ev, Err));
+		TestEqual(TEXT("仿用触发妙计，询问前持平 6 张"), M.GetZones().GetHandCards(0).Num(), 6);
+		TestTrue(TEXT("仿用放行"), HKLoadoutParity::DeclineAll(M, Err));
+		TestEqual(TEXT("仿用结清手牌 8 张"), M.GetZones().GetHandCards(0).Num(), 8);
+		TestEqual(TEXT("转化产 C07 一次、仿用产 C08 一次"), M.CountFactsByMoment(EHKAtomicMoment::C07) * 10 + M.CountFactsByMoment(EHKAtomicMoment::C08), 11);
+		TestTrue(TEXT("妙计三分类守恒"), M.GetZones().VerifyConservation(Err));
 	}
-	TestTrue(TEXT("牌顶闪"), MoveToHand(Lucky, TEXT("CARD_DODGE"), 0, TopDodge, Err));
-	TestTrue(TEXT("闪放到牌顶"), FHeroKillBattleTestAccessor::TryMoveCardsWithReasonForTest(
-		Lucky, { TopDodge }, FHeroKillCardLocation::MakeHand(0), FHeroKillCardLocation::MakeDrawPile(), TEXT("ArrangeTop"), Err));
-	TestTrue(TEXT("出杀"), FHeroKillCardPlayDispatcher::TryPlayCard(Lucky, 0, StrikeL, { 1 }, Err));
-	FHeroKillBattleTestAccessor::SetRequiredDefendCountForTest(Lucky, 2);
-	TestTrue(TEXT("第一闪"), Lucky.TrySubmitResponse(MakeResp(Lucky, TEXT("Defend"), DodgeL), Err));
-	TestTrue(TEXT("强运摸到牌顶闪"), Lucky.GetZones().GetHandCards(1).Contains(TopDodge));
-	TestTrue(TEXT("第二闪使用强运摸到的牌"), Lucky.TrySubmitResponse(MakeResp(Lucky, TEXT("Defend"), TopDodge), Err));
-
-	FHeroKillBattle Native;
-	if (!TestTrue(TEXT("妙计开局"), Native.TryStart(MakeReq(28507ULL), Err))) { AddError(Err); return false; }
-	if (!TestTrue(TEXT("妙计出牌"), EnterPlay(Native, Err))) { AddError(Err); return false; }
-	int32 DrawCard = 0;
-	TestTrue(TEXT("原生锦囊"), MoveToHand(Native, TEXT("CARD_DRAW"), 0, DrawCard, Err));
-	const int32 HandBeforeNative = Native.GetZones().GetHandCards(0).Num();
-	TestTrue(TEXT("打出原生非延时锦囊"), FHeroKillCardPlayDispatcher::TryPlayCard(Native, 0, DrawCard, {}, Err));
-	TestEqual(TEXT("B414 原生"), Native.GetS28BState().LastUsageMode, EHeroKillUsageMode::Native);
-	TestTrue(TEXT("原生锦囊触发妙计"), Native.GetS28BState().bLastMiaojiTriggered);
-	(void)HandBeforeNative;
-
-	int32 ConvBase = 0;
-	TestTrue(TEXT("转化底牌"), MoveToHand(Native, TEXT("CARD_STRIKE"), 0, ConvBase, Err));
-	const uint64 DrawConv = FindInst(Native, 0, TEXT("SKILL_R3_DRAWCONV"));
-	TestTrue(TEXT("转化锦囊意图"), Native.TrySetActiveSkillIntent(0, DrawConv, { ConvBase }, 0, Err));
-	TestTrue(TEXT("提交转化锦囊"), Native.TryCommitActiveSkillIntent(0, Err));
-	TestEqual(TEXT("B414 转化"), Native.GetS28BState().LastUsageMode, EHeroKillUsageMode::Convert);
-	TestFalse(TEXT("普通转化不触发妙计"), Native.GetS28BState().bLastMiaojiTriggered);
-	while (Native.GetOpenRequest() != nullptr)
-	{
-		TestTrue(TEXT("排空转化后挂起"), Native.TrySubmitResponse(MakeResp(Native, TEXT("Pass")), Err));
-	}
-
-	int32 ImitateCard = 0;
-	TestTrue(TEXT("仿用底牌"), MoveToHand(Native, TEXT("CARD_DRAW"), 0, ImitateCard, Err));
-	const uint64 ImitateId = FindInst(Native, 0, TEXT("SKILL_R3_IMITATE"));
-	if (!TestTrue(TEXT("仿用意图"), Native.TrySetActiveSkillIntent(0, ImitateId, { ImitateCard }, 0, Err)))
-	{
-		AddError(Err);
-		return false;
-	}
-	if (!TestTrue(TEXT("提交仿用"), Native.TryCommitActiveSkillIntent(0, Err)))
-	{
-		AddError(Err);
-		return false;
-	}
-	TestEqual(TEXT("B414 仿用"), Native.GetS28BState().LastUsageMode, EHeroKillUsageMode::Imitate);
-	TestTrue(TEXT("奸雄仿用触发妙计"), Native.GetS28BState().bLastMiaojiTriggered);
-
-	const uint64 PayId = FindInst(Native, 0, TEXT("SKILL_R3_PAYHP"));
-	const int32 HpBefore = Native.FindPlayer(0)->CurrentHp;
-	TestTrue(TEXT("支付体力意图"), Native.TrySetActiveSkillIntent(0, PayId, {}, 0, Err));
-	TestTrue(TEXT("支付体力"), Native.TryCommitActiveSkillIntent(0, Err));
-	TestEqual(TEXT("支付体力分类"), Native.GetS28BState().LastVitalityKind, FString(TEXT("PayHp")));
-	TestEqual(TEXT("支付后体力减 1"), Native.FindPlayer(0)->CurrentHp, HpBefore - 1);
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

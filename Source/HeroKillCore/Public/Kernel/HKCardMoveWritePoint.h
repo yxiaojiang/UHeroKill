@@ -63,6 +63,15 @@ struct HEROKILLCORE_API FHKDelayedCardBinding
 	FString EffectiveCardId;
 	bool bActive = true;
 	bool bIsThunder = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bTestCustomPredicate = false;
+	EHeroKillCardSuit TestMatchSuit = EHeroKillCardSuit::None;
+	EHeroKillCardColor TestMatchColor = EHeroKillCardColor::None;
+	int32 TestMinRank = 0;
+	int32 TestMaxRank = 0;
+	int32 TestDrawOnSuccess = 0;
+	bool bTestSkipPlayOnFail = false;
+#endif
 };
 
 /**
@@ -84,6 +93,7 @@ struct HEROKILLCORE_API FHKCardMoveWriteInput
 	TOptional<FHKDelayedCardBinding> NewDelayedBinding; // 本批新置入的延时实体，随批次校验生效名和归属。
 	TOptional<FHKLogicalCardMeta> LogicalCard;
 	TMap<int32, FHKSourceRegistrationSpec> EquipSourceSpecsByEntityId;
+	bool bActiveCardUse = false; // 仅主动出牌提交会覆盖本回合仿用记录，响应和结算内移牌不覆盖。
 };
 
 /**
@@ -130,6 +140,7 @@ struct HEROKILLCORE_API FHKCardMoveWriteResult
 	EHeroKillDrawAvailability DrawAvailability = EHeroKillDrawAvailability::Exact;
 	bool bRecycled = false;
 	bool bDrawPileExhausted = false;
+	bool bStateMutated = false;
 	TArray<int32> EmptiedHandSeats;
 	TArray<int32> LuckyEligibleEmptySeats;
 };

@@ -1,9 +1,10 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：逐行验收 28C-10 判定、反制与特殊交互矩阵（10.01～10.12），覆盖天香取消/双空 B112、连续改判、改判弃牌子树阻塞、同名延时禁重/后入先判、手捧雷防死循环、0~3 层无懈、决斗双杀、借刀内杀、五谷池、暗拼/攻心/直接分配。
 // 依赖：AutomationTest、HKBattleFlowKernel.h。
 // 生命周期边界：纯内存无头测试，不修改既有 174 项旧测试与 HeroKillBattle.h。
 
 #include "CoreMinimal.h"
+#include "HeroKillLoadoutParityFixture.h"
 #include "HeroKillFlowTestHelpers.h"
 #include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
@@ -81,6 +82,8 @@ bool FHeroKillS28C10_01_Test::RunTest(const FString& Parameters)
 		TestTrue(TEXT("支付手牌费用后天香取消成功"), K.SubmitDecision(Cancel, Err));
 		TestFalse(TEXT("取消后无改判请求"), K.HasOpenRequest());
 		TestEqual(TEXT("延时牌原位留置判定区"), K.GetZones().GetJudgmentCards(0).Num(), 1);
+		TestEqual(TEXT("J01 次数"), K.CountFactsByMoment(EHKAtomicMoment::J01), 1);
+		TestEqual(TEXT("J02 次数"), K.CountFactsByMoment(EHKAtomicMoment::J02), 1);
 		TestEqual(TEXT("产出 J03 判定取消事实"), K.CountFactsByMoment(EHKAtomicMoment::J03), 1);
 	}
 	// 分支 B：牌堆双空 B112 -> 无改判，返回 NoCard(3)
@@ -140,6 +143,7 @@ bool FHeroKillS28C10_02_Test::RunTest(const FString& Parameters)
 	FHKFlowDecisionSubmission M1; M1.BattleId = 1002ULL; M1.RequestSeq = K.GetOpenRequest().RequestSeq; M1.ResponderSeat = 1; M1.Kind = EHKFlowRequestKind::JudgeModifyCard; M1.bAccept = true; M1.ChosenEntityCardId = C1;
 	TestTrue(TEXT("席 1 改判为黑桃"), K.SubmitDecision(M1, Err));
 
+	TestEqual(TEXT("J05 次数"), K.CountFactsByMoment(EHKAtomicMoment::J05), 2);
 	TestEqual(TEXT("最终按黑桃判定成功"), K.GetLastJudgmentResultCode(), 1);
 	TestTrue(TEXT("牌区守恒"), K.GetZones().VerifyConservation(Err));
 	return true;
@@ -286,6 +290,12 @@ bool FHeroKillS28C10_05_Test::RunTest(const FString& Parameters)
 
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("席 0 判定安全并留回不死循环"), K.TryBeginDelayedJudgmentPhase(0, Ev, Err));
+	TestEqual(TEXT("留回只发布一次传递完成"), K.CountFactsByMoment(EHKAtomicMoment::J11), 1);
+	TestTrue(TEXT("传递完成保留原实体及原席"), K.GetPublishedFacts().ContainsByPredicate([&](const auto& F)
+	{
+		return F.Moment == EHKAtomicMoment::J11 && F.UnitIndex == static_cast<uint64>(T0)
+			&& F.Participants.ActorSeat == 0 && F.Participants.AffectedSeat == 0;
+	}));
 	TestEqual(TEXT("席 0 仍保留手捧雷"), K.GetZones().GetJudgmentCards(0).Num(), 1);
 	TestEqual(TEXT("席 0 未受伤"), K.FindPlayer(0)->CurrentHp, 4);
 	return true;
@@ -417,7 +427,11 @@ bool FHeroKillS28C10_08_Test::RunTest(const FString& Parameters)
 	TestTrue(TEXT("发起红颜改写决斗"), K.TryBeginTrick(In, Ev, Err));
 	// 跳过无懈，直接进入席 2 出杀请求
 	TestEqual(TEXT("跳过无懈直入决斗出杀"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DuelResponseSlash);
+	TestEqual(TEXT("N08 次数"), K.CountFactsByMoment(EHKAtomicMoment::N08), 1);
 	TestEqual(TEXT("改写后由席 2 应答"), K.GetOpenRequest().ResponderSeat, 2);
+	TestEqual(TEXT("改写恰好一次"), K.CountFactsByMoment(EHKAtomicMoment::N15), 1);
+	TestEqual(TEXT("目标开始一次"), K.CountFactsByMoment(EHKAtomicMoment::C10), 1);
+	TestEqual(TEXT("决斗未结束"), K.CountFactsByMoment(EHKAtomicMoment::N09), 0);
 	return true;
 }
 
@@ -468,6 +482,10 @@ bool FHeroKillS28C10_09_Test::RunTest(const FString& Parameters)
 		FHKFlowDecisionSubmission Fail; Fail.BattleId = 10091ULL; Fail.RequestSeq = K.GetOpenRequest().RequestSeq; Fail.ResponderSeat = 1; Fail.Kind = EHKFlowRequestKind::DuelResponseSlash; Fail.bAccept = false;
 		TestTrue(TEXT("不足方放弃受伤"), K.SubmitDecision(Fail, Err));
 		TestEqual(TEXT("席 1 掉 1 血"), K.FindPlayer(1)->CurrentHp, 3);
+		TestEqual(TEXT("两次应答机会"), K.CountFactsByMoment(EHKAtomicMoment::C04), 2);
+		TestEqual(TEXT("一次放弃"), K.CountFactsByMoment(EHKAtomicMoment::C14), 1);
+		TestEqual(TEXT("决斗失败一次"), K.CountFactsByMoment(EHKAtomicMoment::N09), 1);
+		TestEqual(TEXT("不可无懈无询问"), K.CountFactsByMoment(EHKAtomicMoment::N02), 0);
 	}
 	// 分支 B：借刀内杀等待期间不提前收武器或清借刀底牌（须提供合法杀牌且在真实攻击范围内）
 	{
@@ -493,8 +511,14 @@ bool FHeroKillS28C10_09_Test::RunTest(const FString& Parameters)
 		FHKFlowDecisionSubmission DoStrike; DoStrike.BattleId = 10092ULL; DoStrike.RequestSeq = K.GetOpenRequest().RequestSeq; DoStrike.ResponderSeat = 1; DoStrike.Kind = EHKFlowRequestKind::CollateralStrikeOrYield; DoStrike.bAccept = true; DoStrike.ChosenEntityCardId = S1Slash;
 		TestTrue(TEXT("席 1 交实体杀挂起于席 2 闪"), K.SubmitDecision(DoStrike, Err));
 		TestEqual(TEXT("挂起于席 2 出闪"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+		TestEqual(TEXT("N10 次数"), K.CountFactsByMoment(EHKAtomicMoment::N10), 1);
 		TestEqual(TEXT("内杀等待期间借刀底牌仍在结算区"), K.GetZones().FindEntityCard(CollCard)->Location.Zone, EHeroKillCardZone::Settlement);
 		TestEqual(TEXT("内杀等待期间武器仍在席 1 装备区"), K.GetZones().FindEntityCard(WepCard)->Location.Zone, EHeroKillCardZone::Equipment);
+		TestEqual(TEXT("等待期间没有借刀结果"), K.CountFactsByMoment(EHKAtomicMoment::N11), 0);
+		TestTrue(TEXT("放弃防御结清"), HKLoadoutParity::DeclineAll(K, Err));
+		TestEqual(TEXT("借刀完成一次"), K.CountFactsByMoment(EHKAtomicMoment::N11), 1);
+		TestEqual(TEXT("内杀未夺武器"), K.GetZones().FindEntityCard(WepCard)->Location.Zone, EHeroKillCardZone::Equipment);
+		TestTrue(TEXT("借刀底牌收尾"), K.GetZones().GetDiscardPile().Contains(CollCard) && K.GetZones().VerifyConservation(Err));
 	}
 	return true;
 }
@@ -532,6 +556,9 @@ bool FHeroKillS28C10_10_Test::RunTest(const FString& Parameters)
 	const int32 Pick2 = K.GetActiveHarvestPool()[0];
 	FHKFlowDecisionSubmission P2; P2.BattleId = 1010ULL; P2.RequestSeq = K.GetOpenRequest().RequestSeq; P2.ResponderSeat = 0; P2.Kind = EHKFlowRequestKind::HarvestPickCard; P2.bAccept = true; P2.ChosenEntityCardId = Pick2;
 	TestTrue(TEXT("席 0 选牌"), K.SubmitDecision(P2, Err));
+	TestEqual(TEXT("N12 次数"), K.CountFactsByMoment(EHKAtomicMoment::N12), 1);
+	TestEqual(TEXT("N14 次数"), K.CountFactsByMoment(EHKAtomicMoment::N14), 1);
+	TestEqual(TEXT("N13 次数"), K.CountFactsByMoment(EHKAtomicMoment::N13), 2);
 	TestEqual(TEXT("五谷结束公开池清空"), K.GetActiveHarvestPool().Num(), 0);
 	TestTrue(TEXT("牌区守恒"), K.GetZones().VerifyConservation(Err));
 	return true;

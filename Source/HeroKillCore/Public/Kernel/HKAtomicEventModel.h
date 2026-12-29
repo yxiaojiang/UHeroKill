@@ -147,10 +147,13 @@ struct HEROKILLCORE_API FHKAtomicFactRecord
 	int32 PrevCount = 0;
 	int32 NewCount = 0;
 	int32 Amount = 0;
+	uint64 SkillSourceId = 0; // 发动来源与稳定的机会序号分离
+	int32 RecoveryHpLimit = 0; // H14 发布时的体力上限
 	TArray<int32> PointIndices;
 	FString EffectiveCardId;
 	FString ReasonTag;
 	bool bIsVirtualCard = false;
+	bool bIsImitation = false; // 仿用保留虚拟牌性质，独立于转化资格。
 	bool bIsPublicCard = true;
 	bool bFrozen = false;
 

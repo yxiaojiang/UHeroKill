@@ -5,8 +5,7 @@
 // 生命周期边界：Editor 测试运行期执行。临时目录在结束时删除。不推进回合阶段。
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "HAL/FileManager.h"
 #include "Heroes/HeroKillHeroDefinition.h"
 #include "Misc/AutomationTest.h"
@@ -218,22 +217,39 @@ bool FHeroKillS09DualSeatBattleTest::RunTest(const FString& Parameters)
 	Seat1.MainSealSlotCount = 0;
 	Seat1.SupportSealSlotCount = 1;
 
-	FHeroKillBattleStartRequest Request;
-	Request.BattleId = 9001ULL;
-	Request.RuleSetId = Loaded.Snapshot->RuleSetId;
-	Request.ContentVersion = Loaded.Snapshot->ContentVersion;
-	Request.Deck = BuildSmallDeck();
-	Request.Seat0Hero = Seat0;
-	Request.Seat1Hero = Seat1;
-	Request.BattleSeed = 9ULL;
-	Request.OpeningCardsPerSeat = 2;
+	FHKBattleFlowStartConfig Cfg;
+	Cfg.BattleId = 9001ULL;
+	Cfg.ContentVersion = Loaded.Snapshot->ContentVersion;
+	Cfg.BattleSeed = 9ULL;
+	Cfg.OpeningCardsPerSeat = 2;
+	Cfg.bStartInPlayPhase = false;
+	Cfg.Deck = BuildSmallDeck();
+	Cfg.LoadoutCatalog.CardsById = Loaded.Snapshot->CardsById;
+	Cfg.LoadoutCatalog.SkillsById = Loaded.Snapshot->SkillsById;
+	Cfg.LoadoutCatalog.MainSealsById = Loaded.Snapshot->MainSealsById;
+	Cfg.LoadoutCatalog.SupportSealsById = Loaded.Snapshot->SupportSealsById;
+	for (int32 s = 0; s < 2; ++s)
+	{
+		const FHeroKillHeroDefinition& H = (s == 0) ? Seat0 : Seat1;
+		FHKSeatStartConfig S;
+		S.Seat = s;
+		S.Faction = (s == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+		S.bIsHuman = (s == 0);
+		S.MaxHp = H.MaxHp;
+		S.InitialHp = H.InitialHp;
+		Cfg.Seats.Add(S);
+		FHKSeatLoadoutConfig L;
+		L.Mode = EHeroKillLoadoutMode::Demo;
+		L.Hero = H;
+		Cfg.SeatLoadouts.Add(s, L);
+	}
 
-	FHeroKillBattle Battle;
+	FHKBattleFlowKernel Battle;
 	FString Error;
-	TestTrue(TEXT("双座位对局应开局成功"), Battle.TryStart(Request, Error));
+	TestTrue(TEXT("双座位对局应开局成功"), Battle.TryStart(Cfg, Error));
 	TestEqual(TEXT("对局 ID 应被复制"), Battle.GetBattleId(), 9001ULL);
-	TestEqual(TEXT("内容版本应被复制"), Battle.GetContentVersion(), Loaded.Snapshot->ContentVersion);
-	TestEqual(TEXT("整局计数开局后仍为 0"), Battle.GetRoundCount(), 0);
+	TestEqual(TEXT("内容版本复制"), Battle.GetContentVersion(), Loaded.Snapshot->ContentVersion);
+	TestEqual(TEXT("整局计数开局后仍为 0"), Battle.GetCompletedRounds(), 0);
 
 	const FHeroKillPlayerState* Player0 = Battle.FindPlayer(0);
 	const FHeroKillPlayerState* Player1 = Battle.FindPlayer(1);
@@ -243,12 +259,20 @@ bool FHeroKillS09DualSeatBattleTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("座位 0 体力应与先锋定义一致"), Player0->CurrentHp, Seat0.InitialHp);
 	TestEqual(TEXT("座位 0 上限应与先锋定义一致"), Player0->MaxHp, Seat0.MaxHp);
-	TestEqual(TEXT("座位 0 技能数应与定义一致"), Player0->Hero.InnateSkillIds.Num(), Seat0.InnateSkillIds.Num());
-	TestEqual(TEXT("座位 0 主印槽应与定义一致"), Player0->Hero.MainSealSlotCount, 1);
-	TestEqual(TEXT("座位 0 辅印槽应与定义一致"), Player0->Hero.SupportSealSlotCount, 2);
 	TestEqual(TEXT("座位 1 体力应与谋士定义一致"), Player1->CurrentHp, Seat1.InitialHp);
-	TestEqual(TEXT("座位 1 主印槽应与定义一致"), Player1->Hero.MainSealSlotCount, 0);
-	TestEqual(TEXT("座位 1 辅印槽应与定义一致"), Player1->Hero.SupportSealSlotCount, 1);
+	for (int32 Seat : {0, 1})
+	{
+		const auto& Hero = Battle.FindPlayer(Seat)->Hero;
+		const auto& Expected = Cfg.SeatLoadouts[Seat].Hero;
+		TestEqual(TEXT("英雄身份"), Hero.HeroId, Expected.HeroId);
+		TestEqual(TEXT("英雄技能"), Hero.InnateSkillIds, Expected.InnateSkillIds);
+		TestEqual(TEXT("主印槽数"), Hero.MainSealSlotCount, Expected.MainSealSlotCount);
+		TestEqual(TEXT("辅印槽数"), Hero.SupportSealSlotCount, Expected.SupportSealSlotCount);
+	}
+	Cfg.SeatLoadouts[0].Hero.InnateSkillIds.Reset();
+	Cfg.ContentVersion.Reset();
+	TestEqual(TEXT("局外修改不影响技能"), Player0->Hero.InnateSkillIds, Seat0.InnateSkillIds);
+	TestEqual(TEXT("局外修改不影响版本"), Battle.GetContentVersion(), Loaded.Snapshot->ContentVersion);
 	TestEqual(TEXT("双方回合计数都还没推进"), Player0->CompletedTurnCount + Player1->CompletedTurnCount, 0);
 
 	const int32 TotalCards = Battle.GetZones().GetTotalEntityCardCount();
@@ -258,22 +282,25 @@ bool FHeroKillS09DualSeatBattleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("发牌后全场实体牌总数不变"), Battle.GetZones().GetTotalEntityCardCount(), TotalCards);
 	TestTrue(TEXT("发牌后守恒应成立"), Battle.GetZones().VerifyConservation(Error));
 
-	FHeroKillPlayerState* Mutable0 = FHeroKillBattleTestAccessor::FindPlayerMutable(Battle, 0);
-	if (!TestNotNull(TEXT("座位 0 应可修改"), Mutable0))
+	TestTrue(TEXT("座位 0 体力应能改成 1"), Battle.TestOnly_SetSeatHp(0, 1, Error));
+	TestEqual(TEXT("局内读回席0现有体力"), Battle.FindPlayer(0)->CurrentHp, 1);
+	FHKFlowTurnStatus Status;
+	Status.StatusId = TEXT("STATUS_DEMO");
+	Status.OwnerSeat = 0;
+	Status.bPersistAcrossTurns = true;
+	TestTrue(TEXT("席0添加持续状态"), Battle.TryAddTurnStatus(Status, Error));
+	const auto& Statuses = Battle.GetActiveTurnStatuses();
+	TestEqual(TEXT("持续状态仅在席0"), Statuses.Num(), 1);
+	TestTrue(TEXT("席0状态可见"), Statuses.ContainsByPredicate([](const auto& S)
 	{
-		return false;
-	}
-	TestTrue(TEXT("座位 0 体力应能改成 1"), Mutable0->TrySetCurrentHp(1, Error));
-	TestTrue(TEXT("座位 0 应能增加自己的持续状态"), Mutable0->TryAddOngoingStatus(TEXT("STATUS_DEMO"), 1, Error));
+		return S.OwnerSeat == 0 && S.StatusId == TEXT("STATUS_DEMO");
+	}));
+	TestFalse(TEXT("席1无持续状态"), Statuses.ContainsByPredicate([](const auto& S){return S.OwnerSeat == 1;}));
 	TestEqual(TEXT("座位 1 体力不被座位 0 改动"), Battle.FindPlayer(1)->CurrentHp, Seat1.InitialHp);
-	TestEqual(TEXT("座位 1 没有座位 0 的持续状态"), Battle.FindPlayer(1)->OngoingStatuses.Num(), 0);
-	TestEqual(TEXT("座位 0 手牌视图仍只看自己的牌"), Mutable0->GetHandView(Battle.GetZones()).Num(), 2);
+	TestEqual(TEXT("座位 0 手牌视图仍只看自己的牌"), Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num(), 2);
 
-	Request.Seat0Hero.MaxHp = 1;
-	Request.Seat0Hero.InitialHp = 1;
-	TestEqual(TEXT("开局后改局外英雄定义不影响对局快照"), Battle.FindPlayer(0)->Hero.MaxHp, 4);
-	TestEqual(TEXT("对局内容版本不随局外请求字符串变化"), Battle.GetContentVersion(), Loaded.Snapshot->ContentVersion);
-	Request.ContentVersion = TEXT("changed-outside");
-	TestEqual(TEXT("对局仍保留开局时的内容版本"), Battle.GetContentVersion(), Loaded.Snapshot->ContentVersion);
+	Seat0.MaxHp = 1;
+	Seat0.InitialHp = 1;
+	TestEqual(TEXT("开局后改局外英雄定义不影响对局快照"), Battle.FindPlayer(0)->MaxHp, 4);
 	return true;
 }

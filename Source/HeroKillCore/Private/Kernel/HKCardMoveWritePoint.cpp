@@ -230,7 +230,8 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 	{
 		const FHKLogicalCardMeta& Meta = Input.LogicalCard.GetValue();
 		EHKAtomicMoment LogicalMoment = EHKAtomicMoment::None;
-		if (Input.Reason == EHKCardMoveReason::UseCard) LogicalMoment = EHKAtomicMoment::C03;
+		if (Input.Reason == EHKCardMoveReason::UseCard || Input.Reason == EHKCardMoveReason::EquipInstall
+			|| Input.Reason == EHKCardMoveReason::EquipReplace) LogicalMoment = EHKAtomicMoment::C03;
 		else if (Input.Reason == EHKCardMoveReason::RespondCard) LogicalMoment = EHKAtomicMoment::C05;
 		else if (Input.Reason == EHKCardMoveReason::ProvideCard) LogicalMoment = EHKAtomicMoment::C06;
 		else if (Input.Reason == EHKCardMoveReason::CostPayment) LogicalMoment = EHKAtomicMoment::C09;
@@ -244,10 +245,11 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 				F.BackingCardIds = Meta.OrderedBackingCardIds;
 				F.EntityCardIds = Meta.OrderedBackingCardIds;
 				F.bIsVirtualCard = Meta.bIsConversion || Meta.bIsImitation || Meta.bIsZeroBacking;
+				F.bIsImitation = Meta.bIsImitation;
 				F.Amount = Meta.OrderedBackingCardIds.Num();
 			});
 		}
-		if (Meta.bIsConversion || Meta.bIsImitation)
+		if (Meta.bIsConversion || Meta.bIsImitation || Meta.bIsZeroBacking)
 		{
 			Emit(Meta.bIsImitation ? EHKAtomicMoment::C08 : EHKAtomicMoment::C07, EHKUnitKind::PerCard, Meta.LogicalCardId, BatchParts, [&](FHKAtomicFactRecord& F)
 			{
@@ -292,6 +294,20 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 			F.ToOwnerSeat = Rec.ToLocation.OwnerSeat;
 		});
 
+		if (Rec.ToLocation.Zone == EHeroKillCardZone::Judgment)
+		{
+			FHKFactParticipants Entry = ItemParts;
+			Entry.AffectedSeat = Rec.ToLocation.OwnerSeat;
+			Emit(EHKAtomicMoment::M16, EHKUnitKind::PerEntity, static_cast<uint64>(Rec.EntityCardId), Entry, [&](FHKAtomicFactRecord& F)
+			{
+				F.EntityCardIds = {Rec.EntityCardId};
+				F.FromZone = Rec.FromLocation.Zone;
+				F.FromOwnerSeat = Rec.FromLocation.OwnerSeat;
+				F.ToZone = Rec.ToLocation.Zone;
+				F.ToOwnerSeat = Rec.ToLocation.OwnerSeat;
+			});
+		}
+
 		const bool bLeftSeatZone = (Rec.FromLocation.Zone == EHeroKillCardZone::Hand
 			|| Rec.FromLocation.Zone == EHeroKillCardZone::Equipment
 			|| Rec.FromLocation.Zone == EHeroKillCardZone::Judgment)
@@ -306,18 +322,6 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 				F.EntityCardIds = { Rec.EntityCardId };
 				F.FromZone = Rec.FromLocation.Zone;
 				F.FromOwnerSeat = Rec.FromLocation.OwnerSeat;
-			});
-		}
-
-		if ((Input.Reason == EHKCardMoveReason::DiscardEffect || Input.Reason == EHKCardMoveReason::DiscardPhase)
-			&& Rec.ToLocation.Zone == EHeroKillCardZone::DiscardPile)
-		{
-			Emit(EHKAtomicMoment::M08, EHKUnitKind::PerEntity, static_cast<uint64>(Rec.EntityCardId), ItemParts, [&](FHKAtomicFactRecord& F)
-			{
-				F.EntityCardIds = { Rec.EntityCardId };
-				F.FromZone = Rec.FromLocation.Zone;
-				F.FromOwnerSeat = Rec.FromLocation.OwnerSeat;
-				F.ToZone = Rec.ToLocation.Zone;
 			});
 		}
 
@@ -486,8 +490,36 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 		}
 	}
 
+	if (Input.Reason == EHKCardMoveReason::RecycleShuffle && !AllMovedIds.IsEmpty())
+	{
+		Emit(EHKAtomicMoment::D07, EHKUnitKind::PerBatch, Input.BusinessBatchId, BatchParts, [&](FHKAtomicFactRecord& F)
+		{
+			F.EntityCardIds = AllMovedIds;
+			F.Amount = AllMovedIds.Num();
+		});
+	}
+
+	// 空手的立即效果及其子树先于同批弃牌的承接机会结清。
+	if (Input.Reason == EHKCardMoveReason::DiscardEffect || Input.Reason == EHKCardMoveReason::DiscardPhase)
+	{
+		for (const FHeroKillCardMoveRecord& Rec : MoveRes.Records)
+		{
+			if (Rec.ToLocation.Zone != EHeroKillCardZone::DiscardPile) continue;
+			FHKFactParticipants ItemParts = BatchParts;
+			ItemParts.AffectedSeat = Rec.FromLocation.OwnerSeat;
+			Emit(EHKAtomicMoment::M08, EHKUnitKind::PerEntity, static_cast<uint64>(Rec.EntityCardId), ItemParts, [&](FHKAtomicFactRecord& F)
+			{
+				F.EntityCardIds = { Rec.EntityCardId };
+				F.FromZone = Rec.FromLocation.Zone;
+				F.FromOwnerSeat = Rec.FromLocation.OwnerSeat;
+				F.ToZone = Rec.ToLocation.Zone;
+			});
+		}
+	}
+
 	if (bFactBuildFailed)
 	{
+		Res.bStateMutated = true;
 		Res.ErrorReason = FactBuildError;
 		Res.Projections.Reset();
 		return Res;
@@ -537,6 +569,7 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 
 	if (!RawDraw.bSuccess)
 	{
+		Res.bStateMutated = RawDraw.bStateMutated;
 		Res.ErrorReason = RawDraw.ErrorReason;
 		return Res;
 	}
@@ -613,6 +646,22 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 		F.ToOwnerSeat = bToSettlement ? INDEX_NONE : TargetSeat;
 	});
 
+	for (const int32 CardId : RawDraw.DrawnEntityIds)
+	{
+		const auto FillDrawMove = [&](FHKAtomicFactRecord& F)
+		{
+			F.EntityCardIds = {CardId};
+			F.FromZone = EHeroKillCardZone::DrawPile;
+			F.FromOwnerSeat = INDEX_NONE;
+			F.ToZone = bToSettlement ? EHeroKillCardZone::Settlement : EHeroKillCardZone::Hand;
+			F.ToOwnerSeat = bToSettlement ? INDEX_NONE : TargetSeat;
+			F.bIsPublicCard = Input.DestinationKind == EHKDrawDestinationKind::SettlementPublicPool;
+			if (bToSettlement) F.LogicalCardId = Input.SettlementEventId ? Input.SettlementEventId : Input.EventId;
+		};
+		EmitDrawFact(EHKAtomicMoment::M03, EHKUnitKind::PerEntity, CardId, FillDrawMove);
+		EmitDrawFact(EHKAtomicMoment::M04, EHKUnitKind::PerEntity, CardId, FillDrawMove);
+		if (bToSettlement) EmitDrawFact(EHKAtomicMoment::M18, EHKUnitKind::PerEntity, CardId, FillDrawMove);
+	}
 	if (!RawDraw.DrawnEntityIds.IsEmpty() && !bToSettlement)
 	{
 		for (const int32 CardId : RawDraw.DrawnEntityIds)
@@ -654,6 +703,7 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 
 	if (bFactBuildFailed)
 	{
+		Res.bStateMutated = RawDraw.bStateMutated;
 		Res.ErrorReason = FactBuildError;
 		Res.Projections.Reset();
 		return Res;

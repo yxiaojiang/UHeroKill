@@ -5,8 +5,8 @@
 
 #include "Misc/AutomationTest.h"
 
-#include "Battle/HeroKillBattle.h"
 #include "HAL/FileManager.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "StaticData/HeroKillGameDataStore.h"
@@ -49,37 +49,55 @@ namespace HeroKillS26LoadoutTestInternal
 		return Copy;
 	}
 
-	FHeroKillBattleStartRequest MakeBattleRequestFromSnapshot(
+	FHKBattleFlowStartConfig MakeKernelConfigFromSnapshot(
 		const FHeroKillGameDataSnapshot& Snapshot,
 		const FHeroKillSavedLoadout& Seat0Loadout)
 	{
-		FHeroKillBattleStartRequest Request;
-		Request.BattleId = 2601ULL;
-		Request.BattleSeed = 2601ULL;
-		Request.RuleSetId = Snapshot.RuleSetId;
-		Request.ContentVersion = Snapshot.ContentVersion;
-		Request.OpeningCardsPerSeat = Snapshot.InitialHandSize > 0 ? Snapshot.InitialHandSize : 4;
-		Request.DrawPerTurn = Snapshot.DrawPerTurn > 0 ? Snapshot.DrawPerTurn : 2;
-		Request.MaxRounds = Snapshot.MaxRounds;
-		Request.EventStackBudget = Snapshot.EventStackBudget;
-		Request.CardsById = Snapshot.CardsById;
-		Request.SkillsById = Snapshot.SkillsById;
-		Request.MainSealsById = Snapshot.MainSealsById;
-		Request.SupportSealsById = Snapshot.SupportSealsById;
-		if (!Snapshot.DecksById.IsEmpty())
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = 2601ULL;
+		Cfg.BattleSeed = 2601ULL;
+		Cfg.OpeningCardsPerSeat = Snapshot.InitialHandSize > 0 ? Snapshot.InitialHandSize : 4;
+		Cfg.BaseDrawPerTurn = Snapshot.DrawPerTurn > 0 ? Snapshot.DrawPerTurn : 2;
+		Cfg.MaxRounds = Snapshot.MaxRounds;
+		Cfg.MaxRootBudget = Snapshot.EventStackBudget;
+		Cfg.bStartInPlayPhase = false;
+		Cfg.LoadoutCatalog.CardsById = Snapshot.CardsById;
+		Cfg.LoadoutCatalog.SkillsById = Snapshot.SkillsById;
+		for (auto& SkPair : Cfg.LoadoutCatalog.SkillsById)
 		{
-			for (const auto& Pair : Snapshot.DecksById)
+			if (SkPair.Value.TriggerMode != EHeroKillSkillTriggerMode::Active && SkPair.Value.ListenTiming.IsEmpty())
 			{
-				Request.Deck = Pair.Value;
-				break;
+				SkPair.Value.ListenTiming = TEXT("OnDamageTaken");
 			}
 		}
-		Request.Seat0Hero = Snapshot.HeroesById.FindChecked(Seat0Loadout.HeroId);
-		Request.Seat0Seals = Seat0Loadout.Slots;
+		Cfg.LoadoutCatalog.MainSealsById = Snapshot.MainSealsById;
+		Cfg.LoadoutCatalog.SupportSealsById = Snapshot.SupportSealsById;
+		for (const auto& Pair : Snapshot.DecksById)
+		{
+			Cfg.Deck = Pair.Value;
+			break;
+		}
+		const FHeroKillHeroDefinition& Hero0 = Snapshot.HeroesById.FindChecked(Seat0Loadout.HeroId);
 		const FString Seat1HeroId = Seat0Loadout.HeroId == TEXT("HERO_DEMO_VANGUARD")
 			? TEXT("HERO_DEMO_STRATEGIST") : TEXT("HERO_DEMO_VANGUARD");
-		Request.Seat1Hero = Snapshot.HeroesById.FindChecked(Seat1HeroId);
-		return Request;
+		const FHeroKillHeroDefinition& Hero1 = Snapshot.HeroesById.FindChecked(Seat1HeroId);
+		for (int32 s = 0; s < 2; ++s)
+		{
+			const FHeroKillHeroDefinition& H = (s == 0) ? Hero0 : Hero1;
+			FHKSeatStartConfig Seat;
+			Seat.Seat = s;
+			Seat.Faction = (s == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0);
+			Seat.MaxHp = H.MaxHp;
+			Seat.InitialHp = H.InitialHp > 0 ? H.InitialHp : H.MaxHp;
+			Cfg.Seats.Add(Seat);
+			FHKSeatLoadoutConfig Loadout;
+			Loadout.Mode = EHeroKillLoadoutMode::Demo;
+			Loadout.Hero = H;
+			if (s == 0) Loadout.Slots = Seat0Loadout.Slots;
+			Cfg.SeatLoadouts.Add(s, Loadout);
+		}
+		return Cfg;
 	}
 }
 
@@ -330,9 +348,10 @@ bool FHeroKillS26ManifestLoadoutRegressionTest::RunTest(const FString& Parameter
 		TestTrue(TEXT("回读先锋组合"), Reader.LoadLoadout(30001, &Snapshot, Loaded, Report).bSuccess);
 		TestTrue(TEXT("先锋组合结构合法"), Report.bValid);
 		TestTrue(TEXT("先锋组合全部辅印应激活"), Report.BindingDiagnostics.IsEmpty());
-		FHeroKillBattle Battle1;
+		FHKBattleFlowKernel Battle1;
 		FString Err;
-		TestTrue(TEXT("先锋组合可直接开局"), Battle1.TryStart(MakeBattleRequestFromSnapshot(Snapshot, Loaded), Err));
+		TestTrue(TEXT("先锋组合可直接开局"), Battle1.TryStart(MakeKernelConfigFromSnapshot(Snapshot, Loaded), Err));
+		TestTrue(TEXT("先锋组合新内核绑定诊断为空"), Battle1.GetSeatLoadoutDiagnostics(0).IsEmpty());
 
 		TestTrue(TEXT("回读先锋孤儿组合"), Reader.LoadLoadout(30002, &Snapshot, Loaded, Report).bSuccess);
 		TestTrue(TEXT("孤儿辅印允许保存并结构合法"), Report.bValid);
@@ -346,8 +365,9 @@ bool FHeroKillS26ManifestLoadoutRegressionTest::RunTest(const FString& Parameter
 		TestTrue(TEXT("回读谋士组合"), Reader.LoadLoadout(30003, &Snapshot, Loaded, Report).bSuccess);
 		TestTrue(TEXT("谋士组合结构合法"), Report.bValid);
 		TestTrue(TEXT("谋士组合全部辅印应激活"), Report.BindingDiagnostics.IsEmpty());
-		FHeroKillBattle Battle2;
-		TestTrue(TEXT("谋士组合可直接开局"), Battle2.TryStart(MakeBattleRequestFromSnapshot(Snapshot, Loaded), Err));
+		FHKBattleFlowKernel Battle2;
+		TestTrue(TEXT("谋士组合可直接开局"), Battle2.TryStart(MakeKernelConfigFromSnapshot(Snapshot, Loaded), Err));
+		TestTrue(TEXT("谋士组合新内核绑定诊断为空"), Battle2.GetSeatLoadoutDiagnostics(0).IsEmpty());
 	}
 
 	return true;

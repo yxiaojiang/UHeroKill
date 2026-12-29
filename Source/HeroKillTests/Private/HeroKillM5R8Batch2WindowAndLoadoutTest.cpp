@@ -12,7 +12,7 @@
 
 namespace HeroKillS25TestInternal
 {
-	FHeroKillBattleStartRequest MakeFourQuadrantRequest(int32 MainProbBp, int32 DefProbBp, int32 DefenderInitHp);
+	FHKLoadoutTestRequest MakeFourQuadrantRequest(int32 MainProbBp, int32 DefProbBp, int32 DefenderInitHp);
 }
 
 namespace HKM5R8Batch2
@@ -26,13 +26,13 @@ namespace HKM5R8Batch2
 	static FHeroKillSealSlot MainSlot(int32 Index, const TCHAR* Id, int32 Level = 1) { return { EHeroKillSealCategory::Main, Index, Id, Level }; }
 	static FHeroKillSealSlot SupportSlot(int32 Index, const TCHAR* Id, int32 Level = 1) { return { EHeroKillSealCategory::Support, Index, Id, Level }; }
 
-	static FHeroKillBattleStartRequest MakeS24StyleRequest(EHeroKillSameNameConflictPolicy Policy)
+	static FHKLoadoutTestRequest MakeS24StyleRequest(EHeroKillSameNameConflictPolicy Policy)
 	{
 		FHeroKillSkillDefinition Skill = MakeSkill(SealSkill, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 3000,
 			MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 		Skill.SourceCategory = EHeroKillSkillDefSource::MainSeal;
 		Skill.Tags.Add(TEXT("TestSeal"));
-		FHeroKillBattleStartRequest Request = HeroKillS21TestInternal::MakeBaseRequest(2401, 2401, {}, {}, { { SealSkill, Skill } });
+		FHKLoadoutTestRequest Request = HeroKillS21TestInternal::MakeBaseRequest(2401, 2401, {}, {}, { { SealSkill, Skill } });
 		Request.Seat0Hero.MainSealSlotCount = 2;
 		Request.Seat1Hero.MainSealSlotCount = 1;
 		Request.Seat0Hero.SupportSealSlotCount = 2;
@@ -88,7 +88,7 @@ bool FHKM5R8B2AnchorRevalidationTest::RunTest(const FString& Parameters)
 			MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 		Sibling.bAskBeforeRoll = false;
 		Sibling.Priority = 1;
-		FHeroKillBattleStartRequest Req = MakeS24StyleRequest(EHeroKillSameNameConflictPolicy::Independent);
+		FHKLoadoutTestRequest Req = MakeS24StyleRequest(EHeroKillSameNameConflictPolicy::Independent);
 		Req.SkillsById.Add(SiblingId, Sibling);
 		Req.Seat0Hero.InnateSkillIds.Add(SiblingId);
 		Req.Seat1Seals = { MainSlot(0, MainId) };
@@ -139,7 +139,7 @@ bool FHKM5R8B2AnchorRevalidationTest::RunTest(const FString& Parameters)
 		SkillB.bAskBeforeRoll = false;
 		SkillB.Priority = 1;
 
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2818ULL, 2818001ULL, { SkillAId, SkillBId }, {}, {
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2818ULL, 2818001ULL, { SkillAId, SkillBId }, {}, {
 			{ SkillAId, SkillA },
 			{ SkillBId, SkillB } });
 		FHKBattleFlowKernel K;
@@ -182,7 +182,7 @@ bool FHKM5R8B2AnchorRevalidationTest::RunTest(const FString& Parameters)
 		SkillB.bAskBeforeRoll = false;
 		SkillB.Priority = 1;
 
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2819ULL, 2819001ULL, { SkillAId, SkillBId }, {}, {
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2819ULL, 2819001ULL, { SkillAId, SkillBId }, {}, {
 			{ SkillAId, SkillA },
 			{ SkillBId, SkillB } });
 		Req.Seat0Hero.SupportSealSlotCount = 1;
@@ -211,7 +211,7 @@ bool FHKM5R8B2StructuredSlotErrorTest::RunTest(const FString& Parameters)
 {
 	using namespace HKM5R8Batch2;
 	FString Err;
-	FHeroKillBattleStartRequest Req = MakeS24StyleRequest(EHeroKillSameNameConflictPolicy::Reject);
+	FHKLoadoutTestRequest Req = MakeS24StyleRequest(EHeroKillSameNameConflictPolicy::Reject);
 	Req.Seat0Seals = { SupportSlot(0, TEXT("SUPPORT_S24_CONFLICT")) };
 
 	FHKBattleFlowKernel K;
@@ -261,7 +261,7 @@ bool FHKM5R8B2DuplicateConsolidatedTest::RunTest(const FString& Parameters)
 	using Policy = EHeroKillSameNameConflictPolicy;
 	for (const Policy P : { Policy::Reject, Policy::Merge, Policy::Independent })
 	{
-		FHeroKillBattleStartRequest Req = MakeS24StyleRequest(P);
+		FHKLoadoutTestRequest Req = MakeS24StyleRequest(P);
 		Req.Seat0Seals = { MainSlot(0, MainId), SupportSlot(0, SupportId) };
 		FHKBattleFlowKernel K;
 		FString Err;
@@ -303,7 +303,7 @@ bool FHKM5R8B2EdgesConsolidatedTest::RunTest(const FString& Parameters)
 		MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 	Skill.LimitPerTurn = 1;
 	Skill.Cost.DiscardCount = Skill.CostDiscardCount = 1;
-	FHeroKillBattleStartRequest Request = MakeBaseRequest(2503ULL, 2503001ULL, { SkillId }, {}, { { SkillId, Skill } });
+	FHKLoadoutTestRequest Request = MakeBaseRequest(2503ULL, 2503001ULL, { SkillId }, {}, { { SkillId, Skill } });
 	Request.Seat0Hero.SupportSealSlotCount = 2;
 
 	Request.SupportSealsById.Add(ZeroLimitSealId, MakeIntSeal(TEXT("EDGE_LIMIT_MINUS"), SkillId,
@@ -371,7 +371,7 @@ bool FHKM5R8B2GlobalAndD04Test::RunTest(const FString& Parameters)
 	// 2. 125 四象限联验闭环（确认与 D04 运行期同口径全通）。
 	{
 		FHKBattleFlowKernel K;
-		FHeroKillBattleStartRequest Req = HeroKillS25TestInternal::MakeFourQuadrantRequest(9999, 9999, 4);
+		FHKLoadoutTestRequest Req = HeroKillS25TestInternal::MakeFourQuadrantRequest(9999, 9999, 4);
 		if (!TestTrue(TEXT("125 四象限联验开局"), K.TryStart(MakeConfig(Req, false), Err)) || !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(K, Err))) { AddError(Err); return false; }
 		const int32 HandBefore = K.GetZones().GetHandCards(0).Num();
 		FHKStrikeActionInput Strike;

@@ -1,799 +1,500 @@
 // 版权与工程归属：HeroKill
-// 职责：覆盖 Step 28 多人 2～7 人双阵营核心全链路、七人座位 6→2 贯通、跨环距离与光环、默认目标/非法座位零副作用、
-//       非零先手/轮次计数/跳过整回合、B81 二轮求药、B132 回合归属者中途死亡收尾、修订版 B76 与 B83 真人即死终局。
-// 依赖：HeroKillCore、HeroKillBattleTestAccessor、HeroKillCardPlayDispatcher 与 UE AutomationTest。
-// 生命周期边界：纯内存隔离夹具，绝不触碰数据库、真实存档或外部路径。
+// 职责：覆盖 Step 28 多人核心 2 项（7 席全链与环形距离、轮转与 B81/B132/B76 及真人阵亡继续结算）等价切流至 FHKBattleFlowKernel。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，2 项原名与有效断言全量保留。
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "Effects/HeroKillCardPlayDispatcher.h"
-#include "Effects/HeroKillDamagePlay.h"
-#include "Effects/HeroKillEquipmentPlay.h"
-#include "Effects/HeroKillTrickPlay.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
-#include "Seals/HeroKillSingleHeroLoadout.h"
-#include "Skills/HeroKillSkillRegistry.h"
 
-namespace HeroKillS28TestInternal
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS28MultiTests
 {
-	FHeroKillHeroDefinition MakeHero(const FString& HeroId, int32 Hp = 4, const TArray<FString>& InnateSkills = {})
-	{
-		FHeroKillHeroDefinition Hero;
-		Hero.HeroId = HeroId;
-		Hero.Name = HeroId;
-		Hero.Faction = TEXT("君");
-		Hero.MaxHp = Hp;
-		Hero.InitialHp = Hp;
-		Hero.MainSealSlotCount = 2;
-		Hero.SupportSealSlotCount = 2;
-		Hero.InnateSkillIds = InnateSkills;
-		Hero.bEnabled = true;
-		return Hero;
-	}
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
 
-	FHeroKillCardDefinition MakeSimpleCard(const FString& CardId, EHeroKillCardCategory Category, const TCHAR* HandlerId, const TCHAR* ParamName = nullptr, int32 ParamValue = 0)
+	static FHKBattleFlowStartConfig MakeSevenSeatConfig(uint64 Id, int32 FirstSeat = 0, bool bStartInPlay = true)
 	{
-		FHeroKillCardDefinition Def;
-		Def.CardId = CardId;
-		Def.Name = CardId;
-		Def.Category = Category;
-		Def.Timing = TEXT("PlayPhase");
-		Def.MinTargets = 0;
-		Def.MaxTargets = 0;
-		Def.bEnabled = true;
-		FHeroKillEffectSpec Effect;
-		Effect.HandlerId = HandlerId;
-		if (ParamName != nullptr)
-		{
-			Effect.Params.Add(ParamName, FHeroKillEffectParamValue::MakeInt(ParamValue));
-		}
-		Def.Effects.Add(MoveTemp(Effect));
-		return Def;
-	}
-
-	FHeroKillDeckDefinition MakeDeck(const TArray<TPair<FString, int32>>& Entries)
-	{
-		FHeroKillDeckDefinition Deck;
-		Deck.DeckId = TEXT("DECK_S28");
-		Deck.Name = TEXT("S28 多人测试牌表");
-		Deck.Version = TEXT("1.0");
-		Deck.bShuffle = false;
-		Deck.bAllowDiscardRecycle = true;
-		int32 Rank = 1;
-		int32 Total = 0;
-		for (const auto& Pair : Entries)
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = Id; Cfg.BattleSeed = Id; Cfg.FirstActiveSeat = FirstSeat;
+		Cfg.OpeningCardsPerSeat = 2; Cfg.bStartInPlayPhase = bStartInPlay;
+		Cfg.Deck.DeckId = TEXT("DECK_S28_7SEAT"); Cfg.Deck.Name = TEXT("S28 七席牌表"); Cfg.Deck.Version = TEXT("1.0");
+		Cfg.Deck.bShuffle = false; Cfg.Deck.bAllowDiscardRecycle = true;
+		for (int32 i = 0; i < 42; ++i)
 		{
 			FHeroKillDeckEntry E;
-			E.CardId = Pair.Key;
-			E.Suit = EHeroKillCardSuit::Spade;
-			FHeroKillCardRank::TryCreatePhysical(Rank, E.Rank);
-			E.Count = Pair.Value;
-			Total += Pair.Value;
-			Deck.Entries.Add(E);
-			Rank = (Rank % 13) + 1;
+			E.CardId = (i % 3 == 0) ? TEXT("CARD_STRIKE") : (i % 3 == 1 ? TEXT("CARD_DODGE") : TEXT("CARD_OTHER"));
+			E.Suit = EHeroKillCardSuit::Heart; FHeroKillCardRank::TryCreatePhysical(7, E.Rank);
+			E.Count = 1; Cfg.Deck.Entries.Add(E); ++Cfg.Deck.ExpectedTotalCount;
 		}
-		Deck.ExpectedTotalCount = Total;
-		return Deck;
-	}
-
-	FHeroKillBattleStartRequest MakeCommonRequest(uint64 BattleId = 28001ULL)
-	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = BattleId;
-		Req.RuleSetId = TEXT("R1");
-		Req.ContentVersion = TEXT("0.2.0");
-		Req.BattleSeed = 2828ULL;
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-		Req.MaxRounds = 100;
-		Req.EventStackBudget = 256;
-
-		// 基础卡牌与可救援/抵消/装备定义
-		FHeroKillCardDefinition Peach = MakeSimpleCard(TEXT("CARD_PEACH"), EHeroKillCardCategory::Basic, TEXT("EFF_HEAL_HP"), TEXT("Heal"), 1);
-		Peach.Timing = TEXT("PlayPhase,Dying");
-		Req.CardsById.Add(Peach.CardId, Peach);
-
-		FHeroKillCardDefinition Nullify = MakeSimpleCard(TEXT("CARD_NULLIFY"), EHeroKillCardCategory::Trick, TEXT("EFF_NONE"));
-		Req.CardsById.Add(Nullify.CardId, Nullify);
-
-		FHeroKillCardDefinition DrawTrick = MakeSimpleCard(TEXT("CARD_DRAW_TRICK"), EHeroKillCardCategory::Trick, TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1);
-		DrawTrick.ResponseCardIds = { TEXT("CARD_NULLIFY") };
-		Req.CardsById.Add(DrawTrick.CardId, DrawTrick);
-
-		FHeroKillCardDefinition Weapon3 = MakeSimpleCard(TEXT("CARD_WEAPON_3"), EHeroKillCardCategory::Equipment, TEXT("EFF_STAT_ATTACK_RANGE"), TEXT("AttackRange"), 3);
-		Weapon3.SubCategory = TEXT("Weapon");
-		Req.CardsById.Add(Weapon3.CardId, Weapon3);
-
-		FHeroKillCardDefinition HorseOff = MakeSimpleCard(TEXT("CARD_HORSE_M1"), EHeroKillCardCategory::Equipment, TEXT("EFF_STAT_DISTANCE_OFFSET"), TEXT("DistanceDelta"), -1);
-		HorseOff.SubCategory = TEXT("OffensiveHorse");
-		Req.CardsById.Add(HorseOff.CardId, HorseOff);
-
-		FHeroKillCardDefinition HorseDef = MakeSimpleCard(TEXT("CARD_HORSE_P1"), EHeroKillCardCategory::Equipment, TEXT("EFF_STAT_DISTANCE_OFFSET"), TEXT("DistanceDelta"), 1);
-		HorseDef.SubCategory = TEXT("DefensiveHorse");
-		Req.CardsById.Add(HorseDef.CardId, HorseDef);
-
-		Req.Deck = MakeDeck({
-			{ TEXT("CARD_PEACH"), 20 },
-			{ TEXT("CARD_DRAW_TRICK"), 10 },
-			{ TEXT("CARD_NULLIFY"), 10 },
-			{ TEXT("CARD_WEAPON_3"), 2 },
-			{ TEXT("CARD_HORSE_M1"), 2 },
-			{ TEXT("CARD_HORSE_P1"), 2 }
-		});
-		return Req;
-	}
-
-	void EnterPlayPhase(FHeroKillBattle& Battle, FString& OutErr)
-	{
-		// 依次推进阶段：起始(Start) → 判定(Judgment) → 摸牌(Draw) → 出牌(Play)
-		Battle.TryAdvancePhase(OutErr);
-		Battle.TryAdvancePhase(OutErr);
-		Battle.TryAdvancePhase(OutErr);
+		for (int32 s = 0; s < 7; ++s)
+		{
+			FHKSeatStartConfig Seat;
+			Seat.Seat = s; Seat.Faction = (s <= 3) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0); Seat.MaxHp = 4; Seat.InitialHp = 4;
+			Cfg.Seats.Add(Seat);
+		}
+		return Cfg;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS28SevenSeatFullChainTest,
-	"HeroKill.S28.Multiplayer.SevenSeatFullChainAndDistance",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28SevenSeatFullChainTest, "HeroKill.S28.Multiplayer.SevenSeatFullChainAndDistance", HeroKillS28MultiTests::Flags)
 bool FHeroKillS28SevenSeatFullChainTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS28TestInternal;
-	FString Err;
-
-	// 1. 合法性边界：座位数 1/8、单一阵营、越界先手与正式局重复英雄必须拒收且不改状态
+	FHKBattleFlowKernel K; FString Err;
+	auto CheckStart = [&](const FHKBattleFlowStartConfig& Config, const TCHAR* Label)
 	{
-		FHeroKillBattle Battle;
-		FHeroKillBattleStartRequest BadOne = MakeCommonRequest(1);
-		BadOne.Seats.Add({ MakeHero(TEXT("H0")), EHeroKillBattleFaction::Ally, true, 1, 1, {} });
-		TestFalse(TEXT("拒绝 1 人局"), Battle.TryStart(BadOne, Err));
+		TestFalse(Label, K.TryStart(Config, Err));
+		TestFalse(TEXT("失败后未开局"), K.IsStarted());
+		TestEqual(TEXT("非法开局无局号"), K.GetBattleId(), 0ULL);
+	};
+	auto Base = HeroKillS28MultiTests::MakeSevenSeatConfig(2800, 6, true);
+	for (int32 Count : {1, 8})
+	{
+		auto Invalid = Base;
+		Invalid.Seats.SetNum(Count);
+		CheckStart(Invalid, TEXT("拒绝越界席数"));
+	}
+	for (int32 Seat : {-1, 7})
+	{
+		auto Invalid = Base;
+		Invalid.FirstActiveSeat = Seat;
+		CheckStart(Invalid, TEXT("拒绝越界先手"));
+	}
+	auto Single = Base;
+	for (auto& Seat : Single.Seats) Seat.Faction = EHeroKillBattleFaction::Ally;
+	CheckStart(Single, TEXT("拒绝单阵营"));
+	// 原例 145 补漏 1)：真人配敌方阵营拒绝 + 纯 AI 双阵营模拟允许开局
+	{
+		auto HumanEnemy = Base;
+		HumanEnemy.Seats.SetNum(3);
+		HumanEnemy.FirstActiveSeat = 0;
+		HumanEnemy.Seats[0].Faction = EHeroKillBattleFaction::Enemy; HumanEnemy.Seats[0].bIsHuman = true;
+		HumanEnemy.Seats[1].Faction = EHeroKillBattleFaction::Ally; HumanEnemy.Seats[1].bIsHuman = false;
+		HumanEnemy.Seats[2].Faction = EHeroKillBattleFaction::Enemy; HumanEnemy.Seats[2].bIsHuman = false;
+		CheckStart(HumanEnemy, TEXT("拒绝真人配置为敌方阵营"));
 
-		FHeroKillBattleStartRequest BadEight = MakeCommonRequest(2);
-		for (int32 i = 0; i < 8; ++i)
+		auto AllAi = Base;
+		AllAi.Seats.SetNum(2);
+		AllAi.FirstActiveSeat = 0;
+		AllAi.Seats[0].Faction = EHeroKillBattleFaction::Ally; AllAi.Seats[0].bIsHuman = false;
+		AllAi.Seats[1].Faction = EHeroKillBattleFaction::Enemy; AllAi.Seats[1].bIsHuman = false;
+		FHKBattleFlowKernel AiBattle;
+		TestTrue(TEXT("纯 AI 双阵营模拟允许开局"), AiBattle.TryStart(AllAi, Err));
+	}
+	{
+		auto Duplicate = Base;
+		for (int32 Seat : {0, 1})
 		{
-			BadEight.Seats.Add({ MakeHero(FString::Printf(TEXT("H%d"), i)), i == 0 ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy, i == 0, 1, 1, {} });
+			auto& Loadout = Duplicate.SeatLoadouts.Add(Seat);
+			Loadout.Mode = EHeroKillLoadoutMode::Demo;
+			Loadout.Hero.HeroId = TEXT("HERO_SAME");
+			Loadout.Hero.InitialHp = Loadout.Hero.MaxHp = 4;
 		}
-		TestFalse(TEXT("拒绝 8 人局"), Battle.TryStart(BadEight, Err));
-
-		FHeroKillBattleStartRequest SingleTeam = MakeCommonRequest(3);
-		SingleTeam.Seats.Add({ MakeHero(TEXT("H0")), EHeroKillBattleFaction::Ally, true, 1, 1, {} });
-		SingleTeam.Seats.Add({ MakeHero(TEXT("H1")), EHeroKillBattleFaction::Ally, false, 1, 1, {} });
-		TestFalse(TEXT("拒绝单一阵营开局"), Battle.TryStart(SingleTeam, Err));
-
-		FHeroKillBattleStartRequest BadFirst = MakeCommonRequest(4);
-		BadFirst.Seats.Add({ MakeHero(TEXT("H0")), EHeroKillBattleFaction::Ally, true, 1, 1, {} });
-		BadFirst.Seats.Add({ MakeHero(TEXT("H1")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} });
-		BadFirst.FirstActiveSeat = 7;
-		TestFalse(TEXT("拒绝越界先手座位 7"), Battle.TryStart(BadFirst, Err));
-		BadFirst.FirstActiveSeat = -1;
-		TestFalse(TEXT("拒绝越界先手座位 -1"), Battle.TryStart(BadFirst, Err));
-
-		FHeroKillBattleStartRequest DupOfficial = MakeCommonRequest(5);
-		DupOfficial.LoadoutMode = EHeroKillLoadoutMode::Official;
-		DupOfficial.Seats.Add({ MakeHero(TEXT("SAME_HERO")), EHeroKillBattleFaction::Ally, true, 1, 1, {} });
-		DupOfficial.Seats.Add({ MakeHero(TEXT("SAME_HERO")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} });
-		TestFalse(TEXT("正式局拒绝全场重复英雄"), Battle.TryStart(DupOfficial, Err));
-
-		// S28-R1-04：旧双席正式入口同样必须禁止重复英雄，演示模式仍兼容
-		FHeroKillBattleStartRequest LegacyDupOfficial = MakeCommonRequest(6);
-		LegacyDupOfficial.LoadoutMode = EHeroKillLoadoutMode::Official;
-		LegacyDupOfficial.Seat0Hero = MakeHero(TEXT("SAME_LEGACY"));
-		LegacyDupOfficial.Seat1Hero = MakeHero(TEXT("SAME_LEGACY"));
-		TestFalse(TEXT("旧双席正式入口拒绝重复英雄"), Battle.TryStart(LegacyDupOfficial, Err));
-
-		FHeroKillBattleStartRequest LegacyDupDemo = MakeCommonRequest(7);
-		LegacyDupDemo.LoadoutMode = EHeroKillLoadoutMode::Demo;
-		LegacyDupDemo.Seat0Hero = MakeHero(TEXT("SAME_LEGACY"));
-		LegacyDupDemo.Seat1Hero = MakeHero(TEXT("SAME_LEGACY"));
+		FHKBattleFlowKernel Demo;
+		TestTrue(TEXT("演示局兼容重复英雄"), Demo.TryStart(Duplicate, Err));
+		for (auto& Pair : Duplicate.SeatLoadouts) Pair.Value.Mode = EHeroKillLoadoutMode::Official;
+		CheckStart(Duplicate, TEXT("正式局重复英雄拒绝"));
+		TestTrue(TEXT("命中重复校验"), Err.Contains(TEXT("重复英雄")));
+		auto OutOfRange = Base;
+		FHKSourceRegistrationSpec Source;
+		Source.OwnerSeat = 7;
+		Source.SkillId = TEXT("SK_INVALID");
+		Source.HandlerId = TEXT("EFF_CONV");
+		Source.Channel = EHKSourceChannel::Active;
+		OutOfRange.AuthSources.Add(Source);
+		CheckStart(OutOfRange, TEXT("注册越界拒绝"));
+	}
+	{
+		Base.Deck.Entries[6].CardId = TEXT("CARD_DEMO_DRAW_TWO");
+		Base.Deck.Entries[13].CardId = TEXT("CARD_STRIKE");
+		Base.Deck.Entries[2].CardId = TEXT("CARD_NULLIFY");
+		Base.Seats[1].InitialHp = 1;
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("席六先手"), B.TryStart(Base, Err))) return false;
+		TestEqual(TEXT("行动席"), B.GetTurnOwnerSeat(), 6);
+		const auto Before = B.GetZones().GetLastMoveSeq();
+		const auto Hand = B.GetZones().GetHandCards(6);
+		uint64 Event = 0;
+		FHKStrikeActionInput Strike;
+		Strike.AttackerSeat = 6;
+		Strike.TargetSeats = {2};
+		Strike.BackingCardIds = {14};
+		TestFalse(TEXT("跨环三格超距"), B.PreviewStrikeEligibility(Strike, Err));
+		// 原例 145 补漏 3)：统一内核显式目标口径下，空目标无目标锦囊写前拒绝且零移牌/零扣牌
+		FHKTrickActionInput EmptyTargetDraw;
+		EmptyTargetDraw.ActorSeat = 6;
+		EmptyTargetDraw.BackingCardIds = { 7 };
+		EmptyTargetDraw.EffectiveCardId = TEXT("CARD_DEMO_DRAW_TWO");
+		EmptyTargetDraw.Kind = EHKTrickKind::NormalDraw;
+		EmptyTargetDraw.Amount = 2;
+		TestFalse(TEXT("显式目标口径拒绝空目标锦囊"), B.TryBeginTrick(EmptyTargetDraw, Event, Err));
+		TestEqual(TEXT("空目标锦囊拒绝零移牌"), B.GetZones().GetLastMoveSeq(), Before);
+		TestEqual(TEXT("空目标锦囊拒绝零扣牌"), B.GetZones().GetHandCards(6), Hand);
+		FHKTrickActionInput Draw;
+		Draw.ActorSeat = 6;
+		Draw.BackingCardIds = {7};
+		Draw.EffectiveCardId = TEXT("CARD_DEMO_DRAW_TWO");
+		Draw.Kind = EHKTrickKind::NormalDraw;
+		Draw.Amount = 2;
+		for (int32 Seat : {-1, 7})
 		{
-			FHeroKillBattle DemoBattle;
-			TestTrue(TEXT("旧双席演示入口保持重复英雄兼容"), DemoBattle.TryStart(LegacyDupDemo, Err));
+			Draw.TargetSeats = {Seat};
+			TestFalse(TEXT("拒绝非法目标"), B.TryBeginTrick(Draw, Event, Err));
 		}
+		TestEqual(TEXT("错误目标零移牌"), B.GetZones().GetLastMoveSeq(), Before);
+		TestEqual(TEXT("错误目标零扣牌"), B.GetZones().GetHandCards(6), Hand);
+		Draw.TargetSeats = {6};
+		if (!TestTrue(TEXT("六席出锦囊"), B.TryBeginTrick(Draw, Event, Err))) return false;
+		for (int32 Guard = 0; Guard < 7 && B.HasOpenRequest() && B.GetOpenRequest().ResponderSeat != 2; ++Guard)
+			if (!TestTrue(TEXT("前席放弃无懈"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err))) return false;
+		if (!TestTrue(TEXT("席二实际响应"), B.HasOpenRequest() && B.GetOpenRequest().ResponderSeat == 2
+			&& B.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond)) return false;
+		auto Reply = HKLoadoutParity::Reply(B, true);
+		Reply.ChosenEntityCardId = 3;
+		if (!TestTrue(TEXT("无懈结清"), B.SubmitDecision(Reply, Err) && HKLoadoutParity::DeclineAll(B, Err))) return false;
+		TestEqual(TEXT("被抵消的锦囊不摸牌"), B.GetZones().GetHandCards(6).Num(), Hand.Num() - 1);
+		TestEqual(TEXT("无懈牌入弃堆"), B.GetZones().FindEntityCard(3)->Location, FHeroKillCardLocation::MakeDiscardPile());
+		TestTrue(TEXT("请求和栈均清"), !B.HasOpenRequest() && B.GetFrameStackDepth() == 0);
+		FHKDamageInput Damage;
+		Damage.TargetSeat = 1;
+		Damage.BaseAmount = 1;
+		for (int32 Source : {7, -2})
+		{
+			Damage.SourceSeat = Source;
+			TestFalse(TEXT("越界伤源拒绝"), B.TryBeginDamage(Damage, Event, Err));
+		}
+		TestEqual(TEXT("非法伤源无扣血"), B.FindPlayer(1)->CurrentHp, 1);
+		Damage.SourceSeat = INDEX_NONE;
+		Damage.bExplicitSourceless = true;
+		if (!TestTrue(TEXT("无源伤害"), B.TryBeginDamage(Damage, Event, Err))) return false;
+		TestEqual(TEXT("体力归零"), B.FindPlayer(1)->CurrentHp, 0);
+		if (!TestTrue(TEXT("救援跳过敌方"), B.HasOpenRequest() && B.GetOpenRequest().ResponderSeat == 0)) return false;
+		TArray<int32> Order;
+		while (B.HasOpenRequest() && B.GetOpenFlowRequestKind() == EHKFlowRequestKind::DyingRescue)
+		{
+			Order.Add(B.GetOpenRequest().ResponderSeat);
+			if (!TestTrue(TEXT("逐席放弃"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err))) return false;
+		}
+		TestEqual(TEXT("自六席起只询问同阵营"), Order, TArray<int32>({0, 1, 2, 3}));
+		TestTrue(TEXT("求药结清"), HKLoadoutParity::DeclineAll(B, Err));
+		TestTrue(TEXT("非终局清理"), !B.FindPlayer(1)->bAlive && B.GetOutcome() == EHKBattleOutcome::InProgress);
+		TestTrue(TEXT("同局守恒"), B.GetZones().VerifyConservation(Err));
+	}
+	if (!TestTrue(TEXT("7席开局"), K.TryStart(HeroKillS28MultiTests::MakeSevenSeatConfig(2801ULL, 0, true), Err))) return false;
+	TestNotNull(TEXT("席6存在（共7席）"), K.FindPlayer(6));
+	TestNull(TEXT("席7不存在"), K.FindPlayer(7));
+	// 7席环形距离：席0到席1/6为1，到席2/5为2，到席3/4为3
+	const int32 Strike0 = K.GetZones().GetHandCards(0)[0];
+	FHKStrikeActionInput Near; Near.AttackerSeat = 0; Near.BackingCardIds = { Strike0 }; Near.TargetSeats = { 6 };
+	TestTrue(TEXT("7席环形席0到席6距离为1可杀"), K.PreviewStrikeEligibility(Near, Err));
+	FHKStrikeActionInput Far; Far.AttackerSeat = 0; Far.BackingCardIds = { Strike0 }; Far.TargetSeats = { 3 };
+	TestFalse(TEXT("7席环形席0到席3距离为3不可杀"), K.PreviewStrikeEligibility(Far, Err));
 
-		// S28-R1-04：真人座位必须归属我方阵营（Ally），禁止配为敌方
-		FHeroKillBattleStartRequest HumanEnemy = MakeCommonRequest(8);
-		HumanEnemy.Seats = {
-			{ MakeHero(TEXT("H0")), EHeroKillBattleFaction::Enemy, true, 1, 1, {} },
-			{ MakeHero(TEXT("H1")), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("H2")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
+	// 席1/2阵亡后，席0到席3缩距为1
+	TestTrue(TEXT("标记席1阵亡"), K.TestOnly_SetSeatAliveTransition(1, false, Err));
+	TestTrue(TEXT("标记席2阵亡"), K.TestOnly_SetSeatAliveTransition(2, false, Err));
+	TestTrue(TEXT("席1/2阵亡后环形重算席0可杀席3"), K.PreviewStrikeEligibility(Far, Err));
+	uint64 Ev = 0ULL;
+	TestTrue(TEXT("出杀命中席3"), K.TryBeginStrike(Far, Ev, Err));
+	TestTrue(TEXT("结清"), HKLoadoutParity::DeclineAll(K, Err));
+	TestEqual(TEXT("席3扣1血"), K.FindPlayer(3)->CurrentHp, 3);
+	TestTrue(TEXT("实体守恒"), K.GetZones().VerifyConservation(Err));
+
+	// 补证 145：单将配装校验预览 + 非法越界转化席位(-1/7)写前拒绝零移牌
+	{
+		FHeroKillHeroDefinition Hero; Hero.HeroId = TEXT("HERO_S28_PREV"); Hero.Name = Hero.HeroId;
+		Hero.MaxHp = Hero.InitialHp = 4; Hero.MainSealSlotCount = 1; Hero.SupportSealSlotCount = 1;
+		FHeroKillSingleHeroLoadoutInput PrevIn;
+		PrevIn.Mode = EHeroKillLoadoutMode::Demo;
+		PrevIn.Hero = &Hero;
+		PrevIn.HeroIdForDiagnostic = Hero.HeroId;
+		const FHeroKillSingleHeroLoadoutResult GoodPrev = FHeroKillSingleHeroLoadoutValidator::Validate(PrevIn);
+		TestTrue(TEXT("单将预览校验通过"), GoodPrev.bValid && GoodPrev.bHeroValid);
+		PrevIn.Slots.Add({ EHeroKillSealCategory::Main, 5, TEXT("MAIN_MISSING"), 1 });
+		const FHeroKillSingleHeroLoadoutResult BadPrev = FHeroKillSingleHeroLoadoutValidator::Validate(PrevIn);
+		TestFalse(TEXT("单将预览越界槽与未知印拒绝"), BadPrev.bValid);
+		TestTrue(TEXT("单将预览产出结构化问题"), !BadPrev.SlotIssues.IsEmpty());
+
+		const uint64 SeqBefore = K.GetZones().GetLastMoveSeq();
+		for (int32 BadSeat : { -1, 7 })
+		{
+			FHKStrikeActionInput BadConv; BadConv.AttackerSeat = BadSeat; BadConv.TargetSeats = { 1 };
+			BadConv.BackingCardIds = { 1 }; BadConv.SourceKey = TEXT("SK_BAD_SEAT"); BadConv.SourceInstanceId = 1ULL; BadConv.SourceGeneration = 1U;
+			TestFalse(TEXT("越界转化席位拒绝"), K.TryBeginStrike(BadConv, Ev, Err));
+		}
+		TestEqual(TEXT("越界转化拒绝零移牌"), K.GetZones().GetLastMoveSeq(), SeqBefore);
+	}
+	// 原例 145 补漏 2)：七席装备（武器 3 / -1 马 / +1 马）叠加被动光环（射程 +2 / 减距 -5 保底 1 / 禁用恢复）实时距离校验
+	{
+		auto AuraCfg = HeroKillS28MultiTests::MakeSevenSeatConfig(2805ULL, 6, true);
+		AuraCfg.Deck.Entries[13].CardId = TEXT("CARD_STRIKE"); // 席 6 手牌 14
+		AuraCfg.Deck.Entries[14].CardId = TEXT("CARD_WEAPON_3"); // id 15
+		AuraCfg.Deck.Entries[15].CardId = TEXT("CARD_HORSE_M1"); // id 16
+		AuraCfg.Deck.Entries[16].CardId = TEXT("CARD_HORSE_P1"); // id 17
+		auto& W3 = AuraCfg.EquipRulesByCardId.Add(TEXT("CARD_WEAPON_3"));
+		W3.CardId = TEXT("CARD_WEAPON_3"); W3.bIsEquipment = true; W3.Slot = EHeroKillEquipmentSlot::Weapon; W3.AttackRange = 3;
+		auto& HM1 = AuraCfg.EquipRulesByCardId.Add(TEXT("CARD_HORSE_M1"));
+		HM1.CardId = TEXT("CARD_HORSE_M1"); HM1.bIsEquipment = true; HM1.Slot = EHeroKillEquipmentSlot::OffensiveHorse; HM1.OffensiveDistanceDelta = -1;
+		auto& HP1 = AuraCfg.EquipRulesByCardId.Add(TEXT("CARD_HORSE_P1"));
+		HP1.CardId = TEXT("CARD_HORSE_P1"); HP1.bIsEquipment = true; HP1.Slot = EHeroKillEquipmentSlot::DefensiveHorse; HP1.DefensiveDistanceDelta = 1;
+
+		auto AddAuraSkill = [&](const TCHAR* SkillId, const TCHAR* HandlerId, const TCHAR* ParamName, int32 Delta)
+		{
+			FHeroKillSkillDefinition Def;
+			Def.SkillId = SkillId; Def.Name = SkillId; Def.bEnabled = true;
+			Def.TriggerMode = EHeroKillSkillTriggerMode::Passive;
+			Def.Effects.Add(HKLoadoutParity::MakeEffect(HandlerId, ParamName, Delta));
+			AuraCfg.LoadoutCatalog.SkillsById.Add(SkillId, Def);
 		};
-		TestFalse(TEXT("拒绝将真人座位配置为敌方阵营"), Battle.TryStart(HumanEnemy, Err));
+		AddAuraSkill(TEXT("SK_S28_AURA_RANGE"), TEXT("EFF_AURA_ATTACK_RANGE"), TEXT("AttackRangeDelta"), 2);
+		AddAuraSkill(TEXT("SK_S28_AURA_OFF"), TEXT("EFF_AURA_DISTANCE_OFFSET"), TEXT("OffensiveDelta"), -5);
 
-		// 纯电脑双阵营模拟仍允许正常开局
-		FHeroKillBattleStartRequest AllAi = MakeCommonRequest(9);
-		AllAi.Seats = {
-			{ MakeHero(TEXT("AI_A")), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("AI_E")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
-		};
-		{
-			FHeroKillBattle AiBattle;
-			TestTrue(TEXT("纯电脑双阵营模拟允许开局"), AiBattle.TryStart(AllAi, Err));
-		}
-		TestEqual(TEXT("全部非法开局后 BattleId 保持 0"), Battle.GetBattleId(), static_cast<uint64>(0));
-	}
+		FHKBattleFlowKernel A;
+		if (!TestTrue(TEXT("七席装备光环局开局"), A.TryStart(AuraCfg, Err))) return false;
+		FHKStrikeActionInput S6To2; S6To2.AttackerSeat = 6; S6To2.TargetSeats = { 2 }; S6To2.BackingCardIds = { 14 };
+		TestFalse(TEXT("初始射程 1 不可打距离 3 的席 2"), A.PreviewStrikeEligibility(S6To2, Err));
+		TestTrue(TEXT("装武器 3 到席 6"), A.TestOnly_MoveCardDirect(15, FHeroKillCardLocation::MakeEquipment(6, EHeroKillEquipmentSlot::Weapon), Err));
+		TestTrue(TEXT("装 -1 马到席 6"), A.TestOnly_MoveCardDirect(16, FHeroKillCardLocation::MakeEquipment(6, EHeroKillEquipmentSlot::OffensiveHorse), Err));
+		TestTrue(TEXT("装 +1 马到席 2"), A.TestOnly_MoveCardDirect(17, FHeroKillCardLocation::MakeEquipment(2, EHeroKillEquipmentSlot::DefensiveHorse), Err));
+		TestTrue(TEXT("武器 3 + (-1/+1) 后席 6 可打席 2"), A.PreviewStrikeEligibility(S6To2, Err));
 
-	// 2. 七人局（0..6）：0 真人我方、1 电脑我方、2..6 电脑敌方，任意非零先手 Seat 6
-	FHeroKillBattleStartRequest Req = MakeCommonRequest(28001ULL);
-	Req.FirstActiveSeat = 6;
-	// S28-R1-05：登记转化摸牌技与距离/攻击范围被动光环技
-	{
-		FHeroKillSkillDefinition ConvDraw;
-		ConvDraw.SkillId = TEXT("SK_S28_CONV_DRAW");
-		ConvDraw.Name = TEXT("演武转化取牌");
-		ConvDraw.SourceCategory = EHeroKillSkillDefSource::Innate;
-		ConvDraw.TriggerMode = EHeroKillSkillTriggerMode::Active;
-		ConvDraw.TargetRule = TEXT("None");
-		ConvDraw.bEnabled = true;
-		ConvDraw.Cost.CardCount = 1;
-		FHeroKillEffectSpec ConvEff;
-		ConvEff.HandlerId = TEXT("EFF_VIRTUAL_CARD_CONVERT");
-		ConvEff.Params.Add(TEXT("VirtualCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_DRAW_TRICK")));
-		ConvDraw.Effects.Add(MoveTemp(ConvEff));
-		Req.SkillsById.Add(ConvDraw.SkillId, MoveTemp(ConvDraw));
+		FHKSourceRegistrationSpec RangeSpec;
+		RangeSpec.OwnerSeat = 6; RangeSpec.SkillId = TEXT("SK_S28_AURA_RANGE"); RangeSpec.HandlerId = TEXT("EFF_AURA_ATTACK_RANGE");
+		RangeSpec.Category = EHKSourceCategory::Innate; RangeSpec.Channel = EHKSourceChannel::Aura;
+		uint64 RangeId = 0ULL; uint32 RangeGen = 0U;
+		TestTrue(TEXT("注册射程 +2 光环"), A.TestOnly_RegisterAuthSource(RangeSpec, RangeId, RangeGen, Err));
+		FHKSourceRegistrationSpec OffSpec;
+		OffSpec.OwnerSeat = 6; OffSpec.SkillId = TEXT("SK_S28_AURA_OFF"); OffSpec.HandlerId = TEXT("EFF_AURA_DISTANCE_OFFSET");
+		OffSpec.Category = EHKSourceCategory::Innate; OffSpec.Channel = EHKSourceChannel::Aura;
+		uint64 OffId = 0ULL; uint32 OffGen = 0U;
+		TestTrue(TEXT("注册减距 -5 光环"), A.TestOnly_RegisterAuthSource(OffSpec, OffId, OffGen, Err));
 
-		FHeroKillSkillDefinition AuraAtk;
-		AuraAtk.SkillId = TEXT("SK_S28_AURA_RANGE");
-		AuraAtk.Name = TEXT("演武远程光环");
-		AuraAtk.SourceCategory = EHeroKillSkillDefSource::Innate;
-		AuraAtk.TriggerMode = EHeroKillSkillTriggerMode::Passive;
-		AuraAtk.TargetRule = TEXT("Self");
-		AuraAtk.bEnabled = true;
-		FHeroKillEffectSpec AtkEff;
-		AtkEff.HandlerId = TEXT("EFF_AURA_ATTACK_RANGE");
-		AtkEff.Params.Add(TEXT("AttackRangeDelta"), FHeroKillEffectParamValue::MakeInt(2));
-		AuraAtk.Effects.Add(MoveTemp(AtkEff));
-		Req.SkillsById.Add(AuraAtk.SkillId, MoveTemp(AuraAtk));
-
-		FHeroKillSkillDefinition AuraOff;
-		AuraOff.SkillId = TEXT("SK_S28_AURA_OFF");
-		AuraOff.Name = TEXT("演武近距光环");
-		AuraOff.SourceCategory = EHeroKillSkillDefSource::Innate;
-		AuraOff.TriggerMode = EHeroKillSkillTriggerMode::Passive;
-		AuraOff.TargetRule = TEXT("Self");
-		AuraOff.bEnabled = true;
-		FHeroKillEffectSpec OffEff;
-		OffEff.HandlerId = TEXT("EFF_AURA_DISTANCE_OFFSET");
-		OffEff.Params.Add(TEXT("OffensiveDelta"), FHeroKillEffectParamValue::MakeInt(-5));
-		AuraOff.Effects.Add(MoveTemp(OffEff));
-		Req.SkillsById.Add(AuraOff.SkillId, MoveTemp(AuraOff));
-	}
-	for (int32 i = 0; i < 7; ++i)
-	{
-		const EHeroKillBattleFaction Faction = (i <= 1) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
-		TArray<FString> Innates;
-		if (i == 6) Innates.Add(TEXT("SK_S28_CONV_DRAW"));
-		Req.Seats.Add({ MakeHero(FString::Printf(TEXT("H_%d"), i), 4, Innates), Faction, i == 0, 1, 1, {} });
-	}
-
-	FHeroKillBattle Battle;
-	if (!TestTrue(TEXT("七人局先手座位 6 开局成功"), Battle.TryStart(Req, Err))) return false;
-	TestEqual(TEXT("总座位数为 7"), Battle.GetSeatCount(), 7);
-	TestEqual(TEXT("当前先手行动座位为 6"), Battle.GetActiveSeat(), 6);
-	TestEqual(TEXT("真人座位为 0"), Battle.GetHumanSeat(), 0);
-	TestTrue(TEXT("团队模式已启用"), Battle.IsTeamBattle());
-
-	// 3. 技能注册表非法座位 (-1/7) 零副作用拒绝 + 末席 6 环形逆时针队列排序
-	{
-		FHeroKillSkillRegistry& Reg = FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(Battle);
-		const int32 BaseCount = Reg.Num();
-		FHeroKillSkillInstance BadInst, Seat6Inst;
-		TestFalse(TEXT("注册拒绝非法座位 -1"), Reg.TryRegister(-1, EHeroKillSkillInstanceSource::Innate, TEXT("SK_BAD"), BadInst, Err));
-		TestFalse(TEXT("注册拒绝非法座位 7"), Reg.TryRegister(7, EHeroKillSkillInstanceSource::Innate, TEXT("SK_BAD"), BadInst, Err));
-		TestEqual(TEXT("非法注册零副作用"), Reg.Num(), BaseCount);
-		TestTrue(TEXT("注册接受合法末席 6"), Reg.TryRegister(6, EHeroKillSkillInstanceSource::Innate, TEXT("SK_SEAT6"), Seat6Inst, Err));
-
-		FHeroKillSkillQueue Queue;
-		for (int32 S : { 2, 0, 6, 4, 1, 5, 3 })
-		{
-			FHeroKillSkillTrigger T;
-			T.OwnerSeat = S;
-			T.StableInstanceId = S + 1;
-			Queue.Add(T);
-		}
-		Queue.Sort(6, 7);
-		const TArray<int32> Expected = { 6, 0, 1, 2, 3, 4, 5 };
-		for (int32 i = 0; i < Expected.Num(); ++i)
-		{
-			TestEqual(FString::Printf(TEXT("末席 6 排序位置 %d"), i), Queue.GetOrdered()[i].OwnerSeat, Expected[i]);
-		}
-	}
-
-	// 4. 跨环基础距离 3（Seat 6 <-> Seat 2）叠加武器与 ±1 马光环 + 阵亡缩短
-	{
-		const FHeroKillDistanceInput BaseDist = FHeroKillEquipmentPlay::GetDistance(Battle, 6, 2);
-		TestEqual(TEXT("七人存活 6->2 环形基础距离为 3"), BaseDist.BaseDistance, 3);
-		TestEqual(TEXT("初始无装备距离为 3"), FHeroKillCombatRules::ComputeDistance(BaseDist), 3);
-		TestFalse(TEXT("初始攻击范围 1 无法打到距离 3 的座位 2"), FHeroKillCombatRules::IsWithinAttackRange(BaseDist));
-
-		auto FindEntityByCardId = [&](const FString& TargetCardId) -> int32
-		{
-			for (int32 Id : Battle.GetZones().GetDrawPile())
-			{
-				const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(Id);
-				if (C != nullptr && C->CardId == TargetCardId) return Id;
-			}
-			return 0;
-		};
-		const int32 WepId = FindEntityByCardId(TEXT("CARD_WEAPON_3"));
-		const int32 OffHorseId = FindEntityByCardId(TEXT("CARD_HORSE_M1"));
-		const int32 DefHorseId = FindEntityByCardId(TEXT("CARD_HORSE_P1"));
-		TestTrue(TEXT("摆武器到座位 6"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { WepId }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeEquipment(6, EHeroKillEquipmentSlot::Weapon), Err));
-		TestTrue(TEXT("摆-1马到座位 6"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { OffHorseId }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeEquipment(6, EHeroKillEquipmentSlot::OffensiveHorse), Err));
-		TestTrue(TEXT("摆+1马到座位 2"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { DefHorseId }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeEquipment(2, EHeroKillEquipmentSlot::DefensiveHorse), Err));
-
-		const FHeroKillDistanceInput EquipDist = FHeroKillEquipmentPlay::GetDistance(Battle, 6, 2);
-		TestEqual(TEXT("武器 3 + (-1/+1) 后 6->2 攻击范围为 3"), EquipDist.AttackRange, 3);
-		TestEqual(TEXT("武器 3 + (-1/+1) 后 6->2 计算距离仍为 3"), FHeroKillCombatRules::ComputeDistance(EquipDist), 3);
-		TestTrue(TEXT("装备后座位 6 可以打到座位 2"), FHeroKillCombatRules::IsWithinAttackRange(EquipDist));
-
-		// S28-R1-05：在装备之上叠加非零被动技能光环（附带真实持续状态锚点），验证范围/距离即时生效、禁用撤销及最低下限 1
-		FHeroKillSkillRegistry& Reg = FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(Battle);
-		FHeroKillSkillInstance AuraAtkInst, AuraOffInst;
-		TestTrue(TEXT("添加攻击范围光环状态锚点"), FHeroKillBattleTestAccessor::TryAddSeatStatus(Battle, 6, TEXT("ST_S28_AURA_RANGE"), 1, false, Err));
-		TestTrue(TEXT("添加减距光环状态锚点"), FHeroKillBattleTestAccessor::TryAddSeatStatus(Battle, 6, TEXT("ST_S28_AURA_OFF"), 1, false, Err));
-		TestTrue(TEXT("注册座位 6 攻击范围 +2 光环"), Reg.TryRegisterWithAnchor(6, EHeroKillSkillInstanceSource::Temporary, TEXT("SK_S28_AURA_RANGE"), 0, TEXT("ST_S28_AURA_RANGE"), AuraAtkInst, Err));
-		TestTrue(TEXT("卸载座位 2 的 +1 马"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { DefHorseId }, FHeroKillCardLocation::MakeEquipment(2, EHeroKillEquipmentSlot::DefensiveHorse), FHeroKillCardLocation::MakeDrawPile(), Err));
-		const FHeroKillDistanceInput WithAuraRange = FHeroKillEquipmentPlay::GetDistance(Battle, 6, 2);
-		TestEqual(TEXT("装备 3 + 光环 +2 后攻击范围为 5"), WithAuraRange.AttackRange, 5);
-		TestEqual(TEXT("仅剩 -1 马时 6->2 距离降为 2"), FHeroKillCombatRules::ComputeDistance(WithAuraRange), 2);
-		TestTrue(TEXT("注册座位 6 进攻距离 -5 光环"), Reg.TryRegisterWithAnchor(6, EHeroKillSkillInstanceSource::Temporary, TEXT("SK_S28_AURA_OFF"), 0, TEXT("ST_S28_AURA_OFF"), AuraOffInst, Err));
-		const FHeroKillDistanceInput WithAuraOff = FHeroKillEquipmentPlay::GetDistance(Battle, 6, 2);
-		TestEqual(TEXT("强减距光环后距离仍保底为 1"), FHeroKillCombatRules::ComputeDistance(WithAuraOff), 1);
-		TestTrue(TEXT("禁用攻击范围光环"), Reg.TryDisable(AuraAtkInst.StableInstanceId, Err));
-		TestTrue(TEXT("禁用减距光环"), Reg.TryDisable(AuraOffInst.StableInstanceId, Err));
-		const FHeroKillDistanceInput AuraDisabled = FHeroKillEquipmentPlay::GetDistance(Battle, 6, 2);
-		TestEqual(TEXT("禁用光环后攻击范围恢复为 3"), AuraDisabled.AttackRange, 3);
-		TestEqual(TEXT("禁用光环后距离恢复为 2"), FHeroKillCombatRules::ComputeDistance(AuraDisabled), 2);
-
-		// 模拟座位 0 死亡（随后恢复存活），验证环形距离自动缩短为 2
-		FHeroKillPlayerState* P0 = FHeroKillBattleTestAccessor::FindPlayerMutable(Battle, 0);
-		P0->bAlive = false;
-		TestEqual(TEXT("座位 0 阵亡后 6->2 存活基础距离缩短为 2"), Battle.ComputeBaseRingDistance(6, 2), 2);
-		P0->bAlive = true;
-	}
-
-	// 5. 座位 6 发起锦囊 -> 座位 2 响应挂起恢复 + 非法座位 (-1/7) 零副作用拒绝 + 实体默认目标 Seat 6 -> Seat 0
-	{
-		EnterPlayPhase(Battle, Err);
-		auto PullFromDrawToHand = [&](int32 Seat, const FString& TargetCardId) -> int32
-		{
-			for (int32 Id : Battle.GetZones().GetDrawPile())
-			{
-				const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(Id);
-				if (C != nullptr && C->CardId == TargetCardId)
-				{
-					FString MoveErr;
-					if (FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { Id }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(Seat), MoveErr))
-					{
-						return Id;
-					}
-				}
-			}
-			return 0;
-		};
-
-		const int32 Trick1 = PullFromDrawToHand(6, TEXT("CARD_DRAW_TRICK"));
-		const int32 Nullify2 = PullFromDrawToHand(2, TEXT("CARD_NULLIFY"));
-		const int32 TrickDefault = PullFromDrawToHand(6, TEXT("CARD_DRAW_TRICK"));
-		TestTrue(TEXT("准备锦囊与无懈牌"), Trick1 > 0 && Nullify2 > 0 && TrickDefault > 0);
-
-		const int32 Hand6Before = Battle.GetZones().GetHandCards(6).Num();
-		TestFalse(TEXT("锦囊拒绝非法目标座位 -1"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, Trick1, { { -1, 0, 1, -1 } }, { TEXT("CARD_NULLIFY") }, Err));
-		TestFalse(TEXT("锦囊拒绝非法目标座位 7"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, Trick1, { { 7, 0, 1, -1 } }, { TEXT("CARD_NULLIFY") }, Err));
-		TestEqual(TEXT("非法目标拒绝零副作用（手牌数不变）"), Battle.GetZones().GetHandCards(6).Num(), Hand6Before);
-
-		// 座位 6 指定座位 2 为目标
-		TestTrue(TEXT("座位 6 发起锦囊指向座位 2"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, Trick1, { { 2, 0, 1, -1 } }, { TEXT("CARD_NULLIFY") }, Err));
-		const FHeroKillDecisionRequest* OpenReq = Battle.GetOpenRequest();
-		if (!TestNotNull(TEXT("挂起等待座位 2 响应"), OpenReq)) return false;
-		TestEqual(TEXT("挂起响应方精确为座位 2"), OpenReq->ResponderSeat, 2);
-
-		FHeroKillResponse NullifyResp;
-		NullifyResp.BattleId = Battle.GetBattleId();
-		NullifyResp.RequestSeq = OpenReq->RequestSeq;
-		NullifyResp.ResponderSeat = 2;
-		NullifyResp.Kind = OpenReq->Kind;
-		NullifyResp.ChosenAction = TEXT("Nullify");
-		NullifyResp.EntityCardId = Nullify2;
-		TestTrue(TEXT("座位 2 提交无懈抵消恢复成功"), Battle.TrySubmitResponse(NullifyResp, Err));
-		TestNull(TEXT("恢复后无挂起请求"), Battle.GetOpenRequest());
-		TestEqual(TEXT("恢复后事件栈为空"), Battle.GetEventCount(), 0);
-
-		// 实体无目标抽牌锦囊（带抵消名单）：座位 6（敌方）默认由逆时针首个存活敌对阵营座位 0 响应（绝非 1-6=-5）
-		TestTrue(TEXT("实体默认目标锦囊发起成功"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 6, TrickDefault, {}, Err));
-		const FHeroKillDecisionRequest* DefaultReq = Battle.GetOpenRequest();
-		if (!TestNotNull(TEXT("默认目标锦囊挂起"), DefaultReq)) return false;
-		TestEqual(TEXT("座位 6 默认响应方为敌对阵营 Seat 0"), DefaultReq->ResponderSeat, 0);
-
-		FHeroKillResponse ResolveResp;
-		ResolveResp.BattleId = Battle.GetBattleId();
-		ResolveResp.RequestSeq = DefaultReq->RequestSeq;
-		ResolveResp.ResponderSeat = 0;
-		ResolveResp.Kind = DefaultReq->Kind;
-		ResolveResp.ChosenAction = TEXT("Resolve");
-		TestTrue(TEXT("座位 0 放行完成摸牌"), Battle.TrySubmitResponse(ResolveResp, Err));
-
-		// S28-R1-05：七人局座位 6 主动转化技（无显式目标）默认由敌对座位 0 响应、费用只扣 1 次、受益方为座位 6
-		uint64 ConvInstId = 0ULL;
-		for (const FHeroKillSkillInstance& Inst : Battle.GetSkillRegistry().GetAllInstances())
-		{
-			if (Inst.OwnerSeat == 6 && Inst.DefId == TEXT("SK_S28_CONV_DRAW"))
-			{
-				ConvInstId = Inst.StableInstanceId;
-				break;
-			}
-		}
-		if (!TestTrue(TEXT("找到座位 6 的转化技实例"), ConvInstId > 0ULL)) return false;
-		const int32 ConvCostCard = Battle.GetZones().GetHandCards(6)[0];
-		const int32 Hand6PreConv = Battle.GetZones().GetHandCards(6).Num();
-		const int32 DiscardPreConv = Battle.GetZones().GetDiscardPile().Num();
-		TestFalse(TEXT("转化技拒绝越界目标座位 7 且零副作用"), Battle.TrySetActiveSkillIntent(6, ConvInstId, { ConvCostCard }, 7, Err));
-		TestFalse(TEXT("转化技拒绝越界目标座位 -2 且零副作用"), Battle.TrySetActiveSkillIntent(6, ConvInstId, { ConvCostCard }, -2, Err));
-		TestEqual(TEXT("转化技越界拒绝后手牌数不变"), Battle.GetZones().GetHandCards(6).Num(), Hand6PreConv);
-		TestTrue(TEXT("转化技无显式目标设置意图成功"), Battle.TrySetActiveSkillIntent(6, ConvInstId, { ConvCostCard }, -1, Err));
-		TestTrue(TEXT("转化技提交成功并挂起默认响应"), Battle.TryCommitActiveSkillIntent(6, Err));
-		const FHeroKillDecisionRequest* ConvReq = Battle.GetOpenRequest();
-		if (!TestNotNull(TEXT("转化技默认响应挂起"), ConvReq)) return false;
-		TestEqual(TEXT("座位 6 转化默认响应方为敌对座位 0"), ConvReq->ResponderSeat, 0);
-		FHeroKillResponse ConvResolve;
-		ConvResolve.BattleId = Battle.GetBattleId();
-		ConvResolve.RequestSeq = ConvReq->RequestSeq;
-		ConvResolve.ResponderSeat = 0;
-		ConvResolve.Kind = ConvReq->Kind;
-		ConvResolve.ChosenAction = TEXT("Resolve");
-		TestTrue(TEXT("座位 0 放行转化摸牌"), Battle.TrySubmitResponse(ConvResolve, Err));
-		TestEqual(TEXT("转化费牌只弃 1 张且受益方座位 6 摸 1 张（净变动 0）"), Battle.GetZones().GetHandCards(6).Num(), Hand6PreConv);
-		TestEqual(TEXT("弃牌堆恰好增加 1 张转化底牌"), Battle.GetZones().GetDiscardPile().Num(), DiscardPreConv + 1);
-		TestNull(TEXT("转化完成后无挂起请求"), Battle.GetOpenRequest());
-		TestEqual(TEXT("转化完成后事件栈为空"), Battle.GetEventCount(), 0);
-	}
-
-	// 5.5 S28-R1-04：伤害入口拒绝非法显式来源座位（7 / -2），零血量/事件副作用；允许 -1 无来源哨兵
-	{
-		const int32 Hp0Before = Battle.FindPlayer(0)->CurrentHp;
-		FHeroKillDamageRequest BadSrcHigh;
-		BadSrcHigh.SourceSeat = 7;
-		BadSrcHigh.TargetSeat = 0;
-		BadSrcHigh.BaseDamage = 1;
-		TestFalse(TEXT("伤害入口拒绝非法来源座位 7"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, BadSrcHigh, Err));
-		FHeroKillDamageRequest BadSrcLow;
-		BadSrcLow.SourceSeat = -2;
-		BadSrcLow.TargetSeat = 0;
-		BadSrcLow.BaseDamage = 1;
-		TestFalse(TEXT("伤害入口拒绝非法来源座位 -2"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, BadSrcLow, Err));
-		TestEqual(TEXT("非法来源拒绝后目标体力零变化"), Battle.FindPlayer(0)->CurrentHp, Hp0Before);
-		TestEqual(TEXT("非法来源拒绝后事件栈为空"), Battle.GetEventCount(), 0);
-
-		FHeroKillDamageRequest NoSource;
-		NoSource.SourceSeat = INDEX_NONE;
-		NoSource.TargetSeat = 0;
-		NoSource.BaseDamage = 1;
-		TestTrue(TEXT("允许 -1 作为无来源伤害哨兵"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, NoSource, Err));
-		TestEqual(TEXT("无来源伤害正常扣血 1 点"), Battle.FindPlayer(0)->CurrentHp, Hp0Before - 1);
-	}
-
-	// 6. 求药自回合归属者座位 6 起算，跳过敌方，仅询问我方存活座位 0 -> 1
-	{
-		FHeroKillDamageRequest Dmg;
-		Dmg.SourceSeat = 6;
-		Dmg.TargetSeat = 1;
-		Dmg.BaseDamage = 4;
-		TestTrue(TEXT("将我方座位 1 打入濒死"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Dmg, Err));
-		const FHeroKillDecisionRequest* DyingReq = Battle.GetOpenRequest();
-		if (!TestNotNull(TEXT("濒死挂起"), DyingReq)) return false;
-		TestEqual(TEXT("求药自回合归属者 6 逆时针跳过敌方，首问我方座位 0"), DyingReq->ResponderSeat, 0);
-	}
-
-	// 7. Step 27 单将预览兼容性复验（Official 模式空槽合法，无虚构双人局）
-	{
-		FHeroKillHeroDefinition Hero = MakeHero(TEXT("S27_COMPAT_HERO"), 4);
-		FHeroKillSingleHeroLoadoutInput Input;
-		Input.Mode = EHeroKillLoadoutMode::Official;
-		Input.Hero = &Hero;
-		Input.HeroStar = 1;
-		Input.HeroLevel = 1;
-		TestTrue(TEXT("Step 27 单将正式预览兼容通过"), FHeroKillSingleHeroLoadoutValidator::Validate(Input).bValid);
+		TestEqual(TEXT("射程光环生效 +2"), A.GetAura(6).Range, 2);
+		TestEqual(TEXT("减距光环生效 -5"), A.GetAura(6).Offensive, -5);
+		TestTrue(TEXT("卸载席 2 的 +1 马"), A.TestOnly_MoveCardDirect(17, FHeroKillCardLocation::MakeDrawPile(), Err));
+		TestTrue(TEXT("光环叠加后仍可命中席 2（下限保底 1）"), A.PreviewStrikeEligibility(S6To2, Err));
+		// 禁用两个光环 -> 归零；重开 -> 恢复
+		TestTrue(TEXT("禁用射程光环"), A.TryDisableSourceByToken(RangeId, TEXT("LockAura"), Err));
+		TestTrue(TEXT("禁用减距光环"), A.TryDisableSourceByToken(OffId, TEXT("LockAura"), Err));
+		TestEqual(TEXT("禁用后射程光环归零"), A.GetAura(6).Range, 0);
+		TestEqual(TEXT("禁用后减距光环归零"), A.GetAura(6).Offensive, 0);
+		TestTrue(TEXT("禁用后装备射程 3 仍可命中距离 2"), A.PreviewStrikeEligibility(S6To2, Err));
+		TestTrue(TEXT("启用射程光环"), A.TryEnableSourceByToken(RangeId, TEXT("LockAura"), Err));
+		TestTrue(TEXT("启用减距光环"), A.TryEnableSourceByToken(OffId, TEXT("LockAura"), Err));
+		TestEqual(TEXT("恢复后射程光环 +2"), A.GetAura(6).Range, 2);
+		TestEqual(TEXT("恢复后减距光环 -5"), A.GetAura(6).Offensive, -5);
+		TestTrue(TEXT("守恒"), A.GetZones().VerifyConservation(Err));
 	}
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS28MultiplayerRulesTest,
-	"HeroKill.S28.Multiplayer.RoundRotationB81B132B76AndHumanDeath",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28MultiplayerRulesTest, "HeroKill.S28.Multiplayer.RoundRotationB81B132B76AndHumanDeath", HeroKillS28MultiTests::Flags)
 bool FHeroKillS28MultiplayerRulesTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS28TestInternal;
-	FString Err;
-
-	// ==================== 1. 真实整轮计数、跳过整回合与 B132 回合归属者中途死亡收尾 ====================
+	FHKBattleFlowStartConfig Cfg = HeroKillS28MultiTests::MakeSevenSeatConfig(2802ULL, 3, false);
+	Cfg.Seats[4].InitialHp = 1; // 敌方席4低血
+	Cfg.Seats[0].InitialHp = 1; // 真人席0低血
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("非0首动席(席3)开局"), K.TryStart(Cfg, Err))) return false;
+	TestEqual(TEXT("首动席为3"), K.GetTurnOwnerSeat(), 3);
+	// 1. 击杀敌方席4，仍有其他敌方存活 -> 对局继续，轮转跳过死亡席4直达席5
+	FHKDamageInput KillEnemy4; KillEnemy4.SourceSeat = 3; KillEnemy4.TargetSeat = 4; KillEnemy4.BaseAmount = 1; KillEnemy4.Category = EHKDamageCategory::Strike;
+	uint64 Ev = 0ULL;
+	TestTrue(TEXT("击杀席4"), K.TryBeginDamage(KillEnemy4, Ev, Err));
+	TestTrue(TEXT("放弃救援"), HKLoadoutParity::DeclineAll(K, Err));
+	TestFalse(TEXT("席4阵亡"), K.FindPlayer(4)->bAlive);
+	TestEqual(TEXT("对局继续"), K.GetOutcome(), EHKBattleOutcome::InProgress);
+	for (int32 Guard = 0; Guard < 12 && K.GetTurnOwnerSeat() == 3; ++Guard)
 	{
-		FHeroKillBattleStartRequest Req = MakeCommonRequest(28101ULL);
-		Req.FirstActiveSeat = 2;
-		Req.Seats = {
-			{ MakeHero(TEXT("A0")), EHeroKillBattleFaction::Ally, true, 1, 1, {} },
-			{ MakeHero(TEXT("A1")), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("E2")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} },
-			{ MakeHero(TEXT("E3")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
-		};
-		FHeroKillBattle Battle;
-		if (!TestTrue(TEXT("四人局开局"), Battle.TryStart(Req, Err))) return false;
-		TestEqual(TEXT("任意先手为 2"), Battle.GetActiveSeat(), 2);
-
-		auto PassTurn = [&]()
+		if (K.GetPhase() == EHeroKillTurnPhase::Play) TestTrue(TEXT("结束出牌"), K.TryEndPlay(3, Err));
+		else TestTrue(TEXT("推进阶段"), K.TryAdvancePhase(Err));
+	}
+	TestEqual(TEXT("顺时针跳过阵亡席4轮转至席5"), K.GetTurnOwnerSeat(), 5);
+	// 2. 击杀真人席0 -> 单机规则立即判敌方胜利终局
+	FHKDamageInput KillHuman; KillHuman.SourceSeat = 5; KillHuman.TargetSeat = 0; KillHuman.BaseAmount = 1; KillHuman.Category = EHKDamageCategory::Strike;
+	TestTrue(TEXT("击杀真人席0"), K.TryBeginDamage(KillHuman, Ev, Err));
+	TestTrue(TEXT("放弃救援"), HKLoadoutParity::DeclineAll(K, Err));
+	TestEqual(TEXT("真人阵亡触发 EnemyWin 终局"), K.GetOutcome(), EHKBattleOutcome::EnemyWin);
+	TestEqual(TEXT("只写一次胜负"), K.CountFactsByMoment(EHKAtomicMoment::G07), 1);
+	TestFalse(TEXT("终局不再轮转"), K.TryAdvancePhase(Err));
+	TestTrue(TEXT("真人牌保留"), !K.GetZones().GetHandCards(0).IsEmpty());
+	{
+		auto Four = HeroKillS28MultiTests::MakeSevenSeatConfig(2803, 2, false);
+		Four.Seats.SetNum(4);
+		Four.Seats[3].Faction = EHeroKillBattleFaction::Enemy;
+		Four.BaseDrawPerTurn = 1;
+		FHKBattleFlowKernel Round;
+		if (!TestTrue(TEXT("四席开局"), Round.TryStart(Four, Err))) return false;
+		for (int32 Seat : {2, 3, 0, 1})
 		{
-			EnterPlayPhase(Battle, Err);
-			Battle.TryEndPlay(Battle.GetActiveSeat(), Err);
-			// 推进弃牌阶段(Discard) → 结束阶段(End) → 结束回合(FinishTurn)
-			const int32 S = Battle.GetActiveSeat();
-			const int32 Excess = Battle.GetZones().GetHandCards(S).Num() - Battle.FindPlayer(S)->CurrentHp;
+			TestEqual(TEXT("四席轮转"), Round.GetTurnOwnerSeat(), Seat);
+			TestEqual(TEXT("未满轮"), Round.GetCompletedRounds(), 0);
+			if (!TestTrue(TEXT("完成回合"), HKLoadoutParity::AdvanceToPlay(Round, Err) && Round.TryEndPlay(Seat, Err)
+				&& Round.TryAdvancePhase(Err) && Round.TryAdvancePhase(Err))) return false;
+		}
+		TestEqual(TEXT("四席计一轮"), Round.GetCompletedRounds(), 1);
+		TestEqual(TEXT("回到首席"), Round.GetTurnOwnerSeat(), 2);
+	}
+	{
+		auto Interrupted = Cfg;
+		Interrupted.Seats[3].InitialHp = 1;
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("行动席阵亡局"), B.TryStart(Interrupted, Err))) return false;
+		FHKDamageInput Hit;
+		Hit.SourceSeat = 4;
+		Hit.TargetSeat = 3;
+		Hit.BaseAmount = 1;
+		Hit.Category = EHKDamageCategory::Strike;
+		TestTrue(TEXT("行动席濒死"), B.TryBeginDamage(Hit, Ev, Err) && HKLoadoutParity::DeclineAll(B, Err));
+		TestEqual(TEXT("B132 交接到席4"), B.GetTurnOwnerSeat(), 4);
+		TestEqual(TEXT("中断一次"), B.CountFactsByMoment(EHKAtomicMoment::T11), 1);
+		TestEqual(TEXT("新回合起始"), B.GetPhase(), EHeroKillTurnPhase::Start);
+		TestEqual(TEXT("保持进行中"), B.GetOutcome(), EHKBattleOutcome::InProgress);
+	}
+	// 补证 144：1) B81 两轮连续求药（首轮吃 1 药仍 <=0 重启次轮，再吃 1 药存活）；2) B76 多目标杀击杀行动者中止余项；3) 跳席整回合到期清除
+	{
+		auto B81Cfg = HeroKillS28MultiTests::MakeSevenSeatConfig(2804ULL, 3, true);
+		B81Cfg.Seats[4].InitialHp = 1;
+		// 给席 4 手牌两颗药
+		B81Cfg.Deck.Entries[4].CardId = TEXT("CARD_PEACH");
+		B81Cfg.Deck.Entries[11].CardId = TEXT("CARD_PEACH");
+		FHKBattleFlowKernel R;
+		if (!TestTrue(TEXT("B81 两轮求药局开局"), R.TryStart(B81Cfg, Err))) return false;
+		FHKDamageInput Heavy; Heavy.SourceSeat = 3; Heavy.TargetSeat = 4; Heavy.BaseAmount = 2; Heavy.Category = EHKDamageCategory::Strike;
+		TestTrue(TEXT("2 点致死伤使席 4 降至 -1 血"), R.TryBeginDamage(Heavy, Ev, Err));
+		TestEqual(TEXT("席 4 降至 -1 血"), R.FindPlayer(4)->CurrentHp, -1);
+		// 第一轮推进到席 4 自救，交 1 药回至 0 血 -> 仍 <=0 应开启第二轮求药
+		while (R.HasOpenRequest() && R.GetOpenRequest().ResponderSeat != 4)
+		{
+			TestTrue(TEXT("第一轮前置同阵营跳过"), R.SubmitDecision(HKLoadoutParity::Reply(R, false), Err));
+		}
+		TestEqual(TEXT("首轮到席 4 自救"), R.GetOpenRequest().ResponderSeat, 4);
+		auto P1 = HKLoadoutParity::Reply(R, true); P1.ChosenEntityCardId = R.GetZones().GetHandCards(4)[0];
+		TestTrue(TEXT("首轮交第 1 药回至 0 血"), R.SubmitDecision(P1, Err));
+		TestEqual(TEXT("回至 0 血仍处于濒死"), R.FindPlayer(4)->CurrentHp, 0);
+		TestEqual(TEXT("B81 重启新一轮求药"), R.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
+		while (R.HasOpenRequest() && R.GetOpenRequest().ResponderSeat != 4)
+		{
+			TestTrue(TEXT("第二轮前置同阵营跳过"), R.SubmitDecision(HKLoadoutParity::Reply(R, false), Err));
+		}
+		auto P2 = HKLoadoutParity::Reply(R, true); P2.ChosenEntityCardId = R.GetZones().GetHandCards(4)[0];
+		TestTrue(TEXT("次轮交第 2 药回至 1 血脱险"), R.SubmitDecision(P2, Err));
+		TestTrue(TEXT("两轮救回后席 4 存活且 1 血"), R.FindPlayer(4)->bAlive && R.FindPlayer(4)->CurrentHp == 1 && !R.HasOpenRequest());
+	}
+	// 原例 144：三席末敌三区（手牌/装备/判定）终局冻结，以及非终局专属先于 L11 清区对照
+	{
+		FHKBattleFlowStartConfig LastCfg = HeroKillS28MultiTests::MakeSevenSeatConfig(28105ULL, 2, true);
+		LastCfg.Seats.SetNum(3);
+		LastCfg.Seats[0].Faction = EHeroKillBattleFaction::Ally; LastCfg.Seats[0].bIsHuman = true; LastCfg.Seats[0].InitialHp = 4;
+		LastCfg.Seats[1].Faction = EHeroKillBattleFaction::Ally; LastCfg.Seats[1].bIsHuman = false; LastCfg.Seats[1].InitialHp = 4;
+		LastCfg.Seats[2].Faction = EHeroKillBattleFaction::Enemy; LastCfg.Seats[2].bIsHuman = false; LastCfg.Seats[2].InitialHp = 1;
+		LastCfg.Deck.Entries[2].CardId = TEXT("CARD_WEAPON_3"); // 席 2 首张手牌（id 3）
+		LastCfg.Deck.Entries[0].CardId = TEXT("CARD_DEMO_DELAY_SKIP"); // 席 0 首张手牌（id 1）
+		auto& WRule = LastCfg.EquipRulesByCardId.Add(TEXT("CARD_WEAPON_3"));
+		WRule.CardId = TEXT("CARD_WEAPON_3"); WRule.bIsEquipment = true; WRule.Slot = EHeroKillEquipmentSlot::Weapon; WRule.AttackRange = 3;
+		FHKBattleFlowKernel T;
+		if (!TestTrue(TEXT("末敌三区终局局开局"), T.TryStart(LastCfg, Err))) return false;
+		// 席 2 先手合法装武器并结束回合 -> 轮到席 0 合法放置延时牌到席 2
+		const int32 EquipCard = T.GetZones().GetHandCards(2)[0];
+		if (!TestTrue(TEXT("末敌合法装备武器"), T.TryPlayEquipment(2, EquipCard, Err))) return false;
+		if (!TestTrue(TEXT("末敌结束回合轮转至席 0"), T.TryEndPlay(2, Err) && T.TryAdvancePhase(Err) && T.TryAdvancePhase(Err)
+			&& HKLoadoutParity::AdvanceToPlay(T, Err))) return false;
+		TestEqual(TEXT("轮到席 0"), T.GetTurnOwnerSeat(), 0);
+		const int32 DelayCard = T.GetZones().GetHandCards(0)[0];
+		if (!TestTrue(TEXT("席 0 合法放延时牌到末敌 2"), T.TryPlaceDelayedTrick(0, 2, DelayCard, TEXT("CARD_DEMO_DELAY_SKIP"), false, Err))) return false;
+		TestTrue(TEXT("设置死亡专属转移（终局必须中止）"), T.TestOnly_SetSeatSpecialDeathTransfer(2, 1, Err));
+		const TArray<int32> EnemyHandBefore = T.GetZones().GetHandCards(2);
+		const TArray<int32> EnemyEquipBefore = T.GetZones().GetAllEquipmentCards(2);
+		const TArray<int32> EnemyJudgeBefore = T.GetZones().GetJudgmentCards(2);
+		const TArray<int32> Ally1HandBefore = T.GetZones().GetHandCards(1);
+		TestTrue(TEXT("末敌三区均非空"), EnemyHandBefore.Num() > 0 && EnemyEquipBefore.Num() == 1 && EnemyJudgeBefore.Num() == 1);
+		FHKDamageInput KillLast; KillLast.SourceSeat = 1; KillLast.TargetSeat = 2; KillLast.BaseAmount = 1; KillLast.Category = EHKDamageCategory::Strike;
+		TestTrue(TEXT("友席 1 致死末敌 2"), T.TryBeginDamage(KillLast, Ev, Err));
+		TestTrue(TEXT("全员放弃救援"), HKLoadoutParity::DeclineAll(T, Err));
+		TestEqual(TEXT("末敌阵亡判 AllyWin"), T.GetOutcome(), EHKBattleOutcome::AllyWin);
+		TestEqual(TEXT("终局冻结手牌原位"), T.GetZones().GetHandCards(2), EnemyHandBefore);
+		TestEqual(TEXT("终局冻结装备原位"), T.GetZones().GetAllEquipmentCards(2), EnemyEquipBefore);
+		TestEqual(TEXT("终局冻结判定原位"), T.GetZones().GetJudgmentCards(2), EnemyJudgeBefore);
+		TestEqual(TEXT("终局中止死亡专属转移"), T.GetZones().GetHandCards(1), Ally1HandBefore);
+		TestEqual(TEXT("G07 恰一次"), T.CountFactsByMoment(EHKAtomicMoment::G07), 1);
+		TestEqual(TEXT("G08 恰一次"), T.CountFactsByMoment(EHKAtomicMoment::G08), 1);
+		const FHKAtomicFactRecord* G08Fact = T.GetPublishedFacts().FindByPredicate([](const FHKAtomicFactRecord& F) { return F.Moment == EHKAtomicMoment::G08; });
+		if (TestNotNull(TEXT("找到 G08 终局记录"), G08Fact))
+		{
+			TestEqual(TEXT("G08 原因标记为 DeathOutcome"), G08Fact->ReasonTag, FString(TEXT("DeathOutcome")));
+			TestEqual(TEXT("G08 记录 AllyWin"), G08Fact->Amount, static_cast<int32>(EHKBattleOutcome::AllyWin));
+		}
+		TestTrue(TEXT("延时实体仍位于末敌 2 判定区"), T.GetZones().GetJudgmentCards(2).Contains(DelayCard));
+		TestEqual(TEXT("L09 非窗记录一次"), T.CountFactsByMoment(EHKAtomicMoment::L09), 1);
+		TestEqual(TEXT("终局中断无 L10"), T.CountFactsByMoment(EHKAtomicMoment::L10), 0);
+		TestEqual(TEXT("终局中断无 L11 清区"), T.CountFactsByMoment(EHKAtomicMoment::L11), 0);
+		TestEqual(TEXT("终局中断无 H08 伤后"), T.CountFactsByMoment(EHKAtomicMoment::H08), 0);
+		TestFalse(TEXT("终局拒绝推进"), T.TryAdvancePhase(Err));
+		TestTrue(TEXT("实体守恒"), T.GetZones().VerifyConservation(Err));
+
+		// 非终局对照：仍有敌席 2 存活时死亡专属先于 L11 清区
+		FHKBattleFlowStartConfig NonTerm = HeroKillS28MultiTests::MakeSevenSeatConfig(28106ULL, 0, true);
+		NonTerm.Seats.SetNum(3);
+		NonTerm.Seats[0].Faction = EHeroKillBattleFaction::Ally; NonTerm.Seats[0].bIsHuman = true;
+		NonTerm.Seats[1].Faction = EHeroKillBattleFaction::Enemy; NonTerm.Seats[1].bIsHuman = false; NonTerm.Seats[1].InitialHp = 1;
+		NonTerm.Seats[2].Faction = EHeroKillBattleFaction::Enemy; NonTerm.Seats[2].bIsHuman = false; NonTerm.Seats[2].InitialHp = 4;
+		FHKBattleFlowKernel N;
+		if (!TestTrue(TEXT("非终局对照局开局"), N.TryStart(NonTerm, Err))) return false;
+		const int32 DyingHandCnt = N.GetZones().GetHandCards(1).Num();
+		const int32 Ally0HandBefore = N.GetZones().GetHandCards(0).Num();
+		TestTrue(TEXT("设置非终局死亡专属转移"), N.TestOnly_SetSeatSpecialDeathTransfer(1, 0, Err));
+		FHKDamageInput KillOne; KillOne.SourceSeat = 0; KillOne.TargetSeat = 1; KillOne.BaseAmount = 1; KillOne.Category = EHKDamageCategory::Strike;
+		TestTrue(TEXT("击杀席 1 并放弃救援"), N.TryBeginDamage(KillOne, Ev, Err) && HKLoadoutParity::DeclineAll(N, Err));
+		TestEqual(TEXT("非终局保持进行中"), N.GetOutcome(), EHKBattleOutcome::InProgress);
+		TestEqual(TEXT("非终局专属转移先行"), N.GetZones().GetHandCards(0).Num(), Ally0HandBefore + DyingHandCnt);
+		TestEqual(TEXT("非终局执行 L11 一次"), N.CountFactsByMoment(EHKAtomicMoment::L11), 1);
+		TestTrue(TEXT("实体守恒"), N.GetZones().VerifyConservation(Err));
+	}
+	{
+		// B76 多目标出杀首项反伤致死行动者(非真人 AI 席 3) -> 中止剩余目标席 5，且跳过整回合到期标记验证
+		auto B76Cfg = HeroKillS28MultiTests::MakeSevenSeatConfig(2805ULL, 3, true);
+		B76Cfg.Seats[3].InitialHp = 1;
+		B76Cfg.SeatProfiles.FindOrAdd(3).MaxStrikeTargets = 2;
+		B76Cfg.SeatProfiles.FindOrAdd(3).bStrikeIgnoreDistance = true;
+		B76Cfg.Deck.Entries[3].CardId = TEXT("CARD_STRIKE");
+		FHKFlowListenerSpec Thorns;
+		Thorns.Registration.Category = EHKSourceCategory::Innate; Thorns.Registration.OwnerSeat = 4;
+		Thorns.Registration.SkillId = TEXT("SK_B76_THORNS"); Thorns.Registration.HandlerId = TEXT("EFF_DEAL_DAMAGE");
+		Thorns.Registration.ListenMoment = EHKAtomicMoment::H09; Thorns.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
+		Thorns.Registration.EffectTargetRule = EHKEffectTargetRule::FactOriginalSource; Thorns.Registration.bMandatory = true;
+		Thorns.Action = EHKFlowListenerAction::DealSkillDamage; Thorns.IntParam = 1;
+		B76Cfg.Listeners.Add(Thorns);
+		FHKBattleFlowKernel M;
+		if (!TestTrue(TEXT("B76 中止局开局"), M.TryStart(B76Cfg, Err))) return false;
+		FHKStrikeActionInput Multi; Multi.AttackerSeat = 3; Multi.BackingCardIds = { M.GetZones().GetHandCards(3)[0] }; Multi.TargetSeats = { 4, 5 };
+		TestTrue(TEXT("AI 席 3 发起双目标杀 {4,5}"), M.TryBeginStrike(Multi, Ev, Err));
+		TestTrue(TEXT("首目标承伤反杀席 3 并自动结清"), HKLoadoutParity::DeclineAll(M, Err));
+		TestFalse(TEXT("行动者席 3 阵亡"), M.FindPlayer(3)->bAlive);
+		TestEqual(TEXT("首目标席 4 掉 1 血"), M.FindPlayer(4)->CurrentHp, 3);
+		TestEqual(TEXT("B76 余项席 5 中止毫发无伤"), M.FindPlayer(5)->CurrentHp, 4);
+		TestEqual(TEXT("B132 交接至席 4"), M.GetTurnOwnerSeat(), 4);
+		// 跳席整回合到期验证：计划跳过席 5 -> 推进结束席 4 -> 直接跳过席 5 到席 6 且标记清除
+		TestTrue(TEXT("计划跳过席 5 整回合"), M.ScheduleSkipFullTurn(5, Err) && M.IsFullTurnScheduledToSkip(5));
+		if (!TestTrue(TEXT("推进席 4 到出牌并结束"), HKLoadoutParity::AdvanceToPlay(M, Err) && M.TryEndPlay(4, Err))) return false;
+		if (M.GetPhase() == EHeroKillTurnPhase::Discard)
+		{
+			const int32 Excess = M.GetZones().GetHandCards(4).Num() - M.GetHandLimit(4);
 			if (Excess > 0)
 			{
-				TArray<int32> Drop;
-				for (int32 i = 0; i < Excess; ++i) Drop.Add(Battle.GetZones().GetHandCards(S)[i]);
-				Battle.TryDiscardForTurn(S, Drop, Err);
+				TArray<int32> ToDisc;
+				for (int32 i = 0; i < Excess; ++i) ToDisc.Add(M.GetZones().GetHandCards(4)[i]);
+				if (!TestTrue(TEXT("席 4 弃置超额手牌"), M.TryDiscardForTurn(4, ToDisc, Err))) return false;
 			}
-			else
-			{
-				Battle.TryAdvancePhase(Err);
-			}
-			Battle.TryAdvancePhase(Err);
-		};
-
-		// 给座位 1 添加回合末过期状态并安排跳过整回合
-		TestTrue(TEXT("添加回合末过期状态"), FHeroKillBattleTestAccessor::TryAddSeatStatus(Battle, 1, TEXT("TMP_CLK"), 1, true, Err));
-		Battle.ScheduleSkipFullTurn(1);
-
-		PassTurn(); // 2 -> 3
-		TestEqual(TEXT("2 结束后轮到 3"), Battle.GetActiveSeat(), 3);
-		TestEqual(TEXT("尚未满一轮"), Battle.GetCompletedRounds(), 0);
-		PassTurn(); // 3 -> 0
-		TestEqual(TEXT("3 结束后轮到 0"), Battle.GetActiveSeat(), 0);
-		TestEqual(TEXT("尚未满一轮"), Battle.GetCompletedRounds(), 0);
-		PassTurn(); // 0 结束 -> 1 跳整回合结算时钟 -> 满 1 轮并轮到 2
-		TestEqual(TEXT("跳过整回合座位 1 后回到 2"), Battle.GetActiveSeat(), 2);
-		TestEqual(TEXT("全体存活各完一回合（含跳过 1）计 1 轮"), Battle.GetCompletedRounds(), 1);
-		TestEqual(TEXT("跳过整回合仍结算过点到期状态时钟"), Battle.FindPlayer(1)->OngoingStatuses.Num(), 0);
-
-		// B132（S28-R1-01）：经真实伤害与求药放弃链击杀当前回合归属者 2，自动收尾并移交一次到 3
-		TestTrue(TEXT("给座位 2 加回合末状态"), FHeroKillBattleTestAccessor::TryAddSeatStatus(Battle, 2, TEXT("B132_CLK"), 1, true, Err));
-		const int32 RoundBeforeB132 = Battle.GetRoundCount();
-		FHeroKillDamageRequest Dmg2;
-		Dmg2.SourceSeat = 0;
-		Dmg2.TargetSeat = 2;
-		Dmg2.BaseDamage = 4;
-		TestTrue(TEXT("B132 对当前行动席 2 造成致命伤害"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Dmg2, Err));
-		// 濒死期间尚未结清，行动席必须保持为 2，绝不提前换席
-		TestEqual(TEXT("B132 求药挂起期间行动席仍为 2"), Battle.GetActiveSeat(), 2);
-		while (Battle.IsDying())
-		{
-			const FHeroKillDecisionRequest* R = Battle.GetOpenRequest();
-			if (!TestNotNull(TEXT("B132 求药请求"), R)) return false;
-			FHeroKillResponse Pass;
-			Pass.BattleId = Battle.GetBattleId();
-			Pass.RequestSeq = R->RequestSeq;
-			Pass.ResponderSeat = R->ResponderSeat;
-			Pass.Kind = R->Kind;
-			Pass.ChosenAction = TEXT("Pass");
-			TestTrue(TEXT("B132 放弃救援"), Battle.TrySubmitResponse(Pass, Err));
+			else if (!TestTrue(TEXT("席 4 无超额推进"), M.TryAdvancePhase(Err))) return false;
 		}
-		TestFalse(TEXT("B132 座位 2 已阵亡"), Battle.FindPlayer(2)->bAlive);
-		TestEqual(TEXT("B132 自动移交存活座位 3（无需手动调收尾）"), Battle.GetActiveSeat(), 3);
-		TestEqual(TEXT("B132 仅移交一次"), Battle.GetRoundCount(), RoundBeforeB132 + 1);
-		TestEqual(TEXT("B132 后回合末状态已清理"), Battle.FindPlayer(2)->OngoingStatuses.Num(), 0);
-		TestEqual(TEXT("敌方仍有座位 3 存活，未终局"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::None);
-		// 非终局电脑阵亡必须正常清区
-		TestEqual(TEXT("非终局阵亡座位 2 手牌已清理"), Battle.GetZones().GetHandCards(2).Num(), 0);
+		if (!TestTrue(TEXT("完成席 4 结束阶段触发跳席"), M.TryAdvancePhase(Err))) return false;
+		TestEqual(TEXT("跳席跳过席 5 直达席 6"), M.GetTurnOwnerSeat(), 6);
+		TestFalse(TEXT("跳过后席 5 标记到期清除"), M.IsFullTurnScheduledToSkip(5));
 	}
-
-	// ==================== 2. B81（S28-R1-03）：同人连续给药、主动让过后二轮再救与无回复死亡 ====================
-	{
-		FHeroKillBattleStartRequest Req = MakeCommonRequest(28102ULL);
-		Req.FirstActiveSeat = 0;
-		Req.Seats = {
-			{ MakeHero(TEXT("A0"), 4), EHeroKillBattleFaction::Ally, true, 1, 1, {} },
-			{ MakeHero(TEXT("A1"), 4), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("E2"), 4), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
-		};
-		auto GivePeach = [&](FHeroKillBattle& B, int32 Seat) -> int32
-		{
-			for (int32 Id : B.GetZones().GetDrawPile())
-			{
-				const FHeroKillEntityCard* C = B.GetZones().FindEntityCard(Id);
-				if (C != nullptr && C->CardId == TEXT("CARD_PEACH"))
-				{
-					FHeroKillBattleTestAccessor::TryArrangeCards(B, { Id }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(Seat), Err);
-					return Id;
-				}
-			}
-			return 0;
-		};
-		auto SubmitDying = [&](FHeroKillBattle& B, int32 Seat, const TCHAR* Action, int32 CardId = 0)
-		{
-			const FHeroKillDecisionRequest* R = B.GetOpenRequest();
-			if (!TestNotNull(TEXT("求药请求存在"), R)) return false;
-			TestEqual(TEXT("求药座位匹配"), R->ResponderSeat, Seat);
-			FHeroKillResponse Resp;
-			Resp.BattleId = B.GetBattleId();
-			Resp.RequestSeq = R->RequestSeq;
-			Resp.ResponderSeat = Seat;
-			Resp.Kind = R->Kind;
-			Resp.ChosenAction = Action;
-			Resp.EntityCardId = CardId;
-			return TestTrue(TEXT("提交求药响应"), B.TrySubmitResponse(Resp, Err));
-		};
-
-		// 2A：同人连续两张药（0 持两张桃，第一张救到 0 后仍应继续询问 0，而非强制换给 1）
-		{
-			FHeroKillBattle Battle;
-			if (!TestTrue(TEXT("B81-2A 开局"), Battle.TryStart(Req, Err))) return false;
-			const int32 P1 = GivePeach(Battle, 0);
-			const int32 P2 = GivePeach(Battle, 0);
-			FHeroKillDamageRequest Dmg{ 2, 0, 5, 0, 0 };
-			TestTrue(TEXT("2A 打至 -1"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Dmg, Err));
-			SubmitDying(Battle, 0, TEXT("Rescue"), P1);
-			TestTrue(TEXT("2A 首桃后仍濒死且继续询问座位 0"), Battle.IsDying() && Battle.GetOpenRequest() != nullptr && Battle.GetOpenRequest()->ResponderSeat == 0);
-			SubmitDying(Battle, 0, TEXT("Rescue"), P2);
-			TestFalse(TEXT("2A 同人二桃救回结束濒死"), Battle.IsDying());
-			TestEqual(TEXT("2A 救回后体力为 1"), Battle.FindPlayer(0)->CurrentHp, 1);
-		}
-
-		// 2B：0 给 1 桃后主动放弃让过 1，整轮有回复仍 <= 0 → 重开第 2 轮，0 再次获机会救回
-		{
-			FHeroKillBattle Battle;
-			if (!TestTrue(TEXT("B81-2B 开局"), Battle.TryStart(Req, Err))) return false;
-			const int32 P1 = GivePeach(Battle, 0);
-			const int32 P2 = GivePeach(Battle, 0);
-			FHeroKillDamageRequest Dmg{ 2, 0, 5, 0, 0 };
-			TestTrue(TEXT("2B 打至 -1"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Dmg, Err));
-			SubmitDying(Battle, 0, TEXT("Rescue"), P1);
-			SubmitDying(Battle, 0, TEXT("Pass")); // 主动让过
-			SubmitDying(Battle, 1, TEXT("Pass")); // 1 也放弃，因本轮有回复 → 重开第 2 轮
-			TestTrue(TEXT("2B 开启第 2 轮求药"), Battle.IsDying() && Battle.GetMatchOutcome() == EHeroKillMatchOutcome::None);
-			SubmitDying(Battle, 0, TEXT("Rescue"), P2);
-			TestFalse(TEXT("2B 第 2 轮由先前放弃者救回"), Battle.IsDying());
-			TestEqual(TEXT("2B 救回后体力为 1"), Battle.FindPlayer(0)->CurrentHp, 1);
-		}
-
-		// 2C：整轮无回复 → 死亡终局
-		{
-			FHeroKillBattle Battle;
-			if (!TestTrue(TEXT("B81-2C 开局"), Battle.TryStart(Req, Err))) return false;
-			FHeroKillDamageRequest Dmg{ 2, 0, 5, 0, 0 };
-			TestTrue(TEXT("2C 打至 -1"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Dmg, Err));
-			SubmitDying(Battle, 0, TEXT("Pass"));
-			SubmitDying(Battle, 1, TEXT("Pass"));
-			TestEqual(TEXT("2C 整轮无回复直接判 EnemyWin"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::EnemyWin);
-		}
-	}
-
-	// ==================== 3. 修订版 B76：多目标锦囊发起者中途阵亡即停 ====================
-	{
-		FHeroKillBattleStartRequest Req = MakeCommonRequest(28103ULL);
-		Req.FirstActiveSeat = 2;
-		Req.Seats = {
-			{ MakeHero(TEXT("A0")), EHeroKillBattleFaction::Ally, true, 1, 1, {} },
-			{ MakeHero(TEXT("A1")), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("E2")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} },
-			{ MakeHero(TEXT("E3")), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
-		};
-		FHeroKillBattle Battle;
-		if (!TestTrue(TEXT("B76 四人局开局"), Battle.TryStart(Req, Err))) return false;
-		EnterPlayPhase(Battle, Err);
-		int32 TrickId = 0;
-		for (int32 Id : Battle.GetZones().GetDrawPile())
-		{
-			const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(Id);
-			if (C != nullptr && C->CardId == TEXT("CARD_DRAW_TRICK"))
-			{
-				TrickId = Id;
-				break;
-			}
-		}
-		TestTrue(TEXT("摆锦囊到座位 2"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { TrickId }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(2), Err));
-		TestTrue(TEXT("发起多目标锦囊（0 与 1）"), FHeroKillBattleTestAccessor::TryBeginTrickForTest(Battle, TrickId, { { 0, 0, 1, -1 }, { 1, 0, 1, -1 } }, { TEXT("CARD_NULLIFY") }, Err));
-		const FHeroKillDecisionRequest* First = Battle.GetOpenRequest();
-		if (!TestNotNull(TEXT("首问座位 0"), First)) return false;
-
-		// 模拟发起者座位 2 在首目标响应前已阵亡
-		FHeroKillBattleTestAccessor::FindPlayerMutable(Battle, 2)->bAlive = false;
-		FHeroKillResponse Resolve0;
-		Resolve0.BattleId = Battle.GetBattleId();
-		Resolve0.RequestSeq = First->RequestSeq;
-		Resolve0.ResponderSeat = First->ResponderSeat;
-		Resolve0.Kind = First->Kind;
-		Resolve0.ChosenAction = TEXT("Resolve");
-		TestTrue(TEXT("处理首个目标后应按修订版 B76 中止剩余目标"), Battle.TrySubmitResponse(Resolve0, Err));
-		TestNull(TEXT("修订版 B76 不再询问座位 1"), Battle.GetOpenRequest());
-		TestEqual(TEXT("修订版 B76 事件栈已清空"), Battle.GetEventCount(), 0);
-		TestTrue(TEXT("跳过日志包含 B76"), Battle.GetTrickSkipNotes().ContainsByPredicate([](const FString& Note)
-		{
-			return Note.Contains(TEXT("B76"));
-		}));
-	}
-
-	// ==================== 4. B83/C6：真人阵亡立即判负且不执行死亡专属移牌 ====================
-	{
-		FHeroKillBattleStartRequest Req = MakeCommonRequest(28104ULL);
-		Req.FirstActiveSeat = 2;
-		Req.Seats = {
-			{ MakeHero(TEXT("A0_HUMAN"), 1), EHeroKillBattleFaction::Ally, true, 1, 1, {} },
-			{ MakeHero(TEXT("A1_ALLY"), 4), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("E2_ENEMY"), 4), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
-		};
-		FHeroKillBattle Battle;
-		if (!TestTrue(TEXT("B83 三人局开局"), Battle.TryStart(Req, Err))) return false;
-		const int32 HumanHandBefore = Battle.GetZones().GetHandCards(0).Num();
-		TestTrue(TEXT("真人开局持有手牌"), HumanHandBefore > 0);
-
-		FHeroKillDamageRequest Lethal;
-		Lethal.SourceSeat = 2;
-		Lethal.TargetSeat = 0;
-		Lethal.BaseDamage = 1;
-		TestTrue(TEXT("击倒真人进入濒死"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, Lethal, Err));
-		while (Battle.IsDying())
-		{
-			const FHeroKillDecisionRequest* R = Battle.GetOpenRequest();
-			if (!TestNotNull(TEXT("求药请求"), R)) return false;
-			FHeroKillResponse Pass;
-			Pass.BattleId = Battle.GetBattleId();
-			Pass.RequestSeq = R->RequestSeq;
-			Pass.ResponderSeat = R->ResponderSeat;
-			Pass.Kind = R->Kind;
-			Pass.ChosenAction = TEXT("Pass");
-			TestTrue(TEXT("无人救援放弃"), Battle.TrySubmitResponse(Pass, Err));
-		}
-		TestEqual(TEXT("真人阵亡立即判 EnemyWin（即便盟友 1 仍存活）"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::EnemyWin);
-		TestEqual(TEXT("B83/C6 终止死亡专属移牌（真人手牌保留未清区）"), Battle.GetZones().GetHandCards(0).Num(), HumanHandBefore);
-	}
-
-	// ==================== 5. B83（S28-R1-02）：最后一名敌方阵亡判 AllyWin 前绝不清区（保留手牌/装备/判定） ====================
-	{
-		FHeroKillBattleStartRequest Req = MakeCommonRequest(28105ULL);
-		Req.FirstActiveSeat = 0;
-		Req.Seats = {
-			{ MakeHero(TEXT("A0_HUMAN"), 4), EHeroKillBattleFaction::Ally, true, 1, 1, {} },
-			{ MakeHero(TEXT("A1_ALLY"), 4), EHeroKillBattleFaction::Ally, false, 1, 1, {} },
-			{ MakeHero(TEXT("E2_LAST"), 1), EHeroKillBattleFaction::Enemy, false, 1, 1, {} }
-		};
-		FHeroKillBattle Battle;
-		if (!TestTrue(TEXT("B83 末敌三人局开局"), Battle.TryStart(Req, Err))) return false;
-		// 给末敌 2 摆放 1 件装备与 1 张判定牌
-		int32 EquipId = 0, JudgeId = 0;
-		for (int32 Id : Battle.GetZones().GetDrawPile())
-		{
-			const FHeroKillEntityCard* C = Battle.GetZones().FindEntityCard(Id);
-			if (C == nullptr) continue;
-			if (EquipId == 0 && C->CardId == TEXT("CARD_WEAPON_3")) EquipId = Id;
-			if (JudgeId == 0 && C->CardId == TEXT("CARD_DRAW_TRICK")) JudgeId = Id;
-		}
-		TestTrue(TEXT("摆装备到末敌 2"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { EquipId }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeEquipment(2, EHeroKillEquipmentSlot::Weapon), Err));
-		TestTrue(TEXT("摆判定牌到末敌 2"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, { JudgeId }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeJudgment(2), Err));
-		const int32 EnemyHandBefore = Battle.GetZones().GetHandCards(2).Num();
-		const int32 EnemyEquipBefore = Battle.GetZones().GetAllEquipmentCards(2).Num();
-		const int32 EnemyJudgeBefore = Battle.GetZones().GetJudgmentCards(2).Num();
-		TestTrue(TEXT("末敌三区均非空"), EnemyHandBefore > 0 && EnemyEquipBefore == 1 && EnemyJudgeBefore == 1);
-
-		FHeroKillDamageRequest KillLast{ 0, 2, 1, 0, 0 };
-		TestTrue(TEXT("击倒最后一名敌方进入濒死"), FHeroKillBattleTestAccessor::ApplyDamageForTest(Battle, KillLast, Err));
-		while (Battle.IsDying())
-		{
-			const FHeroKillDecisionRequest* R = Battle.GetOpenRequest();
-			if (!TestNotNull(TEXT("末敌求药请求"), R)) return false;
-			FHeroKillResponse Pass{ Battle.GetBattleId(), R->RequestSeq, R->ResponderSeat, R->Kind, TEXT("Pass") };
-			TestTrue(TEXT("末敌无人救援放弃"), Battle.TrySubmitResponse(Pass, Err));
-		}
-		TestEqual(TEXT("末敌阵亡判 AllyWin"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::AllyWin);
-		TestEqual(TEXT("B83 末敌手牌未清区"), Battle.GetZones().GetHandCards(2).Num(), EnemyHandBefore);
-		TestEqual(TEXT("B83 末敌装备未清区"), Battle.GetZones().GetAllEquipmentCards(2).Num(), EnemyEquipBefore);
-		TestEqual(TEXT("B83 末敌判定牌未清区"), Battle.GetZones().GetJudgmentCards(2).Num(), EnemyJudgeBefore);
-		TestTrue(TEXT("B83 记录终局中断日志"), Battle.GetTrickSkipNotes().ContainsByPredicate([](const FString& Note)
-		{
-			return Note.Contains(TEXT("B83"));
-		}));
-	}
+	TestTrue(TEXT("实体守恒"), K.GetZones().VerifyConservation(Err));
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

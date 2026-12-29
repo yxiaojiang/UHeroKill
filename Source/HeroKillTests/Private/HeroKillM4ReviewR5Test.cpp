@@ -392,25 +392,29 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillM4ReviewR5RealSuspendTest, "HeroKill.M
 bool FHeroKillM4ReviewR5RealSuspendTest::RunTest(const FString& Parameters)
 {
 	FString Err;
-	// A：A02（指定目标）与 A07（命中）真实监听挂起与顺次恢复
+	// A：A02（指定目标）与 A15（命中）真实监听挂起与顺次恢复
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillM4ReviewR5Tests::MakeConfig(99331ULL,
 			{ TEXT("CARD_STRIKE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") });
 		Cfg.Listeners.Add(HeroKillM4ReviewR5Tests::MakeSuspendListener(0, TEXT("SK_A02_SUSPEND"), EHKAtomicMoment::A02));
 		Cfg.Listeners.Add(HeroKillM4ReviewR5Tests::MakeSuspendListener(0, TEXT("SK_A07_SUSPEND"), EHKAtomicMoment::A07));
+		Cfg.Listeners.Add(HeroKillM4ReviewR5Tests::MakeSuspendListener(0, TEXT("SK_A15_SUSPEND"), EHKAtomicMoment::A15));
 		FHKBattleFlowKernel K;
-		TestTrue(TEXT("A02/A07 挂起局开局"), K.TryStart(Cfg, Err));
+		TestTrue(TEXT("A02/A15 挂起局开局"), K.TryStart(Cfg, Err));
 		FHKStrikeActionInput SIn; SIn.AttackerSeat = 0; SIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; SIn.TargetSeats = { 1 };
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("出杀先挂起于 A02 监听窗"), K.TryBeginStrike(SIn, Ev, Err));
 		TestEqual(TEXT("挂起于 A02 确认窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::WindowSkillConfirm);
-		TestTrue(TEXT("确认 A02 后进入出闪窗"), HeroKillM4ReviewR5Tests::ConfirmOpenWindow(K, 99331ULL, Err));
+		TestTrue(TEXT("确认 A02 后进入攻击开始窗"), HeroKillM4ReviewR5Tests::ConfirmOpenWindow(K, 99331ULL, Err));
+		TestEqual(TEXT("攻击开始先于出闪"), K.GetOpenRequest().PromptKey, FString(TEXT("SK_A07_SUSPEND")));
+		TestEqual(TEXT("未命中"), K.CountFactsByMoment(EHKAtomicMoment::A15), 0);
+		TestTrue(TEXT("确认 A07 后进入出闪窗"), HeroKillM4ReviewR5Tests::ConfirmOpenWindow(K, 99331ULL, Err));
 		TestEqual(TEXT("进入席 1 出闪窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
 		FHKFlowDecisionSubmission Pass; Pass.BattleId = 99331ULL; Pass.RequestSeq = K.GetOpenRequest().RequestSeq; Pass.ResponderSeat = 1; Pass.Kind = EHKFlowRequestKind::StrikeDodge; Pass.bAccept = false;
-		TestTrue(TEXT("席 1 放弃闪后挂起于 A07 命中窗"), K.SubmitDecision(Pass, Err));
-		TestEqual(TEXT("挂起于 A07 确认窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::WindowSkillConfirm);
-		TestEqual(TEXT("A07 挂起期间尚未扣血"), K.FindPlayer(1)->CurrentHp, 4);
-		TestTrue(TEXT("确认 A07 后造成 1 点伤害并收尾"), HeroKillM4ReviewR5Tests::ConfirmOpenWindow(K, 99331ULL, Err));
+		TestTrue(TEXT("席 1 放弃闪后挂起于 A15 命中窗"), K.SubmitDecision(Pass, Err));
+		TestEqual(TEXT("挂起于 A15 确认窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::WindowSkillConfirm);
+		TestEqual(TEXT("A15 挂起期间尚未扣血"), K.FindPlayer(1)->CurrentHp, 4);
+		TestTrue(TEXT("确认 A15 后造成 1 点伤害并收尾"), HeroKillM4ReviewR5Tests::ConfirmOpenWindow(K, 99331ULL, Err));
 		TestEqual(TEXT("席 1 体力减为 3"), K.FindPlayer(1)->CurrentHp, 3);
 		TestEqual(TEXT("全栈结清"), K.GetFrameStackDepth(), 0);
 	}

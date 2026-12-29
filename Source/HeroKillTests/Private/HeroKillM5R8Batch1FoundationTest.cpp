@@ -14,7 +14,7 @@
 
 namespace HeroKillS25TestInternal
 {
-	FHeroKillBattleStartRequest MakeFourQuadrantRequest(int32 MainAmpProbBp, int32 DefMitigateProbBp, int32 DefenderInitialHp);
+	FHKLoadoutTestRequest MakeFourQuadrantRequest(int32 MainAmpProbBp, int32 DefMitigateProbBp, int32 DefenderInitialHp);
 }
 
 namespace HKM5R8Batch1Internal
@@ -69,7 +69,7 @@ bool FHKM5R8CrossQuotaTest::RunTest(const FString& Parameters)
 		Skill.LimitPerMatch = 1;
 		Skill.CountPolicy = (Branch == 2) ? EHeroKillSkillCountPolicy::OnSuccess : EHeroKillSkillCountPolicy::OnActivate;
 
-		const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { SkillId }, {}, { { SkillId, Skill } });
+		const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { SkillId }, {}, { { SkillId, Skill } });
 		FHKBattleFlowKernel Kernel;
 		FString Err;
 		if (!TestTrue(TEXT("Cross 开局"), Kernel.TryStart(MakeConfig(Req, true), Err))) { AddError(Err); return false; }
@@ -138,7 +138,7 @@ bool FHKM5R8CrossQuotaTest::RunTest(const FString& Parameters)
 		Skill.LimitPerMatch = 1;
 		Skill.CountPolicy = EHeroKillSkillCountPolicy::OnSuccess;
 
-		const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8842ULL, 8842ULL, { SharedId }, {}, { { SharedId, Skill } });
+		const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8842ULL, 8842ULL, { SharedId }, {}, { { SharedId, Skill } });
 		FHKBattleFlowStartConfig Cfg = MakeConfig(Req, true);
 		Cfg.Seats[0].InitialHp = 3;
 		FHKBattleFlowKernel Kernel;
@@ -199,7 +199,7 @@ bool FHKM5R8HoldQuotaTest::RunTest(const FString& Parameters)
 	Skill.LimitPerTurn = 1;
 	Skill.LimitPerMatch = 1;
 
-	const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { SkillId }, {}, { { SkillId, Skill } });
+	const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { SkillId }, {}, { { SkillId, Skill } });
 	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, false);
 	Cfg.Seats[0].InitialHp = 3;
 
@@ -282,7 +282,7 @@ bool FHKM5R8ConvertQuotaTest::RunTest(const FString& Parameters)
 	ConvEff.Params.Add(TEXT("VirtualCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_STRIKE")));
 	Conv.Effects.Add(ConvEff);
 
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8845ULL, 8845ULL, { ConvId }, {}, { { ConvId, Conv } });
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8845ULL, 8845ULL, { ConvId }, {}, { { ConvId, Conv } });
 	Req.Seat0Hero.SupportSealSlotCount = 1;
 	Req.SupportSealsById.Add(TEXT("SEAL_CONV_ZERO_LIM"), MakeIntSeal(
 		TEXT("SEAL_CONV_ZERO_LIM"), ConvId, EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("LimitPerTurn"), -2));
@@ -370,7 +370,7 @@ bool FHKM5R8BidirectionalExclusionTest::RunTest(const FString& Parameters)
 			TEXT("Self"),
 			9999,
 			MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
-		const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { MixSkillId }, {}, { { MixSkillId, Skill } });
+		const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, { MixSkillId }, {}, { { MixSkillId, Skill } });
 		FHKBattleFlowKernel Kernel;
 		FString Err;
 		if (!TestTrue(TEXT("正式席开局"), Kernel.TryStart(MakeConfig(Req, false), Err))
@@ -416,7 +416,7 @@ bool FHKM5R8BidirectionalExclusionTest::RunTest(const FString& Parameters)
 			TEXT("Self"),
 			9999,
 			MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8846ULL, 8846ULL, {}, { FormalSkillId }, { { FormalSkillId, FormalSkill } });
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8846ULL, 8846ULL, {}, { FormalSkillId }, { { FormalSkillId, FormalSkill } });
 		Req.Seat1Hero.SupportSealSlotCount = 1;
 		Req.SupportSealsById.Add(TEXT("SEAL_S1_DRAW"), HKM5R8Batch1Internal::MakeNumericSeal(TEXT("SEAL_S1_DRAW"), FormalSkillId, TEXT("DrawCount"), 1));
 
@@ -504,7 +504,7 @@ bool FHKM5R8FourQuadrantFiveTest::RunTest(const FString& Parameters)
 	{
 		FHKBattleFlowKernel Kernel;
 		FString Err;
-		const FHeroKillBattleStartRequest Req = HeroKillS25TestInternal::MakeFourQuadrantRequest(Case.MainProbBp, Case.DefProbBp, Case.DefenderInitHp);
+		const FHKLoadoutTestRequest Req = HeroKillS25TestInternal::MakeFourQuadrantRequest(Case.MainProbBp, Case.DefProbBp, Case.DefenderInitHp);
 		if (!TestTrue(FString(Case.Name) + TEXT(" 开局"), Kernel.TryStart(MakeConfig(Req, false), Err))
 			|| !TestTrue(FString(Case.Name) + TEXT(" 进出牌"), AdvanceToPlay(Kernel, Err)))
 		{
@@ -573,7 +573,7 @@ bool FHKM5R8RolesEdgesTest::RunTest(const FString& Parameters)
 
 		// 1A. 无来源杀伤打席 1：仅席 1 的 H02_SELF 与 H09_SELF 触发，席 0 的 H02_OTHER/H08 与席 1 的 H09_OTHER 均不触发。
 		{
-			const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(
+			const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(
 				8850ULL, 8850ULL, { H02OtherId, H08SelfId, H08OtherId }, { H02SelfId, H09SelfId, H09OtherId }, Skills);
 			FHKBattleFlowKernel Kernel;
 			FString Err;
@@ -599,7 +599,7 @@ bool FHKM5R8RolesEdgesTest::RunTest(const FString& Parameters)
 
 		// 1B. 自伤（席 0 伤自己）：仅 H02_SELF、H08_SELF、H09_SELF 触发，全部 Other 技能均不触发。
 		{
-			const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(
+			const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(
 				8851ULL, 8851ULL, { H02SelfId, H02OtherId, H08SelfId, H08OtherId, H09SelfId, H09OtherId }, {}, Skills);
 			FHKBattleFlowKernel Kernel;
 			FString Err;
@@ -631,7 +631,7 @@ bool FHKM5R8RolesEdgesTest::RunTest(const FString& Parameters)
 		Skills.Add(DealId, MakeSkill(DealId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterDealDamage"), TEXT("Self"), 5000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1)));
 		Skills.Add(TakeId, MakeSkill(TakeId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterTakeDamage"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1)));
 
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8852ULL, 8852ULL, { DealId }, { TakeId }, Skills);
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8852ULL, 8852ULL, { DealId }, { TakeId }, Skills);
 		FHeroKillSupportSealDefinition TargetBoost = MakeIntSeal(TEXT("SEAL_TR_TGT"), DealId, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 2500);
 		TargetBoost.Modifiers[0].Scope = EHeroKillSealBindingScope::Target;
 		Req.SupportSealsById.Add(TEXT("SEAL_TR_TGT"), TargetBoost);
@@ -682,7 +682,7 @@ bool FHKM5R8RolesEdgesTest::RunTest(const FString& Parameters)
 		Skills.Add(MitId, MakeSkill(MitId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), -1)));
 		Skills.Add(DealId, MakeSkill(DealId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterDealDamage"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1)));
 		Skills.Add(TakeId, MakeSkill(TakeId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterTakeDamage"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1)));
-		const FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8854ULL, 8854ULL, { DealId }, { MitId, TakeId }, Skills);
+		const FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8854ULL, 8854ULL, { DealId }, { MitId, TakeId }, Skills);
 		FHKBattleFlowKernel Kernel;
 		FString Err;
 		if (!TestTrue(TEXT("0伤反例开局"), Kernel.TryStart(MakeConfig(Req, true), Err))) { AddError(Err); return false; }
@@ -701,7 +701,7 @@ bool FHKM5R8RolesEdgesTest::RunTest(const FString& Parameters)
 	{
 		const TCHAR* A14Id = TEXT("SK_A14_DRAW");
 		FHeroKillSkillDefinition A14Skill = MakeSkill(A14Id, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterStrikeDefended"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8853ULL, 8853ULL, { A14Id }, { A14Id }, { { A14Id, A14Skill } });
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8853ULL, 8853ULL, { A14Id }, { A14Id }, { { A14Id, A14Skill } });
 		FHeroKillDeckEntry DodgeEntry;
 		DodgeEntry.CardId = TEXT("CARD_DODGE");
 		DodgeEntry.Suit = EHeroKillCardSuit::Diamond;
@@ -781,7 +781,7 @@ bool FHKM5R8NumericConsumptionTest::RunTest(const FString& Parameters)
 	DrawEff.Params.Add(TEXT("Damage"), FHeroKillEffectParamValue::MakeInt(1));
 	SimpleDraw.Effects.Add(DrawEff);
 
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(
 		2514ULL, 2514001ULL, { ConvStrikeId, SimpleDrawId }, {}, { { ConvStrikeId, ConvStrike }, { SimpleDrawId, SimpleDraw } });
 	Req.Seat0Hero.SupportSealSlotCount = 2;
 	Req.SupportSealsById.Add(TEXT("SEAL_DIST_PLUS"), HKM5R8Batch1Internal::MakeNumericSeal(TEXT("SEAL_DIST_PLUS"), ConvStrikeId, TEXT("Distance"), 1));

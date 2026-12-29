@@ -68,7 +68,7 @@ int32 FHKPrecheckService::ComputeEffectiveDistance(
 	const TMap<FString, FHKCardEquipRuleInfo>& EquipRulesByCardId,
 	int32 FromSeat,
 	int32 ToSeat,
-	const TSet<int32>& ExcludedCardIds)
+	const TSet<int32>& ExcludedCardIds, int32 AuraDelta)
 {
 	const int32 BaseDist = ComputeBaseAliveRingDistance(Players, FromSeat, ToSeat);
 	if (BaseDist == INDEX_NONE || BaseDist == 0)
@@ -76,7 +76,7 @@ int32 FHKPrecheckService::ComputeEffectiveDistance(
 		return BaseDist;
 	}
 
-	int32 Delta = 0;
+	int32 Delta = AuraDelta;
 	const int32 OffHorseId = Zones.GetEquipmentCardInSlot(FromSeat, EHeroKillEquipmentSlot::OffensiveHorse);
 	if (OffHorseId != FHeroKillEntityCard::InvalidEntityCardId && !ExcludedCardIds.Contains(OffHorseId))
 	{
@@ -332,7 +332,8 @@ FHKPaymentPrecheckResult FHKPrecheckService::CheckUseEligibility(
 		SeenTargets.Add(TargetSeat);
 
 		const int32 Dist = ComputeEffectiveDistance(
-			Players, Zones, EquipRulesByCardId, Input.ActorSeat, TargetSeat, SimulatedRemoved);
+			Players, Zones, EquipRulesByCardId, Input.ActorSeat, TargetSeat, SimulatedRemoved,
+			Input.OffensiveAura + Input.DefensiveAuras.FindRef(TargetSeat));
 		Res.ComputedTargetDistances.Add(Dist);
 
 		if (Input.bRequireAttackRange && (TargetSeat == Input.ActorSeat || Dist > Res.EffectiveAttackRange))

@@ -654,7 +654,7 @@ bool FHeroKillKA04SpecialDependenciesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// KA-R4-01：嵌套借刀内嵌杀的结算区归属隔离（单/双 A07 取牌、先取再按剩余底牌摸牌及 H07 致伤牌定位对照）
+// KA-R4-01：嵌套借刀内嵌杀的结算区归属隔离（单/双 A15 取牌、先取再按剩余底牌摸牌及 H07 致伤牌定位对照）
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillKA11NestedSettlementOwnerTest, "HeroKill.M4.KernelHardening.KA11_NestedCollateralSettlementOwnerIsolation", HeroKillKernelHardeningATests::Flags)
 bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 {
@@ -736,7 +736,7 @@ bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 		for (const FHKAtomicFactRecord& F : K.GetPublishedFacts())
 		{
 			if (F.ParentEventId == F.EventId) ++Out.SelfRefCount;
-			if (F.Moment == EHKAtomicMoment::A07) NestedStrikeEv = F.EventId;
+			if (F.Moment == EHKAtomicMoment::A15) NestedStrikeEv = F.EventId;
 		}
 		for (const FHKAtomicFactRecord& F : K.GetPublishedFacts())
 		{
@@ -760,10 +760,10 @@ bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 		return Out;
 	};
 
-	// 1. 单 A07 取牌对照：席 2 仅得杀、不得借刀，借刀回收 1 批、杀回收 0 批
+	// 1. 单 A15 取牌对照：席 2 仅得杀、不得借刀，借刀回收 1 批、杀回收 0 批
 	{
 		const FNestedRunResult R = RunNestedCollateral(940101ULL, {
-			MakeListener(TEXT("SK_CLAIM_A07_1"), TEXT("H_CLAIM_1"), EHKAtomicMoment::A07, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard)
+			MakeListener(TEXT("SK_CLAIM_A15_1"), TEXT("H_CLAIM_1"), EHKAtomicMoment::A15, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard)
 		}, {});
 		TestTrue(TEXT("单监听运行完成"), R.bOk);
 		TestTrue(TEXT("单监听席 2 获得杀"), R.bSeat2HasStrike);
@@ -774,11 +774,11 @@ bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("单监听体力 3、栈深 0、预留 0"), R.Seat2Hp == 3 && R.StackDepth == 0 && R.ReservedBudget == 0, true);
 	}
 
-	// 2. 双 A07 取牌反例（KA-R4-01 原复现）：第二次取牌见空集合严禁误拿外层借刀
+	// 2. 双 A15 取牌反例（KA-R4-01 原复现）：第二次取牌见空集合严禁误拿外层借刀
 	{
 		const FNestedRunResult R = RunNestedCollateral(940102ULL, {
-			MakeListener(TEXT("SK_CLAIM_A07_1"), TEXT("H_CLAIM_1"), EHKAtomicMoment::A07, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard),
-			MakeListener(TEXT("SK_CLAIM_A07_2"), TEXT("H_CLAIM_2"), EHKAtomicMoment::A07, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard)
+			MakeListener(TEXT("SK_CLAIM_A15_1"), TEXT("H_CLAIM_1"), EHKAtomicMoment::A15, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard),
+			MakeListener(TEXT("SK_CLAIM_A15_2"), TEXT("H_CLAIM_2"), EHKAtomicMoment::A15, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard)
 		}, {});
 		TestTrue(TEXT("双监听运行完成"), R.bOk);
 		TestTrue(TEXT("双监听席 2 获得杀"), R.bSeat2HasStrike);
@@ -789,12 +789,12 @@ bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("双监听无父号自指"), R.SelfRefCount, 0);
 	}
 
-	// 3. A07 先取牌再按剩余底牌数摸牌 vs 仅按剩余底牌数摸牌对照
+	// 3. A15 先取牌再按剩余底牌数摸牌 vs 仅按剩余底牌数摸牌对照
 	{
 		const FNestedRunResult ClaimThenDraw = RunNestedCollateral(940103ULL, {
-			MakeListener(TEXT("SK_A07_CLAIM"), TEXT("H_CLAIM"), EHKAtomicMoment::A07, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard),
-			MakeListener(TEXT("SK_A07_DRAW_REM"), TEXT("H_DRAW"), EHKAtomicMoment::A07, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::DrawCards, true)
-		}, { { TEXT("SK_A07_CLAIM"), TEXT("SK_A07_DRAW_REM") } });
+			MakeListener(TEXT("SK_A15_CLAIM"), TEXT("H_CLAIM"), EHKAtomicMoment::A15, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::ClaimSettlementBaseCard),
+			MakeListener(TEXT("SK_A15_DRAW_REM"), TEXT("H_DRAW"), EHKAtomicMoment::A15, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::DrawCards, true)
+		}, { { TEXT("SK_A15_CLAIM"), TEXT("SK_A15_DRAW_REM") } });
 		TestTrue(TEXT("先取再按剩余摸运行完成"), ClaimThenDraw.bOk);
 		TestTrue(TEXT("先取获得杀"), ClaimThenDraw.bSeat2HasStrike);
 		TestFalse(TEXT("先取再摸不得误拿借刀"), ClaimThenDraw.bSeat2HasColl);
@@ -803,7 +803,7 @@ bool FHeroKillKA11NestedSettlementOwnerTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("已取杀回收 0 批"), ClaimThenDraw.StrikeRecycleBatches, 0);
 
 		const FNestedRunResult DrawOnly = RunNestedCollateral(940104ULL, {
-			MakeListener(TEXT("SK_A07_DRAW_ONLY"), TEXT("H_DRAW_ONLY"), EHKAtomicMoment::A07, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::DrawCards, true)
+			MakeListener(TEXT("SK_A15_DRAW_ONLY"), TEXT("H_DRAW_ONLY"), EHKAtomicMoment::A15, EHKSubscriptionRelation::Affected, EHKFlowListenerAction::DrawCards, true)
 		}, {});
 		TestTrue(TEXT("仅按剩余摸运行完成"), DrawOnly.bOk);
 		TestEqual(TEXT("未取走杀时按剩余底牌 1 摸 1 张"), DrawOnly.Seat2HandDelta, 1);

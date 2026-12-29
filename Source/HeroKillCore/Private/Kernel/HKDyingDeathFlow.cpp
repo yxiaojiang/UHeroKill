@@ -47,10 +47,32 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		}
 	}
 
+	auto PublishRescueMoment = [&](EHKAtomicMoment Moment, int32 Responder = INDEX_NONE, int32 Amount = 0)
+	{
+		FHKFactParticipants P;
+		P.ActorSeat = Responder == INDEX_NONE ? Ctx->DyingSeat : Responder;
+		P.ResponderSeat = Responder;
+		P.AffectedSeat = P.FinalDamagedSeat = Ctx->DyingSeat;
+		P.OriginalSourceSeat = Ctx->OriginalSourceSeat;
+		P.bExplicitSourceless = Ctx->bExplicitSourceless;
+		FString Error;
+		if (!PublishSingleFact(Moment, EHKUnitKind::PerOpportunity, Ctx->RescueRound, P, Amount,
+			TEXT("DyingRescue"), FrameStack[FrameIdx].ParentEventId, FrameEventId, 0, true, true, Error))
+		{
+			if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("RescueMoment"), Error);
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = DyingPool.Find(PoolIdx, PoolGen);
+		return Ctx ? EHKStepOutcome::Progressed : EHKStepOutcome::Faulted;
+	};
+
 	// 救援支付子树结清后再做实时资格重验并执行实际回血与 H15 子窗（保证支付子树 -> 回血 -> H15 严格有序）。
 	if (Ctx->bPendingRecoverAfterPay)
 	{
 		Ctx->bPendingRecoverAfterPay = false;
+		const int32 Rescuer = Ctx->PendingRecoverRescuerSeat;
 		Ctx->PendingRecoverRescuerSeat = INDEX_NONE;
 		const int32 HealAmt = FMath::Max(1, Ctx->PendingRecoverAmount);
 		const int32 DyingSeatVal = Ctx->DyingSeat;
@@ -66,11 +88,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 					return EHKStepOutcome::Faulted;
 				}
 			}
-			else if (Actual > 0)
+			else if (Actual > 0 || HasPushedChildAbove(FrameIdx, FrameEventId))
 			{
 				if (FDyingContext* Refreshed = DyingPool.Find(PoolIdx, PoolGen))
 				{
-					Refreshed->bAnyRecoverThisRound = true;
+					if (Actual > 0) Refreshed->bAnyRecoverThisRound = true;
+					Refreshed->LastHealer = Rescuer;
+					Refreshed->LastRecovery = Actual;
+					if (!Actual) Refreshed->LastRecovery = -1;
 				}
 			}
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
@@ -84,9 +109,46 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		}
 	}
 
+	if (Ctx->LastRecovery < 0)
+	{
+		Ctx->LastRecovery = 0;
+		for (int32 Index = PublishedFacts.Num() - 1; Index >= 0; --Index)
+		{
+			const auto& Fact = PublishedFacts[Index];
+			if (Fact.ParentEventId != FrameEventId) continue;
+			if (Fact.Moment == EHKAtomicMoment::H14) break;
+			if (Fact.Moment == EHKAtomicMoment::H15)
+			{
+				Ctx->LastRecovery = Fact.Amount;
+				break;
+			}
+		}
+		Ctx->bAnyRecoverThisRound = Ctx->LastRecovery > 0 || Ctx->bAnyRecoverThisRound;
+	}
+	if (Ctx->LastRecovery > 0)
+	{
+		const int32 Actual = Ctx->LastRecovery;
+		Ctx->LastRecovery = 0;
+		const auto Result = PublishRescueMoment(EHKAtomicMoment::L05, Ctx->LastHealer, Actual);
+		if (Result != EHKStepOutcome::Progressed) return Result;
+	}
+	if (Ctx->bRoundStarted && !Ctx->bRoundEnded && (Players[Ctx->DyingSeat].CurrentHp > 0
+		|| Ctx->bPoisonKilled || Ctx->CursorOffset >= SeatCount))
+	{
+		Ctx->bRoundEnded = true;
+		const auto Result = PublishRescueMoment(EHKAtomicMoment::L06);
+		if (Result != EHKStepOutcome::Progressed) return Result;
+	}
+
 	// 恢复为正即退出濒死，返回父伤害帧恢复延期收益。
 	if (Players[Ctx->DyingSeat].CurrentHp > 0)
 	{
+		if (!Ctx->bRescueSucceeded)
+		{
+			Ctx->bRescueSucceeded = true;
+			const auto Result = PublishRescueMoment(EHKAtomicMoment::L07);
+			if (Result != EHKStepOutcome::Progressed) return Result;
+		}
 		ExecutionLog.Add(FString::Printf(TEXT("DyingRecovered:Seat=%d:Hp=%d"), Ctx->DyingSeat, Players[Ctx->DyingSeat].CurrentHp));
 		return EHKStepOutcome::Completed;
 	}
@@ -119,6 +181,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		}
 	}
 
+	if (!Ctx->bRescuePrepared)
+	{
+		Ctx->bRescuePrepared = true;
+		const auto Result = PublishRescueMoment(EHKAtomicMoment::L02);
+		if (Result != EHKStepOutcome::Progressed) return Result;
+		if (Players[Ctx->DyingSeat].CurrentHp > 0) return EHKStepOutcome::Progressed;
+	}
+
 	// 求药前诀别窗口（若触发诀别则直接跳至死亡确认，不再询问后续求药或谪仙）。
 	if (!Ctx->bFarewellAsked && GetProfile(Ctx->DyingSeat).bHasFarewellBeforeRescue)
 	{
@@ -127,26 +197,16 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		OpenFlowRequest(FrameEventId, Ctx->DyingSeat, EHKFlowRequestKind::DyingFarewell, true, TEXT("DyingFarewell"), {});
 		return EHKStepOutcome::WaitingInput;
 	}
-	if (Ctx->bFarewellTriggered || Ctx->bPoisonKilled)
+	if (!Ctx->bFarewellTriggered && !Ctx->bPoisonKilled && !Ctx->bRoundStarted)
 	{
-		const int32 DyingSeatVal = Ctx->DyingSeat;
-		const int32 KillerSeatVal = Ctx->bExplicitSourceless ? INDEX_NONE : Ctx->OriginalSourceSeat;
-		int32 DIdx = INDEX_NONE;
-		uint32 DGen = 0U;
-		FDeathContext& DCtx = DeathPool.Acquire(DIdx, DGen);
-		DCtx.DyingSeat = DyingSeatVal;
-		DCtx.KillerSeat = KillerSeatVal;
-		uint64 DeathEv = 0ULL;
-		FString Err;
-		if (!PushFrame(EHKFlowFrameKind::DeathFinalize, FrameEventId, DIdx, DGen, true, DeathEv, Err))
-		{
-			return EHKStepOutcome::Faulted;
-		}
-		return EHKStepOutcome::PushedChild;
+		Ctx->bRoundStarted = true;
+		const auto Result = PublishRescueMoment(EHKAtomicMoment::L03);
+		if (Result != EHKStepOutcome::Progressed) return Result;
+		if (Players[Ctx->DyingSeat].CurrentHp > 0) return EHKStepOutcome::Progressed;
 	}
 
 	// B81 多轮求药：从回合归属席起逆时针询问（同阵营盟友或吕雉鸩杀破例席）。
-	while (Ctx->CursorOffset < SeatCount)
+	while (!Ctx->bFarewellTriggered && !Ctx->bPoisonKilled && Ctx->CursorOffset < SeatCount)
 	{
 		const int32 CandSeat = GetSeatOffsetOrder(TurnOwnerSeat, Ctx->CursorOffset);
 		++Ctx->CursorOffset;
@@ -161,6 +221,13 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 			continue;
 		}
 
+		if (Ctx->LastAskedOffset != Ctx->CursorOffset - 1)
+		{
+			Ctx->LastAskedOffset = --Ctx->CursorOffset;
+			const auto Result = PublishRescueMoment(EHKAtomicMoment::L04, CandSeat);
+			if (Result != EHKStepOutcome::Progressed) return Result;
+			++Ctx->CursorOffset;
+		}
 		Ctx->bWaitingDecision = true;
 		Ctx->WaitingResponderSeat = CandSeat;
 		const FString Prompt = bLvZhiException && !bCanRescue ? TEXT("LvZhiPoisonKill")
@@ -170,14 +237,29 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 	}
 
 	// 本轮全部可问席位结束：若本轮存在实际回复且仍 <= 0，按 B81 重开新一轮并清放弃集。
-	if (Ctx->bAnyRecoverThisRound && Players[Ctx->DyingSeat].CurrentHp <= 0)
+	if (Ctx->bRoundStarted && !Ctx->bRoundEnded)
+	{
+		Ctx->bRoundEnded = true;
+		const auto Result = PublishRescueMoment(EHKAtomicMoment::L06);
+		if (Result != EHKStepOutcome::Progressed) return Result;
+	}
+	if (!Ctx->bPoisonKilled && !Ctx->bFarewellTriggered && Ctx->bAnyRecoverThisRound && Players[Ctx->DyingSeat].CurrentHp <= 0)
 	{
 		++Ctx->RescueRound;
+		Ctx->bRoundStarted = Ctx->bRoundEnded = false;
+		Ctx->LastAskedOffset = INDEX_NONE;
 		Ctx->CursorOffset = 0;
 		Ctx->bAnyRecoverThisRound = false;
 		Ctx->DeclinedThisRound.Reset();
 		ExecutionLog.Add(FString::Printf(TEXT("DyingNewRound:Seat=%d:Round=%d"), Ctx->DyingSeat, Ctx->RescueRound));
 		return EHKStepOutcome::Progressed;
+	}
+
+	if (!Ctx->bRescueFailed)
+	{
+		Ctx->bRescueFailed = true;
+		const auto Result = PublishRescueMoment(EHKAtomicMoment::L08);
+		if (Result != EHKStepOutcome::Progressed) return Result;
 	}
 
 	// 无人救回：进入唯一死亡确认帧。
@@ -443,10 +525,26 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
-	// Step 1: 非终局先执行专属交接并等待其子树完整结清，绝不在专属子树未结时提前清余牌。
 	if (FrameStack[FrameIdx].Step == 1U)
 	{
 		FrameStack[FrameIdx].Step = 2U;
+		FHKFactParticipants P;
+		P.ActorSeat = P.AffectedSeat = Ctx->DyingSeat;
+		P.OriginalSourceSeat = Ctx->KillerSeat;
+		P.bExplicitSourceless = Ctx->KillerSeat == INDEX_NONE;
+		FString Error;
+		if (!PublishSingleFact(EHKAtomicMoment::L10, EHKUnitKind::PerOpportunity, 0, P, 0,
+			TEXT("BeforeDeathClear"), FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = DeathPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+
+	// Step 1: 非终局先执行专属交接并等待其子树完整结清，绝不在专属子树未结时提前清余牌。
+	if (FrameStack[FrameIdx].Step == 2U)
+	{
+		FrameStack[FrameIdx].Step = 3U;
 		const int32 DyingSeatVal = Ctx->DyingSeat;
 		if (const int32* Receiver = SpecialDeathTransferTargetBySeat.Find(DyingSeatVal))
 		{
@@ -496,9 +594,9 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 	}
 
 	// Step 2: 专属子树结清后清理剩余三区全部牌并注销来源。
-	if (FrameStack[FrameIdx].Step == 2U)
+	if (FrameStack[FrameIdx].Step == 3U)
 	{
-		FrameStack[FrameIdx].Step = 3U;
+		FrameStack[FrameIdx].Step = 4U;
 		const int32 DyingSeatVal = Ctx->DyingSeat;
 		TArray<FHeroKillCardMoveItem> ClearMoves;
 		for (int32 CId : Zones.GetHandCards(DyingSeatVal))
@@ -537,6 +635,18 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 				return EHKStepOutcome::Faulted;
 			}
 		}
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+	}
+	if (FrameStack[FrameIdx].Step == 4U)
+	{
+		FrameStack[FrameIdx].Step = 5U;
+		const int32 DyingSeatVal = Ctx->DyingSeat;
+		// 非终局死亡清区完成，发布 L11 事实供观测与对账。
+		FHKFactParticipants L11Part;
+		L11Part.ActorSeat = DyingSeatVal;
+		L11Part.AffectedSeat = DyingSeatVal;
+		FString L11Err;
+		if (!PublishSingleFact(EHKAtomicMoment::L11, EHKUnitKind::PerBatch, static_cast<uint64>(DyingSeatVal), L11Part, 0, TEXT("DeathCleanupComplete"), FrameEventId, 0ULL, 0ULL, true, true, L11Err)) return EHKStepOutcome::Faulted;
 		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId))

@@ -1,4 +1,4 @@
-﻿#include "HeroKill008Fixture.h"
+#include "HeroKill008Fixture.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -257,7 +257,7 @@ bool FHK008Strike::RunTest(const FString&)
 		if (Mode == 2)
 		{
 			Cfg.Seats[1].InitialHp = 1;
-			Cfg.Listeners.Add(Listener(0, EHKAtomicMoment::A07, EHKFlowListenerAction::DealSkillDamage, 1, EHKEffectTargetRule::FactAffected, TEXT("SK_A07HIT")));
+			Cfg.Listeners.Add(Listener(0, EHKAtomicMoment::A15, EHKFlowListenerAction::DealSkillDamage, 1, EHKEffectTargetRule::FactAffected, TEXT("SK_A07HIT")));
 		}
 		if (Mode == 3)
 		{
@@ -290,14 +290,25 @@ bool FHK008Strike::RunTest(const FString&)
 		}
 		TestEqual(TEXT("逐项询问"), Asked, Mode < 2 ? 2 : 0);
 		TestEqual(TEXT("一次支付"), K.CountFactsByMoment(EHKAtomicMoment::C03), 1);
-		TestEqual(TEXT("二次命中"), K.CountFactsByMoment(EHKAtomicMoment::A07), Mode == 0 ? 1 : 2);
+		TestEqual(TEXT("双目标共用一次攻击"), K.CountFactsByMoment(EHKAtomicMoment::A07), 1);
+		TestEqual(TEXT("替伤前两项均命中"), K.CountFactsByMoment(EHKAtomicMoment::A15), 2);
 		TestEqual(TEXT("第二项体力"), K.FindPlayer(2)->CurrentHp, Mode >= 2 ? 2 : 3);
+		int32 StrikeDamage = 0;
 		TSet<uint64> HitItems;
 		for (const auto& Fact : K.GetPublishedFacts())
 		{
-			if (Fact.Moment == EHKAtomicMoment::A07) HitItems.Add(Fact.Participants.TargetItemId);
+			if (Fact.Moment == EHKAtomicMoment::A15) HitItems.Add(Fact.Participants.TargetItemId);
+			if (Fact.Moment == EHKAtomicMoment::H01 && Fact.ReasonTag == TEXT("Cat=Strike")) ++StrikeDamage;
 		}
-		TestEqual(TEXT("命中目标项独立"), HitItems.Num(), Mode == 0 ? 1 : 2);
+		TestEqual(TEXT("命中目标项独立"), HitItems.Num(), 2);
+		TestEqual(TEXT("防伤或命中监听杀死首项后仅次项进入伤害"), StrikeDamage, Mode == 0 || Mode == 2 ? 1 : 2);
+		if (Mode == 2)
+		{
+			TestTrue(TEXT("首项死于独立技能"), K.GetPublishedFacts().ContainsByPredicate([](const auto& F)
+			{
+				return F.Moment == EHKAtomicMoment::H01 && F.ReasonTag == TEXT("Cat=IndependentSkill") && F.Participants.AffectedSeat == 1;
+			}));
+		}
 		TestEqual(TEXT("首项存活"), K.FindPlayer(1)->bAlive, Mode != 2);
 		TestEqual(TEXT("首项体力"), K.FindPlayer(1)->CurrentHp, Mode == 2 ? 0 : Mode == 1 ? 3 : 4);
 		TestEqual(TEXT("结清"), K.GetFrameStackDepth(), 0);
@@ -427,8 +438,8 @@ bool FHK008Collateral::RunTest(const FString&)
 				TestTrue(TEXT("仅内杀支付监听"), K.TestOnly_AddListener(L, Source, Err));
 				TestTrue(TEXT("预算边界"), K.TestOnly_SetMaxRootBudget(K.GetBudget().UsedCount + (Mode == 12 ? 2 : 1), Err));
 			}
-			if (Mode != 10) R.ChosenEntityCardId = Slash;
 			R.bAccept = Mode != 3 && Mode != 9 && Mode != 11;
+			if (R.bAccept && Mode != 10) R.ChosenEntityCardId = Slash;
 			const bool bOk = K.SubmitDecision(R, Err);
 			if (Mode == 3)
 			{
@@ -468,7 +479,7 @@ bool FHK008Collateral::RunTest(const FString&)
 		TestEqual(TEXT("原槽"), Z.GetEquipmentCardInSlot(1, Slot::Weapon), Mode == 6 ? Replacement : bYield ? FHeroKillEntityCard::InvalidEntityCardId : Weapon);
 		TestEqual(TEXT("内杀伤害"), K.FindPlayer(3)->CurrentHp, bHit ? 3 : 4);
 		TestEqual(TEXT("主动次数"), K.GetStrikesUsedThisTurn(), 0);
-		TestEqual(TEXT("父牌与内杀各付一次"), K.CountFactsByMoment(M::C03), bHit ? 2 : 1);
+		TestEqual(TEXT("父牌与内杀或原生无懈各付一次"), K.CountFactsByMoment(M::C03), (bHit || Mode == 7) ? 2 : 1);
 		TestEqual(TEXT("内杀实伤次数"), K.CountFactsByMoment(M::H07), bHit ? 1 : 0);
 		TestEqual(TEXT("武器只交一次"), K.GetZones().GetHandCards(0).FilterByPredicate([&](int32 Id){ return Id == Weapon; }).Num(), bYield ? 1 : 0);
 		if (Mode == 2 || Mode == 3) TestTrue(TEXT("拒绝后马仍在槽"), Z.GetAllEquipmentCards(1).Contains(Horse));

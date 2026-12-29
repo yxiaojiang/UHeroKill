@@ -38,6 +38,10 @@ struct HEROKILLCORE_API FHKLoadoutContributor
 	bool bInnate = false;
 	int32 MainSlotIndex = INDEX_NONE;
 	FString ContributorId;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bTestTempStatus = false;
+	int32 TestBonusBp = 0;
+#endif
 };
 
 /** 由配装生成的技能实例，与注册表来源一一对应。 */
@@ -140,6 +144,27 @@ public:
 		FHeroKillSealSlotError* OutSlotError = nullptr);
 
 	const FHKSeatLoadoutConfig* FindSeat(int32 Seat) const { return Seats.Find(Seat); }
+#if WITH_DEV_AUTOMATION_TESTS
+	/** 测试专用：向 Demo 配装席位挂载临时状态来源贡献（复用注册表同类合并策略，正式模式禁用）。 */
+	bool TestOnly_AddTempStatusContributor(
+		int32 Seat,
+		const FString& SkillId,
+		const FString& StatusId,
+		EHeroKillSameNameConflictPolicy Policy,
+		int32 BonusBp,
+		FHKSourceRegistry& InOutRegistry,
+		uint64& InOutCommitSeq,
+		uint64& OutSourceId,
+		FString& OutError);
+	/** 测试专用：撤销临时状态来源贡献，保留原技能实例与已用计次。 */
+	bool TestOnly_RemoveTempStatusContributor(
+		int32 Seat,
+		const FString& SkillId,
+		const FString& StatusId,
+		FHKSourceRegistry& InOutRegistry,
+		uint64& InOutCommitSeq,
+		FString& OutError);
+#endif
 	const TArray<FHKLoadoutSkillInstance>& GetSkills() const { return Skills; }
 	const FHKLoadoutSkillInstance* FindSkill(uint64 SourceInstanceId) const;
 	const FHeroKillSkillDefinition* FindSkillDefinition(const FString& SkillId) const { return Catalog.SkillsById.Find(SkillId); }

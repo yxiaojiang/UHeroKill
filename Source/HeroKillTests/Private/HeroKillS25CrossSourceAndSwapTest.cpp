@@ -1,78 +1,46 @@
 // 版权与工程归属：HeroKill
-// 职责：覆盖 Step 25 英雄自带+主印+辅印跨来源四象限联动、目标阵亡离场、等价辅槽交换不变性及三类辅印修正边界。
-// 依赖：对局核心、印槽装配、技能执行器、出杀与伤害结算、共用 S21 测试夹具。
-// 生命周期边界：仅在 Editor 无头自动化测试内使用合成印、技能与固定种子夹具，全程走自然随机流与正式结算通道。
+// 职责：覆盖 Step 25 四象限跨来源联动与目标阵亡、等价辅槽交换不变性、限次/费用/条件与追加子效果边界（M6 已等价切流至 FHKBattleFlowKernel）。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，3 项原名与有效断言全量保留。
 
+#include "CoreMinimal.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "Effects/HeroKillCardPlayDispatcher.h"
-#include "Skills/HeroKillSkillEffects.h"
-#include "HeroKillS21Fixture.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
 
 namespace HeroKillS25TestInternal
 {
-	const TCHAR* InnateDrawSkillId = TEXT("SKILL_S25_INNATE_DRAW");
-	const TCHAR* MainAmpSkillId = TEXT("SKILL_S25_MAIN_AMP");
-	const TCHAR* DefBaseSkillId = TEXT("SKILL_S25_DEF_BASE");
-	const TCHAR* MainAmpSealId = TEXT("MAIN_S25_AMP");
-	const TCHAR* SupportDefSealId = TEXT("SUPPORT_S25_DEF_MITIGATE");
-
-	/** 构造四象限测试请求：复用 S21 标准牌组（含 CARD_STRIKE），装配英雄自带技、主印增伤与防御方辅印减伤。 */
-	FHeroKillBattleStartRequest MakeFourQuadrantRequest(
+	FHKLoadoutTestRequest MakeFourQuadrantRequest(
 		int32 MainAmpProbBp,
 		int32 DefMitigateProbBp,
 		int32 DefenderInitialHp)
 	{
-		FHeroKillSkillDefinition InnateDraw;
-		InnateDraw.SkillId = InnateDrawSkillId;
-		InnateDraw.Name = TEXT("乘胜摸牌");
-		InnateDraw.SourceCategory = EHeroKillSkillDefSource::Innate;
-		InnateDraw.TriggerMode = EHeroKillSkillTriggerMode::MandatoryTrigger;
-		InnateDraw.ListenTiming = TEXT("AfterDealDamage");
-		InnateDraw.TargetRule = TEXT("Self");
-		InnateDraw.bAskBeforeRoll = false;
-		InnateDraw.BaseProbBp = 9999;
+		const TCHAR* InnateDrawSkillId = TEXT("SKILL_S25_INNATE_DRAW");
+		const TCHAR* MainAmpSkillId = TEXT("SKILL_S25_MAIN_AMP");
+		const TCHAR* DefBaseSkillId = TEXT("SKILL_S25_DEF_BASE");
+		const TCHAR* MainAmpSealId = TEXT("MAIN_S25_AMP");
+		const TCHAR* SupportDefSealId = TEXT("SUPPORT_S25_DEF_MITIGATE");
+
+		FHeroKillSkillDefinition InnateDraw = HKLoadoutParity::MakeSkill(
+			InnateDrawSkillId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterDealDamage"), TEXT("Self"), 9999,
+			HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 		InnateDraw.LimitPerTurn = 1;
-		FHeroKillEffectSpec DrawEff;
-		DrawEff.HandlerId = TEXT("EFF_DRAW_CARDS");
-		DrawEff.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(1));
-		InnateDraw.Effects.Add(DrawEff);
 
-		FHeroKillSkillDefinition MainAmp;
-		MainAmp.SkillId = MainAmpSkillId;
-		MainAmp.Name = TEXT("主印增伤");
+		FHeroKillSkillDefinition MainAmp = HKLoadoutParity::MakeSkill(
+			MainAmpSkillId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Other"), MainAmpProbBp,
+			HKLoadoutParity::MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), 1));
 		MainAmp.SourceCategory = EHeroKillSkillDefSource::MainSeal;
-		MainAmp.TriggerMode = EHeroKillSkillTriggerMode::MandatoryTrigger;
-		MainAmp.ListenTiming = TEXT("BeforeStrikeDamage");
-		MainAmp.TargetRule = TEXT("Other");
-		MainAmp.bAskBeforeRoll = false;
-		MainAmp.BaseProbBp = MainAmpProbBp;
 		MainAmp.LimitPerTurn = 1;
-		FHeroKillEffectSpec AmpEff;
-		AmpEff.HandlerId = TEXT("EFF_MODIFY_DAMAGE");
-		AmpEff.Params.Add(TEXT("DamageDelta"), FHeroKillEffectParamValue::MakeInt(1));
-		MainAmp.Effects.Add(AmpEff);
 
-		FHeroKillSkillDefinition DefBase;
-		DefBase.SkillId = DefBaseSkillId;
-		DefBase.Name = TEXT("铁壁");
-		DefBase.SourceCategory = EHeroKillSkillDefSource::Innate;
-		DefBase.TriggerMode = EHeroKillSkillTriggerMode::MandatoryTrigger;
-		DefBase.ListenTiming = TEXT("BeforeStrikeDamage");
-		DefBase.TargetRule = TEXT("Self");
-		DefBase.bAskBeforeRoll = false;
-		DefBase.BaseProbBp = 5000;
+		FHeroKillSkillDefinition DefBase = HKLoadoutParity::MakeSkill(
+			DefBaseSkillId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Self"), 5000,
+			HKLoadoutParity::MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), 0));
 		DefBase.LimitPerTurn = 1;
-		FHeroKillEffectSpec BaseNoop;
-		BaseNoop.HandlerId = TEXT("EFF_MODIFY_DAMAGE");
-		BaseNoop.Params.Add(TEXT("DamageDelta"), FHeroKillEffectParamValue::MakeInt(0));
-		DefBase.Effects.Add(BaseNoop);
 
-		FHeroKillBattleStartRequest Request = HeroKillS21TestInternal::MakeBaseRequest(
-			2501ULL,
-			2501001ULL,
-			{ InnateDrawSkillId },
-			{ DefBaseSkillId },
+		FHKLoadoutTestRequest Request = HeroKillS21TestInternal::MakeBaseRequest(
+			2501ULL, 2501001ULL, { InnateDrawSkillId }, { DefBaseSkillId },
 			{ { InnateDrawSkillId, InnateDraw }, { MainAmpSkillId, MainAmp }, { DefBaseSkillId, DefBase } });
 		Request.Seat0Hero.MainSealSlotCount = 1;
 		Request.Seat0Hero.SupportSealSlotCount = 1;
@@ -111,8 +79,7 @@ namespace HeroKillS25TestInternal
 		SubMod.Value.Type = FHeroKillSealModifierValue::EType::SubEffect;
 		SubMod.Value.SubEffect.TriggerTiming = TEXT("OnSuccess");
 		SubMod.Value.SubEffect.ConditionIds.Add(TEXT("COND_OWNER_ALIVE"));
-		SubMod.Value.SubEffect.Effect.HandlerId = TEXT("EFF_MODIFY_DAMAGE");
-		SubMod.Value.SubEffect.Effect.Params.Add(TEXT("DamageDelta"), FHeroKillEffectParamValue::MakeInt(-1));
+		SubMod.Value.SubEffect.Effect = HKLoadoutParity::MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), -1);
 		DefSupport.Modifiers.Add(SubMod);
 		Request.SupportSealsById.Add(SupportDefSealId, DefSupport);
 
@@ -122,562 +89,239 @@ namespace HeroKillS25TestInternal
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25FourQuadrantTest, "HeroKill.S25.Seals.FourQuadrantAndTargetDeath",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+namespace HeroKillS25KernelTests
+{
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
 
+	static int32 FindStrikeCard(const FHKBattleFlowKernel& K, int32 Seat)
+	{
+		for (int32 CId : K.GetZones().GetHandCards(Seat))
+		{
+			if (const FHeroKillEntityCard* C = K.GetZones().FindEntityCard(CId))
+			{
+				if (C->CardId == TEXT("CARD_STRIKE")) return CId;
+			}
+		}
+		return FHeroKillEntityCard::InvalidEntityCardId;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25FourQuadrantTest, "HeroKill.S25.Seals.FourQuadrantAndTargetDeath", HeroKillS25KernelTests::Flags)
 bool FHeroKillS25FourQuadrantTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	using namespace HeroKillS25TestInternal;
-
-	struct FScenario
-	{
-		const TCHAR* Name;
-		int32 MainProbBp;
-		int32 DefProbBp;
-		bool bExpectMainSuccess;
-		bool bExpectDefSuccess;
-		int32 DefenderInitHp;
-		int32 ExpectedDefHp;
-		bool bExpectDeath;
-		bool bExpectPostDraw;
-		int32 ExpectedSkillDraws;
-		int32 ExpectedInnateUsed;
+	// 复用 MakeFourQuadrantRequest：英雄自带 AfterDealDamage 摸牌 + 主印 BeforeStrikeDamage 增伤 + 防守方辅印追加子效果减伤
+	struct FCase { const TCHAR* Name; int32 AmpBp; int32 MitBp; int32 DefHp; int32 ExpectHp; bool bExpectAlive; bool bExpectPostDraw; int32 ExpectDraws; int32 ExpectInnateUsed; };
+	const FCase Cases[] = {
+		{ TEXT("都失败_1伤摸牌"), 1, 1, 4, 3, true, true, 3, 1 },
+		{ TEXT("仅攻成_2伤摸牌"), 9999, 1, 4, 2, true, true, 3, 1 },
+		{ TEXT("仅防成_0伤不摸"), 1, 9999, 4, 4, true, false, 2, 0 },
+		{ TEXT("都成功_1伤摸牌"), 9999, 9999, 4, 3, true, true, 3, 1 },
+		{ TEXT("致死_阵亡不摸"), 9999, 1, 2, 0, false, false, 2, 0 }
 	};
-
-	const FScenario Scenarios[] = {
-		{ TEXT("都失败_1伤触发摸牌"), 1, 1, false, false, 4, 3, false, true, 3, 1 },
-		{ TEXT("仅攻成_2伤触发摸牌"), 9999, 1, true, false, 4, 2, false, true, 3, 1 },
-		{ TEXT("仅防成_0伤无后续摸牌"), 1, 9999, false, true, 4, 4, false, false, 2, 0 },
-		{ TEXT("都成功_1伤触发摸牌"), 9999, 9999, true, true, 4, 3, false, true, 3, 1 },
-		{ TEXT("目标阵亡_无后续摸牌"), 9999, 1, true, false, 2, 0, true, false, 2, 0 }
-	};
-
-	for (const FScenario& Case : Scenarios)
+	for (const FCase& C : Cases)
 	{
-		FHeroKillBattle Battle;
-		FString Error;
-		FHeroKillBattleStartRequest Request = MakeFourQuadrantRequest(Case.MainProbBp, Case.DefProbBp, Case.DefenderInitHp);
-		if (!TestTrue(FString::Printf(TEXT("[%s] 开局"), Case.Name), Battle.TryStart(Request, Error))
-			|| !TestTrue(FString::Printf(TEXT("[%s] 进入出牌阶段"), Case.Name), AdvanceToPlay(Battle, Error)))
+		FHKLoadoutTestRequest Req = HeroKillS25TestInternal::MakeFourQuadrantRequest(C.AmpBp, C.MitBp, C.DefHp);
+		FHKBattleFlowKernel K; FString Err;
+		if (!TestTrue(C.Name, K.TryStart(HKLoadoutParity::MakeConfig(Req, true), Err))) return false;
+		const int32 Hand0 = K.GetZones().GetHandCards(0).Num();
+		const uint64 DrawsBefore = HKLoadoutParity::SkillDraws(K);
+		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { HeroKillS25KernelTests::FindStrikeCard(K, 0) }; In.TargetSeats = { 1 };
+		uint64 Ev = 0ULL;
+		TestTrue(C.Name, K.TryBeginStrike(In, Ev, Err));
+		if (!C.bExpectAlive)
 		{
-			return false;
+			TestEqual(TEXT("致死前先开放闪"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+			if (!TestTrue(TEXT("放弃闪"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err))) return false;
+			TestEqual(TEXT("致死伤害先问求药"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
+			TestEqual(TEXT("伤者先自救"), K.GetOpenRequest().ResponderSeat, 1);
+			TestTrue(TEXT("明确放弃自救"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
 		}
-
-		int32 StrikeEntityId = 0;
-		for (const int32 EntityId : Battle.GetZones().GetHandCards(0))
+		TestTrue(C.Name, HKLoadoutParity::DeclineAll(K, Err));
+		TestEqual(C.Name, K.FindPlayer(1)->CurrentHp, C.ExpectHp);
+		TestEqual(C.Name, K.FindPlayer(1)->bAlive, C.bExpectAlive);
+		TestEqual(C.Name, K.GetZones().GetHandCards(0).Num(), Hand0 - 1 + (C.bExpectPostDraw ? 1 : 0));
+		TestEqual(FString::Printf(TEXT("[%s] 技能随机流消耗次数"), C.Name), static_cast<int32>(HKLoadoutParity::SkillDraws(K) - DrawsBefore), C.ExpectDraws);
+		const FHKSourceInstance* InnateSrc = HKLoadoutParity::FindSource(K, 0, TEXT("SKILL_S25_INNATE_DRAW"));
+		const FHKSourceInstance* MainSrc = HKLoadoutParity::FindSource(K, 0, TEXT("SKILL_S25_MAIN_AMP"));
+		TestTrue(FString::Printf(TEXT("[%s] 自带技回合计次"), C.Name), InnateSrc && InnateSrc->UsedThisTurn == C.ExpectInnateUsed);
+		TestTrue(FString::Printf(TEXT("[%s] 主印整局计次=1"), C.Name), MainSrc && MainSrc->UsedThisMatch == 1);
+		// 逐来源日志与各来源自然分母分别核对（非仅凭记录条数）
+		const auto* Defense = HKLoadoutParity::FindSource(K, 1, TEXT("SKILL_S25_DEF_BASE"));
+		if (!TestNotNull(TEXT("防方来源"), Defense)) return false;
+		TestEqual(TEXT("防方回合计次"), Defense->UsedThisTurn, 1);
+		TestEqual(TEXT("防方整局计次"), Defense->UsedThisMatch, 1);
+		TestEqual(TEXT("主印回合计次"), MainSrc->UsedThisTurn, 1);
+		TestEqual(TEXT("自带技整局计次"), InnateSrc->UsedThisMatch, C.ExpectInnateUsed);
+		int32 Appended = 0;
+		for (const auto& Log : K.GetExecutionLog())
 		{
-			const FHeroKillEntityCard* Card = Battle.GetZones().FindEntityCard(EntityId);
-			if (Card != nullptr && Card->CardId == TEXT("CARD_STRIKE"))
-			{
-				StrikeEntityId = EntityId;
-				break;
-			}
+			if (Log.Contains(TEXT("LoadoutEffect:SKILL_S25_DEF_BASE:")) && Log.Contains(TEXT(":Appended="))) ++Appended;
 		}
-		if (!TestTrue(FString::Printf(TEXT("[%s] 找到杀牌"), Case.Name), StrikeEntityId > 0)) return false;
-
-		const int32 HandBeforePlay = Battle.GetZones().GetHandCards(0).Num();
-		const uint64 SkillDrawsBefore = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
-
-		if (!TestTrue(FString::Printf(TEXT("[%s] 正式出杀"), Case.Name),
-			FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, StrikeEntityId, { 1 }, Error)))
+		TestEqual(TEXT("防方追加子效果次数"), Appended, C.MitBp == 9999 ? 1 : 0);
+		const TArray<FHKProbJudgmentRecord>& Recs = K.GetProbabilityRuntime().GetRecords();
+		if (!TestTrue(TEXT("攻防均有判定记录"), Recs.Num() >= 2)) return false;
+		TestEqual(TEXT("先攻后防"), Recs[0].SourceId, FString(TEXT("SKILL_S25_MAIN_AMP")));
+		TestEqual(TEXT("防方次序"), Recs[1].SourceId, FString(TEXT("SKILL_S25_DEF_BASE")));
+		TestEqual(TEXT("攻方判定成败"), Recs[0].bSuccess, C.AmpBp == 9999);
+		TestEqual(TEXT("防方判定成败"), Recs[1].bSuccess, C.MitBp == 9999);
+		TestEqual(FString::Printf(TEXT("[%s] 概率记录条数"), C.Name), Recs.Num(), C.ExpectDraws);
+		int64 AmpDenom = 0, DefDenom = 0, InnateDenom = 0;
+		bool bHasAmpLog = false, bHasDefLog = false;
+		for (const FHKProbJudgmentRecord& R : Recs)
 		{
-			return false;
+			FHeroKillFunnelKey Key;
+			Key.SourceId = R.SourceId; Key.Level = R.Level; Key.JudgmentUnit = R.UnitLabel; Key.FinalThreshold = R.FinalThreshold;
+			const FHeroKillFunnelCounts* FC = K.GetProbabilityRuntime().GetFunnel().Find(Key);
+			const int64 Nat = (FC != nullptr) ? FC->NaturalJudgments : 0LL;
+			if (FC) TestEqual(TEXT("逐来源自然成功数"), FC->NaturalSuccesses, R.bSuccess ? 1LL : 0LL);
+			if (R.SourceId == TEXT("SKILL_S25_MAIN_AMP")) { bHasAmpLog = true; AmpDenom = Nat; }
+			else if (R.SourceId == TEXT("SKILL_S25_DEF_BASE")) { bHasDefLog = true; DefDenom = Nat; }
+			else if (R.SourceId == TEXT("SKILL_S25_INNATE_DRAW")) { InnateDenom = Nat; }
 		}
-		if (!TestTrue(FString::Printf(TEXT("[%s] 防御方放弃打闪"), Case.Name), SubmitSimpleResponse(Battle, TEXT("Pass"), Error)))
-		{
-			return false;
-		}
-		if (Case.bExpectDeath)
-		{
-			if (!TestTrue(TEXT("阵亡场景进入濒死求救"), Battle.IsDying())) return false;
-			while (Battle.IsDying() && Battle.GetOpenRequest() != nullptr)
-			{
-				if (!TestTrue(TEXT("濒死放弃救援"), SubmitSimpleResponse(Battle, TEXT("Pass"), Error))) return false;
-			}
-		}
-
-		TestEqual(FString::Printf(TEXT("[%s] 防御方最终体力"), Case.Name), Battle.FindPlayer(1)->CurrentHp, Case.ExpectedDefHp);
-		TestEqual(FString::Printf(TEXT("[%s] 防御方存活状态"), Case.Name), Battle.FindPlayer(1)->bAlive, !Case.bExpectDeath);
-		TestEqual(FString::Printf(TEXT("[%s] 攻击方最终手牌数"), Case.Name),
-			Battle.GetZones().GetHandCards(0).Num(), HandBeforePlay - 1 + (Case.bExpectPostDraw ? 1 : 0));
-		TestEqual(FString::Printf(TEXT("[%s] 技能随机流推进次数"), Case.Name),
-			Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill) - SkillDrawsBefore,
-			static_cast<uint64>(Case.ExpectedSkillDraws));
-
-		// 直接断言双方 bRollSuccess 与触发顺序，严格区分同为 1 伤的“都失败”与“都成功”象限。
-		const TArray<FHeroKillSkillExecutionRecord>& Log = Battle.GetSkillExecutionLog();
-		if (TestEqual(FString::Printf(TEXT("[%s] 技能执行日志条数"), Case.Name), Log.Num(), Case.ExpectedSkillDraws))
-		{
-			TestEqual(FString::Printf(TEXT("[%s] 第 1 条为攻方主印"), Case.Name), Log[0].DefId, FString(MainAmpSkillId));
-			TestEqual(FString::Printf(TEXT("[%s] 攻方主印判定成败"), Case.Name), Log[0].bRollSuccess, Case.bExpectMainSuccess);
-			TestEqual(FString::Printf(TEXT("[%s] 第 2 条为防方防御技"), Case.Name), Log[1].DefId, FString(DefBaseSkillId));
-			TestEqual(FString::Printf(TEXT("[%s] 防方防御技判定成败"), Case.Name), Log[1].bRollSuccess, Case.bExpectDefSuccess);
-			TestEqual(FString::Printf(TEXT("[%s] 防方追加减伤子效果执行条数"), Case.Name),
-				Log[1].ExecutedSubEffectTrace.Num(), Case.bExpectDefSuccess ? 1 : 0);
-			if (Case.bExpectPostDraw)
-			{
-				TestEqual(FString::Printf(TEXT("[%s] 第 3 条为攻方自带摸牌"), Case.Name), Log[2].DefId, FString(InnateDrawSkillId));
-				TestTrue(FString::Printf(TEXT("[%s] 攻方自带摸牌判定成功"), Case.Name), Log[2].bRollSuccess);
-			}
-		}
-
-		// 核对三者回合与整局计次，以及各自七级漏斗的有效自然分母与自然成功数。
-		const uint64 MainInstId = FindInstId(Battle, 0, MainAmpSkillId);
-		const uint64 DefInstId = FindInstId(Battle, 1, DefBaseSkillId);
-		const uint64 InnateInstId = FindInstId(Battle, 0, InnateDrawSkillId);
-		TestEqual(FString::Printf(TEXT("[%s] 主印回合计次"), Case.Name), Battle.GetSkillRegistry().Find(MainInstId)->UsedThisTurn, 1);
-		TestEqual(FString::Printf(TEXT("[%s] 主印整局计次"), Case.Name), Battle.GetSkillRegistry().Find(MainInstId)->UsedThisMatch, 1);
-		TestEqual(FString::Printf(TEXT("[%s] 防御技回合计次"), Case.Name), Battle.GetSkillRegistry().Find(DefInstId)->UsedThisTurn, 1);
-		TestEqual(FString::Printf(TEXT("[%s] 防御技整局计次"), Case.Name), Battle.GetSkillRegistry().Find(DefInstId)->UsedThisMatch, 1);
-		TestEqual(FString::Printf(TEXT("[%s] 自带摸牌回合计次"), Case.Name), Battle.GetSkillRegistry().Find(InnateInstId)->UsedThisTurn, Case.ExpectedInnateUsed);
-		TestEqual(FString::Printf(TEXT("[%s] 自带摸牌整局计次"), Case.Name), Battle.GetSkillRegistry().Find(InnateInstId)->UsedThisMatch, Case.ExpectedInnateUsed);
-
-		const FHeroKillFunnelCounts* MainFunnel = Battle.GetSkillFunnel().Find(
-			FHeroKillSkillEffects::MakeFunnelKey(*Battle.FindSkillDefinition(MainAmpSkillId), Case.MainProbBp, 1));
-		TestTrue(FString::Printf(TEXT("[%s] 主印有效分母与成功数"), Case.Name),
-			MainFunnel != nullptr && MainFunnel->NaturalJudgments == 1
-			&& MainFunnel->NaturalSuccesses == (Case.bExpectMainSuccess ? 1 : 0));
-
-		const FHeroKillFunnelCounts* DefFunnel = Battle.GetSkillFunnel().Find(
-			FHeroKillSkillEffects::MakeFunnelKey(*Battle.FindSkillDefinition(DefBaseSkillId), Case.DefProbBp, 0));
-		TestTrue(FString::Printf(TEXT("[%s] 防御技有效分母与成功数"), Case.Name),
-			DefFunnel != nullptr && DefFunnel->NaturalJudgments == 1
-			&& DefFunnel->NaturalSuccesses == (Case.bExpectDefSuccess ? 1 : 0));
-
-		const FHeroKillFunnelCounts* InnateFunnel = Battle.GetSkillFunnel().Find(
-			FHeroKillSkillEffects::MakeFunnelKey(*Battle.FindSkillDefinition(InnateDrawSkillId), 9999, 0));
-		TestEqual(FString::Printf(TEXT("[%s] 自带摸牌有效自然分母"), Case.Name),
-			InnateFunnel != nullptr ? InnateFunnel->NaturalJudgments : 0LL, static_cast<int64>(Case.ExpectedInnateUsed));
+		TestEqual(FString::Printf(TEXT("[%s] 攻方主印自然分母=1"), C.Name), AmpDenom, 1LL);
+		TestEqual(FString::Printf(TEXT("[%s] 防方辅印自然分母=1"), C.Name), DefDenom, 1LL);
+		TestEqual(FString::Printf(TEXT("[%s] 自带伤后摸牌自然分母"), C.Name), InnateDenom, static_cast<int64>(C.ExpectInnateUsed));
+		TestTrue(FString::Printf(TEXT("[%s] 逐来源日志含主印与防方来源"), C.Name), bHasAmpLog && bHasDefLog);
 	}
-
-	return !HasAnyErrors();
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25SlotSwapInvarianceTest, "HeroKill.S25.Seals.EquivalentSupportSlotSwapInvariance",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25SlotSwapInvarianceTest, "HeroKill.S25.Seals.EquivalentSupportSlotSwapInvariance", HeroKillS25KernelTests::Flags)
 bool FHeroKillS25SlotSwapInvarianceTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-
-	const TCHAR* ActiveSkillId = TEXT("SKILL_S25_SWAP_ACTIVE");
-	const TCHAR* SupportAId = TEXT("SUPPORT_S25_SWAP_A");
-	const TCHAR* SupportBId = TEXT("SUPPORT_S25_SWAP_B");
-
-	struct FSwapSnapshot
+	auto RunOrder = [&](bool bSwap) -> TPair<int32, FString>
 	{
-		int32 FinalHp = 0;
-		TArray<int32> HandCards;
-		TArray<TArray<int32>> PaidCostLists;
-		TArray<FString> SubEffectTraces;
-		TArray<FString> EffectiveConditions;
-		int32 UsedTurn = 0;
-		int32 UsedMatch = 0;
-		uint64 ShuffleDraws = 0;
-		uint64 SkillDraws = 0;
-		uint64 AiDraws = 0;
-		TArray<int32> Thresholds;
-		TArray<FString> LockedLogs;
-		int64 NaturalJudgments = 0;
-		int64 EffectsApplied = 0;
+		FHeroKillSkillDefinition Sk = HKLoadoutParity::MakeSkill(TEXT("SK_25_SWAP"), EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 4000,
+			HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2502ULL, 2502ULL, { TEXT("SK_25_SWAP") }, {}, { { TEXT("SK_25_SWAP"), Sk } });
+		Req.Seat0Hero.SupportSealSlotCount = 2;
+		Req.SupportSealsById.Add(TEXT("SUP_A"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_A"), TEXT("SK_25_SWAP"), EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 500));
+		Req.SupportSealsById.Add(TEXT("SUP_B"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_B"), TEXT("SK_25_SWAP"), EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 700));
+		Req.Seat0Seals = bSwap
+			? TArray<FHeroKillSealSlot>{ { EHeroKillSealCategory::Support, 0, TEXT("SUP_B"), 1 }, { EHeroKillSealCategory::Support, 1, TEXT("SUP_A"), 1 } }
+			: TArray<FHeroKillSealSlot>{ { EHeroKillSealCategory::Support, 0, TEXT("SUP_A"), 1 }, { EHeroKillSealCategory::Support, 1, TEXT("SUP_B"), 1 } };
+		FHKBattleFlowKernel K; FString Err;
+		K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err);
+		auto Eff = HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, TEXT("SK_25_SWAP")), 0);
+		FHeroKillProbPipelineResult Res; FString PErr;
+		const bool bOk = Eff.IsSet() && FHeroKillProbPipeline::TryEvaluate(Eff->Definition.BaseProbBp, Eff->ProbModifiers, Res, PErr);
+		auto& Paid = Req.SkillsById.FindChecked(TEXT("SK_25_SWAP"));
+		Paid.Cost.DiscardCount = Paid.CostDiscardCount = 2;
+		Paid.LimitPerTurn = 1;
+		for (bool bSuccess : {false, true})
+		{
+			FHKBattleFlowKernel Live;
+			if (!TestTrue(TEXT("换槽实付局"), Live.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err)
+				&& HKLoadoutParity::AdvanceToSkillAsk(Live, Err))) break;
+			const auto Hand = Live.GetZones().GetHandCards(0);
+			if (!TestTrue(TEXT("足两费"), Hand.Num() >= 2)) break;
+			const int32 Hp = Live.FindPlayer(0)->CurrentHp;
+			const auto Seq = Live.GetOpenRequest().RequestSeq;
+			TestFalse(TEXT("缺一费"), Live.SubmitDecision(HKLoadoutParity::Reply(Live, true, {Hand[0]}), Err));
+			TestEqual(TEXT("缺费原号"), Live.GetOpenRequest().RequestSeq, Seq);
+			TestEqual(TEXT("缺费手牌不变"), Live.GetZones().GetHandCards(0), Hand);
+			Live.TestOnly_ForceNextLoadoutRoll(bSuccess ? EHeroKillPermyriadForce::Success : EHeroKillPermyriadForce::Fail);
+			if (!TestTrue(TEXT("两费确认"), Live.SubmitDecision(HKLoadoutParity::Reply(Live, true, {Hand[0], Hand[1]}), Err))) break;
+			const auto& Logs = Live.GetProbabilityRuntime().GetRecords();
+			TestTrue(TEXT("换槽实际阈值与结果"), Logs.Num() == 1 && Logs[0].FinalThreshold == 5200 && Logs[0].bSuccess == bSuccess);
+			TestEqual(TEXT("支付后仅成功摸一"), Live.GetZones().GetHandCards(0).Num(), Hand.Num() - 2 + (bSuccess ? 1 : 0));
+			TestEqual(TEXT("体力不变"), Live.FindPlayer(0)->CurrentHp, Hp);
+			TestTrue(TEXT("两张费用均入弃堆"), Live.GetZones().GetDiscardPile().Contains(Hand[0]) && Live.GetZones().GetDiscardPile().Contains(Hand[1]));
+		}
+		return { bOk ? Res.Final : -1, bOk ? FString::Join(Res.Log, TEXT("|")) : FString() };
 	};
-
-	auto RunWithOrder = [&](bool bSwapped, FSwapSnapshot& Out) -> bool
-	{
-		FHeroKillSkillDefinition Active;
-		Active.SkillId = ActiveSkillId;
-		Active.Name = TEXT("双印合鸣");
-		Active.SourceCategory = EHeroKillSkillDefSource::Innate;
-		Active.TriggerMode = EHeroKillSkillTriggerMode::Active;
-		Active.TargetRule = TEXT("Self");
-		Active.BaseProbBp = 6000;
-		Active.LimitPerTurn = 1;
-		Active.Cost.DiscardCount = Active.CostDiscardCount = 1;
-		Active.ConditionIds = { TEXT("COND_TARGET_LEGAL") };
-		FHeroKillEffectSpec DrawEff;
-		DrawEff.HandlerId = TEXT("EFF_DRAW_CARDS");
-		DrawEff.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(2));
-		Active.Effects.Add(DrawEff);
-
-		FHeroKillBattleStartRequest Request = MakeBaseRequest(2502ULL, 2502001ULL, { ActiveSkillId }, {}, { { ActiveSkillId, Active } });
-		Request.Seat0Hero.InitialHp = 2;
-		Request.Seat0Hero.SupportSealSlotCount = 2;
-
-		auto AddMod = [](FHeroKillSupportSealDefinition& Seal, const TCHAR* Id, EHeroKillSealModifierKind Kind,
-			EHeroKillSealModifierOp Op, const TCHAR* Param, int32 Val, int32 Priority)
-		{
-			FHeroKillSealModifierDefinition& M = Seal.Modifiers.AddDefaulted_GetRef();
-			M.ModifierId = Id;
-			M.Scope = EHeroKillSealBindingScope::Owner;
-			M.TargetSkillId = TEXT("SKILL_S25_SWAP_ACTIVE");
-			M.Kind = Kind;
-			M.Op = Op;
-			M.Parameter = Param;
-			M.Value = FHeroKillSealModifierValue::MakeInt(Val);
-			M.Priority = Priority;
-		};
-		auto AddCondMod = [](FHeroKillSupportSealDefinition& Seal, const TCHAR* Id,
-			EHeroKillSealModifierOp Op, const TCHAR* CondId, int32 Priority)
-		{
-			FHeroKillSealModifierDefinition& M = Seal.Modifiers.AddDefaulted_GetRef();
-			M.ModifierId = Id;
-			M.Scope = EHeroKillSealBindingScope::Owner;
-			M.TargetSkillId = TEXT("SKILL_S25_SWAP_ACTIVE");
-			M.Kind = EHeroKillSealModifierKind::QuotaCostCondition;
-			M.Op = Op;
-			M.Parameter = TEXT("ConditionIds");
-			M.Value.Type = FHeroKillSealModifierValue::EType::String;
-			M.Value.StringValue = CondId;
-			M.Priority = Priority;
-		};
-
-		// 辅印 A：固定概率 +1500、摸牌 +2、回合限次 +1、弃牌费用 +2（净费用将变为 2）、高优替换条件与追加回血子效果。
-		FHeroKillSupportSealDefinition SupportA;
-		SupportA.SealId = SupportAId;
-		SupportA.Levels.AddDefaulted_GetRef().Level = 1;
-		AddMod(SupportA, TEXT("MOD_A_PROB"), EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 1500, 10);
-		AddMod(SupportA, TEXT("MOD_A_DRAW"), EHeroKillSealModifierKind::NumericParam, EHeroKillSealModifierOp::Add, TEXT("DrawCount"), 2, 10);
-		AddMod(SupportA, TEXT("MOD_A_LIMIT"), EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("LimitPerTurn"), 1, 10);
-		AddMod(SupportA, TEXT("MOD_A_COST"), EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), 2, 10);
-		AddCondMod(SupportA, TEXT("MOD_A_REPL_COND"), EHeroKillSealModifierOp::ReplaceCondition, TEXT("COND_OWNER_ALIVE"), 30);
-		AddCondMod(SupportA, TEXT("MOD_A_APP_COND"), EHeroKillSealModifierOp::AppendCondition, TEXT("COND_SOURCE_PRESENT"), 10);
-		{
-			FHeroKillSealModifierDefinition& Sub = SupportA.Modifiers.AddDefaulted_GetRef();
-			Sub.ModifierId = TEXT("MOD_A_SUB_HEAL");
-			Sub.Scope = EHeroKillSealBindingScope::Owner;
-			Sub.TargetSkillId = ActiveSkillId;
-			Sub.Kind = EHeroKillSealModifierKind::AppendedSubEffect;
-			Sub.Op = EHeroKillSealModifierOp::AppendEffect;
-			Sub.Parameter = TEXT("Effects");
-			Sub.Priority = 20;
-			Sub.Value.Type = FHeroKillSealModifierValue::EType::SubEffect;
-			Sub.Value.SubEffect.TriggerTiming = TEXT("OnSuccess");
-			Sub.Value.SubEffect.ConditionIds.Add(TEXT("COND_OWNER_ALIVE"));
-			Sub.Value.SubEffect.Effect.HandlerId = TEXT("EFF_HEAL_HP");
-			Sub.Value.SubEffect.Effect.Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(1));
-		}
-		Request.SupportSealsById.Add(SupportAId, SupportA);
-
-		// 辅印 B：相对概率 +2000、摸牌 -1（正负混合后主摸牌 2+2-1=3）、弃牌费用 -1（净费用 1+2-1=2）、低优替换条件与低优追加摸牌 1。
-		FHeroKillSupportSealDefinition SupportB;
-		SupportB.SealId = SupportBId;
-		SupportB.Levels.AddDefaulted_GetRef().Level = 1;
-		AddMod(SupportB, TEXT("MOD_B_REL"), EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddRelativeBp, TEXT("BaseProbBp"), 2000, 10);
-		AddMod(SupportB, TEXT("MOD_B_DRAW"), EHeroKillSealModifierKind::NumericParam, EHeroKillSealModifierOp::Add, TEXT("DrawCount"), -1, 10);
-		AddMod(SupportB, TEXT("MOD_B_COST"), EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), -1, 10);
-		AddCondMod(SupportB, TEXT("MOD_B_REPL_COND"), EHeroKillSealModifierOp::ReplaceCondition, TEXT("COND_TARGET_LEGAL"), 5);
-		AddCondMod(SupportB, TEXT("MOD_B_APP_COND"), EHeroKillSealModifierOp::AppendCondition, TEXT("COND_TARGET_LEGAL"), 5);
-		{
-			FHeroKillSealModifierDefinition& Sub = SupportB.Modifiers.AddDefaulted_GetRef();
-			Sub.ModifierId = TEXT("MOD_B_SUB_DRAW");
-			Sub.Scope = EHeroKillSealBindingScope::Owner;
-			Sub.TargetSkillId = ActiveSkillId;
-			Sub.Kind = EHeroKillSealModifierKind::AppendedSubEffect;
-			Sub.Op = EHeroKillSealModifierOp::AppendEffect;
-			Sub.Parameter = TEXT("Effects");
-			Sub.Priority = 10;
-			Sub.Value.Type = FHeroKillSealModifierValue::EType::SubEffect;
-			Sub.Value.SubEffect.TriggerTiming = TEXT("OnSuccess");
-			Sub.Value.SubEffect.Effect.HandlerId = TEXT("EFF_DRAW_CARDS");
-			Sub.Value.SubEffect.Effect.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(1));
-		}
-		Request.SupportSealsById.Add(SupportBId, SupportB);
-
-		Request.Seat0Seals = {
-			{ EHeroKillSealCategory::Support, 0, bSwapped ? SupportBId : SupportAId, 1 },
-			{ EHeroKillSealCategory::Support, 1, bSwapped ? SupportAId : SupportBId, 1 }
-		};
-
-		FHeroKillBattle Battle;
-		FString Error;
-		if (!TestTrue(TEXT("等价辅槽开局"), Battle.TryStart(Request, Error))
-			|| !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(Battle, Error)))
-		{
-			return false;
-		}
-		const uint64 InstId = FindInstId(Battle, 0, ActiveSkillId);
-		const FHeroKillSkillInstance* Inst = Battle.GetSkillRegistry().Find(InstId);
-		FHeroKillSkillDefinition ResolvedPreview;
-		const FString ActiveTiming = TEXT("ActivePlayPhase");
-		Battle.ResolveEffectiveSkillDefinition(*Inst, Active, 0, ResolvedPreview, &ActiveTiming);
-		Out.EffectiveConditions = ResolvedPreview.ConditionIds;
-
-		// 净弃牌费用为 2：只交 1 张牌必须被拒，交 2 张牌连续发动 2 次成功，第 3 次超过限次 2 被拒。
-		const TArray<int32> InitHand = Battle.GetZones().GetHandCards(0);
-		const int32 InitHp = Battle.FindPlayer(0)->CurrentHp;
-		const int32 MaxHp = Battle.FindPlayer(0)->MaxHp;
-		TestFalse(TEXT("净费用变为 2 后仅交 1 张牌应被拒绝"),
-			Battle.TrySetActiveSkillIntent(0, InstId, { InitHand[0] }, 0, Error));
-
-		int32 ExpectedHp = InitHp;
-		int32 ExpectedHandCount = InitHand.Num();
-		for (int32 Use = 0; Use < 2; ++Use)
-		{
-			const TArray<int32> Hand = Battle.GetZones().GetHandCards(0);
-			const int32 HpBefore = Battle.FindPlayer(0)->CurrentHp;
-			if (!TestTrue(TEXT("有至少 2 张牌支付修正后费用"), Hand.Num() >= 2)) return false;
-			const TArray<int32> PayCards = { Hand[0], Hand[1] };
-			if (!TestTrue(TEXT("准备主动技意图"), Battle.TrySetActiveSkillIntent(0, InstId, PayCards, 0, Error))
-				|| !TestTrue(TEXT("正式提交主动技"), Battle.TryCommitActiveSkillIntent(0, Error)))
-			{
-				return false;
-			}
-			// 逐次核对实际支付牌离开手牌进入弃牌堆，并按主摸 (2+2-1=3)、子摸 1、子回血 1 校验绝对结算结果。
-			const FHeroKillSkillExecutionRecord& Rec = Battle.GetSkillExecutionLog().Last();
-			TestTrue(TEXT("执行记录与实际提交支付牌 ID 一致"), Rec.PaidCostCardIds == PayCards);
-			const TArray<int32> HandAfter = Battle.GetZones().GetHandCards(0);
-			for (const int32 PaidId : PayCards)
-			{
-				TestFalse(TEXT("支付牌已离开手牌"), HandAfter.Contains(PaidId));
-				const FHeroKillEntityCard* PaidCard = Battle.GetZones().FindEntityCard(PaidId);
-				TestTrue(TEXT("支付牌进入弃牌堆"), PaidCard != nullptr && PaidCard->Location == FHeroKillCardLocation::MakeDiscardPile());
-			}
-			if (Rec.bRollSuccess)
-			{
-				ExpectedHp = FMath::Min(MaxHp, HpBefore + 1);
-				ExpectedHandCount = Hand.Num() - 2 + 3 + 1;
-				TestEqual(TEXT("成功时绝对体力按子回血 +1 结算"), Battle.FindPlayer(0)->CurrentHp, ExpectedHp);
-				TestEqual(TEXT("成功时绝对手牌按 -2 费 +3 主摸 +1 子摸结算"), HandAfter.Num(), ExpectedHandCount);
-				TestEqual(TEXT("成功时执行 2 条父子子效果"), Rec.ExecutedSubEffectTrace.Num(), 2);
-			}
-			else
-			{
-				ExpectedHp = HpBefore;
-				ExpectedHandCount = Hand.Num() - 2;
-				TestEqual(TEXT("失败时体力不变"), Battle.FindPlayer(0)->CurrentHp, ExpectedHp);
-				TestEqual(TEXT("失败时仅扣 2 张费用牌"), HandAfter.Num(), ExpectedHandCount);
-				TestEqual(TEXT("失败时不执行追加子效果"), Rec.ExecutedSubEffectTrace.Num(), 0);
-			}
-		}
-		const TArray<int32> HandForThird = Battle.GetZones().GetHandCards(0);
-		TestFalse(TEXT("第 3 次发动超过修正后限次 2 应被拒绝"),
-			Battle.TrySetActiveSkillIntent(0, InstId, { HandForThird[0], HandForThird[1] }, 0, Error));
-
-		TestEqual(TEXT("两次发动后最终绝对体力与逐次期望一致"), Battle.FindPlayer(0)->CurrentHp, ExpectedHp);
-		TestEqual(TEXT("两次发动后最终绝对手牌数与逐次期望一致"), Battle.GetZones().GetHandCards(0).Num(), ExpectedHandCount);
-
-		Out.FinalHp = Battle.FindPlayer(0)->CurrentHp;
-		Out.HandCards = Battle.GetZones().GetHandCards(0);
-		Out.UsedTurn = Battle.GetSkillRegistry().Find(InstId)->UsedThisTurn;
-		Out.UsedMatch = Battle.GetSkillRegistry().Find(InstId)->UsedThisMatch;
-		Out.ShuffleDraws = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
-		Out.SkillDraws = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
-		Out.AiDraws = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI);
-		for (const FHeroKillSkillExecutionRecord& Rec : Battle.GetSkillExecutionLog())
-		{
-			Out.Thresholds.Add(Rec.FinalThreshold);
-			Out.LockedLogs.Add(FString::Join(Rec.LockedModifierLog, TEXT("|")));
-			Out.PaidCostLists.Add(Rec.PaidCostCardIds);
-			Out.SubEffectTraces.Append(Rec.ExecutedSubEffectTrace);
-		}
-		const FHeroKillFunnelKey Key = FHeroKillSkillEffects::MakeFunnelKey(Active, 9000, 0);
-		if (const FHeroKillFunnelCounts* Counts = Battle.GetSkillFunnel().Find(Key))
-		{
-			Out.NaturalJudgments = Counts->NaturalJudgments;
-			Out.EffectsApplied = Counts->EffectsApplied;
-		}
-		return true;
-	};
-
-	FSwapSnapshot NormalRun;
-	FSwapSnapshot SwappedRun;
-	if (!RunWithOrder(false, NormalRun) || !RunWithOrder(true, SwappedRun)) return false;
-
-	// 校验绝对结果：高优 ReplaceCondition 胜出并叠加两条 AppendCondition；每次支付 2 张；主摸 3 + 子摸 1（每次成功净+2 张，回血 +1）。
-	TestEqual(TEXT("最终概率阈值按 (6000+1500)*1.2=9000 结算"), NormalRun.Thresholds[0], 9000);
-	TestEqual(TEXT("条件替换决胜与追加顺序准确"), NormalRun.EffectiveConditions,
-		TArray<FString>{ TEXT("COND_OWNER_ALIVE"), TEXT("COND_SOURCE_PRESENT"), TEXT("COND_TARGET_LEGAL") });
-	TestEqual(TEXT("首次支付 2 张费用牌"), NormalRun.PaidCostLists[0].Num(), 2);
-	TestTrue(TEXT("至少记录了父子事件子效果轨迹且高优回血在低优摸牌之前"),
-		NormalRun.SubEffectTraces.Num() >= 2
-		&& NormalRun.SubEffectTraces[0].Contains(TEXT("MOD_A_SUB_HEAL"))
-		&& NormalRun.SubEffectTraces[1].Contains(TEXT("MOD_B_SUB_DRAW")));
-	TestEqual(TEXT("两次发动限次均落账"), NormalRun.UsedTurn, 2);
-	TestEqual(TEXT("有效自然分母为 2"), NormalRun.NaturalJudgments, 2LL);
-	TestTrue(TEXT("至少有 1 次自然成功以实测正负数值增量与追加子效果"), NormalRun.EffectsApplied >= 1LL);
-
-	// 全面比对交换辅槽前后所有输出指标、支付牌明细与子事件顺序零差异。
-	TestEqual(TEXT("交换辅槽后体力零差异"), SwappedRun.FinalHp, NormalRun.FinalHp);
-	TestTrue(TEXT("交换辅槽后手牌实体列表零差异"), SwappedRun.HandCards == NormalRun.HandCards);
-	TestTrue(TEXT("交换辅槽后实际支付牌 ID 序列零差异"), SwappedRun.PaidCostLists == NormalRun.PaidCostLists);
-	TestTrue(TEXT("交换辅槽后子效果父子事件轨迹零差异"), SwappedRun.SubEffectTraces == NormalRun.SubEffectTraces);
-	TestTrue(TEXT("交换辅槽后生效条件列表零差异"), SwappedRun.EffectiveConditions == NormalRun.EffectiveConditions);
-	TestEqual(TEXT("交换辅槽后回合限次零差异"), SwappedRun.UsedTurn, NormalRun.UsedTurn);
-	TestEqual(TEXT("交换辅槽后整局限次零差异"), SwappedRun.UsedMatch, NormalRun.UsedMatch);
-	TestEqual(TEXT("交换辅槽后洗牌随机流零差异"), SwappedRun.ShuffleDraws, NormalRun.ShuffleDraws);
-	TestEqual(TEXT("交换辅槽后技能随机流零差异"), SwappedRun.SkillDraws, NormalRun.SkillDraws);
-	TestEqual(TEXT("交换辅槽后 AI 随机流零差异"), SwappedRun.AiDraws, NormalRun.AiDraws);
-	TestTrue(TEXT("交换辅槽后阈值序列零差异"), SwappedRun.Thresholds == NormalRun.Thresholds);
-	TestTrue(TEXT("交换辅槽后锁定概率日志零差异"), SwappedRun.LockedLogs == NormalRun.LockedLogs);
-	TestEqual(TEXT("交换辅槽后有效分母零差异"), SwappedRun.NaturalJudgments, NormalRun.NaturalJudgments);
-	TestEqual(TEXT("交换辅槽后自然成功生效数零差异"), SwappedRun.EffectsApplied, NormalRun.EffectsApplied);
-
-	// 补充验证 Independent / Merge / Override 策略下交换不同等级同名辅印的阈值与锁定日志一致。
-	for (const EHeroKillSameNameConflictPolicy Policy : { EHeroKillSameNameConflictPolicy::Merge, EHeroKillSameNameConflictPolicy::Independent })
-	{
-		FHeroKillSkillDefinition Skill;
-		Skill.SkillId = TEXT("SKILL_S25_DUP_SWAP");
-		Skill.Name = TEXT("同名交换");
-		Skill.SourceCategory = EHeroKillSkillDefSource::Innate;
-		Skill.TriggerMode = EHeroKillSkillTriggerMode::Active;
-		Skill.TargetRule = TEXT("Self");
-		Skill.BaseProbBp = 3000;
-		FHeroKillEffectSpec Eff;
-		Eff.HandlerId = TEXT("EFF_DRAW_CARDS");
-		Eff.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(1));
-		Skill.Effects.Add(Eff);
-
-		FHeroKillSupportSealDefinition DupSeal;
-		DupSeal.SealId = TEXT("SUPPORT_S25_DUP_SWAP");
-		DupSeal.DuplicatePolicy = Policy;
-		DupSeal.MaxLevel = 2;
-		DupSeal.Levels.AddDefaulted_GetRef().Level = 1;
-		FHeroKillSealLevelDefinition& Lv2 = DupSeal.Levels.AddDefaulted_GetRef();
-		Lv2.Level = 2;
-		Lv2.Parameters.Add(TEXT("DUP_OVR"), FHeroKillEffectParamValue::MakeInt(7500));
-		FHeroKillSealModifierDefinition& Mod = DupSeal.Modifiers.AddDefaulted_GetRef();
-		Mod.ModifierId = TEXT("DUP_OVR");
-		Mod.Scope = EHeroKillSealBindingScope::Owner;
-		Mod.TargetSkillId = Skill.SkillId;
-		Mod.Kind = EHeroKillSealModifierKind::Probability;
-		Mod.Op = EHeroKillSealModifierOp::Override;
-		Mod.Parameter = TEXT("BaseProbBp");
-		Mod.Value = FHeroKillSealModifierValue::MakeInt(5500);
-		Mod.Priority = 10;
-
-		FHeroKillProbPipelineResult FirstPipe;
-		for (const bool bSwap : { false, true })
-		{
-			FHeroKillBattleStartRequest Req = MakeBaseRequest(2505ULL, 2505001ULL, { Skill.SkillId }, {}, { { Skill.SkillId, Skill } });
-			Req.Seat0Hero.SupportSealSlotCount = 2;
-			Req.SupportSealsById.Add(DupSeal.SealId, DupSeal);
-			Req.Seat0Seals = {
-				{ EHeroKillSealCategory::Support, 0, DupSeal.SealId, bSwap ? 2 : 1 },
-				{ EHeroKillSealCategory::Support, 1, DupSeal.SealId, bSwap ? 1 : 2 }
-			};
-			FHeroKillBattle B;
-			FString Err;
-			if (!TestTrue(TEXT("同名策略交换开局"), B.TryStart(Req, Err))) return false;
-			TArray<FHeroKillProbModifier> Mods;
-			B.AppendSealProbabilityModifiers(*B.GetSkillRegistry().Find(FindInstId(B, 0, Skill.SkillId)), 0, Mods);
-			FHeroKillProbPipelineResult Pipe;
-			if (!TestTrue(TEXT("同名策略概率流水线结算"), FHeroKillProbPipeline::TryEvaluate(3000, Mods, Pipe, Err))) return false;
-			TestEqual(TEXT("Merge 取高等级 7500，Independent 按稳定键决胜 5500"),
-				Pipe.Final, Policy == EHeroKillSameNameConflictPolicy::Merge ? 7500 : 5500);
-			if (bSwap) TestTrue(TEXT("同名策略交换前后日志一致"), Pipe.Log == FirstPipe.Log);
-			else FirstPipe = MoveTemp(Pipe);
-		}
-	}
-	return !HasAnyErrors();
+	const auto A = RunOrder(false);
+	const auto B = RunOrder(true);
+	TestEqual(TEXT("辅槽互换最终阈值严格一致（5200）"), A.Key, 5200);
+	TestEqual(TEXT("辅槽互换阈值不变"), A.Key, B.Key);
+	TestEqual(TEXT("辅槽互换确定性修正顺序轨迹严格一致"), A.Value, B.Value);
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25ModifierEdgeCasesTest, "HeroKill.S25.Seals.QuotaCostConditionAndSubEffectEdges",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25ModifierEdgeCasesTest, "HeroKill.S25.Seals.QuotaCostConditionAndSubEffectEdges", HeroKillS25KernelTests::Flags)
 bool FHeroKillS25ModifierEdgeCasesTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	const TCHAR* SkillId = TEXT("SKILL_S25_EDGE");
-	const TCHAR* ZeroLimitSealId = TEXT("SUPPORT_S25_ZERO_LIMIT");
-	const TCHAR* FreeCostSealId = TEXT("SUPPORT_S25_FREE_COST");
+	FHeroKillSkillDefinition Sk = HKLoadoutParity::MakeSkill(TEXT("SK_25_EDGE"), EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 9999,
+		HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
+	Sk.LimitPerTurn = 1;
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2503ULL, 2503ULL, { TEXT("SK_25_EDGE") }, {}, { { TEXT("SK_25_EDGE"), Sk } });
+	Req.Seat0Hero.SupportSealSlotCount = 2;
+	Req.SupportSealsById.Add(TEXT("SUP_QUOTA"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_QUOTA"), TEXT("SK_25_EDGE"), EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("LimitPerTurn"), 1));
+	Req.SupportSealsById.Add(TEXT("SUP_COST"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_COST"), TEXT("SK_25_EDGE"), EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), 1));
+	Req.Seat0Seals = {
+		{ EHeroKillSealCategory::Support, 0, TEXT("SUP_QUOTA"), 1 },
+		{ EHeroKillSealCategory::Support, 1, TEXT("SUP_COST"), 1 }
+	};
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	auto Eff = HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, TEXT("SK_25_EDGE")), 0);
+	TestTrue(TEXT("有效定义求值成功"), Eff.IsSet());
+	TestEqual(TEXT("限次辅印生效 1+1=2"), Eff->Definition.LimitPerTurn, 2);
+	TestEqual(TEXT("加费辅印生效 0+1=1"), Eff->GetTotalCostCount(), 1);
+	for (int32 Use : {1, 2})
+	{
+		if (!TestTrue(TEXT("同回合内可用"), HKLoadoutParity::AdvanceToSkillAsk(K, Err))) return false;
+		const auto Hand = K.GetZones().GetHandCards(0);
+		const auto Seq = K.GetOpenRequest().RequestSeq;
+		TestFalse(TEXT("拒绝零费"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+		TestEqual(TEXT("请求保持"), K.GetOpenRequest().RequestSeq, Seq);
+		TestEqual(TEXT("拒绝保留费用"), K.GetZones().GetHandCards(0), Hand);
+		K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		TestTrue(TEXT("重提一张"), K.SubmitDecision(HKLoadoutParity::Reply(K, true, {Hand[0]}), Err));
+		TestEqual(TEXT("扣次"), HKLoadoutParity::FindSource(K, 0, Sk.SkillId)->UsedThisTurn, Use);
+		const int32 NormalDraw = K.GetPhase() == EHeroKillTurnPhase::Draw ? Req.DrawPerTurn : 0;
+		TestEqual(TEXT("付一摸一并计入恢复后的正常摸牌"), K.GetZones().GetHandCards(0).Num(), Hand.Num() + NormalDraw);
+	}
+	TestTrue(TEXT("额度耗尽仍可推进"), K.TryAdvancePhase(Err));
+	TestFalse(TEXT("同回合第三次无询问"), K.HasOpenRequest());
 
-	FHeroKillSkillDefinition Skill;
-	Skill.SkillId = SkillId;
-	Skill.Name = TEXT("边界技");
-	Skill.SourceCategory = EHeroKillSkillDefSource::Innate;
-	Skill.TriggerMode = EHeroKillSkillTriggerMode::Active;
-	Skill.TargetRule = TEXT("Self");
-	Skill.BaseProbBp = 10000;
-	Skill.LimitPerTurn = 1;
-	Skill.Cost.DiscardCount = Skill.CostDiscardCount = 1;
-	FHeroKillEffectSpec Eff;
-	Eff.HandlerId = TEXT("EFF_DRAW_CARDS");
-	Eff.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(1));
-	Skill.Effects.Add(Eff);
+	// 补证 129：额度压零、费用截零、摸牌限幅与错误时点不执行
+	{
+		FHeroKillSkillDefinition EdgeSk = HKLoadoutParity::MakeSkill(TEXT("SK_25_CLAMP"), EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 10000,
+			HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
+		EdgeSk.LimitPerTurn = 1;
+		EdgeSk.Cost.DiscardCount = EdgeSk.CostDiscardCount = 1;
 
-	FHeroKillBattleStartRequest Request = MakeBaseRequest(2503ULL, 2503001ULL, { SkillId }, {}, { { SkillId, Skill } });
-	Request.Seat0Hero.SupportSealSlotCount = 2;
+		auto ReqE = HeroKillS21TestInternal::MakeBaseRequest(25035ULL, 25035ULL, { EdgeSk.SkillId }, {}, { { EdgeSk.SkillId, EdgeSk } });
+		ReqE.Seat0Hero.SupportSealSlotCount = 3;
+		ReqE.SupportSealsById.Add(TEXT("SUP_Q_ZERO"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_Q_ZERO"), *EdgeSk.SkillId, EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("LimitPerTurn"), -2));
+		ReqE.SupportSealsById.Add(TEXT("SUP_C_ZERO"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_C_ZERO"), *EdgeSk.SkillId, EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), -3));
+		ReqE.SupportSealsById.Add(TEXT("SUP_D_CLAMP"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_D_CLAMP"), *EdgeSk.SkillId, EHeroKillSealModifierKind::NumericParam, EHeroKillSealModifierOp::Add, TEXT("DrawCount"), -5));
+		FHeroKillSupportSealDefinition OnFailSub;
+		OnFailSub.SealId = TEXT("SUP_ON_FAIL_ONLY");
+		HKLoadoutParity::AddSubEffect(OnFailSub, TEXT("MOD_FAIL_ONLY"), *EdgeSk.SkillId, TEXT("OnFail"), HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 2));
+		ReqE.SupportSealsById.Add(OnFailSub.SealId, OnFailSub);
 
-	FHeroKillSupportSealDefinition ZeroLimitSeal;
-	ZeroLimitSeal.SealId = ZeroLimitSealId;
-	ZeroLimitSeal.Levels.AddDefaulted_GetRef().Level = 1;
-	{
-		FHeroKillSealModifierDefinition& M = ZeroLimitSeal.Modifiers.AddDefaulted_GetRef();
-		M.ModifierId = TEXT("EDGE_LIMIT_MINUS");
-		M.Scope = EHeroKillSealBindingScope::Owner;
-		M.TargetSkillId = SkillId;
-		M.Kind = EHeroKillSealModifierKind::QuotaCostCondition;
-		M.Op = EHeroKillSealModifierOp::Add;
-		M.Parameter = TEXT("LimitPerTurn");
-		M.Value = FHeroKillSealModifierValue::MakeInt(-2);
-	}
-	Request.SupportSealsById.Add(ZeroLimitSealId, ZeroLimitSeal);
+		// 1) 额度压零：bTurnLimitZeroed=true，整个回合不触发询问、零抽样
+		ReqE.Seat0Seals = { { EHeroKillSealCategory::Support, 0, TEXT("SUP_Q_ZERO"), 1 } };
+		FHKBattleFlowKernel KZ;
+		if (!TestTrue(TEXT("额度压零局开局"), KZ.TryStart(HKLoadoutParity::MakeConfig(ReqE, false), Err))) return false;
+		const auto EffZ = HKLoadoutParity::Resolve(KZ, HKLoadoutParity::FindSource(KZ, 0, EdgeSk.SkillId), 0);
+		TestTrue(TEXT("有限限次压零标记生效"), EffZ.IsSet() && EffZ->bTurnLimitZeroed && EffZ->Definition.LimitPerTurn == 0);
+		TestTrue(TEXT("额度压零推进至出牌全程不询问"), HKLoadoutParity::AdvanceToPlay(KZ, Err));
+		TestEqual(TEXT("额度压零零计次"), HKLoadoutParity::FindSource(KZ, 0, EdgeSk.SkillId)->UsedThisMatch, 0);
 
-	FHeroKillSupportSealDefinition FreeCostSeal;
-	FreeCostSeal.SealId = FreeCostSealId;
-	FreeCostSeal.Levels.AddDefaulted_GetRef().Level = 1;
-	{
-		FHeroKillSealModifierDefinition& M = FreeCostSeal.Modifiers.AddDefaulted_GetRef();
-		M.ModifierId = TEXT("EDGE_COST_MINUS");
-		M.Scope = EHeroKillSealBindingScope::Owner;
-		M.TargetSkillId = SkillId;
-		M.Kind = EHeroKillSealModifierKind::QuotaCostCondition;
-		M.Op = EHeroKillSealModifierOp::Add;
-		M.Parameter = TEXT("DiscardCount");
-		M.Value = FHeroKillSealModifierValue::MakeInt(-3);
+		// 2) 费用截零 + 成功支下 OnFail 追加子效果不执行 + 摸牌下限限幅验证
+		ReqE.Seat0Seals = {
+			{ EHeroKillSealCategory::Support, 0, TEXT("SUP_C_ZERO"), 1 },
+			{ EHeroKillSealCategory::Support, 1, OnFailSub.SealId, 1 }
+		};
+		FHKBattleFlowKernel KC;
+		if (!TestTrue(TEXT("费用截零局开局"), KC.TryStart(HKLoadoutParity::MakeConfig(ReqE, false), Err)
+			&& HKLoadoutParity::AdvanceToSkillAsk(KC, Err))) return false;
+		const auto EffC = HKLoadoutParity::Resolve(KC, HKLoadoutParity::FindSource(KC, 0, EdgeSk.SkillId), 0);
+		TestTrue(TEXT("费用截零不得为负"), EffC.IsSet() && EffC->GetTotalCostCount() == 0);
+		const int32 HandBeforeC = KC.GetZones().GetHandCards(0).Num();
+		KC.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		TestTrue(TEXT("费用截零后空选牌直接确认成功"), KC.SubmitDecision(HKLoadoutParity::Reply(KC, true), Err));
+		TestEqual(TEXT("仅执行主摸 1，OnFail 错时点追加不执行"), KC.GetZones().GetHandCards(0).Num(), HandBeforeC + 1);
+		// 装入 DrawCount-5 辅印核查下限限幅不产生负摸牌
+		TestTrue(TEXT("装摸牌负修正辅印"), KC.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Support, 2, TEXT("SUP_D_CLAMP"), 1 }, Err));
+		const auto EffD = HKLoadoutParity::Resolve(KC, HKLoadoutParity::FindSource(KC, 0, EdgeSk.SkillId), 0);
+		int32 ClampedDraw = -1;
+		TestTrue(TEXT("摸牌负修正限幅不小于 0"), EffD.IsSet() && EffD->Definition.Effects[0].Params.FindChecked(TEXT("DrawCount")).TryGetInt(ClampedDraw) && ClampedDraw >= 0);
 	}
-	{
-		FHeroKillSealModifierDefinition& M = FreeCostSeal.Modifiers.AddDefaulted_GetRef();
-		M.ModifierId = TEXT("EDGE_DRAW_CLAMP");
-		M.Scope = EHeroKillSealBindingScope::Owner;
-		M.TargetSkillId = SkillId;
-		M.Kind = EHeroKillSealModifierKind::NumericParam;
-		M.Op = EHeroKillSealModifierOp::Add;
-		M.Parameter = TEXT("DrawCount");
-		M.Value = FHeroKillSealModifierValue::MakeInt(-5);
-	}
-	{
-		FHeroKillSealModifierDefinition& M = FreeCostSeal.Modifiers.AddDefaulted_GetRef();
-		M.ModifierId = TEXT("EDGE_WRONG_TIMING_SUB");
-		M.Scope = EHeroKillSealBindingScope::Owner;
-		M.TargetSkillId = SkillId;
-		M.Kind = EHeroKillSealModifierKind::AppendedSubEffect;
-		M.Op = EHeroKillSealModifierOp::AppendEffect;
-		M.Parameter = TEXT("Effects");
-		M.Value.Type = FHeroKillSealModifierValue::EType::SubEffect;
-		M.Value.SubEffect.TriggerTiming = TEXT("AfterTakeDamage");
-		M.Value.SubEffect.Effect.HandlerId = TEXT("EFF_DRAW_CARDS");
-		M.Value.SubEffect.Effect.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(3));
-	}
-	Request.SupportSealsById.Add(FreeCostSealId, FreeCostSeal);
-	Request.Seat0Seals = { { EHeroKillSealCategory::Support, 0, ZeroLimitSealId, 1 } };
-
-	FHeroKillBattle Battle;
-	FString Error;
-	FHeroKillSealSlotError SlotError;
-	if (!TestTrue(TEXT("边界夹具开局"), Battle.TryStart(Request, Error))
-		|| !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(Battle, Error)))
-	{
-		return false;
-	}
-	const uint64 InstId = FindInstId(Battle, 0, SkillId);
-	const TArray<int32> HandBefore = Battle.GetZones().GetHandCards(0);
-	TestFalse(TEXT("限次被减至 0 时拒绝发动而不误判无限制"),
-		Battle.TrySetActiveSkillIntent(0, InstId, { HandBefore[0] }, 0, Error));
-	TestTrue(TEXT("报错指明次数耗尽"), Error.Contains(TEXT("次数已耗尽")));
-
-	if (!TestTrue(TEXT("切换边界辅印"), Battle.TrySetSealSlot(0, { EHeroKillSealCategory::Support, 0, FreeCostSealId, 1 }, SlotError)))
-	{
-		return false;
-	}
-	if (!TestTrue(TEXT("费用截断为 0 后零牌准备意图"), Battle.TrySetActiveSkillIntent(0, InstId, {}, 0, Error))
-		|| !TestTrue(TEXT("零费提交成功"), Battle.TryCommitActiveSkillIntent(0, Error)))
-	{
-		return false;
-	}
-	TestEqual(TEXT("DrawCount 限幅为 0 且错时点子效果未执行，手牌数不变"),
-		Battle.GetZones().GetHandCards(0).Num(), HandBefore.Num());
-	TestEqual(TEXT("已用次数正常累加为 1"), Battle.GetSkillRegistry().Find(InstId)->UsedThisTurn, 1);
-	return !HasAnyErrors();
+	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

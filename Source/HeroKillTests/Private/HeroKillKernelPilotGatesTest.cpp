@@ -696,42 +696,6 @@ bool FHeroKillKernelPilotKP08Test::RunTest(const FString& Parameters)
 	const int32 UObjectsAfter = GUObjectArray.GetObjectArrayNumMinusAvailable();
 	const int32 HotPathUObjectDelta = UObjectsAfter - UObjectsBefore;
 
-	// 同机旧批准 FHeroKillBattle 可比基础场景采样（200x 建局 + 发牌）
-	TArray<double> OldBattleTimesMs;
-	OldBattleTimesMs.Reserve(BenchmarkIters);
-	for (int32 i = 0; i < BenchmarkIters; ++i)
-	{
-		const double StartSec = FPlatformTime::Seconds();
-		FHeroKillBattle OldBattle;
-		FHeroKillBattleStartRequest OldReq;
-		OldReq.BattleId = 9000ULL + static_cast<uint64>(i);
-		OldReq.RuleSetId = TEXT("RULE_BENCH");
-		OldReq.ContentVersion = TEXT("1.0");
-		OldReq.BattleSeed = 8000ULL;
-		OldReq.Deck = MakePilotDeck(8, false);
-		OldReq.Seats.SetNum(2);
-		OldReq.Seats[0].Hero.HeroId = TEXT("H0");
-		OldReq.Seats[0].Hero.Name = TEXT("H0");
-		OldReq.Seats[0].Hero.MaxHp = 4;
-		OldReq.Seats[0].Hero.InitialHp = 4;
-		OldReq.Seats[0].Faction = EHeroKillBattleFaction::Ally;
-		OldReq.Seats[0].bIsHuman = true;
-		OldReq.Seats[1].Hero.HeroId = TEXT("H1");
-		OldReq.Seats[1].Hero.Name = TEXT("H1");
-		OldReq.Seats[1].Hero.MaxHp = 4;
-		OldReq.Seats[1].Hero.InitialHp = 4;
-		OldReq.Seats[1].Faction = EHeroKillBattleFaction::Enemy;
-		OldReq.OpeningCardsPerSeat = 2;
-		FString OldErr;
-		TestTrue(TEXT("旧基线可比开局"), OldBattle.TryStart(OldReq, OldErr));
-		OldBattleTimesMs.Add((FPlatformTime::Seconds() - StartSec) * 1000.0);
-	}
-	OldBattleTimesMs.Sort();
-	double OldSum = 0.0;
-	for (double V : OldBattleTimesMs) { OldSum += V; }
-	const double AvgOldMs = OldSum / static_cast<double>(BenchmarkIters);
-	const double P95OldMs = OldBattleTimesMs[FMath::Clamp(static_cast<int32>(BenchmarkIters * 0.95), 0, BenchmarkIters - 1)];
-
 	// 多事件数量缩放内存采样（50 / 200 / 500 次 B437 连续运行，逐次校验合法完成并验证进程工作集无线性泄漏）
 	const auto RunScaleMem = [&](int32 Count) -> uint64
 	{
@@ -747,15 +711,13 @@ bool FHeroKillKernelPilotKP08Test::RunTest(const FString& Parameters)
 	const uint64 PeakMem500 = RunScaleMem(500);
 
 	AddInfo(FString::Printf(
-		TEXT("[M1 Benchmark] HitB437(200x): avg=%.4f ms, p95=%.4f ms, maxDepth=%d, peakBudget=%d/256 | BaseMove(200x): avg=%.4f ms, p95=%.4f ms | OldBattleComparable(200x): avg=%.4f ms, p95=%.4f ms | HotPathUObjectDelta=%d | Rng3=(Shuf:%llu,Skill:%llu,AI:%llu) | PeakPhysMB(50/200/500)=(%.1f/%.1f/%.1f)"),
+		TEXT("[M1 Benchmark] HitB437(200x): avg=%.4f ms, p95=%.4f ms, maxDepth=%d, peakBudget=%d/256 | BaseMove(200x): avg=%.4f ms, p95=%.4f ms | HotPathUObjectDelta=%d | Rng3=(Shuf:%llu,Skill:%llu,AI:%llu) | PeakPhysMB(50/200/500)=(%.1f/%.1f/%.1f)"),
 		AvgB437Ms,
 		P95B437Ms,
 		AggMaxDepth,
 		AggPeakBudget,
 		AvgMoveMs,
 		P95MoveMs,
-		AvgOldMs,
-		P95OldMs,
 		HotPathUObjectDelta,
 		A.ShuffleDraws,
 		A.SkillDraws,

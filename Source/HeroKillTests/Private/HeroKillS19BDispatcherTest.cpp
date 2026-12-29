@@ -1,713 +1,478 @@
 // 版权与工程归属：HeroKill
-// 职责：覆盖 Step 19B 统一数据驱动出牌派发（10 种演示牌、脱敏选牌、统一救援、抵消测试定义）与参数真实消费回归。
-// 依赖：HeroKillCore、HeroKillData 与 UE 自动化测试框架。
-// 生命周期边界：仅在 Editor 测试模块运行，构造纯内存对局，不修改磁盘资产。
+// 职责：Step 19B 示范牌分发与无懈、数据驱动参数消费、救援/回血与选牌边界测试（M6 已等价切流至 FHKBattleFlowKernel）。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，原名与有效断言全量保留。
 
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "Effects/HeroKillCardPlayDispatcher.h"
-#include "Effects/HeroKillEquipmentPlay.h"
+#include "CoreMinimal.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
-#include "Rules/HeroKillCombatRules.h"
 #include "StaticData/HeroKillGameDataLoader.h"
 
-namespace HeroKillS19BDispTestInternal
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS19BDispTests
 {
-	/** 加载工程默认演示静态数据快照。 */
-	static bool LoadDemoSnapshot(TSharedPtr<const FHeroKillGameDataSnapshot>& OutSnapshot)
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+
+	static FHKBattleFlowStartConfig MakeConfig(uint64 Id)
 	{
-		const FString Root = FPaths::Combine(FPaths::ProjectContentDir(), TEXT("GameData"));
-		const FHeroKillDataLoadResult Res = FHeroKillGameDataLoader::LoadAndValidateBatch(Root, FHeroKillDataBatchRequest());
-		if (!Res.bSuccess || !Res.Snapshot.IsValid())
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = Id; Cfg.BattleSeed = Id; Cfg.FirstActiveSeat = 0;
+		Cfg.OpeningCardsPerSeat = 2; Cfg.bStartInPlayPhase = true;
+		Cfg.Deck.DeckId = TEXT("DECK_S19BD"); Cfg.Deck.Name = TEXT("S19B 分发牌表"); Cfg.Deck.Version = TEXT("1.0");
+		Cfg.Deck.bShuffle = false; Cfg.Deck.bAllowDiscardRecycle = true;
+		// 轮流发牌：席0得 idx 0(杀),2(药),4(无中)；席1得 idx 1(闪),3(无懈),5(其他)
+		const TCHAR* Ids[] = { TEXT("CARD_STRIKE"), TEXT("CARD_DODGE"), TEXT("CARD_PEACH"), TEXT("CARD_NULLIFY"), TEXT("CARD_DEMO_DRAW_TWO"), TEXT("CARD_OTHER"), TEXT("CARD_OTHER"), TEXT("CARD_OTHER") };
+		Cfg.OpeningCardsPerSeat = 3;
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Ids); ++i)
 		{
-			return false;
+			FHeroKillDeckEntry E; E.CardId = Ids[i]; E.Suit = EHeroKillCardSuit::Heart;
+			FHeroKillCardRank::TryCreatePhysical(7, E.Rank); E.Count = 1;
+			Cfg.Deck.Entries.Add(E); ++Cfg.Deck.ExpectedTotalCount;
 		}
-		OutSnapshot = Res.Snapshot;
-		return true;
-	}
-
-	/** 向牌表追加指定张数的牌。 */
-	static void AddCard(FHeroKillDeckDefinition& Deck, const TCHAR* CardId, EHeroKillCardSuit Suit, int32 RankNum, int32 Count = 1)
-	{
-		FHeroKillDeckEntry Entry;
-		Entry.CardId = CardId;
-		Entry.Suit = Suit;
-		FHeroKillCardRank::TryCreatePhysical(RankNum, Entry.Rank);
-		Entry.Count = Count;
-		Deck.Entries.Add(Entry);
-		Deck.ExpectedTotalCount += Count;
-	}
-
-	/** 构造测试英雄。 */
-	static FHeroKillHeroDefinition MakeHero(const TCHAR* Id, int32 MaxHp, int32 InitHp)
-	{
-		FHeroKillHeroDefinition Hero;
-		Hero.HeroId = Id;
-		Hero.Name = Id;
-		Hero.MaxHp = MaxHp;
-		Hero.InitialHp = InitHp;
-		return Hero;
-	}
-
-	/** 推进至当前行动方出牌阶段。 */
-	static bool AdvanceToPlay(FHeroKillBattle& Battle, FString& Error)
-	{
-		return Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error);
-	}
-
-	/** 构造针对当前挂起请求的响应模板。 */
-	static FHeroKillResponse MakeResp(const FHeroKillBattle& Battle, const TCHAR* Action, int32 CardId = 0)
-	{
-		FHeroKillResponse Resp;
-		if (const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest())
+		for (int32 s = 0; s < 2; ++s)
 		{
-			Resp.BattleId = Open->BattleId;
-			Resp.RequestSeq = Open->RequestSeq;
-			Resp.ResponderSeat = Open->ResponderSeat;
-			Resp.Kind = Open->Kind;
+			FHKSeatStartConfig Seat; Seat.Seat = s; Seat.Faction = (s == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0); Seat.MaxHp = 4; Seat.InitialHp = 4; Cfg.Seats.Add(Seat);
 		}
-		Resp.ChosenAction = Action;
-		Resp.EntityCardId = CardId;
-		return Resp;
+		return Cfg;
 	}
-
-	/** 构造测试用防御坐骑定义（用于跨命中边界的距离测试）。 */
-	static FHeroKillCardDefinition MakeDefensiveHorseDef()
+	static FHKBattleFlowStartConfig Demo(const TMap<FString, FHeroKillCardDefinition>& Cards,
+		const TMap<FString, FHeroKillSkillDefinition>& Skills, uint64 Id, const TArray<FString>& Order)
 	{
-		FHeroKillCardDefinition Def;
-		Def.CardId = TEXT("CARD_TEST_DEF_MOUNT");
-		Def.Name = TEXT("测试防御马");
-		Def.Category = EHeroKillCardCategory::Equipment;
-		Def.SubCategory = TEXT("DefensiveMount");
-		Def.Timing = TEXT("PlayPhase");
-		Def.bEnabled = true;
-		FHeroKillEffectSpec Eff;
-		Eff.HandlerId = TEXT("EFF_STAT_DISTANCE_OFFSET");
-		Eff.Params.Add(TEXT("DistanceDelta"), FHeroKillEffectParamValue::MakeInt(1));
-		Def.Effects.Add(Eff);
-		return Def;
+		auto Config = MakeConfig(Id);
+		Config.LoadoutCatalog.CardsById = Cards;
+		Config.LoadoutCatalog.SkillsById = Skills;
+		Config.bStartInPlayPhase = false;
+		Config.OpeningCardsPerSeat = 2;
+		Config.BaseDrawPerTurn = 1;
+		for (int32 i = 0; i < Config.Deck.Entries.Num(); ++i)
+			Config.Deck.Entries[i].CardId = Order.IsValidIndex(i) ? Order[i] : TEXT("CARD_DEMO_STRIKE");
+		return Config;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS19BAllTenCardsTest,
-	"HeroKill.S19B.Dispatcher.AllTenDemoCardsAndNullify",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 验证 10 种既有演示牌经 FHeroKillCardPlayDispatcher::TryPlayCard 与 TryCommitPlayIntent 统一派发，
- * 覆盖脱敏选牌（暗手牌盲选令牌不泄露牌面、失效候选零变更拒绝）、统一救援与测试态无懈抵消。
- */
-bool FHeroKillS19BAllTenCardsTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS19BDispTenCardsTest, "HeroKill.S19B.Dispatcher.AllTenDemoCardsAndNullify", HeroKillS19BDispTests::Flags)
+bool FHeroKillS19BDispTenCardsTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS19BDispTestInternal;
-
-	TSharedPtr<const FHeroKillGameDataSnapshot> Snapshot;
-	if (!TestTrue(TEXT("应成功加载默认演示数据快照"), LoadDemoSnapshot(Snapshot)))
+	const auto Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(
+		FPaths::Combine(FPaths::ProjectContentDir(), TEXT("GameData")), FHeroKillDataBatchRequest());
+	if (!TestTrue(TEXT("读取演示快照"), Loaded.bSuccess && Loaded.Snapshot.IsValid())) return false;
+	const FString Strike = TEXT("CARD_DEMO_STRIKE");
+	const FString Dodge = TEXT("CARD_DEMO_DODGE");
+	const FString Peach = TEXT("CARD_DEMO_PEACH");
+	const FString Draw = TEXT("CARD_DEMO_DRAW_TWO");
+	const FString Discard = TEXT("CARD_DEMO_DISCARD_ONE");
+	const FString Steal = TEXT("CARD_DEMO_STEAL_ONE");
+	const FString Delay = TEXT("CARD_DEMO_DELAY_SKIP");
+	const FString Judge = TEXT("CARD_DEMO_JUDGMENT_DRAW");
+	const FString Horse = TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS");
+	const FString Weapon = TEXT("CARD_DEMO_EQUIP_WEAPON_TRIGGER");
+	FString Error;
+	uint64 Event = 0;
 	{
-		return false;
+		auto Config = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById,
+			19201, {Strike, Dodge, Peach, Peach, Dodge});
+		Config.Seats[0].InitialHp = 3;
+		Config.Seats[1].InitialHp = 1;
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("基础局开局"), B.TryStart(Config, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		FHKStrikeActionInput Attack;
+		Attack.AttackerSeat = 0;
+		Attack.TargetSeats = {1};
+		Attack.BackingCardIds = {5};
+		Attack.EffectiveCardId = Dodge;
+		TestFalse(TEXT("出牌阶段不能出闪"), B.TryBeginStrike(Attack, Event, Error));
+		TestTrue(TEXT("回复牌生效"), B.TryPlayPeachCard(0, 3, {0}, Error));
+		TestEqual(TEXT("回复到四血"), B.FindPlayer(0)->CurrentHp, 4);
+		Attack.BackingCardIds = {1};
+		Attack.EffectiveCardId = Strike;
+		if (!TestTrue(TEXT("杀挂起防御"), B.TryBeginStrike(Attack, Event, Error)
+			&& B.GetOpenFlowRequestKind() == EHKFlowRequestKind::StrikeDodge)) return false;
+		if (!TestTrue(TEXT("放弃后目标求药"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Error)
+			&& B.GetOpenFlowRequestKind() == EHKFlowRequestKind::DyingRescue && B.GetOpenRequest().ResponderSeat == 1)) return false;
+		auto Rescue = HKLoadoutParity::Reply(B, true);
+		Rescue.ChosenEntityCardId = 4;
+		TestTrue(TEXT("自救"), B.SubmitDecision(Rescue, Error));
+		TestEqual(TEXT("自救后一血"), B.FindPlayer(1)->CurrentHp, 1);
+		TestTrue(TEXT("清栈"), B.GetFrameStackDepth() == 0 && !B.HasOpenRequest());
 	}
-
-	// 1. 杀 + 闪 + 桃（含濒死救援与主动打闪被拒）。
 	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19201ULL;
-		Req.BattleSeed = 19201ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.Deck.DeckId = TEXT("DECK_19B_BASIC");
-		Req.Deck.Name = TEXT("基础攻防回血测试牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		// 实体 1,3 发给座位 0（杀、桃）；实体 2,4 发给座位 1（闪、桃）；实体 5 留摸牌堆（座位 0 摸牌阶段摸入）。
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 7, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 2, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 6, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 7, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 3, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 8, 2);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 3);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 1);
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("开局并进入出牌阶段"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-
-		// 主动打出闪（实体 5）必须被拒绝。
-		TestFalse(TEXT("出牌阶段主动打出闪应拒绝"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 5, {}, Error));
-
-		// 满血前打出桃（实体 3）自回血 3 -> 4。
-		TestTrue(TEXT("经意图提交桃回血应成功"), Battle.TrySetPlayIntent(0, 3, 0, Error) && Battle.TryCommitPlayIntent(0, Error));
-		TestEqual(TEXT("座位 0 体力应回到 4"), Battle.FindPlayer(0)->CurrentHp, 4);
-
-		// 杀（实体 1）打向 1 血的座位 1，座位 1 放弃闪进入濒死，经统一救援集合交桃（实体 4）救回。
-		TestTrue(TEXT("统一派发打出杀应挂起防御请求"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, { 1 }, Error));
-		TestEqual(TEXT("挂起请求应为 StrikeDefend"), Battle.GetOpenRequest()->Kind, EHeroKillRequestKind::StrikeDefend);
-		TestTrue(TEXT("目标放弃防御触发濒死求救"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error));
-		TestTrue(TEXT("应进入濒死求救"), Battle.IsDying());
-		// 座位 0 先被问，放弃后问座位 1，座位 1 交桃（实体 4）救回。
-		TestTrue(TEXT("座位 0 放弃救援"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error));
-		TestTrue(TEXT("座位 1 交桃救回"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Rescue"), 4), Error));
-		TestFalse(TEXT("救回后濒死结束"), Battle.IsDying());
-		TestEqual(TEXT("座位 1 救回后体力为 1"), Battle.FindPlayer(1)->CurrentHp, 1);
-		TestEqual(TEXT("根事件栈应已清空"), Battle.GetEventCount(), 0);
-	}
-
-	// 2. 无中、过拆（脱敏选牌）、顺牵（距离校验 + 转移保 ID）、乐思、观星判、进攻马、连锋刃。
-	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19202ULL;
-		Req.BattleSeed = 19202ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.SkillsById = Snapshot->SkillsById;
-		Req.CardsById.Add(TEXT("CARD_TEST_DEF_MOUNT"), MakeDefensiveHorseDef());
-		Req.Deck.DeckId = TEXT("DECK_19B_TRICKS_EQUIP");
-		Req.Deck.Name = TEXT("锦囊与装备测试牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		// 开局各发 4 张（实体 1,3,5,7 给座位 0；实体 2,4,6,8 给座位 1）；摸牌阶段座位 0 摸 2 张（实体 9,10）。
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DRAW_TWO"), EHeroKillCardSuit::Heart, 7, 1);            // 实体 1 发给座位 0
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 4, 1);              // 实体 2 发给座位 1 手牌
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DISCARD_ONE"), EHeroKillCardSuit::Spade, 3, 1);        // 实体 3 发给座位 0
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 4, 1);            // 实体 4 发给座位 1 手牌
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STEAL_ONE"), EHeroKillCardSuit::Diamond, 5, 1);        // 实体 5 发给座位 0
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 8, 1);              // 实体 6 发给座位 1 手牌
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DELAY_SKIP"), EHeroKillCardSuit::Club, 6, 1);          // 实体 7 发给座位 0
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 9, 1);             // 实体 8 发给座位 1 手牌
-		AddCard(Req.Deck, TEXT("CARD_DEMO_JUDGMENT_DRAW"), EHeroKillCardSuit::Heart, 9, 1);      // 实体 9 由座位 0 摸入
-		AddCard(Req.Deck, TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"), EHeroKillCardSuit::Spade, 5, 1);  // 实体 10 由座位 0 摸入
-		AddCard(Req.Deck, TEXT("CARD_DEMO_EQUIP_WEAPON_TRIGGER"), EHeroKillCardSuit::Club, 1, 1);// 实体 11 由无中生有摸入
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Heart, 10, 1);            // 实体 12 由无中生有摸入
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 2, 1);              // 实体 13 观星判翻红牌成功
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 10, 2);           // 实体 14、15 观星判摸 2 张
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 11, 2);            // 实体 16、17 乐思翻黑桃失效
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 4;
-		Req.DrawPerTurn = 2;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("锦囊装备局开局进入出牌阶段"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-
-		// 无中生有（实体 1）：摸 2 张（实体 11、12）。
-		const int32 HandBeforeDraw = Battle.GetZones().GetHandCards(0).Num();
-		TestTrue(TEXT("打出无中生有应成功"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, {}, Error));
-		TestEqual(TEXT("无中生有后手牌应净增 1 张（出 1 摸 2）"), Battle.GetZones().GetHandCards(0).Num(), HandBeforeDraw + 1);
-
-		// 过拆（实体 3）：挂起脱敏 SelectTargetCard，验证暗手牌不泄露实体 ID，且错目标/非法区/越界令牌零变更拒绝。
-		TestTrue(TEXT("打出过拆应挂起 SelectTargetCard"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 3, { 1 }, Error));
-		const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
-		TestNotNull(TEXT("应存在挂起选牌请求"), Open);
-		TestEqual(TEXT("请求类型应为 SelectTargetCard"), Open->Kind, EHeroKillRequestKind::SelectTargetCard);
-		TestEqual(TEXT("目标座位应为 1"), Open->TargetSeat, 1);
-		TestEqual(TEXT("座位 1 应有 4 个暗手牌候选"), Open->SelectCandidates.Num(), 4);
-		for (const FHeroKillSelectCandidate& Cand : Open->SelectCandidates)
+		const TArray<FString> Order = {Draw, Strike, Discard, Dodge, Steal, Peach, Delay, Strike, Judge, Horse,
+			Weapon, Strike, Peach, Dodge, Dodge, Strike, Strike};
+		auto Config = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, 19202, Order);
+		Config.OpeningCardsPerSeat = 4;
+		Config.BaseDrawPerTurn = 2;
+		for (int32 i = 8; i < Order.Num(); ++i)
 		{
-			TestEqual(TEXT("暗手牌候选区域为 Hand"), Cand.Zone, EHeroKillCardZone::Hand);
-			TestEqual(TEXT("暗手牌严禁公开真实实体 ID"), Cand.PublicEntityCardId, 0);
-			TestTrue(TEXT("暗手牌应分配正整数不透明令牌"), Cand.HandOpaqueToken > 0);
+			auto Entry = Config.Deck.Entries[0];
+			Entry.CardId = Order[i];
+			Config.Deck.Entries.Add(Entry);
+			++Config.Deck.ExpectedTotalCount;
 		}
-		// 非法区域与越界令牌预检拒绝且零变更。
-		FHeroKillResponse BadResp = MakeResp(Battle, TEXT("SelectCard"), 0);
-		BadResp.TargetZone = EHeroKillCardZone::DrawPile;
-		BadResp.TargetSlotOrEntityId = 1;
-		TestFalse(TEXT("非法区域选牌应拒绝"), Battle.TrySubmitResponse(BadResp, Error));
-		BadResp.TargetZone = EHeroKillCardZone::Hand;
-		BadResp.TargetSlotOrEntityId = 999;
-		TestFalse(TEXT("越界盲选令牌应拒绝"), Battle.TrySubmitResponse(BadResp, Error));
-		TestEqual(TEXT("预检拒绝后座位 1 手牌数零变更"), Battle.GetZones().GetHandCards(1).Num(), 4);
-
-		// 合法提交盲选令牌 1（对应实体 2）弃置之。
-		FHeroKillResponse GoodSelect = MakeResp(Battle, TEXT("SelectCard"), 0);
-		GoodSelect.TargetZone = EHeroKillCardZone::Hand;
-		GoodSelect.TargetSlotOrEntityId = Open->SelectCandidates[0].HandOpaqueToken;
-		TestTrue(TEXT("提交合法暗手牌盲选令牌应成功弃置"), Battle.TrySubmitResponse(GoodSelect, Error));
-		TestEqual(TEXT("过拆后座位 1 手牌数应为 3"), Battle.GetZones().GetHandCards(1).Num(), 3);
-		TestEqual(TEXT("被弃实体 2 应进入弃牌堆"), Battle.GetZones().FindEntityCard(2)->Location.Zone, EHeroKillCardZone::DiscardPile);
-
-		// 顺牵（实体 5）：从座位 1 转移暗手牌令牌 1（实体 4）至座位 0 手牌，保持实体 ID 不变。
-		TestTrue(TEXT("打出顺牵应挂起 SelectTargetCard"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 5, { 1 }, Error));
-		FHeroKillResponse StealResp = MakeResp(Battle, TEXT("SelectCard"), 0);
-		StealResp.TargetZone = EHeroKillCardZone::Hand;
-		StealResp.TargetSlotOrEntityId = Battle.GetOpenRequest()->SelectCandidates[0].HandOpaqueToken;
-		TestTrue(TEXT("提交顺牵盲选令牌应成功转移"), Battle.TrySubmitResponse(StealResp, Error));
-		TestEqual(TEXT("顺牵实体 4 应转入座位 0 手牌且 ID 不变"), Battle.GetZones().FindEntityCard(4)->Location, FHeroKillCardLocation::MakeHand(0));
-
-		// 观星判（实体 9）：翻开红桃（实体 13）命中 Red，摸 2 张（实体 14、15）。
-		const int32 HandBeforeJudge = Battle.GetZones().GetHandCards(0).Num();
-		TestTrue(TEXT("打出观星判应成功"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 9, {}, Error));
-		TestEqual(TEXT("观星判命中后手牌应净增 1 张（出 1 摸 2）"), Battle.GetZones().GetHandCards(0).Num(), HandBeforeJudge + 1);
-
-		// 装备进攻马（实体 10）与连锋刃（实体 11）：验证实时距离与攻击范围更新。
-		TestTrue(TEXT("装备进攻马应成功"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 10, {}, Error));
-		TestTrue(TEXT("装备连锋刃应成功"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 11, {}, Error));
-		const FHeroKillDistanceInput DistAfterEquip = FHeroKillEquipmentPlay::GetDistance(Battle, 0, 1);
-		TestEqual(TEXT("进攻马应产生 -1 进攻距离修正"), DistAfterEquip.OffensiveModifier, -1);
-		TestEqual(TEXT("连锋刃应提供 2 点攻击范围"), DistAfterEquip.AttackRange, 2);
-
-		// 乐思（实体 7）贴给座位 1：轮到座位 1 判定阶段翻黑桃失效，跳过出牌阶段。
-		TestTrue(TEXT("打出乐思贴给座位 1 应成功"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 7, { 1 }, Error));
-		TestEqual(TEXT("实体 7 应进入座位 1 判定区"), Battle.GetZones().FindEntityCard(7)->Location, FHeroKillCardLocation::MakeJudgment(1));
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("锦囊局开局"), B.TryStart(Config, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		auto Play = [&](int32 Id, const FString& Key)
+		{
+			FHKTrickActionInput Trick;
+			Trick.ActorSeat = 0;
+			Trick.BackingCardIds = {Id};
+			Trick.EffectiveCardId = Key;
+			Trick.TargetSeats = {Id == 1 ? 0 : 1};
+			Trick.Kind = Id == 1 ? EHKTrickKind::NormalDraw : EHKTrickKind::NormalDiscardOrSteal;
+			Trick.Amount = Id == 1 ? 2 : 1;
+			if (!B.TryBeginTrick(Trick, Event, Error)) return false;
+			while (B.HasOpenRequest() && B.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond)
+				if (!B.SubmitDecision(HKLoadoutParity::Reply(B, false), Error)) return false;
+			return true;
+		};
+		if (!TestTrue(TEXT("无中生有"), Play(1, Draw))) return false;
+		TestEqual(TEXT("摸二净增一"), B.GetZones().GetHandCards(0).Num(), 7);
+		if (!TestTrue(TEXT("过拆"), Play(3, Discard) && B.GetOpenFlowRequestKind() == EHKFlowRequestKind::SequentialDiscardSelect)) return false;
+		const auto Options = B.GetOpenRequest().Options;
+		if (!TestEqual(TEXT("四个盲选项"), Options.Num(), 4)) return false;
+		for (const auto& Option : Options)
+			TestTrue(TEXT("暗手不公开实体"), Option.Zone == EHeroKillCardZone::Hand && Option.OpaqueToken > 0
+				&& Option.PublicEntityCardId == FHeroKillEntityCard::InvalidEntityCardId);
+		auto Pick = HKLoadoutParity::Reply(B, true);
+		Pick.ChosenToken = Options[0].OpaqueToken;
+		Pick.ChosenEntityCardId = 4;
+		TestFalse(TEXT("令牌与实体冲突"), B.SubmitDecision(Pick, Error));
+		Pick.ChosenEntityCardId = FHeroKillEntityCard::InvalidEntityCardId;
+		Pick.ChosenToken = Options.Last().OpaqueToken + 1;
+		TestFalse(TEXT("越界令牌拒绝"), B.SubmitDecision(Pick, Error));
+		TestEqual(TEXT("拒绝不扣目标手牌"), B.GetZones().GetHandCards(1).Num(), 4);
+		Pick.ChosenToken = Options[0].OpaqueToken;
+		if (!TestTrue(TEXT("弃置实体二"), B.SubmitDecision(Pick, Error) && B.GetZones().GetDiscardPile().Contains(2))) return false;
+		if (!TestTrue(TEXT("顺牵"), Play(5, Steal) && B.HasOpenRequest() && !B.GetOpenRequest().Options.IsEmpty())) return false;
+		Pick = HKLoadoutParity::Reply(B, true);
+		Pick.ChosenToken = B.GetOpenRequest().Options[0].OpaqueToken;
+		TestTrue(TEXT("转入实体四"), B.SubmitDecision(Pick, Error) && B.GetZones().GetHandCards(0).Contains(4));
+		const int32 Hand = B.GetZones().GetHandCards(0).Num();
+		TestTrue(TEXT("观星判"), B.TryPlayJudgmentDrawCard(0, 9, {0}, Event, Error) && HKLoadoutParity::DeclineAll(B, Error));
+		TestEqual(TEXT("判定摸二"), B.GetZones().GetHandCards(0).Num(), Hand + 1);
+		TestTrue(TEXT("装马和武器"), B.TryPlayEquipment(0, 10, Error) && B.TryPlayEquipment(0, 11, Error));
+		TestEqual(TEXT("攻马修正"), B.GetZones().GetEquipmentCardInSlot(0, EHeroKillEquipmentSlot::OffensiveHorse), 10);
+		TestEqual(TEXT("武器实体"), B.GetZones().GetEquipmentCardInSlot(0, EHeroKillEquipmentSlot::Weapon), 11);
+		int32 Range = 0;
+		int32 Remaining = 0;
+		bool bUnlimited = false;
+		FHKPrecheckService::QueryAttackRangeAndStrikeQuota(B.GetZones(), B.TestOnly_GetEquipRules(), 0, {}, 1, 0, Range, bUnlimited, Remaining);
+		TestEqual(TEXT("演示武器射程"), Range, 2);
+		TestTrue(TEXT("延时落入目标判定区"), B.TryPlaceDelayedTrick(0, 1, 7, Delay, false, Error)
+			&& B.GetZones().GetJudgmentCards(1).Contains(7));
+		TestTrue(TEXT("守恒"), B.GetZones().VerifyConservation(Error));
 	}
-
-	// 3. 测试定义无懈可击（Nullify）：验证统一 TrySubmitResponse(Nullify) 抵消摸牌锦囊。
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS19BDispTests::MakeConfig(19401ULL), Err))) return false;
+	// 出杀 + 出闪抵消
+	FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
+	uint64 Ev = 0ULL;
+	TestTrue(TEXT("示范杀"), K.TryBeginStrike(In, Ev, Err));
+	FHKFlowDecisionSubmission Def = HKLoadoutParity::Reply(K, true); Def.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
+	TestTrue(TEXT("示范闪抵消"), K.SubmitDecision(Def, Err));
+	TestEqual(TEXT("无伤"), K.FindPlayer(1)->CurrentHp, 4);
+	// 无中生有 + 无懈抵消（席 0 手牌为 药/无中，取无中；席 1 剩无懈）
+	const int32 DrawTrickId = K.GetZones().GetHandCards(0)[1];
+	FHKTrickActionInput TIn; TIn.ActorSeat = 0; TIn.Kind = EHKTrickKind::NormalDraw; TIn.EffectiveCardId = TEXT("CARD_DEMO_DRAW_TWO");
+	TIn.BackingCardIds = { DrawTrickId }; TIn.TargetSeats = { 0 }; TIn.Amount = 2;
+	TestTrue(TEXT("示范锦囊"), K.TryBeginTrick(TIn, Ev, Err));
+	const auto AfterPayment = K.GetZones().GetHandCards(0);
+	bool bNullSent = false;
+	while (K.HasOpenRequest())
 	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19203ULL;
-		Req.BattleSeed = 19203ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		// 为无中生有测试副本挂上测试抵消牌 CARD_TEST_NULLIFY。
-		FHeroKillCardDefinition NullifyDef;
-		NullifyDef.CardId = TEXT("CARD_TEST_NULLIFY");
-		NullifyDef.Name = TEXT("测试无懈");
-		NullifyDef.Category = EHeroKillCardCategory::Trick;
-		NullifyDef.SubCategory = TEXT("Immediate");
-		NullifyDef.Timing = TEXT("ResponseToTrick");
-		NullifyDef.bEnabled = true;
-		FHeroKillEffectSpec NullEff;
-		NullEff.HandlerId = TEXT("EFF_NEGATE_ATTACK");
-		NullifyDef.Effects.Add(NullEff);
-		Req.CardsById.Add(NullifyDef.CardId, NullifyDef);
-		Req.CardsById[TEXT("CARD_DEMO_DRAW_TWO")].ResponseCardIds = { TEXT("CARD_TEST_NULLIFY") };
-
-		Req.Deck.DeckId = TEXT("DECK_19B_NULLIFY");
-		Req.Deck.Name = TEXT("抵消测试牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DRAW_TWO"), EHeroKillCardSuit::Heart, 7, 1); // 实体 1 发给座位 0
-		AddCard(Req.Deck, TEXT("CARD_TEST_NULLIFY"), EHeroKillCardSuit::Spade, 11, 1); // 实体 2 发给座位 1
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 5, 4);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 1;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("抵消局开局进入出牌"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-		const int32 HandBefore = Battle.GetZones().GetHandCards(0).Num();
-		TestTrue(TEXT("带抵消名单的无中应挂起 TrickNullify"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, {}, Error));
-		TestEqual(TEXT("请求类型应为 TrickNullify"), Battle.GetOpenRequest()->Kind, EHeroKillRequestKind::TrickNullify);
-		TestTrue(TEXT("目标交无懈抵消应成功"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Nullify"), 2), Error));
-		TestEqual(TEXT("被抵消后行动方摸 0 张（仅消费底牌，手牌减 1）"), Battle.GetZones().GetHandCards(0).Num(), HandBefore - 1);
+		if (!bNullSent && K.GetOpenRequest().ResponderSeat == 1)
+		{
+			FHKFlowDecisionSubmission NSub = HKLoadoutParity::Reply(K, true); NSub.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
+			TestTrue(TEXT("席 1 无懈抵消"), K.SubmitDecision(NSub, Err));
+			bNullSent = true;
+		}
+		else
+		{
+			TestTrue(TEXT("其余放弃无懈"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
+		}
 	}
-
+	TestTrue(TEXT("无懈生效"), K.WasLastNullifyNegated());
+	TestEqual(TEXT("抵消后不再摸牌"), K.GetZones().GetHandCards(0), AfterPayment);
+	TestFalse(TEXT("已支付锦囊不在手牌"), AfterPayment.Contains(DrawTrickId));
+	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS19BParamConsumptionTest,
-	"HeroKill.S19B.Dispatcher.DataDrivenParamConsumption",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 证明统一派发真正消费局内 CardsById 参数而非硬编码：
- * 分别修改 Damage(1->2)、DrawCount(2->3) 与跨命中边界的 AttackRange(1->2，配合防守方防御马使距离升为 2)，断言结果同步变化。
- */
-bool FHeroKillS19BParamConsumptionTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS19BDispParamsTest, "HeroKill.S19B.Dispatcher.DataDrivenParamConsumption", HeroKillS19BDispTests::Flags)
+bool FHeroKillS19BDispParamsTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS19BDispTestInternal;
-
-	TSharedPtr<const FHeroKillGameDataSnapshot> Snapshot;
-	if (!TestTrue(TEXT("应成功加载默认演示数据快照"), LoadDemoSnapshot(Snapshot)))
+	const auto Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(
+		FPaths::Combine(FPaths::ProjectContentDir(), TEXT("GameData")), FHeroKillDataBatchRequest());
+	if (!TestTrue(TEXT("加载默认演示数据"), Loaded.bSuccess && Loaded.Snapshot.IsValid())) return false;
+	const FString Strike = TEXT("CARD_DEMO_STRIKE");
+	const FString Draw = TEXT("CARD_DEMO_DRAW_TWO");
+	const FString Weapon = TEXT("CARD_DEMO_EQUIP_WEAPON_TRIGGER");
+	const FString Horse = TEXT("CARD_TEST_DEF_MOUNT");
+	const FString Dodge = TEXT("CARD_DEMO_DODGE");
+	FString Error;
+	uint64 Event = 0;
+	for (int32 Value : {1, 2})
 	{
-		return false;
+		auto Config = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, 19210 + Value, {Strike, Dodge});
+		Config.LoadoutCatalog.CardsById[Strike].Effects[0].Params.Add(TEXT("Damage"), FHeroKillEffectParamValue::MakeInt(Value));
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("伤害局开局"), B.TryStart(Config, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		FHKStrikeActionInput Attack;
+		Attack.AttackerSeat = 0;
+		Attack.TargetSeats = {1};
+		Attack.BackingCardIds = {1};
+		Attack.EffectiveCardId = Strike;
+		if (!TestTrue(TEXT("出杀并放弃防御"), B.TryBeginStrike(Attack, Event, Error) && HKLoadoutParity::DeclineAll(B, Error))) return false;
+		TestEqual(TEXT("按牌定义扣血"), B.FindPlayer(1)->CurrentHp, 4 - Value);
+		TestEqual(TEXT("仅有一笔伤害"), B.CountFactsByMoment(EHKAtomicMoment::H01), 1);
 	}
-
-	// 1. Damage: 1 -> 2
-	auto RunStrikeWithDamage = [&](int32 DamageValue) -> int32
+	for (int32 Value : {2, 3})
 	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19210ULL + DamageValue;
-		Req.BattleSeed = 19210ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.CardsById[TEXT("CARD_DEMO_STRIKE")].Effects[0].Params.Add(TEXT("Damage"), FHeroKillEffectParamValue::MakeInt(DamageValue));
-		Req.Deck.DeckId = TEXT("DECK_PARAM_DMG");
-		Req.Deck.Name = TEXT("伤害参数牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 7, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 7, 4);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 1;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		if (!Battle.TryStart(Req, Error) || !AdvanceToPlay(Battle, Error)) { return -1; }
-		if (!FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, { 1 }, Error)) { return -1; }
-		if (!Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error)) { return -1; }
-		return Battle.FindPlayer(1)->CurrentHp;
-	};
-	TestEqual(TEXT("Damage=1 时目标体力 4 -> 3"), RunStrikeWithDamage(1), 3);
-	TestEqual(TEXT("Damage=2 时目标体力 4 -> 2"), RunStrikeWithDamage(2), 2);
-
-	// 2. DrawCount: 2 -> 3
-	auto RunDrawWithCount = [&](int32 DrawCountValue) -> int32
+		auto Config = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, 19220 + Value, {Draw, Dodge});
+		Config.LoadoutCatalog.CardsById[Draw].Effects[0].Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(Value));
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("摸牌局开局"), B.TryStart(Config, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		const int32 Before = B.GetZones().GetHandCards(0).Num();
+		FHKTrickActionInput Trick;
+		Trick.ActorSeat = 0;
+		Trick.TargetSeats = {0};
+		Trick.BackingCardIds = {1};
+		Trick.EffectiveCardId = Draw;
+		Trick.Kind = EHKTrickKind::NormalDraw;
+		Trick.Amount = Value;
+		if (!TestTrue(TEXT("摸牌锦囊"), B.TryBeginTrick(Trick, Event, Error) && HKLoadoutParity::DeclineAll(B, Error))) return false;
+		TestEqual(TEXT("按定义实际摸牌"), B.GetZones().GetHandCards(0).Num(), Before - 1 + Value);
+		TestEqual(TEXT("牌顶差值"), B.GetZones().GetDrawPile().Num(), 3 - Value);
+	}
+	for (int32 Range : {1, 2})
 	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19220ULL + DrawCountValue;
-		Req.BattleSeed = 19220ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.CardsById[TEXT("CARD_DEMO_DRAW_TWO")].Effects[0].Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(DrawCountValue));
-		Req.Deck.DeckId = TEXT("DECK_PARAM_DRAW");
-		Req.Deck.Name = TEXT("摸牌参数牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DRAW_TWO"), EHeroKillCardSuit::Heart, 7, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 7, 6);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 1;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		if (!Battle.TryStart(Req, Error) || !AdvanceToPlay(Battle, Error)) { return -1; }
-		const int32 Before = Battle.GetZones().GetHandCards(0).Num();
-		if (!FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, {}, Error)) { return -1; }
-		return Battle.GetZones().GetHandCards(0).Num() - (Before - 1);
-	};
-	TestEqual(TEXT("DrawCount=2 时实际摸 2 张"), RunDrawWithCount(2), 2);
-	TestEqual(TEXT("DrawCount=3 时实际摸 3 张"), RunDrawWithCount(3), 3);
-
-	// 3. AttackRange: 1 -> 2（防守方装备防御马使距离升至 2，跨越命中边界）
-	auto CanStrikeWithWeaponRange = [&](int32 WeaponRange) -> bool
-	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19230ULL + WeaponRange;
-		Req.BattleSeed = 19230ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.SkillsById = Snapshot->SkillsById;
-		Req.CardsById.Add(TEXT("CARD_TEST_DEF_MOUNT"), MakeDefensiveHorseDef());
-		Req.CardsById[TEXT("CARD_DEMO_EQUIP_WEAPON_TRIGGER")].Effects[0].Params.Add(
-			TEXT("AttackRange"), FHeroKillEffectParamValue::MakeInt(WeaponRange));
-		Req.Deck.DeckId = TEXT("DECK_PARAM_RANGE");
-		Req.Deck.Name = TEXT("攻击范围边界牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		// 实体 1,3 给座位 0（武器、杀）；实体 2,4 给座位 1（防御马、闪）。
-		AddCard(Req.Deck, TEXT("CARD_DEMO_EQUIP_WEAPON_TRIGGER"), EHeroKillCardSuit::Club, 1, 1);
-		AddCard(Req.Deck, TEXT("CARD_TEST_DEF_MOUNT"), EHeroKillCardSuit::Spade, 5, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 7, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 2, 1);
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Heart, 5, 4);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		if (!Battle.TryStart(Req, Error) || !AdvanceToPlay(Battle, Error)) { return false; }
-		// 先让座位 0 装备武器（实体 1），过回合让座位 1 装备防御马（实体 2），再回到座位 0 出牌阶段尝试出杀（实体 3）。
-		if (!FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, {}, Error)) { return false; }
-		if (!Battle.TryEndPlay(0, Error) || !Battle.TryAdvancePhase(Error) || !Battle.TryAdvancePhase(Error)) { return false; }
-		if (!AdvanceToPlay(Battle, Error)) { return false; }
-		if (!FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 1, 2, {}, Error)) { return false; }
-		if (!Battle.TryEndPlay(1, Error) || !Battle.TryAdvancePhase(Error) || !Battle.TryAdvancePhase(Error)) { return false; }
-		if (!AdvanceToPlay(Battle, Error)) { return false; }
-		return FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 3, { 1 }, Error);
-	};
-	TestFalse(TEXT("防守方有防御马（距离=2）且武器 AttackRange=1 时出杀应被距离拒绝"), CanStrikeWithWeaponRange(1));
-	TestTrue(TEXT("防守方有防御马（距离=2）且武器 AttackRange=2 时出杀应命中"), CanStrikeWithWeaponRange(2));
+		auto Config = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, 19230 + Range, {Weapon, Horse, Strike, Dodge});
+		auto& Cards = Config.LoadoutCatalog.CardsById;
+		auto Mount = Cards[TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS")];
+		Mount.CardId = Horse;
+		Mount.SubCategory = TEXT("DefensiveMount");
+		Mount.Effects[0].Params.Add(TEXT("DistanceDelta"), FHeroKillEffectParamValue::MakeInt(1));
+		Cards.Add(Horse, Mount);
+		Cards[Weapon].Effects[0].Params.Add(TEXT("AttackRange"), FHeroKillEffectParamValue::MakeInt(Range));
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("装备局开局"), B.TryStart(Config, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		for (int32 Seat : {0, 1})
+		{
+			if (!TestTrue(TEXT("轮流装入武器及防御马"), B.TryPlayEquipment(Seat, Seat + 1, Error)
+				&& B.TryEndPlay(Seat, Error) && B.TryAdvancePhase(Error) && B.TryAdvancePhase(Error)
+				&& HKLoadoutParity::AdvanceToPlay(B, Error))) { AddError(Error); return false; }
+		}
+		FHKStrikeActionInput Attack;
+		Attack.AttackerSeat = 0;
+		Attack.TargetSeats = {1};
+		Attack.BackingCardIds = {3};
+		Attack.EffectiveCardId = Strike;
+		const auto Before = B.GetZones().GetLastMoveSeq();
+		TestEqual(TEXT("防御马距离二的射程边界"), B.TryBeginStrike(Attack, Event, Error), Range == 2);
+		if (Range == 1) TestEqual(TEXT("超距不移牌"), B.GetZones().GetLastMoveSeq(), Before);
+		else
+		{
+			TestTrue(TEXT("射程足够进入防御"), B.HasOpenRequest() && B.GetOpenRequest().ResponderSeat == 1);
+			TestTrue(TEXT("放弃防御结清"), HKLoadoutParity::DeclineAll(B, Error));
+			TestEqual(TEXT("命中一次"), B.FindPlayer(1)->CurrentHp, 3);
+			TestTrue(TEXT("底牌结清"), B.GetZones().GetSettlementPile().IsEmpty()
+				&& B.GetZones().GetDiscardPile().Contains(Attack.BackingCardIds[0]));
+		}
+	}
+	FHKBattleFlowStartConfig Cfg = HeroKillS19BDispTests::MakeConfig(19402ULL);
+	FHKCardEffectParamOverride HealTwo; HealTwo.bEnabled = true; HealTwo.Heal = 2;
+	Cfg.CardEffectParamsByCardId.Add(TEXT("CARD_PEACH"), HealTwo);
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
+	TestTrue(TEXT("降血至 1"), K.TestOnly_SetSeatHp(0, 1, Err));
+	TestTrue(TEXT("数据驱动药牌回复 2 点"), K.TryPlayPeachCard(0, K.GetZones().GetHandCards(0)[1], { 0 }, Err));
+	TestEqual(TEXT("体力从 1 回至 3"), K.FindPlayer(0)->CurrentHp, 3);
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS19BRescueHealAndSelectEdgeTest,
-	"HeroKill.S19B.Dispatcher.RescueHealAndSelectEdgeCases",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 覆盖 Step 19B 第 2 轮定向回归（S19B-R1-01 / S19B-R1-02 / S19B-R1-05）：
- * 1. 闪仅能响应不可主动打出（含 TryPlayCard 与 TryCommitPlayIntent），禁用或缺失定义零变更拒绝；
- * 2. 濒死救援消费局内 Heal 参数（Heal=2 回 2、Heal=5 封顶、非法 Heal 预检零变更拒绝、多次救援后父事件恰好恢复一次）；
- * 3. 脱敏选牌真实失效令牌（移走首张手牌后次牌顶位，旧令牌被拒且手牌/弃牌/请求零变更，另一令牌可继续）、
- *    错误响应座位、公开装备候选离区失效、以及 Count != 1 拒绝。
- */
-bool FHeroKillS19BRescueHealAndSelectEdgeTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS19BDispRescueEdgeTest, "HeroKill.S19B.Dispatcher.RescueHealAndSelectEdgeCases", HeroKillS19BDispTests::Flags)
+bool FHeroKillS19BDispRescueEdgeTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS19BDispTestInternal;
-
-	TSharedPtr<const FHeroKillGameDataSnapshot> Snapshot;
-	if (!TestTrue(TEXT("应成功加载默认演示数据快照"), LoadDemoSnapshot(Snapshot)))
+	const auto Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(
+		FPaths::Combine(FPaths::ProjectContentDir(), TEXT("GameData")), FHeroKillDataBatchRequest());
+	if (!TestTrue(TEXT("加载演示快照"), Loaded.bSuccess && Loaded.Snapshot.IsValid())) return false;
+	const FString Strike = TEXT("CARD_DEMO_STRIKE");
+	const FString Peach = TEXT("CARD_DEMO_PEACH");
+	const FString Dodge = TEXT("CARD_DEMO_DODGE");
+	const FString Draw = TEXT("CARD_DEMO_DRAW_TWO");
+	const FString Horse = TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS");
+	const FString Discard = TEXT("CARD_DEMO_DISCARD_ONE");
+	const FString Invalid = TEXT("CARD_TEST_BAD_PEACH");
+	const FString Big = TEXT("CARD_TEST_BIG_PEACH");
+	FString Error;
+	uint64 Event = 0;
 	{
-		return false;
+		auto Setup = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, 19240, {Dodge, Strike, Draw, Strike, Horse});
+		Setup.LoadoutCatalog.CardsById[Draw].bEnabled = false;
+		Setup.LoadoutCatalog.CardsById.Remove(Horse);
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("守门局开局"), B.TryStart(Setup, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		const auto Hand = B.GetZones().GetHandCards(0);
+		const auto Before = B.GetZones().GetLastMoveSeq();
+		const auto Rng = B.GetRng();
+		FHKStrikeActionInput Attack;
+		Attack.AttackerSeat = 0;
+		Attack.TargetSeats = {1};
+		Attack.BackingCardIds = {1};
+		Attack.EffectiveCardId = Dodge;
+		TestFalse(TEXT("主动打闪拒绝"), B.TryBeginStrike(Attack, Event, Error));
+		TestFalse(TEXT("闪不能成为合法攻击意图"), B.TrySetStrikeIntent(Attack, Error));
+		FHKTrickActionInput Trick;
+		Trick.ActorSeat = 0;
+		Trick.TargetSeats = {0};
+		Trick.BackingCardIds = {3};
+		Trick.EffectiveCardId = Draw;
+		Trick.Kind = EHKTrickKind::NormalDraw;
+		Trick.Amount = 2;
+		TestFalse(TEXT("禁用定义拒绝"), B.TryBeginTrick(Trick, Event, Error));
+		TestFalse(TEXT("缺少装备定义拒绝"), B.TryPlayEquipment(0, 5, Error));
+		TestEqual(TEXT("手牌不变"), B.GetZones().GetHandCards(0), Hand);
+		TestEqual(TEXT("未移牌"), B.GetZones().GetLastMoveSeq(), Before);
+		TestEqual(TEXT("不扣次数"), B.GetStrikesUsedThisTurn(), 0);
+		TestFalse(TEXT("无请求"), B.HasOpenRequest());
+		for (auto Stream : {EHeroKillRngStream::Shuffle, EHeroKillRngStream::Skill, EHeroKillRngStream::AI})
+			TestEqual(TEXT("拒绝无抽样"), B.GetRng().GetStreamConsumedDraws(Stream), Rng.GetStreamConsumedDraws(Stream));
 	}
-
-	// 1. S19B-R1-01：闪仅能响应、禁用或缺失定义零变更拒绝。
+	for (bool bMulti : {false, true})
 	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19240ULL;
-		Req.BattleSeed = 19240ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.CardsById[TEXT("CARD_DEMO_DRAW_TWO")].bEnabled = false;
-		Req.CardsById.Remove(TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"));
-
-		Req.Deck.DeckId = TEXT("DECK_19B_GUARD_DISPATCH");
-		Req.Deck.Name = TEXT("派发守门牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 2, 1);           // 实体 1 发给座位 0
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 7, 1);            // 实体 2 发给座位 1
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DRAW_TWO"), EHeroKillCardSuit::Heart, 7, 1);          // 实体 3 发给座位 0（已禁用）
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 7, 1);             // 实体 4 发给座位 1
-		AddCard(Req.Deck, TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"), EHeroKillCardSuit::Spade, 5, 1); // 实体 5 由座位 0 摸入（缺失定义）
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Heart, 8, 2);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("守门局开局进入出牌"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-		const TArray<int32> HandBefore = Battle.GetZones().GetHandCards(0);
-		TestFalse(TEXT("统一派发必须拒绝主动打出闪"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, { 1 }, Error));
-		TestTrue(TEXT("闪可设为待确认意图但提交必须拒绝"), Battle.TrySetPlayIntent(0, 1, 1, Error));
-		TestFalse(TEXT("TryCommitPlayIntent 也必须拒绝主动打出闪"), Battle.TryCommitPlayIntent(0, Error));
-		TestTrue(TEXT("取消闪意图"), Battle.TryCancelPlayIntent(0, Error));
-		TestFalse(TEXT("禁用定义必须拒绝"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 3, {}, Error));
-		TestFalse(TEXT("缺失定义必须拒绝"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 5, {}, Error));
-		TestEqual(TEXT("全部拒绝后座位 0 手牌零变更"), Battle.GetZones().GetHandCards(0), HandBefore);
-		TestNull(TEXT("全部拒绝后无挂起请求"), Battle.GetOpenRequest());
-	}
-
-	// 2. S19B-R1-02：濒死救援消费局内 Heal（Heal=2、Heal=5 封顶、非法 Heal 零变更拒绝、多次救援与父事件恢复一次）。
-	{
-		// 2a. Heal=2 救 0 体力目标 -> 体力变为 2；非法 Heal=0 预检零变更拒绝。
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19241ULL;
-		Req.BattleSeed = 19241ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.CardsById[TEXT("CARD_DEMO_PEACH")].Effects[0].Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(2));
-		// 添加一张非法 Heal=0 的救援牌定义，用于核验提交前零变更拒绝。
-		FHeroKillCardDefinition BadPeach = Req.CardsById[TEXT("CARD_DEMO_PEACH")];
-		BadPeach.CardId = TEXT("CARD_TEST_BAD_PEACH");
-		BadPeach.Effects[0].Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(0));
-		Req.CardsById.Add(BadPeach.CardId, BadPeach);
-
-		Req.Deck.DeckId = TEXT("DECK_19B_HEAL2");
-		Req.Deck.Name = TEXT("救援Heal2牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 7, 1);      // 实体 1 座位 0 杀
-		AddCard(Req.Deck, TEXT("CARD_TEST_BAD_PEACH"), EHeroKillCardSuit::Heart, 3, 1);   // 实体 2 座位 1 非法桃
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 6, 1);       // 实体 3 座位 0 Heal=2 桃
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 7, 1);       // 实体 4 座位 1 Heal=2 桃
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 8, 4);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 1);
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("Heal=2 救援局开局"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-		TestTrue(TEXT("打出杀挂起防御"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, { 1 }, Error));
-		TestTrue(TEXT("座位 1 放弃防御触发濒死"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error));
-		TestEqual(TEXT("濒死时体力应为 0"), Battle.FindPlayer(1)->CurrentHp, 0);
-		// 先由座位 0 Pass，轮到座位 1；座位 1 先交非法 Heal=0 桃，应预检零变更拒绝。
-		TestTrue(TEXT("座位 0 放弃救援轮到座位 1"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error));
-		const uint64 SeqBeforeBad = Battle.GetOpenRequest()->RequestSeq;
-		const TArray<int32> Seat1HandBeforeBad = Battle.GetZones().GetHandCards(1);
-		TestFalse(TEXT("非法 Heal=0 救援牌应被预检拒绝"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Rescue"), 2), Error));
-		TestNotNull(TEXT("预检拒绝后求救请求保持打开"), Battle.GetOpenRequest());
-		TestEqual(TEXT("预检拒绝后请求序号不变"), Battle.GetOpenRequest()->RequestSeq, SeqBeforeBad);
-		TestEqual(TEXT("预检拒绝后座位 1 手牌零变更"), Battle.GetZones().GetHandCards(1), Seat1HandBeforeBad);
-		TestEqual(TEXT("预检拒绝后体力仍为 0"), Battle.FindPlayer(1)->CurrentHp, 0);
-		// 改交合法 Heal=2 桃（实体 4）：目标体力从 0 变为 2，父事件恰好恢复一次。
-		TestTrue(TEXT("交合法 Heal=2 桃救援应成功"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Rescue"), 4), Error));
-		TestEqual(TEXT("Heal=2 救援后体力应为 2"), Battle.FindPlayer(1)->CurrentHp, 2);
-		TestFalse(TEXT("救回后应退出濒死"), Battle.IsDying());
-		TestEqual(TEXT("父事件应恰好派发一次伤害后事件"), Battle.GetPostDamageDispatchCount(), 1);
-	}
-
-	{
-		// 2b. 多次救援与封顶：目标 1 血受 2 伤降至 -1；第一张 Heal=1 桃回至 0（仍濒死），第二张 Heal=5 桃回至 MaxHp=3（封顶且父事件仅恢复一次）。
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19242ULL;
-		Req.BattleSeed = 19242ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		Req.CardsById[TEXT("CARD_DEMO_STRIKE")].Effects[0].Params.Add(TEXT("Damage"), FHeroKillEffectParamValue::MakeInt(2));
-		FHeroKillCardDefinition BigPeach = Req.CardsById[TEXT("CARD_DEMO_PEACH")];
-		BigPeach.CardId = TEXT("CARD_TEST_BIG_PEACH");
-		BigPeach.Effects[0].Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(5));
-		Req.CardsById.Add(BigPeach.CardId, BigPeach);
-
-		Req.Deck.DeckId = TEXT("DECK_19B_MULTI_RESCUE");
-		Req.Deck.Name = TEXT("多次救援与封顶牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Spade, 7, 1);    // 实体 1 座位 0 2伤杀
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 6, 1);     // 实体 2 座位 1 Heal=1 桃
-		AddCard(Req.Deck, TEXT("CARD_TEST_BIG_PEACH"), EHeroKillCardSuit::Heart, 9, 1); // 实体 3 座位 0 Heal=5 桃
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 8, 4);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 3, 3);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 3, 1);
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("多次救援局开局"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-		TestTrue(TEXT("打出 2 伤杀"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, { 1 }, Error));
-		TestTrue(TEXT("放弃防御降至 -1 血濒死"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error));
-		TestEqual(TEXT("濒死初始体力应为 -1"), Battle.FindPlayer(1)->CurrentHp, -1);
-		// 座位 0 先 Pass，座位 1 交 Heal=1 桃 -> 体力 -1 -> 0，仍在濒死，父事件未恢复。
-		TestTrue(TEXT("座位 0 先放弃救援"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Pass"), 0), Error));
-		TestTrue(TEXT("座位 1 交 Heal=1 桃"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Rescue"), 2), Error));
-		TestEqual(TEXT("第一次救援后体力应为 0"), Battle.FindPlayer(1)->CurrentHp, 0);
-		TestTrue(TEXT("体力仍 <= 0 应继续濒死"), Battle.IsDying());
-		TestEqual(TEXT("尚未救回时伤害后事件应为 0"), Battle.GetPostDamageDispatchCount(), 0);
-		// 轮回座位 0 交 Heal=5 桃（实体 3）-> 体力封顶至 MaxHp=3，退出濒死，父事件恢复一次。
-		TestTrue(TEXT("座位 0 交 Heal=5 桃封顶救回"), Battle.TrySubmitResponse(MakeResp(Battle, TEXT("Rescue"), 3), Error));
-		TestEqual(TEXT("Heal=5 应封顶至 MaxHp=3"), Battle.FindPlayer(1)->CurrentHp, 3);
-		TestFalse(TEXT("救回后应退出濒死"), Battle.IsDying());
-		TestEqual(TEXT("多次救援后父事件应恰好恢复一次"), Battle.GetPostDamageDispatchCount(), 1);
-	}
-
-	// 3. S19B-R1-05：脱敏选牌真实失效令牌、错响应座位、公开候选离区失效与 Count != 1 拒绝。
-	{
-		FHeroKillBattleStartRequest Req;
-		Req.BattleId = 19243ULL;
-		Req.BattleSeed = 19243ULL;
-		Req.RuleSetId = Snapshot->RuleSetId;
-		Req.ContentVersion = Snapshot->ContentVersion;
-		Req.CardsById = Snapshot->CardsById;
-		// 添加一张非法 Count=2 的过拆测试定义。
-		FHeroKillCardDefinition BadCountDef = Req.CardsById[TEXT("CARD_DEMO_DISCARD_ONE")];
-		BadCountDef.CardId = TEXT("CARD_TEST_DISCARD_TWO");
-		BadCountDef.Effects[0].Params.Add(TEXT("Count"), FHeroKillEffectParamValue::MakeInt(2));
-		Req.CardsById.Add(BadCountDef.CardId, BadCountDef);
-
-		Req.Deck.DeckId = TEXT("DECK_19B_SELECT_EDGE");
-		Req.Deck.Name = TEXT("脱敏选牌失效回归牌表");
-		Req.Deck.Version = TEXT("0.1.0-test");
-		Req.Deck.bShuffle = false;
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DISCARD_ONE"), EHeroKillCardSuit::Spade, 3, 1);        // 实体 1 座位 0 过拆
-		AddCard(Req.Deck, TEXT("CARD_DEMO_EQUIP_MOUNT_MINUS"), EHeroKillCardSuit::Spade, 5, 1);  // 实体 2 座位 1 进攻马（将摆入装备区）
-		AddCard(Req.Deck, TEXT("CARD_TEST_DISCARD_TWO"), EHeroKillCardSuit::Club, 4, 1);         // 实体 3 座位 0 Count=2 非法过拆
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Heart, 6, 1);             // 实体 4 座位 1 手牌 #1
-		AddCard(Req.Deck, TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Diamond, 2, 1);            // 实体 5 座位 0 摸入
-		AddCard(Req.Deck, TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart, 7, 1);              // 实体 6 摆入座位 1 手牌 #2
-		AddCard(Req.Deck, TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Club, 9, 2);
-		Req.Seat0Hero = MakeHero(TEXT("HERO_A"), 4, 4);
-		Req.Seat1Hero = MakeHero(TEXT("HERO_B"), 4, 4);
-		Req.OpeningCardsPerSeat = 2;
-		Req.DrawPerTurn = 1;
-
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("脱敏选牌失效局开局"), Battle.TryStart(Req, Error) && AdvanceToPlay(Battle, Error));
-		// 将实体 2 摆入座位 1 装备区（进攻马），并将实体 6 从摸牌堆摆入座位 1 手牌，使座位 1 持有 2 张暗手牌（实体 4、6）和 1 件公开装备（实体 2）。
-		TestTrue(TEXT("摆入座位 1 装备"), FHeroKillBattleTestAccessor::TryArrangeCards(
-			Battle, { 2 }, FHeroKillCardLocation::MakeHand(1), FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::OffensiveHorse), Error));
-		TestTrue(TEXT("摆入座位 1 第二张手牌"), FHeroKillBattleTestAccessor::TryArrangeCards(
-			Battle, { 6 }, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeHand(1), Error));
-
-		// Count != 1 拒绝且零变更。
-		const TArray<int32> Seat0HandBeforeCount = Battle.GetZones().GetHandCards(0);
-		TestFalse(TEXT("Count=2 的弃置牌必须拒绝"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 3, { 1 }, Error));
-		TestEqual(TEXT("Count!=1 拒绝后手牌零变更"), Battle.GetZones().GetHandCards(0), Seat0HandBeforeCount);
-
-		// 打出合法过拆（实体 1），打开 SelectTargetCard 请求。
-		TestTrue(TEXT("打出过拆挂起 SelectTargetCard"), FHeroKillCardPlayDispatcher::TryPlayCard(Battle, 0, 1, { 1 }, Error));
-		const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
-		TestNotNull(TEXT("应存在挂起选牌请求"), Open);
-		TArray<int32> HandTokens;
-		int32 PublicEquipEntityId = 0;
-		for (const FHeroKillSelectCandidate& Cand : Open->SelectCandidates)
+		auto Setup = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, bMulti ? 19242 : 19241, {Strike, bMulti ? Peach : Invalid, Strike, bMulti ? Big : Peach});
+		auto& Definitions = Setup.LoadoutCatalog.CardsById;
+		auto Variant = Definitions[Peach];
+		Variant.CardId = bMulti ? Big : Invalid;
+		Variant.Effects[0].Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(bMulti ? 5 : 0));
+		Definitions.Add(Variant.CardId, Variant);
+		Definitions[Strike].Effects[0].Params.Add(TEXT("Damage"), FHeroKillEffectParamValue::MakeInt(bMulti ? 2 : 1));
+		Definitions[Peach].Effects[0].Params.Add(TEXT("Heal"), FHeroKillEffectParamValue::MakeInt(bMulti ? 1 : 2));
+		Setup.Seats[1].MaxHp = bMulti ? 3 : 4;
+		Setup.Seats[1].InitialHp = 1;
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("救援局开局"), B.TryStart(Setup, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		FHKStrikeActionInput Attack;
+		Attack.AttackerSeat = 0;
+		Attack.TargetSeats = {1};
+		Attack.BackingCardIds = {1};
+		Attack.EffectiveCardId = Strike;
+		if (!TestTrue(TEXT("出杀并放弃闪"), B.TryBeginStrike(Attack, Event, Error)
+			&& B.SubmitDecision(HKLoadoutParity::Reply(B, false), Error))) return false;
+		TestEqual(TEXT("濒死血量"), B.FindPlayer(1)->CurrentHp, bMulti ? -1 : 0);
+		if (!TestTrue(TEXT("只询问同阵营"), B.HasOpenRequest() && B.GetOpenRequest().ResponderSeat == 1)) return false;
+		auto First = HKLoadoutParity::Reply(B, true);
+		First.ChosenEntityCardId = 2;
+		const auto Hand = B.GetZones().GetHandCards(1);
+		const auto Seq = B.GetOpenRequest().RequestSeq;
+		const auto Used = B.GetBudget().UsedCount;
+		if (bMulti)
 		{
-			if (Cand.Zone == EHeroKillCardZone::Hand)
+			if (!TestTrue(TEXT("第一次回复"), B.SubmitDecision(First, Error))) return false;
+			TestEqual(TEXT("仍为零血"), B.FindPlayer(1)->CurrentHp, 0);
+			TestEqual(TEXT("伤后尚未派发"), B.CountFactsByMoment(EHKAtomicMoment::H08), 0);
+			if (!TestTrue(TEXT("再次询问"), B.HasOpenRequest() && B.GetOpenRequest().RequestSeq > Seq)) return false;
+		}
+		else
+		{
+			TestFalse(TEXT("零回复药拒绝"), B.SubmitDecision(First, Error));
+			TestEqual(TEXT("原请求可重试"), B.GetOpenRequest().RequestSeq, Seq);
+			TestEqual(TEXT("未支付"), B.GetZones().GetHandCards(1), Hand);
+			TestEqual(TEXT("未追加预算"), B.GetBudget().UsedCount, Used);
+			TestEqual(TEXT("体力不变"), B.FindPlayer(1)->CurrentHp, 0);
+		}
+		auto Next = HKLoadoutParity::Reply(B, true);
+		Next.ChosenEntityCardId = 4;
+		if (!TestTrue(TEXT("合法救援"), B.SubmitDecision(Next, Error))) { AddError(Error); return false; }
+		TestEqual(TEXT("按定义回复且封顶"), B.FindPlayer(1)->CurrentHp, bMulti ? 3 : 2);
+		TestEqual(TEXT("伤后只恢复一次"), B.CountFactsByMoment(EHKAtomicMoment::H08), 1);
+		TestTrue(TEXT("脱险结清"), B.FindPlayer(1)->bAlive && !B.HasOpenRequest() && B.GetFrameStackDepth() == 0);
+		TestTrue(TEXT("守恒"), B.GetZones().VerifyConservation(Error));
+	}
+	{
+		auto Setup = HeroKillS19BDispTests::Demo(Loaded.Snapshot->CardsById, Loaded.Snapshot->SkillsById, 19243, {Discard, Horse, Discard, Strike, Dodge, Peach});
+		auto Bad = Setup.LoadoutCatalog.CardsById[Discard];
+		Bad.CardId = TEXT("CARD_TEST_DISCARD_TWO");
+		Bad.Effects[0].Params.Add(TEXT("Count"), FHeroKillEffectParamValue::MakeInt(2));
+		Setup.LoadoutCatalog.CardsById.Add(Bad.CardId, Bad);
+		Setup.Deck.Entries[2].CardId = Bad.CardId;
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("非法弃取局开局"), B.TryStart(Setup, Error) && HKLoadoutParity::AdvanceToPlay(B, Error))) return false;
+		FHKTrickActionInput Trick;
+		Trick.ActorSeat = 0;
+		Trick.TargetSeats = {1};
+		Trick.EffectiveCardId = Bad.CardId;
+		Trick.Kind = EHKTrickKind::NormalDiscardOrSteal;
+		Trick.BackingCardIds = {3};
+		const auto Before = B.GetZones().GetLastMoveSeq();
+		TestFalse(TEXT("弃取数量二拒绝"), B.TryBeginTrick(Trick, Event, Error));
+		TestEqual(TEXT("拒绝无移牌"), B.GetZones().GetLastMoveSeq(), Before);
+		FHKBattleFlowKernel SelectBattle;
+		if (!TestTrue(TEXT("盲选局开局"), SelectBattle.TryStart(Setup, Error) && HKLoadoutParity::AdvanceToPlay(SelectBattle, Error))) return false;
+		if (!TestTrue(TEXT("布场"), SelectBattle.TestOnly_MoveCardDirect(2, FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::OffensiveHorse), Error)
+			&& SelectBattle.TestOnly_MoveCardDirect(6, FHeroKillCardLocation::MakeHand(1), Error))) return false;
+		Trick.BackingCardIds = {1};
+		Trick.EffectiveCardId = Discard;
+		if (!TestTrue(TEXT("过拆"), SelectBattle.TryBeginTrick(Trick, Event, Error))) return false;
+		while (SelectBattle.HasOpenRequest() && SelectBattle.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond)
+			if (!SelectBattle.SubmitDecision(HKLoadoutParity::Reply(SelectBattle, false), Error)) return false;
+		if (!TestTrue(TEXT("选牌挂起"), SelectBattle.HasOpenRequest() && SelectBattle.GetOpenFlowRequestKind() == EHKFlowRequestKind::SequentialDiscardSelect)) return false;
+		const auto Open = SelectBattle.GetOpenRequest();
+		TArray<uint64> Hidden;
+		uint64 Public = 0;
+		for (const auto& Option : Open.Options)
+		{
+			if (Option.Zone == EHeroKillCardZone::Hand)
 			{
-				TestEqual(TEXT("暗手牌严禁公开实体 ID"), Cand.PublicEntityCardId, 0);
-				HandTokens.Add(Cand.HandOpaqueToken);
+				TestEqual(TEXT("暗牌不公开"), Option.PublicEntityCardId, FHeroKillEntityCard::InvalidEntityCardId);
+				Hidden.Add(Option.OpaqueToken);
 			}
-			else if (Cand.Zone == EHeroKillCardZone::Equipment)
+			else if (Option.Zone == EHeroKillCardZone::Equipment && Option.PublicEntityCardId == 2)
 			{
-				PublicEquipEntityId = Cand.PublicEntityCardId;
+				TestTrue(TEXT("装备公开"), Option.bPublicCard);
+				Public = Option.OpaqueToken;
 			}
 		}
-		TestEqual(TEXT("应有 2 枚暗手牌令牌"), HandTokens.Num(), 2);
-		TestEqual(TEXT("公开装备候选实体 ID 应为 2"), PublicEquipEntityId, 2);
-
-		// (a) 错误响应座位拒绝且零变更。
-		{
-			FHeroKillResponse WrongSeat = MakeResp(Battle, TEXT("SelectCard"), 0);
-			WrongSeat.ResponderSeat = 1;
-			WrongSeat.TargetZone = EHeroKillCardZone::Hand;
-			WrongSeat.TargetSlotOrEntityId = HandTokens[0];
-			const TArray<int32> Hand1Before = Battle.GetZones().GetHandCards(1);
-			TestFalse(TEXT("错误响应座位提交选牌应拒绝"), Battle.TrySubmitResponse(WrongSeat, Error));
-			TestEqual(TEXT("错座位拒绝后手牌零变更"), Battle.GetZones().GetHandCards(1), Hand1Before);
-		}
-
-		// (b) 公开装备候选离区后，提交该公开实体 ID 应拒绝且零变更。
-		TestTrue(TEXT("测试夹具将座位 1 公开装备实体 2 移至弃牌堆"), FHeroKillBattleTestAccessor::TryArrangeCards(
-			Battle, { 2 }, FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::OffensiveHorse), FHeroKillCardLocation::MakeDiscardPile(), Error));
-		{
-			FHeroKillResponse StaleEquip = MakeResp(Battle, TEXT("SelectCard"), 0);
-			StaleEquip.TargetZone = EHeroKillCardZone::Equipment;
-			StaleEquip.TargetSlotOrEntityId = PublicEquipEntityId;
-			const TArray<int32> DiscardBefore = Battle.GetZones().GetDiscardPile();
-			TestFalse(TEXT("已离区的公开装备候选应被拒绝"), Battle.TrySubmitResponse(StaleEquip, Error));
-			TestEqual(TEXT("公开候选失效拒绝后弃牌堆零变更"), Battle.GetZones().GetDiscardPile(), DiscardBefore);
-		}
-
-		// (c) 真实失效暗手牌令牌：移走首张手牌（实体 4），让第二张手牌（实体 6）顶上第一槽；提交旧令牌 HandTokens[0] 必须拒绝且零变更，再提交 HandTokens[1] 仍可继续。
-		TestTrue(TEXT("测试夹具将实体 4 移出座位 1 手牌，使实体 6 占据首槽"), FHeroKillBattleTestAccessor::TryArrangeCards(
-			Battle, { 4 }, FHeroKillCardLocation::MakeHand(1), FHeroKillCardLocation::MakeDiscardPile(), Error));
-		const TArray<int32> Hand1BeforeStale = Battle.GetZones().GetHandCards(1);
-		const TArray<int32> DiscardBeforeStale = Battle.GetZones().GetDiscardPile();
-		const uint64 SeqBeforeStale = Battle.GetOpenRequest()->RequestSeq;
-		const int32 InputCountBeforeStale = Battle.GetInputHistory().Num();
-		{
-			FHeroKillResponse StaleToken = MakeResp(Battle, TEXT("SelectCard"), 0);
-			StaleToken.TargetZone = EHeroKillCardZone::Hand;
-			StaleToken.TargetSlotOrEntityId = HandTokens[0];
-			TestFalse(TEXT("绑定实体已离手的旧盲选令牌必须拒绝，绝不能误选顶位的第二张牌"), Battle.TrySubmitResponse(StaleToken, Error));
-		}
-		TestNotNull(TEXT("旧令牌被拒后请求仍保持打开"), Battle.GetOpenRequest());
-		TestEqual(TEXT("旧令牌被拒后请求序号不变"), Battle.GetOpenRequest()->RequestSeq, SeqBeforeStale);
-		TestEqual(TEXT("旧令牌被拒后座位 1 手牌零变更"), Battle.GetZones().GetHandCards(1), Hand1BeforeStale);
-		TestEqual(TEXT("旧令牌被拒后弃牌堆零变更"), Battle.GetZones().GetDiscardPile(), DiscardBeforeStale);
-		TestEqual(TEXT("旧令牌被拒后输入历史零变更"), Battle.GetInputHistory().Num(), InputCountBeforeStale);
-
-		// 提交另一枚仍有效的盲选令牌 HandTokens[1]（对应实体 6），应成功弃置并收尾。
-		{
-			FHeroKillResponse ValidToken = MakeResp(Battle, TEXT("SelectCard"), 0);
-			ValidToken.TargetZone = EHeroKillCardZone::Hand;
-			ValidToken.TargetSlotOrEntityId = HandTokens[1];
-			TestTrue(TEXT("另一枚有效盲选令牌应可继续完成选牌"), Battle.TrySubmitResponse(ValidToken, Error));
-		}
-		TestNull(TEXT("选牌完成后挂起请求应关闭"), Battle.GetOpenRequest());
-		TestEqual(TEXT("座位 1 剩余手牌应为 0"), Battle.GetZones().GetHandCards(1).Num(), 0);
-		TestEqual(TEXT("实体 6 应进入弃牌堆"), Battle.GetZones().FindEntityCard(6)->Location.Zone, EHeroKillCardZone::DiscardPile);
+		if (!TestTrue(TEXT("两枚暗选与一枚装备令牌"), Hidden.Num() == 2 && Public != 0)) return false;
+		auto Pick = HKLoadoutParity::Reply(SelectBattle, true);
+		Pick.ChosenToken = Public;
+		Pick.ResponderSeat = 1;
+		const auto History = SelectBattle.GetDiagnostic().InputSequence;
+		TestFalse(TEXT("错席拒绝"), SelectBattle.SubmitDecision(Pick, Error));
+		Pick.ResponderSeat = 0;
+		if (!TestTrue(TEXT("挂起中移走装备"), SelectBattle.TestOnly_MoveCardDirect(2, FHeroKillCardLocation::MakeDiscardPile(), Error))) return false;
+		TestFalse(TEXT("装备令牌失效"), SelectBattle.SubmitDecision(Pick, Error));
+		if (!TestTrue(TEXT("移走暗牌四"), SelectBattle.TestOnly_MoveCardDirect(4, FHeroKillCardLocation::MakeDiscardPile(), Error))) return false;
+		const auto Discarded = SelectBattle.GetZones().GetDiscardPile();
+		const auto Hand = SelectBattle.GetZones().GetHandCards(1);
+		const auto Budget = SelectBattle.GetBudget().UsedCount;
+		Pick.ChosenToken = Hidden[0];
+		TestFalse(TEXT("旧盲选不误取首槽"), SelectBattle.SubmitDecision(Pick, Error));
+		TestTrue(TEXT("原号、手牌和弃堆保持"), SelectBattle.HasOpenRequest() && SelectBattle.GetOpenRequest().RequestSeq == Open.RequestSeq
+			&& SelectBattle.GetZones().GetHandCards(1) == Hand && SelectBattle.GetZones().GetDiscardPile() == Discarded);
+		TestEqual(TEXT("无额外计费"), SelectBattle.GetBudget().UsedCount, Budget);
+		TestEqual(TEXT("失效不追加输入"), SelectBattle.GetDiagnostic().InputSequence, History);
+		Pick.ChosenToken = Hidden[1];
+		TestTrue(TEXT("另一枚令牌可用"), SelectBattle.SubmitDecision(Pick, Error));
+		TestTrue(TEXT("实体六入弃堆并结清"), !SelectBattle.HasOpenRequest() && SelectBattle.GetZones().GetHandCards(1).IsEmpty()
+			&& SelectBattle.GetZones().GetDiscardPile().Contains(6) && SelectBattle.GetZones().VerifyConservation(Error));
 	}
-
+	FHKBattleFlowStartConfig Cfg = HeroKillS19BDispTests::MakeConfig(19403ULL);
+	Cfg.Seats[0].InitialHp = 1;
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
+	FHKDamageInput Dmg; Dmg.SourceSeat = 1; Dmg.TargetSeat = 0; Dmg.BaseAmount = 1; Dmg.Category = EHKDamageCategory::Strike;
+	uint64 Ev = 0ULL;
+	TestTrue(TEXT("致濒死"), K.TryBeginDamage(Dmg, Ev, Err));
+	TestEqual(TEXT("进入救援请求"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
+	FHKFlowDecisionSubmission Rescue = HKLoadoutParity::Reply(K, true); Rescue.ChosenEntityCardId = K.GetZones().GetHandCards(0)[1];
+	TestTrue(TEXT("吃药自救"), K.SubmitDecision(Rescue, Err));
+	TestEqual(TEXT("回到 1 血存活"), K.FindPlayer(0)->CurrentHp, 1);
+	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

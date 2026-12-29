@@ -297,6 +297,28 @@ bool FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 
 		OutError = TEXT("回复目标非法或点数非正");
 		return false;
 	}
+	FHKFactParticipants P;
+	P.ActorSeat = P.AffectedSeat = P.FinalDamagedSeat = TargetSeat;
+	const int32 Depth = FrameStack.Num();
+	if (!PublishSingleFact(EHKAtomicMoment::H14, EHKUnitKind::PerOpportunity, NextFactId, P, Amount,
+		ReasonTag, ParentEventId, 0, 0, true, true, OutError)) return false;
+	if (FrameStack.Num() > Depth)
+	{
+		const auto& Top = FrameStack.Last();
+		auto* Window = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration);
+		Window->ResumeAfterWindow = [TargetSeat, Amount, ReasonTag, ParentEventId](FHKBattleFlowKernel& Battle, FString& Error)
+		{
+			int32 Actual = 0;
+			if (!Battle.IsSeatAlive(TargetSeat) || Battle.Players[TargetSeat].CurrentHp >= Battle.Players[TargetSeat].MaxHp) return true;
+			return Battle.CommitRecovery(TargetSeat, Amount, ReasonTag, ParentEventId, Actual, Error);
+		};
+		return true;
+	}
+	return CommitRecovery(TargetSeat, Amount, ReasonTag, ParentEventId, OutActualRecovered, OutError);
+}
+
+bool FHKBattleFlowKernel::CommitRecovery(int32 TargetSeat, int32 Amount, const FString& ReasonTag, uint64 ParentEventId, int32& OutActualRecovered, FString& OutError)
+{
 	FHeroKillPlayerState& Pl = Players[TargetSeat];
 	if (Pl.CurrentHp >= Pl.MaxHp)
 	{
@@ -326,7 +348,9 @@ bool FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 
 	P.ActorSeat = TargetSeat;
 	P.AffectedSeat = TargetSeat;
 	P.FinalDamagedSeat = TargetSeat;
-	return PublishSingleFact(EHKAtomicMoment::H15, EHKUnitKind::PerOpportunity, 0ULL, P, Actual, ReasonTag, ParentEventId, 0ULL, 0ULL, true, true, OutError, bNeedWin);
+	const bool bIndependent = ParentEventId == CurrentRootEventId && FrameStack.IsEmpty();
+	return PublishSingleFact(EHKAtomicMoment::H15, EHKUnitKind::PerOpportunity, 0ULL, P, Actual, ReasonTag,
+		bIndependent ? 0ULL : ParentEventId, bIndependent ? CurrentRootEventId : 0ULL, 0ULL, true, true, OutError, bNeedWin);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -356,30 +380,8 @@ bool FHKBattleFlowKernel::TryRecoverHp(int32 TargetSeat, int32 Amount, const FSt
 	{
 		return false;
 	}
-	FHKFactParticipants H15P;
-	H15P.ActorSeat = TargetSeat; H15P.AffectedSeat = TargetSeat; H15P.FinalDamagedSeat = TargetSeat;
-	const int32 ActualPreview = FMath::Min(Amount, Players[TargetSeat].MaxHp - Players[TargetSeat].CurrentHp);
-	FHKAtomicFactRecord H15Draft;
-	H15Draft.BattleId = BattleId; H15Draft.RootEventId = CurrentRootEventId; H15Draft.ParentEventId = 0ULL;
-	H15Draft.EventId = CurrentRootEventId; H15Draft.CommitSeq = NextCommitSeq; H15Draft.FactId = NextFactId;
-	H15Draft.Moment = EHKAtomicMoment::H15; H15Draft.UnitKind = EHKUnitKind::PerOpportunity;
-	H15Draft.Participants = H15P; H15Draft.Participants.TurnOwnerSeat = TurnOwnerSeat; H15Draft.Amount = ActualPreview; H15Draft.ReasonTag = ReasonTag;
-	FHKAtomicFactRecord H15Preview; FString H15PreviewErr;
-	const bool bNeedWin = FHKAtomicFactBuilder::TryBuildBusinessFact(H15Draft, H15Preview, H15PreviewErr)
-		&& HasAnyExecutableListenerForProjections({ H15Preview });
-	const int32 TotalSlots = 1 + (bNeedWin ? 1 : 0);
-	if (!TryReserveBudgetSlots(TotalSlots, TEXT("RecoverHpRootAndH15Window"), OutError))
-	{
-		return false;
-	}
-	ConsumeReservedBudgetSlots(1);
-	Players[TargetSeat].CurrentHp += ActualPreview;
-	OutActualRecovered = ActualPreview;
-	bAnyProgressThisRound = true;
-	if (!PublishSingleFact(EHKAtomicMoment::H15, EHKUnitKind::PerOpportunity, 0ULL, H15P, ActualPreview, ReasonTag, 0ULL, CurrentRootEventId, 0ULL, true, true, OutError, bNeedWin))
-	{
-		return false;
-	}
+	if (!TryReserveAndConsumeBudget(1, TEXT("RecoverHpRoot"), OutError)) return false;
+	if (!ExecuteRecoverHpInCurrentRoot(TargetSeat, Amount, ReasonTag, CurrentRootEventId, OutActualRecovered, OutError)) return false;
 	const EHKStepOutcome Adv = Advance();
 	if (Adv == EHKStepOutcome::Faulted)
 	{
@@ -435,6 +437,17 @@ bool FHKBattleFlowKernel::TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, 
 	{
 		return false;
 	}
+	bool bDeferred = false;
+	if (!PublishActionPreflight(EHKAtomicMoment::C02, ActorSeat, ActorSeat, Card->CardId,
+		[ActorSeat, EntityCardId, TargetSeats](FHKBattleFlowKernel& Battle, FString& Error)
+		{
+			return Battle.TryPlayPeachCard(ActorSeat, EntityCardId, TargetSeats, Error);
+		}, bDeferred, OutError)) return false;
+	if (bDeferred)
+	{
+		return true;
+	}
+
 	FHKCardMoveWriteInput MoveIn;
 	MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = CurrentRootEventId; MoveIn.EventId = NextEventId++;
 	MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
@@ -443,6 +456,7 @@ bool FHKBattleFlowKernel::TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, 
 	FHKLogicalCardMeta Meta;
 	Meta.LogicalCardId = MoveIn.EventId; Meta.EffectiveCardId = Card->CardId; Meta.OrderedBackingCardIds = { EntityCardId };
 	MoveIn.LogicalCard = Meta;
+	MoveIn.bActiveCardUse = true;
 	FHeroKillCardMoveItem Item; Item.EntityCardId = EntityCardId; Item.FromLocation = Card->Location; Item.ToLocation = FHeroKillCardLocation::MakeSettlement(MoveIn.EventId);
 	MoveIn.BatchRequest.Items.Add(Item);
 	const uint64 PeachUseEv = MoveIn.EventId;
@@ -465,422 +479,4 @@ bool FHKBattleFlowKernel::TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, 
 		return false;
 	}
 	return true;
-}
-
-EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
-{
-	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
-	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
-	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
-	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
-	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDamageContext* Ctx = DamagePool.Find(PoolIdx, PoolGen);
-	if (!Ctx)
-	{
-		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepDamageFrame"), TEXT("伤害帧池槽已失效或世代不匹配"));
-		return EHKStepOutcome::Faulted;
-	}
-	if (Ctx->bWaitingDecision)
-	{
-		return EHKStepOutcome::WaitingInput;
-	}
-	if (FrameStack[FrameIdx].bHasChildResult)
-	{
-		const int32 ChildVal = FrameStack[FrameIdx].ChildNumericValue;
-		FrameStack[FrameIdx].bHasChildResult = false;
-		if (Ctx->bWaitingRevengeJudge)
-		{
-			Ctx->bWaitingRevengeJudge = false;
-			if (ChildVal != static_cast<int32>(EHKJudgmentOutcome::Matched))
-			{
-				// 复仇判定未成立，直接结束不造伤。
-				return EHKStepOutcome::Completed;
-			}
-			// 复仇判定成立：询问来源二选一（受 1 点独立技能伤害 或 整批弃 2 张手牌）。
-			Ctx->bWaitingRevengeChoice = true;
-			Ctx->bWaitingDecision = true;
-			OpenFlowRequest(FrameEventId, Ctx->RevengeTargetSeat, EHKFlowRequestKind::DamageRevengeChoice, false, TEXT("RevengeChoice"), {});
-			return EHKStepOutcome::WaitingInput;
-		}
-		if (Ctx->bWaitingDying)
-		{
-			Ctx->bWaitingDying = false;
-		}
-	}
-
-	// 复仇前导判定分支：先走真实四步判定，再进入二选一。
-	if (Ctx->bWaitingRevengeJudge)
-	{
-		FHKJudgmentInput JIn;
-		JIn.JudgeSeat = Ctx->RevengeActorSeat;
-		JIn.ReasonTag = TEXT("RevengeJudge");
-		JIn.RequiredColor = EHeroKillCardColor::Red;
-		JIn.ParentEventId = FrameEventId;
-		uint64 JEv = 0ULL;
-		FString JErr;
-		if (!BeginJudgmentInternal(JIn, true, JEv, JErr))
-		{
-			return EHKStepOutcome::Faulted;
-		}
-		return EHKStepOutcome::PushedChild;
-	}
-	if (Ctx->bPrevented)
-	{
-		return EHKStepOutcome::Completed;
-	}
-
-	// Step 0: 防伤与来源修正（只算一次，不因转移重复增伤）
-	if (!Ctx->bSourceBonusApplied)
-	{
-		Ctx->bSourceBonusApplied = true;
-		if (Ctx->Input.bEnablePreventBeforeDamage)
-		{
-			Ctx->bPrevented = true;
-			Ctx->FinalAmount = 0;
-			return EHKStepOutcome::Completed;
-		}
-		Ctx->FinalAmount += Ctx->Input.SourceBonus;
-		if (Ctx->FinalAmount <= 0)
-		{
-			return EHKStepOutcome::Completed;
-		}
-	}
-
-	// Step 0.5: 伤害修正时刻 H02，每笔伤害只发布一次；修正直接作用于本笔伤害，不另发一笔。
-	if (!Ctx->bModifyDispatched)
-	{
-		Ctx->bModifyDispatched = true;
-		FHKFactParticipants ModP;
-		ModP.ActorSeat = Ctx->Input.bExplicitSourceless ? INDEX_NONE : Ctx->Input.SourceSeat;
-		ModP.OriginalSourceSeat = ModP.ActorSeat;
-		ModP.AffectedSeat = Ctx->Input.TargetSeat;
-		ModP.FinalDamagedSeat = Ctx->CurrentTargetSeat;
-		ModP.TurnOwnerSeat = TurnOwnerSeat;
-		ModP.bExplicitSourceless = Ctx->Input.bExplicitSourceless;
-		FString ModErr;
-		if (!PublishSingleFact(EHKAtomicMoment::H02, EHKUnitKind::PerDamageEvent, Ctx->DamageId, ModP, Ctx->FinalAmount,
-			HKVitalityFlowInternal::CategoryToTag(Ctx->Input.Category), FrameParentId, FrameEventId, Ctx->DamageId, true, true, ModErr))
-		{
-			if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DamageModifyH02"), ModErr);
-			return EHKStepOutcome::Faulted;
-		}
-		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-		if (HasPushedChildAbove(FrameIdx, FrameEventId))
-		{
-			return EHKStepOutcome::PushedChild;
-		}
-		Ctx = DamagePool.Find(PoolIdx, PoolGen);
-		if (!Ctx) return EHKStepOutcome::Faulted;
-	}
-	if (!Ctx->bHpCommitted && Ctx->FinalAmount <= 0)
-	{
-		return EHKStepOutcome::Completed;
-	}
-
-	// Step 1: 正数伤害允许按 B87 连续转移（含转回），最终对象不重开闪
-	if (!Ctx->bTransferAsked && Ctx->Input.AllowedTransferTargets.Num() > 0 && IsSeatAlive(Ctx->CurrentTargetSeat))
-	{
-		Ctx->bTransferAsked = true;
-		Ctx->bWaitingDecision = true;
-		OpenFlowRequest(FrameEventId, Ctx->CurrentTargetSeat, EHKFlowRequestKind::DamageTransferChoice, true, TEXT("DamageTransfer"), {});
-		return EHKStepOutcome::WaitingInput;
-	}
-
-	// Step 2: 写前预算预留 + 最终受伤方防御重验 + 唯一生命写点一次性扣血并立即冻结 H07/H08/H09/H10 历史资格与候选列表
-	if (!Ctx->bHpCommitted)
-	{
-		if (!IsSeatAlive(Ctx->CurrentTargetSeat) || Ctx->FinalAmount <= 0)
-		{
-			return EHKStepOutcome::Completed;
-		}
-		if (GetProfile(Ctx->CurrentTargetSeat).bHasFinalDamagePrevent)
-		{
-			Ctx->bPrevented = true;
-			Ctx->FinalAmount = 0;
-			ExecutionLog.Add(FString::Printf(TEXT("FinalTargetDefensePreventedDamage:Seat=%d"), Ctx->CurrentTargetSeat));
-			return EHKStepOutcome::Completed;
-		}
-
-		FHKFactParticipants P;
-		P.ActorSeat = Ctx->Input.bExplicitSourceless ? INDEX_NONE : Ctx->Input.SourceSeat;
-		P.OriginalSourceSeat = Ctx->Input.bExplicitSourceless ? INDEX_NONE : Ctx->Input.SourceSeat;
-		P.AffectedSeat = Ctx->Input.TargetSeat;
-		P.FinalDamagedSeat = Ctx->CurrentTargetSeat;
-		P.TurnOwnerSeat = TurnOwnerSeat;
-		P.bExplicitSourceless = Ctx->Input.bExplicitSourceless;
-
-		TArray<FHKAtomicFactRecord> DraftProjections;
-		FString ProjErr;
-		if (!FHKAtomicFactBuilder::TryBuildMultiPointDamageProjections(
-			BattleId, CurrentRootEventId, FrameParentId, FrameEventId,
-			Ctx->DamageId, NextFactId, P, Ctx->FinalAmount, DraftProjections, ProjErr))
-		{
-			SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DamageProjections"), ProjErr);
-			return EHKStepOutcome::Faulted;
-		}
-		const FString CatTag = HKVitalityFlowInternal::CategoryToTag(Ctx->Input.Category);
-		const uint64 DamageCommitSeq = NextCommitSeq;
-		const bool bCardCausedDamage = (Ctx->Input.Category == EHKDamageCategory::Strike
-			|| Ctx->Input.Category == EHKDamageCategory::Duel
-			|| Ctx->Input.Category == EHKDamageCategory::GroupTrick);
-		for (FHKAtomicFactRecord& Rec : DraftProjections)
-		{
-			Rec.CommitSeq = DamageCommitSeq;
-			Rec.ReasonTag = CatTag;
-			if (Ctx->Input.Category == EHKDamageCategory::DelayedThunder && Ctx->Input.BackingCardIds.Num() == 1)
-			{
-				const auto* Thunder = Zones.FindEntityCard(Ctx->Input.BackingCardIds[0]);
-				if (Thunder && Thunder->Location.Zone == EHeroKillCardZone::Settlement)
-				{
-					Rec.LogicalCardId = Thunder->Location.SettlementEventId;
-				}
-			}
-			else if (bCardCausedDamage && FrameParentId > 0ULL)
-			{
-				// 致伤牌伤害事实显式绑定致伤牌事件号，使伤害后取底牌与按剩余底牌摸牌不依赖结算区是否为空。
-				Rec.LogicalCardId = FrameParentId;
-			}
-		}
-		TArray<TArray<FHKCandidateEntry>> FrozenCandsByProj;
-		bool bHasPostWin = false;
-		FrozenCandsByProj.SetNum(DraftProjections.Num());
-		for (int32 i = 0; i < DraftProjections.Num(); ++i)
-		{
-			CollectFilteredCandidatesForFact(DraftProjections[i], FrozenCandsByProj[i]);
-			if (FrozenCandsByProj[i].Num() > 0)
-			{
-				bHasPostWin = true;
-			}
-		}
-
-		const bool bWillDie = (Players[Ctx->CurrentTargetSeat].CurrentHp - Ctx->FinalAmount <= 0);
-		const int32 NeededSlots = (bWillDie ? 1 : 0) + (bHasPostWin ? 1 : 0);
-		FString ReserveErr;
-		if (NeededSlots > 0 && !TryReserveBudgetSlots(NeededSlots, TEXT("DamageCommitPreReserve"), ReserveErr))
-		{
-			return EHKStepOutcome::Faulted;
-		}
-		Ctx->bHasReservedDying = bWillDie;
-		Ctx->bHasReservedPostWindow = bHasPostWin;
-
-		Ctx->bHpCommitted = true;
-		Ctx->ActualHpLoss = Ctx->FinalAmount;
-		Players[Ctx->CurrentTargetSeat].CurrentHp -= Ctx->ActualHpLoss;
-		bAnyProgressThisRound = true;
-		NextFactId += static_cast<uint64>(DraftProjections.Num());
-		++NextCommitSeq;
-		Ctx->LockedPostDamageProjections = MoveTemp(DraftProjections);
-		Ctx->FrozenPostDamageCandidatesByProj = MoveTemp(FrozenCandsByProj);
-
-		ExecutionLog.Add(FString::Printf(TEXT("DamageCommit:DmgId=%llu:Src=%d:Tgt=%d:Amt=%d:%s"),
-			Ctx->DamageId, Ctx->Input.bExplicitSourceless ? -1 : Ctx->Input.SourceSeat,
-			Ctx->CurrentTargetSeat, Ctx->ActualHpLoss, *CatTag));
-
-		if (Players[Ctx->CurrentTargetSeat].CurrentHp <= 0)
-		{
-			const int32 DyingSeatVal = Ctx->CurrentTargetSeat;
-			const int32 OrigSrcVal = Ctx->Input.bExplicitSourceless ? INDEX_NONE : Ctx->Input.SourceSeat;
-			const bool bSourcelessVal = Ctx->Input.bExplicitSourceless;
-			const bool bUseDyingRes = Ctx->bHasReservedDying;
-			Ctx->bHasReservedDying = false;
-			Ctx->bWaitingDying = true;
-
-			int32 DIdx = INDEX_NONE;
-			uint32 DGen = 0U;
-			FDyingContext& Dying = DyingPool.Acquire(DIdx, DGen);
-			Dying.DyingSeat = DyingSeatVal;
-			Dying.OriginalSourceSeat = OrigSrcVal;
-			Dying.bExplicitSourceless = bSourcelessVal;
-			uint64 DyingEv = 0ULL;
-			FString Err;
-			if (!PushFrame(EHKFlowFrameKind::DyingRescue, FrameEventId, DIdx, DGen, true, DyingEv, Err, bUseDyingRes))
-			{
-				return EHKStepOutcome::Faulted;
-			}
-			return EHKStepOutcome::PushedChild;
-		}
-	}
-
-	// Step 3: 濒死结清后按 B79 派发已冻结的历史资格快照（执行前逐项实时重验）
-	if (!Ctx->bPostDamageDispatched)
-	{
-		Ctx->bPostDamageDispatched = true;
-		const bool bUseReserved = Ctx->bHasReservedPostWindow;
-		Ctx->bHasReservedPostWindow = false;
-		TArray<FHKAtomicFactRecord> ProjsCopy = Ctx->LockedPostDamageProjections;
-		TArray<TArray<FHKCandidateEntry>> FrozenCopy = Ctx->FrozenPostDamageCandidatesByProj;
-		FString Err;
-		if (!PublishAndPushWindow(ProjsCopy, FrameEventId, true, Err, bUseReserved, &FrozenCopy))
-		{
-			return EHKStepOutcome::Faulted;
-		}
-		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
-		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-		if (HasPushedChildAbove(FrameIdx, FrameEventId))
-		{
-			return EHKStepOutcome::PushedChild;
-		}
-		Ctx = DamagePool.Find(PoolIdx, PoolGen);
-		if (!Ctx) return EHKStepOutcome::Faulted;
-	}
-
-	// Step 4: 伤后统一概率运行期结算（杀之贪、吸血、杀之卸、霸王弓、伤之仇、伤之卸逐阶实时重查）。
-	if (!Ctx->bPostDamageProbEvaluated)
-	{
-		bool bProbPushed = false;
-		if (!EvaluateCombatPostDamageProb(FrameIdx, PoolIdx, PoolGen, FrameEventId, bProbPushed))
-		{
-			return EHKStepOutcome::Faulted;
-		}
-		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
-		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-		if (bProbPushed || HasPushedChildAbove(FrameIdx, FrameEventId))
-		{
-			return EHKStepOutcome::PushedChild;
-		}
-	}
-
-	return EHKStepOutcome::Completed;
-}
-
-bool FHKBattleFlowKernel::ApplyPendingDamageDelta(const FHKAtomicFactRecord& Fact, int32 Delta, const FString& SkillId)
-{
-	if (Fact.Moment != EHKAtomicMoment::H02)
-	{
-		return false;
-	}
-	for (int32 Idx = FrameStack.Num() - 1; Idx >= 0; --Idx)
-	{
-		const FFlowFrame& Frame = FrameStack[Idx];
-		if (Frame.Kind != EHKFlowFrameKind::DamageApply || Frame.EventId != Fact.EventId)
-		{
-			continue;
-		}
-		FDamageContext* Damage = DamagePool.Find(Frame.PoolIndex, Frame.PoolGeneration);
-		if (!Damage || Damage->DamageId != Fact.DamageId || Damage->bHpCommitted)
-		{
-			return false;
-		}
-		Damage->FinalAmount = static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Damage->FinalAmount) + Delta, 0, MAX_int32));
-		ExecutionLog.Add(FString::Printf(TEXT("DamageModified:DmgId=%llu:Skill=%s:Delta=%d:Amt=%d"),
-			Damage->DamageId, *SkillId, Delta, Damage->FinalAmount));
-		return true;
-	}
-	return false;
-}
-
-bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
-{
-	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("伤害帧索引无效"); return false; }
-	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
-	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
-	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDamageContext* Ctx = DamagePool.Find(PoolIdx, PoolGen);
-	if (!Ctx) { OutError = TEXT("伤害帧池槽已失效"); return false; }
-
-	if (Sub.Kind == EHKFlowRequestKind::DamageRevengeChoice)
-	{
-		if (Sub.ChosenActionKey == TEXT("DiscardTwo"))
-		{
-			if (Sub.ChosenEntityCardIds.Num() != 2 || Sub.ChosenEntityCardIds[0] == Sub.ChosenEntityCardIds[1])
-			{
-				OutError = TEXT("复仇弃牌选项必须整批选择 2 张不同手牌，保留原请求");
-				return false;
-			}
-			FHKCardMoveWriteInput DiscIn;
-			DiscIn.BattleId = BattleId; DiscIn.RootEventId = CurrentRootEventId; DiscIn.ParentEventId = FrameEventId; DiscIn.EventId = NextEventId++;
-			DiscIn.BusinessBatchId = NextBatchId++; DiscIn.CommitSeq = NextCommitSeq++;
-			DiscIn.ActorSeat = Sub.ResponderSeat; DiscIn.TurnOwnerSeat = TurnOwnerSeat;
-			DiscIn.Reason = EHKCardMoveReason::DiscardEffect; DiscIn.ReasonTag = TEXT("RevengeBatchDiscardTwo");
-			for (int32 CId : Sub.ChosenEntityCardIds)
-			{
-				const FHeroKillEntityCard* C = Zones.FindEntityCard(CId);
-				if (!C || C->Location.Zone != EHeroKillCardZone::Hand || C->Location.OwnerSeat != Sub.ResponderSeat)
-				{
-					OutError = TEXT("复仇所选弃牌不在本人手牌中，保留原请求");
-					return false;
-				}
-				FHeroKillCardMoveItem It; It.EntityCardId = CId; It.FromLocation = C->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-				DiscIn.BatchRequest.Items.Add(It);
-			}
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx->bWaitingDecision = false;
-			Ctx->bWaitingRevengeChoice = false;
-			Ctx->bPrevented = true;
-			Ctx->FinalAmount = 0;
-			FHKCardMoveWriteResult Res;
-			return CommitCardMove(MoveTemp(DiscIn), true, Res, OutError);
-		}
-		if (Sub.ChosenActionKey == TEXT("TakeDamage"))
-		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx->bWaitingDecision = false;
-			Ctx->bWaitingRevengeChoice = false;
-			return true;
-		}
-		OutError = TEXT("复仇二选一未知选项，仅支持 DiscardTwo 或 TakeDamage");
-		return false;
-	}
-	if (Sub.Kind == EHKFlowRequestKind::DamageTransferChoice)
-	{
-		if (Sub.bAccept)
-		{
-			const int32 NewSeat = Sub.ChosenTargetSeat;
-			if (!IsSeatAlive(NewSeat) || NewSeat == Ctx->CurrentTargetSeat || !Ctx->Input.AllowedTransferTargets.Contains(NewSeat))
-			{
-				OutError = TEXT("伤害转移目标非法、不在合法转移目标列表内或与当前受击席相同");
-				return false;
-			}
-			const FHKSeatCombatProfile TProf = GetProfile(Ctx->CurrentTargetSeat);
-			const FHeroKillEntityCard* PayCard = nullptr;
-			if (TProf.bDamageTransferRequiresCard || Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId)
-			{
-				PayCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-				if (!PayCard || PayCard->Location.OwnerSeat != Sub.ResponderSeat
-					|| (PayCard->Location.Zone != EHeroKillCardZone::Hand && PayCard->Location.Zone != EHeroKillCardZone::Equipment))
-				{
-					OutError = TEXT("伤害转移必须支付本人一张合法手牌或装备牌，保留原请求");
-					return false;
-				}
-			}
-			// B87：每次合法转移消耗 1 点根预算受 256 异常预算保护，不设硬编码 3 次上限，支持连续转回与再转。
-			if (!TryReserveAndConsumeBudget(1, TEXT("DamageTransferB87"), OutError))
-			{
-				return false;
-			}
-			Ctx->CurrentTargetSeat = NewSeat;
-			Ctx->TransferChainSeats.Add(NewSeat);
-			Ctx->bTransferAsked = false;
-			ExecutionLog.Add(FString::Printf(TEXT("DamageTransferred:DmgId=%llu:NewTgt=%d:Depth=%d"),
-				Ctx->DamageId, NewSeat, Ctx->TransferChainSeats.Num()));
-
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx->bWaitingDecision = false;
-			if (PayCard != nullptr)
-			{
-				FHKCardMoveWriteInput PayIn;
-				PayIn.BattleId = BattleId; PayIn.RootEventId = CurrentRootEventId; PayIn.ParentEventId = FrameEventId; PayIn.EventId = NextEventId++;
-				PayIn.BusinessBatchId = NextBatchId++; PayIn.CommitSeq = NextCommitSeq++;
-				PayIn.ActorSeat = Sub.ResponderSeat; PayIn.TurnOwnerSeat = TurnOwnerSeat;
-				PayIn.Reason = EHKCardMoveReason::CostPayment; PayIn.ReasonTag = TEXT("DamageTransferCost");
-				FHeroKillCardMoveItem It; It.EntityCardId = PayCard->EntityCardId; It.FromLocation = PayCard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-				PayIn.BatchRequest.Items.Add(It);
-				FHKCardMoveWriteResult PayRes;
-				if (!CommitCardMove(MoveTemp(PayIn), true, PayRes, OutError))
-				{
-					return false;
-				}
-			}
-			return true;
-		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx->bWaitingDecision = false;
-		return true;
-	}
-	OutError = TEXT("伤害帧未识别的请求种类");
-	return false;
 }

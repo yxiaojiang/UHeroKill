@@ -134,6 +134,19 @@ bool FHKBattleFlowKernel::TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityC
 	{
 		return false;
 	}
+	bool bDeferred = false;
+	if (!PublishActionPreflight(EHKAtomicMoment::C02, ActorSeat, ActorSeat, Card->CardId,
+		[ActorSeat, EntityCardId, TargetSeats](FHKBattleFlowKernel& Battle, FString& Error)
+		{
+			uint64 Event = 0;
+			return Battle.TryPlayJudgmentDrawCard(ActorSeat, EntityCardId, TargetSeats, Event, Error);
+		}, bDeferred, OutError)) return false;
+	if (bDeferred)
+	{
+		OutRootEventId = CurrentRootEventId;
+		return true;
+	}
+
 	FHKCardMoveWriteInput MoveIn;
 	MoveIn.BattleId = BattleId; MoveIn.RootEventId = CurrentRootEventId; MoveIn.ParentEventId = CurrentRootEventId; MoveIn.EventId = NextEventId++;
 	MoveIn.BusinessBatchId = NextBatchId++; MoveIn.CommitSeq = NextCommitSeq++;
@@ -142,6 +155,7 @@ bool FHKBattleFlowKernel::TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityC
 	FHKLogicalCardMeta Meta;
 	Meta.LogicalCardId = MoveIn.EventId; Meta.EffectiveCardId = Card->CardId; Meta.OrderedBackingCardIds = { EntityCardId };
 	MoveIn.LogicalCard = Meta;
+	MoveIn.bActiveCardUse = true;
 	FHeroKillCardMoveItem Item; Item.EntityCardId = EntityCardId; Item.FromLocation = Card->Location; Item.ToLocation = FHeroKillCardLocation::MakeSettlement(MoveIn.EventId);
 	MoveIn.BatchRequest.Items.Add(Item);
 	const uint64 UseEvId = MoveIn.EventId;
@@ -267,6 +281,22 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
+	auto PublishJudge = [&](EHKAtomicMoment Moment, int32 Responder, uint64 Unit)
+	{
+		FHKFactParticipants P;
+		P.ActorSeat = P.AffectedSeat = Ctx->Input.JudgeSeat;
+		P.ResponderSeat = Responder;
+		FString Error;
+		if (!PublishSingleFact(Moment, EHKUnitKind::PerOpportunity, Unit, P, 1, Ctx->Input.ReasonTag,
+			FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+		return HasPushedChildAbove(FrameIdx, FrameEventId) ? EHKStepOutcome::PushedChild : EHKStepOutcome::Completed;
+	};
+	if (!Ctx->bJudgeRequested)
+	{
+		Ctx->bJudgeRequested = true;
+		const auto Result = PublishJudge(EHKAtomicMoment::J01, Ctx->Input.JudgeSeat, FrameEventId);
+		if (Result != EHKStepOutcome::Completed) return Result;
+	}
 	// Step 0: 翻前取消窗口（从判定席起逆时针询问，首位支付即停止后问，取消不翻牌、不改判）。
 	if (FrameStack[FrameIdx].Step == 0U)
 	{
@@ -278,6 +308,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 				++Ctx->CancelCursorOffset;
 				if (IsSeatAlive(CandSeat) && GetProfile(CandSeat).bHasBeforeJudgeCancel)
 				{
+					if (Ctx->BeforeFlipCursor < Ctx->CancelCursorOffset)
+					{
+						Ctx->BeforeFlipCursor = Ctx->CancelCursorOffset;
+						--Ctx->CancelCursorOffset;
+						const auto Result = PublishJudge(EHKAtomicMoment::J02, CandSeat, Ctx->BeforeFlipCursor);
+						if (Result != EHKStepOutcome::Completed) return Result;
+						continue;
+					}
 					Ctx->bWaitingDecision = true;
 					Ctx->WaitingResponderSeat = CandSeat;
 					OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::JudgeBeforeCancel, true, TEXT("JudgeBeforeCancel"), {});
@@ -291,6 +329,13 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			FrameStack[FrameIdx].Step = 6U;
 			const int32 JudgeSeatVal = Ctx->Input.JudgeSeat;
 			const FString ReasonVal = Ctx->Input.ReasonTag;
+			if (Ctx->Input.SourceInstanceId != 0ULL)
+			{
+				// B191：技能来源判定被翻前取消时，本回合内封锁该持有者该来源，回合末自动解除。
+				bool bLockChanged = false;
+				FString LockErr;
+				Registry.TryAddDisableToken(Ctx->Input.SourceInstanceId, TEXT("JudgeCancelTurnLock"), bLockChanged, LockErr);
+			}
 			FHKFactParticipants P; P.ActorSeat = JudgeSeatVal; P.AffectedSeat = JudgeSeatVal;
 			FString IgnErr;
 			if (!PublishSingleFact(EHKAtomicMoment::J03, EHKUnitKind::PerOpportunity, 0ULL, P, 0, ReasonVal, FrameParentId, FrameEventId, 0ULL, true, true, IgnErr))
@@ -328,11 +373,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			FString RecErr;
 			if (!CommitCardMove(MoveTemp(RecIn), true, RecRes, RecErr))
 			{
-				return EHKStepOutcome::Faulted;
-			}
-			if (!Zones.ShuffleDrawPile(Rng, RecErr))
-			{
-				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("JudgeRecycleShuffle"), RecErr);
 				return EHKStepOutcome::Faulted;
 			}
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
@@ -464,25 +504,84 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		}
 	}
 
-	// Step 2: 逐人改判（从实际判定席起逆时针，每来源默认一次；旧牌立弃并先等弃牌子树结清，后席看最新牌）。
+	// Step 2: 逐人/逐来源改判（从实际判定席起逆时针，按 (JudgeEvent, Seat, SourceInstanceId, SourceGeneration) 每来源一次；旧牌立弃先等子树）。
 	if (FrameStack[FrameIdx].Step == 2U)
 	{
 		if (Ctx->Input.bAllowModify)
 		{
-			while (Ctx->ModifyCursorOffset < SeatCount)
+			if (!Ctx->bModifyCandidatesBuilt)
 			{
-				const int32 CandSeat = GetSeatOffsetOrder(Ctx->Input.JudgeSeat, Ctx->ModifyCursorOffset);
-				++Ctx->ModifyCursorOffset;
-				if (IsSeatAlive(CandSeat) && GetProfile(CandSeat).bHasJudgeModify && !Ctx->ModifiedSeats.Contains(CandSeat))
+				Ctx->ModifyCandidates.Reset();
+				for (int32 Off = 0; Off < SeatCount; ++Off)
 				{
+					const int32 Seat = GetSeatOffsetOrder(Ctx->Input.JudgeSeat, Off);
+					TArray<const FHKSourceInstance*> SeatSources;
+					for (const FHKSourceInstance& Inst : Registry.GetAllInstances())
+					{
+						if (Inst.Spec.OwnerSeat == Seat && Inst.bActive && Inst.bOwnerAlive && Inst.DisableTokens.IsEmpty()
+							&& Inst.Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::JudgeModify))
+						{
+							SeatSources.Add(&Inst);
+						}
+					}
+					SeatSources.Sort([](const FHKSourceInstance& A, const FHKSourceInstance& B)
+					{
+						if (A.Spec.Priority != B.Spec.Priority) return A.Spec.Priority > B.Spec.Priority;
+						return A.SourceInstanceId < B.SourceInstanceId;
+					});
+					if (SeatSources.Num() > 0)
+					{
+						for (const FHKSourceInstance* Src : SeatSources)
+						{
+							Ctx->ModifyCandidates.Add({ Seat, Src->SourceInstanceId, Src->SourceGeneration, Src->Spec.SkillId });
+						}
+					}
+					else if (GetProfile(Seat).bHasJudgeModify)
+					{
+						Ctx->ModifyCandidates.Add({ Seat, 0ULL, 0U, TEXT("JudgeModify") });
+					}
+				}
+				Ctx->bModifyCandidatesBuilt = true;
+				Ctx->ModifyCursorOffset = 0;
+			}
+			while (Ctx->ModifyCursorOffset < Ctx->ModifyCandidates.Num())
+			{
+				const FHKJudgeModifyCandidate Cand = Ctx->ModifyCandidates[Ctx->ModifyCursorOffset];
+				++Ctx->ModifyCursorOffset;
+				bool bCandEligible = IsSeatAlive(Cand.Seat);
+				if (bCandEligible && Cand.SourceInstanceId != 0ULL)
+				{
+					const FHKSourceInstance* SrcInst = Registry.FindInstance(Cand.SourceInstanceId);
+					bCandEligible = !Ctx->ModifiedSourceIds.Contains(Cand.SourceInstanceId)
+						&& SrcInst && SrcInst->bActive && SrcInst->bOwnerAlive && SrcInst->DisableTokens.IsEmpty()
+						&& SrcInst->SourceGeneration == Cand.SourceGeneration && HasAvailableQuotaWithSeals(*SrcInst);
+				}
+				else if (bCandEligible)
+				{
+					bCandEligible = GetProfile(Cand.Seat).bHasJudgeModify && !Ctx->ModifiedSeats.Contains(Cand.Seat);
+				}
+				if (bCandEligible)
+				{
+					if (Ctx->BeforeModifyCursor < Ctx->ModifyCursorOffset)
+					{
+						Ctx->BeforeModifyCursor = Ctx->ModifyCursorOffset;
+						--Ctx->ModifyCursorOffset;
+						const auto Result = PublishJudge(EHKAtomicMoment::J05, Cand.Seat, Ctx->BeforeModifyCursor);
+						if (Result != EHKStepOutcome::Completed) return Result;
+						continue;
+					}
 					Ctx->bWaitingDecision = true;
-					Ctx->WaitingResponderSeat = CandSeat;
+					Ctx->WaitingResponderSeat = Cand.Seat;
+					Ctx->WaitingModifyCandidate = Cand;
 					FHKRequestOption InfoOpt;
 					InfoOpt.OpaqueToken = NextOpaqueToken++;
 					InfoOpt.bPublicCard = true;
 					InfoOpt.PublicEntityCardId = Ctx->FlippedEntityCardId;
-					InfoOpt.PublicLabel = FString::Printf(TEXT("CurrentJudgeCard=%d"), Ctx->FlippedEntityCardId);
-					OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::JudgeModifyCard, true, TEXT("JudgeModify"), { InfoOpt });
+					InfoOpt.PublicLabel = Cand.SourceInstanceId != 0ULL
+						? FString::Printf(TEXT("CurrentJudgeCard=%d;Source=%s;Id=%llu"), Ctx->FlippedEntityCardId, *Cand.SourceKey, Cand.SourceInstanceId)
+						: FString::Printf(TEXT("CurrentJudgeCard=%d"), Ctx->FlippedEntityCardId);
+					const FString PromptKey = Cand.SourceKey.IsEmpty() ? FString(TEXT("JudgeModify")) : Cand.SourceKey;
+					OpenFlowRequest(FrameEventId, Cand.Seat, EHKFlowRequestKind::JudgeModifyCard, true, PromptKey, { InfoOpt });
 					return EHKStepOutcome::WaitingInput;
 				}
 			}
@@ -620,183 +719,4 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 	LastJudgmentOutcome = Ctx->FinalOutcome.GetValue();
 	FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(LastJudgmentOutcome);
 	return EHKStepOutcome::Completed;
-}
-
-bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
-{
-	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("判定帧索引无效"); return false; }
-	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
-	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
-	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
-	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FJudgmentContext* Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
-	if (!Ctx) { OutError = TEXT("判定帧池槽已失效"); return false; }
-
-	if (Sub.Kind == EHKFlowRequestKind::JudgeBeforeCancel)
-	{
-		if (Sub.bAccept && GetProfile(Sub.ResponderSeat).bBeforeJudgeCancelRequiresCard)
-		{
-			// B183~185：翻前取消须支付本人 1 张手牌或装备牌，经唯一写点派发完整失装备/空手子树，失败保持原请求。
-			const FHeroKillEntityCard* CostCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-			if (!CostCard || CostCard->Location.OwnerSeat != Sub.ResponderSeat
-				|| (CostCard->Location.Zone != EHeroKillCardZone::Hand && CostCard->Location.Zone != EHeroKillCardZone::Equipment))
-			{
-				OutError = TEXT("翻前取消必须支付应答席 1 张合法手牌或装备牌费用，保留原请求");
-				return false;
-			}
-			FHKCardMoveWriteInput CostIn;
-			CostIn.BattleId = BattleId; CostIn.RootEventId = CurrentRootEventId; CostIn.ParentEventId = FrameEventId; CostIn.EventId = NextEventId++;
-			CostIn.BusinessBatchId = NextBatchId++; CostIn.CommitSeq = NextCommitSeq++;
-			CostIn.ActorSeat = Sub.ResponderSeat; CostIn.TurnOwnerSeat = TurnOwnerSeat;
-			CostIn.Reason = EHKCardMoveReason::CostPayment; CostIn.ReasonTag = TEXT("JudgeBeforeCancelCost");
-			FHeroKillCardMoveItem It; It.EntityCardId = CostCard->EntityCardId; It.FromLocation = CostCard->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-			CostIn.BatchRequest.Items.Add(It);
-			FHKCardMoveWriteResult Res;
-			if (!CommitCardMove(MoveTemp(CostIn), true, Res, OutError))
-			{
-				return false;
-			}
-			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
-			if (!Ctx) return false;
-		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx->bWaitingDecision = false;
-		if (Sub.bAccept)
-		{
-			Ctx->bCancelledBeforeFlip = true;
-			Ctx->CancelCursorOffset = SeatCount;
-		}
-		return true;
-	}
-
-	if (Sub.Kind == EHKFlowRequestKind::JudgeModifyCard)
-	{
-		if (!Sub.bAccept)
-		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
-			Ctx->bWaitingDecision = false;
-			return true;
-		}
-
-		const FHeroKillEntityCard* NewCard = Zones.FindEntityCard(Sub.ChosenEntityCardId);
-		if (!NewCard || (NewCard->Location.Zone != EHeroKillCardZone::Hand && NewCard->Location.Zone != EHeroKillCardZone::Equipment)
-			|| NewCard->Location.OwnerSeat != Sub.ResponderSeat)
-		{
-			OutError = TEXT("改判牌不在应答席手牌或装备区中");
-			return false;
-		}
-
-		const int32 OldCardId = Ctx->FlippedEntityCardId;
-		const int32 NewCardId = NewCard->EntityCardId;
-		FHKCardMoveWriteInput SwapIn;
-		SwapIn.BattleId = BattleId;
-		SwapIn.RootEventId = CurrentRootEventId;
-		SwapIn.ParentEventId = FrameEventId;
-		SwapIn.EventId = NextEventId++;
-		SwapIn.BusinessBatchId = NextBatchId++;
-		SwapIn.CommitSeq = NextCommitSeq++;
-		SwapIn.ActorSeat = Sub.ResponderSeat;
-		SwapIn.TurnOwnerSeat = TurnOwnerSeat;
-		SwapIn.Reason = EHKCardMoveReason::RespondCard;
-		SwapIn.ReasonTag = TEXT("JudgeModifyAtomicSwap");
-		FHeroKillCardMoveItem PutItem;
-		PutItem.EntityCardId = NewCardId;
-		PutItem.FromLocation = NewCard->Location;
-		PutItem.ToLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
-		SwapIn.BatchRequest.Items.Add(PutItem);
-		FHeroKillCardMoveItem OldItem;
-		OldItem.EntityCardId = OldCardId;
-		OldItem.FromLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
-		OldItem.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
-		SwapIn.BatchRequest.Items.Add(OldItem);
-
-		bool bSwapNeedsWin = false;
-		if (!PreviewCardMoveNeedsWindow(SwapIn, true, bSwapNeedsWin, OutError))
-		{
-			return false;
-		}
-		FHKAtomicFactRecord J06Draft;
-		J06Draft.BattleId = BattleId; J06Draft.RootEventId = CurrentRootEventId; J06Draft.ParentEventId = FrameParentId;
-		J06Draft.EventId = FrameEventId; J06Draft.CommitSeq = NextCommitSeq; J06Draft.FactId = NextFactId;
-		J06Draft.Moment = EHKAtomicMoment::J06; J06Draft.UnitKind = EHKUnitKind::PerOpportunity;
-		J06Draft.Participants.ActorSeat = Sub.ResponderSeat; J06Draft.Participants.AffectedSeat = Ctx->Input.JudgeSeat; J06Draft.Participants.TurnOwnerSeat = TurnOwnerSeat;
-		J06Draft.Amount = NewCardId; J06Draft.ReasonTag = Ctx->Input.ReasonTag;
-		FHKAtomicFactRecord J06Preview;
-		bool bJ06NeedsWin = false;
-		if (FHKAtomicFactBuilder::TryBuildBusinessFact(J06Draft, J06Preview, OutError))
-		{
-			bJ06NeedsWin = HasAnyExecutableListenerForProjections({ J06Preview });
-		}
-		const int32 TotalModifySlots = (bSwapNeedsWin ? 1 : 0) + (bJ06NeedsWin ? 1 : 0);
-		if (TotalModifySlots > 0 && !TryReserveBudgetSlots(TotalModifySlots, TEXT("JudgeModifyJointPreReserve"), OutError))
-		{
-			return false;
-		}
-		FHKCardMoveWriteResult SwapRes;
-		if (!CommitCardMove(MoveTemp(SwapIn), true, SwapRes, OutError, bSwapNeedsWin))
-		{
-			if (bJ06NeedsWin)
-			{
-				ReleaseReservedBudgetSlots(1);
-			}
-			return false;
-		}
-		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
-		if (!Ctx) return false;
-
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx->bWaitingDecision = false;
-		Ctx->ModifiedSeats.Add(Sub.ResponderSeat);
-		Ctx->FlippedEntityCardId = NewCardId;
-		if (HasPushedChildAbove(FrameIdx, FrameEventId))
-		{
-			Ctx->bWaitingDiscardSubtree = true;
-		}
-		Ctx->bPendingJ06AfterModify = true;
-		Ctx->PendingJ06ActorSeat = Sub.ResponderSeat;
-		Ctx->PendingJ06NewCardId = NewCardId;
-		Ctx->bHasReservedJ06 = bJ06NeedsWin;
-		ExecutionLog.Add(FString::Printf(TEXT("JudgeModified:Seat=%d:Old=%d:New=%d"), Sub.ResponderSeat, OldCardId, NewCardId));
-		return true;
-	}
-
-	if (Sub.Kind == EHKFlowRequestKind::JudgeTakeCard)
-	{
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx->bWaitingDecision = false;
-		if (Sub.bAccept)
-		{
-			const int32 FlippedIdVal = Ctx->FlippedEntityCardId;
-			Ctx->bFinalCardTaken = true;
-			FHKCardMoveWriteInput TakeIn;
-			TakeIn.BattleId = BattleId;
-			TakeIn.RootEventId = CurrentRootEventId;
-			TakeIn.ParentEventId = FrameEventId;
-			TakeIn.EventId = NextEventId++;
-			TakeIn.BusinessBatchId = NextBatchId++;
-			TakeIn.CommitSeq = NextCommitSeq++;
-			TakeIn.ActorSeat = Sub.ResponderSeat;
-			TakeIn.TurnOwnerSeat = TurnOwnerSeat;
-			TakeIn.Reason = EHKCardMoveReason::JudgmentTake;
-			TakeIn.ReasonTag = TEXT("JudgeTakeFinal");
-			FHeroKillCardMoveItem Item;
-			Item.EntityCardId = FlippedIdVal;
-			Item.FromLocation = FHeroKillCardLocation::MakeSettlement(FrameEventId);
-			Item.ToLocation = FHeroKillCardLocation::MakeHand(Sub.ResponderSeat);
-			TakeIn.BatchRequest.Items.Add(Item);
-			FHKCardMoveWriteResult Res;
-			if (!CommitCardMove(MoveTemp(TakeIn), true, Res, OutError))
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	OutError = TEXT("判定帧未识别的请求种类");
-	return false;
 }

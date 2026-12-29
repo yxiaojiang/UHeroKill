@@ -39,7 +39,7 @@ namespace HKDecisionPolicyInternal
 	}
 }
 
-bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError)
+bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecisionSubmission& Sub, FString& OutError, bool bAllowExplicitJudgeSource)
 {
 	const HKDecisionPolicyInternal::FHKDecisionSourcePolicy Policy = HKDecisionPolicyInternal::ResolvePolicy(Sub.Kind);
 	const bool bHasSingleCard = (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId);
@@ -93,6 +93,11 @@ bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecision
 		OutError = TEXT("禁止同时提交令牌序列与裸实例序列，保留原请求");
 		return false;
 	}
+	if (Sub.Kind == EHKFlowRequestKind::StrikeAfterDodgeChoice && Sub.ChosenTargetSeat != INDEX_NONE)
+	{
+		OutError = TEXT("闪避后分支选择请求禁止夹带无关目标席位，保留原请求");
+		return false;
+	}
 	if (Sub.ChosenTargetSeat != INDEX_NONE && Sub.ChosenTargetSeats.Num() > 0)
 	{
 		OutError = TEXT("禁止同时提交单目标字段与多目标数组字段，保留原请求");
@@ -106,9 +111,11 @@ bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecision
 
 	if (!Sub.bAccept)
 	{
-		if (Sub.bUseVirtualConvert || Sub.bUseArmorZeroBacking || Sub.bIsLvZhiPoisonKill || bHasSource || Sub.ChosenTargetSeats.Num() > 0)
+		if (Sub.bUseVirtualConvert || Sub.bUseArmorZeroBacking || Sub.bIsLvZhiPoisonKill || bHasSource
+			|| bHasEntityCard || Sub.ChosenToken != 0ULL || Sub.ChosenTargetSeat != INDEX_NONE
+			|| Sub.ChosenTargetSeats.Num() > 0 || !Sub.OrderedTokens.IsEmpty() || !Sub.OrderedInstanceIds.IsEmpty())
 		{
-			OutError = TEXT("放弃或取消决策禁止携带转化、特化、显式来源或多目标字段，保留原请求");
+			OutError = TEXT("放弃或取消决策禁止携带牌、令牌、目标、转化、特化或显式来源字段，保留原请求");
 			return false;
 		}
 		return true;
@@ -154,7 +161,7 @@ bool FHKBattleFlowKernel::ValidateDecisionSubmissionPolicy(const FHKFlowDecision
 
 	if (bHasEntityCard)
 	{
-		if (bHasSource)
+		if (bHasSource && !(bAllowExplicitJudgeSource && Sub.Kind == EHKFlowRequestKind::JudgeModifyCard))
 		{
 			OutError = TEXT("原生实体响应禁止携带显式来源字段，保留原请求");
 			return false;

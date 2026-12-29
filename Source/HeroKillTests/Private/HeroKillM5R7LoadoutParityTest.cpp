@@ -19,13 +19,13 @@ namespace HeroKillM5R7Loadout
 	static const TCHAR* const SupportId = TEXT("SUPPORT_S24");
 
 	/** 与第 24 步原夹具同值；唯一差异是监听时点。 */
-	static FHeroKillBattleStartRequest MakeSealRequest(EHeroKillSameNameConflictPolicy Policy, const TCHAR* Timing = TEXT("OnPhaseStart"))
+	static FHKLoadoutTestRequest MakeSealRequest(EHeroKillSameNameConflictPolicy Policy, const TCHAR* Timing = TEXT("OnPhaseStart"))
 	{
 		FHeroKillSkillDefinition Skill = MakeSkill(SealSkill, EHeroKillSkillTriggerMode::OptionalTrigger, Timing, TEXT("Self"), 3000,
 			MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 		Skill.SourceCategory = EHeroKillSkillDefSource::MainSeal;
 		Skill.Tags.Add(TEXT("TestSeal"));
-		FHeroKillBattleStartRequest Request = HeroKillS21TestInternal::MakeBaseRequest(2401, 2401, {}, {}, { { SealSkill, Skill } });
+		FHKLoadoutTestRequest Request = HeroKillS21TestInternal::MakeBaseRequest(2401, 2401, {}, {}, { { SealSkill, Skill } });
 		Request.Seat0Hero.MainSealSlotCount = 2;
 		Request.Seat1Hero.MainSealSlotCount = 1;
 		Request.Seat0Hero.SupportSealSlotCount = 2;
@@ -77,7 +77,7 @@ bool FHKM5R7SlotsAndLevelTest::RunTest(const FString& Parameters)
 {
 	using namespace HeroKillM5R7Loadout;
 	FString Err;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Reject);
+	FHKLoadoutTestRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Reject);
 	Request.Seat0Seals.Add(SupportSlot(0, TEXT("SUPPORT_S24_CONFLICT")));
 	FHKBattleFlowKernel K;
 	if (!TestTrue(TEXT("孤儿辅印可以随方案入局"), K.TryStart(MakeConfig(Request, false), Err))) { AddError(Err); return false; }
@@ -135,7 +135,7 @@ bool FHKM5R7MainLevelTest::RunTest(const FString& Parameters)
 	FString Err;
 	// 117 真实效果前挂起：确认期间升级按新等级锁定，判定成功后在效果队列执行前挂起选目标；挂起期降级不改写已锁定定义，另一同名主槽保持独立。
 	{
-		FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+		FHKLoadoutTestRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
 		Request.SkillsById.FindChecked(SealSkill).Effects[0].Params.Add(TEXT("RequireTargetChoice"), FHeroKillEffectParamValue::MakeBool(true));
 		FHeroKillMainSealDefinition& Main = Request.MainSealsById.FindChecked(MainId);
 		Main.MaxLevel = 2;
@@ -202,7 +202,7 @@ bool FHKM5R7MainLevelTest::RunTest(const FString& Parameters)
 	}
 	// 确认前原主槽被替换：同名来源仍在位也不能顶替，费用、计次、随机流全部不动，并记录明确失效原因。
 	{
-		FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+		FHKLoadoutTestRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
 		FHeroKillSkillDefinition& Skill = Request.SkillsById.FindChecked(SealSkill);
 		Skill.Cost.DiscardCount = Skill.CostDiscardCount = 1;
 		Request.Seat0Seals = { MainSlot(0, MainId) };
@@ -232,7 +232,7 @@ bool FHKM5R7IsolationTest::RunTest(const FString& Parameters)
 	const TCHAR* OtherId = TEXT("SKILL_S24_OTHER_INNATE");
 	const TCHAR* InnateSupport = TEXT("SUPPORT_S24_INNATE");
 	FString Err;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent, TEXT("OnTurnEnd"));
+	FHKLoadoutTestRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent, TEXT("OnTurnEnd"));
 	FHeroKillSkillDefinition Innate = Request.SkillsById.FindChecked(SealSkill);
 	Innate.SourceCategory = EHeroKillSkillDefSource::Innate;
 	Innate.SkillId = InnateId;
@@ -297,7 +297,7 @@ bool FHKM5R7TargetScopeTest::RunTest(const FString& Parameters)
 	// 有目标的两种情形由席 0 真实造成伤害触发；没有目标的情形由阶段开始触发。
 	for (const int32 TargetSeat : { 1, 0, static_cast<int32>(INDEX_NONE) })
 	{
-		FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent,
+		FHKLoadoutTestRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent,
 			TargetSeat == INDEX_NONE ? TEXT("OnPhaseStart") : TEXT("AfterDealDamage"));
 		Request.SkillsById.FindChecked(SealSkill).TargetRule = TEXT("Any");
 		FHeroKillSealModifierDefinition& Modifier = Request.SupportSealsById.FindChecked(SupportId).Modifiers[0];
@@ -349,7 +349,7 @@ bool FHKM5R7StableKeysTest::RunTest(const FString& Parameters)
 {
 	using namespace HeroKillM5R7Loadout;
 	FString Err;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+	FHKLoadoutTestRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
 	FHeroKillSupportSealDefinition& Support = Request.SupportSealsById.FindChecked(SupportId);
 	Support.Modifiers[0].Op = EHeroKillSealModifierOp::Override;
 	Support.Modifiers[0].Value = FHeroKillSealModifierValue::MakeInt(4000);
@@ -503,7 +503,7 @@ bool FHKM5R7BeforeStrikeNonStrikeTest::RunTest(const FString& Parameters)
 {
 	using namespace HeroKillM5R7Loadout;
 	const TCHAR* SkillId = TEXT("SKILL_R7_BEFORE_STRIKE_ONLY");
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2701ULL, 2701001ULL, { SkillId }, {}, {
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2701ULL, 2701001ULL, { SkillId }, {}, {
 		{ SkillId, MakeSkill(SkillId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Other"), 10000, MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), 1)) } });
 	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, true);
 	Cfg.Seats[1].MaxHp = 6;
@@ -565,7 +565,7 @@ bool FHKM5R7DeadSeatGlobalSealTest::RunTest(const FString& Parameters)
 	const TCHAR* SkillId = TEXT("SKILL_R7_GLOBAL_TARGET");
 	FHeroKillSkillDefinition Skill = MakeSkill(SkillId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 1000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 	Skill.LimitPerTurn = 0;
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2702ULL, 2702001ULL, { SkillId }, {}, { { SkillId, Skill } });
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2702ULL, 2702001ULL, { SkillId }, {}, { { SkillId, Skill } });
 	Req.Seat1Hero.SupportSealSlotCount = 1;
 	FHeroKillSupportSealDefinition GlobalSeal = MakeIntSeal(TEXT("SEAL_R7_GLOBAL_PROB"), SkillId, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 3000);
 	GlobalSeal.Modifiers[0].Scope = EHeroKillSealBindingScope::Global;
@@ -624,7 +624,7 @@ bool FHKM5R7InvalidatedCostNextSkillTest::RunTest(const FString& Parameters)
 	FHeroKillSkillDefinition SkillB = MakeSkill(SkillBId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 	SkillB.bAskBeforeRoll = false;
 
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2703ULL, 2703001ULL, { SkillAId, SkillBId }, {}, {
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2703ULL, 2703001ULL, { SkillAId, SkillBId }, {}, {
 		{ SkillAId, SkillA },
 		{ SkillBId, SkillB } });
 	FHKBattleFlowStartConfig Cfg = MakeConfig(Req, false);

@@ -18,7 +18,12 @@ struct FHKStrikeContext
 	int32 CurrentTargetIdx = 0;
 	bool bTargetsLocked = false;
 	bool bA02Dispatched = false;
+	bool bAttackClosed = false;
+	bool bCardClosed = false;
+	int32 TargetEndCursor = 0;
 	int32 A02Cursor = 0;
+	int32 LastSpecifiedSeat = INDEX_NONE;
+	int32 LastChangedSeat = INDEX_NONE;
 	bool bWaitingDecision = false;
 	bool bWaitingArmorJudge = false;
 	bool bArmorJudgeSuccess = false;
@@ -35,6 +40,8 @@ struct FHKStrikeContext
 	{
 		Targets[CurrentTargetIdx].Outcome = Result;
 		++CurrentTargetIdx;
+		LastSpecifiedSeat = INDEX_NONE;
+		LastChangedSeat = INDEX_NONE;
 		AppendedEffectCursor = 0;
 	}
 
@@ -52,6 +59,10 @@ struct FHKDamageContext
 	TArray<int32> TransferChainSeats;
 	bool bPrevented = false;
 	bool bSourceBonusApplied = false;
+	bool bCreatedPublished = false;
+	int32 CheckedTargetCount = 0;
+	bool bFinalAmountLocked = false;
+	bool bFinishedPublished = false;
 	bool bModifyDispatched = false;
 	bool bTransferAsked = false;
 	bool bHpCommitted = false;
@@ -67,6 +78,7 @@ struct FHKDamageContext
 	bool bWaitingRevengeChoice = false;
 	int32 RevengeActorSeat = INDEX_NONE;
 	int32 RevengeTargetSeat = INDEX_NONE;
+	uint64 RevengeSourceInstanceId = 0ULL;
 
 	struct FPostDamageStageItem
 	{
@@ -104,6 +116,14 @@ struct FHKDyingContext
 	bool bFarewellAsked = false;
 	bool bFarewellTriggered = false;
 	bool bPoisonKilled = false;
+	bool bRescuePrepared = false;
+	bool bRoundStarted = false;
+	bool bRoundEnded = false;
+	bool bRescueFailed = false;
+	bool bRescueSucceeded = false;
+	int32 LastAskedOffset = INDEX_NONE;
+	int32 LastHealer = INDEX_NONE;
+	int32 LastRecovery = 0;
 	int32 RescueRound = 1;
 	int32 CursorOffset = 0;
 	bool bAnyRecoverThisRound = false;
@@ -127,6 +147,15 @@ struct FHKDeathContext
 };
 
 /** 四步判定帧上下文：维护翻前取消、翻牌、逐人改判、最终判定结果与取牌去向。 */
+/** 改判候选来源快照（支持同席多来源按稳定注册序依次询问，并按实例号防重复使用）。 */
+struct FHKJudgeModifyCandidate
+{
+	int32 Seat = INDEX_NONE;
+	uint64 SourceInstanceId = 0ULL; // 0 表示兼容旧 SeatProfile.bHasJudgeModify
+	uint32 SourceGeneration = 0U;
+	FString SourceKey;
+};
+
 struct FHKJudgmentContext
 {
 	bool bActive = false;
@@ -137,9 +166,16 @@ struct FHKJudgmentContext
 	bool bMatched = false;
 	TOptional<EHKJudgmentOutcome> FinalOutcome;
 	bool bFinalCardTaken = false;
+	bool bJudgeRequested = false;
+	int32 BeforeFlipCursor = 0;
+	int32 BeforeModifyCursor = 0;
 	int32 CancelCursorOffset = 0;
 	int32 ModifyCursorOffset = 0;
 	TSet<int32> ModifiedSeats;
+	TArray<FHKJudgeModifyCandidate> ModifyCandidates;
+	bool bModifyCandidatesBuilt = false;
+	TSet<uint64> ModifiedSourceIds;
+	FHKJudgeModifyCandidate WaitingModifyCandidate;
 	bool bWaitingDecision = false;
 	int32 WaitingResponderSeat = INDEX_NONE;
 	bool bWaitingDiscardSubtree = false;
@@ -150,7 +186,7 @@ struct FHKJudgmentContext
 	int32 PendingJ06NewCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	bool bHasReservedJ06 = false;
 
-	SIZE_T GetInnerAllocatedBytes() const { return ModifiedSeats.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const { return ModifiedSeats.GetAllocatedSize() + ModifyCandidates.GetAllocatedSize() + ModifiedSourceIds.GetAllocatedSize(); }
 };
 
 /** 延时锦囊结算帧上下文：维护后放先判已处理列表、无懈、判定与雷伤挂起态。 */
@@ -162,6 +198,7 @@ struct FHKDelayedSettleContext
 	FHKDelayedCardBinding CurrentBinding;
 	uint64 ItemEventId = 0;
 	bool bPendingNullify = false;
+	bool bThunderPassPending = false;
 	bool bWaitingNullify = false;
 	bool bWaitingJudge = false;
 	bool bWaitingThunderDamage = false;
@@ -176,6 +213,8 @@ struct FHKTrickContext
 	FHKTrickActionInput Input;
 	FString ResolvedEffectiveCardId;
 	int32 DerivedAmount = 1;
+	// 由牌定义指定的逐项摸牌量，随目标改写和免疫过滤同步锁定。零表示沿用主效果。
+	TArray<int32> TargetDrawCounts;
 	bool bDerivedStealToActor = false;
 	bool bDerivedCanBeNullified = true;
 	TArray<int32> ResolvedTargets;
@@ -195,8 +234,24 @@ struct FHKTrickContext
 	int32 HarvestOrderIdx = 0;
 	TArray<int32> HarvestPoolCardIds;
 	bool bGroupProbEvaluated = false;
+	int32 TargetStartCursor = 0;
+	int32 TargetEndCursor = 0;
+	int32 RewriteCursor = 0;
+	TArray<TPair<int32, int32>> RewrittenTargets;
+	bool bCardClosed = false;
+	int32 N01Cursor = 0;
+	int32 N06Cursor = 0;
+	int32 N07Cursor = 0;
+	int32 DuelRound = 0;
+	int32 PublishedDuelRound = 0;
+	int32 HarvestPickCursor = 0;
+	bool bHarvestRevealed = false;
+	bool bHarvestClosed = false;
+	bool bCollateralAsked = false;
+	bool bCollateralClosed = false;
+	bool bGroupPowerPublished = false;
 
-	SIZE_T GetInnerAllocatedBytes() const { return ResolvedTargets.GetAllocatedSize() + HarvestOrderSeats.GetAllocatedSize() + HarvestPoolCardIds.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const { return ResolvedTargets.GetAllocatedSize() + TargetDrawCounts.GetAllocatedSize() + RewrittenTargets.GetAllocatedSize() + HarvestOrderSeats.GetAllocatedSize() + HarvestPoolCardIds.GetAllocatedSize(); }
 };
 
 /** 多层无懈反制链帧上下文：维护当前反制层数、询问游标与本层放弃席位集。 */
@@ -208,9 +263,15 @@ struct FHKNullifyContext
 	FString TargetCardId;
 	TArray<FString> AllowedNullifyCardIds;
 	int32 LayerCount = 0;
+	int32 PublishedLayer = 0;
+	int32 PendingResponder = INDEX_NONE;
+	int32 LastResponder = INDEX_NONE;
+	bool bClosePublished = false;
 	int32 CursorOffset = 0;
 	bool bWaitingDecision = false;
 	int32 WaitingResponderSeat = INDEX_NONE;
+	uint64 PendingRecycleNullifyEventId = 0ULL;
+	int32 PendingRecycleNullifySeat = INDEX_NONE;
 	TSet<int32> DeclinedCurrentLayer;
 
 	SIZE_T GetInnerAllocatedBytes() const { return AllowedNullifyCardIds.GetAllocatedSize() + DeclinedCurrentLayer.GetAllocatedSize(); }
@@ -232,8 +293,16 @@ struct FHKSeqDiscardContext
 };
 
 /** 全场后置监听窗帧上下文：维护投影队列、调度器、费用挂起与配装技能锁定效果队列。 */
+class FHKBattleFlowKernel;
+
+/** 窗口结束时恢复已预检的操作。只保存值输入，恢复时按当前局面重验。 */
 struct FHKWindowContext
 {
+	TFunction<bool(FHKBattleFlowKernel&, FString&)> ResumeAfterWindow;
+	FString SettlingSkill;
+	FHKFactParticipants SkillParticipants;
+	uint64 SkillSourceId = 0;
+	bool bSkillApplied = false;
 	bool bActive = false;
 	TArray<FHKAtomicFactRecord> Projections;
 	TArray<TArray<FHKCandidateEntry>> FrozenCandidatesByProj;
@@ -264,7 +333,7 @@ struct FHKWindowContext
 
 	SIZE_T GetInnerAllocatedBytes() const
 	{
-		SIZE_T Bytes = PendingLoadoutJudgment.GetAllocatedSize() + Projections.GetAllocatedSize() + FrozenCandidatesByProj.GetAllocatedSize() + TokenToInstanceId.GetAllocatedSize() + LoadoutQueue.GetAllocatedSize();
+		SIZE_T Bytes = SettlingSkill.GetAllocatedSize() + PendingLoadoutJudgment.GetAllocatedSize() + Projections.GetAllocatedSize() + FrozenCandidatesByProj.GetAllocatedSize() + TokenToInstanceId.GetAllocatedSize() + LoadoutQueue.GetAllocatedSize();
 		for (const TArray<FHKCandidateEntry>& List : FrozenCandidatesByProj) { Bytes += List.GetAllocatedSize(); }
 		return Bytes;
 	}
@@ -298,4 +367,64 @@ struct FHKSpecialInterContext
 	TArray<int32> ChosenAssignTargets;
 
 	SIZE_T GetInnerAllocatedBytes() const { return PendingDrawnIds.GetAllocatedSize() + ChosenAssignTargets.GetAllocatedSize(); }
+};
+
+/** 回合阶段显式续点枚举（保证任一阶段/摸牌/轮末窗口挂起后均可无损按序恢复）。 */
+enum class EHKFlowTurnResumeStep : uint8
+{
+	None = 0,
+	Phase_AfterT05,
+	Phase_AfterT06,
+	Phase_AfterT07,
+	Phase_AfterT03,
+	Phase_AfterT04,
+	Draw_AfterD01,
+	Draw_AfterD03,
+	Draw_AfterD04,
+	Turn_AfterT08,
+	Turn_AfterT09,
+	Turn_AfterT11,
+	Turn_AfterS09,
+	Round_AfterG06,
+	Round_AfterG05,
+	Turn_AfterT01,
+	Turn_AfterT10,
+	Turn_AfterT02
+};
+
+/** 主动实体药同根续点枚举（先结算支付子树，再执行回复与 H15 子树，最后唯一收尾）。 */
+enum class EHKFlowPeachResumeStep : uint8
+{
+	None = 0,
+	AfterPayment,
+	AfterRecover
+};
+
+/** 主动判定摸牌同根续点枚举（先结算支付子树，再执行判定与摸牌子树，最后唯一收尾）。 */
+enum class EHKFlowJudgmentDrawResumeStep : uint8
+{
+	None = 0,
+	AfterPayment,
+	AfterJudgment
+};
+
+/** 帧栈单帧轻量头（按类型索引独立池槽并校验世代号）。 */
+struct FHKFlowFrame
+{
+	uint64 RootEventId = 0ULL;
+	uint64 ParentEventId = 0ULL;
+	uint64 EventId = 0ULL;
+	uint64 ExpectedChildEventId = 0ULL;
+	EHKFlowFrameKind Kind = EHKFlowFrameKind::None;
+	int32 PoolIndex = INDEX_NONE;
+	uint32 PoolGeneration = 0U;
+	uint16 Step = 0U;
+	uint8 FaultProbeMode = 0U; // 0=常规；1=停滞探针；2=空等待探针（仅测试入口置位）
+	bool bExitCleaned = false;
+	bool bAbortCleaned = false;
+	bool bHasChildResult = false;
+	uint64 ChildResultEventId = 0ULL;
+	bool bChildSucceeded = false;
+	bool bChildAborted = false;
+	int32 ChildNumericValue = 0;
 };

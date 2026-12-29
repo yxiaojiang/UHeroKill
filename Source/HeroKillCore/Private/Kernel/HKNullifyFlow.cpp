@@ -35,12 +35,46 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	{
 		FrameStack[FrameIdx].bHasChildResult = false;
 	}
+	if (Ctx->PendingRecycleNullifyEventId > 0ULL)
+	{
+		const uint64 RecycleEv = Ctx->PendingRecycleNullifyEventId;
+		const int32 RecycleSeat = Ctx->PendingRecycleNullifySeat;
+		Ctx->PendingRecycleNullifyEventId = 0ULL;
+		Ctx->PendingRecycleNullifySeat = INDEX_NONE;
+		FString RecycleErr;
+		if (!RecycleSettlementCardsForEvent(RecycleEv, RecycleSeat, RecycleErr, false))
+		{
+			SealFault(EHKFaultCode::InternalWriteFailure, TEXT("NullifyRecycle"), RecycleErr);
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+
+	FHKFactParticipants Parts;
+	Parts.ActorSeat = Ctx->OriginActorSeat;
+	Parts.AffectedSeat = Ctx->TargetSeat;
+	const uint64 Parent = FrameStack[FrameIdx].ParentEventId;
+	FString Error;
+	if (Ctx->PublishedLayer < Ctx->LayerCount)
+	{
+		Parts.ResponderSeat = Ctx->LastResponder;
+		Ctx->PublishedLayer = Ctx->LayerCount;
+		if (!PublishSingleFact(EHKAtomicMoment::N03, EHKUnitKind::PerCard, Ctx->LayerCount, Parts, 1,
+			Ctx->TargetCardId, Parent, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+	}
 
 	// B4 零泄密轮询：仅依据公开状态（存活、手牌数 > 0 或存在公开无懈转化授权/测试白名单）决定是否询问，绝不窥探暗手牌内容跳过无牌席。
-	while (Ctx->CursorOffset < SeatCount)
+	while (Ctx->PendingResponder != INDEX_NONE || Ctx->CursorOffset < SeatCount)
 	{
-		const int32 CandSeat = GetSeatOffsetOrder(TurnOwnerSeat, Ctx->CursorOffset);
-		++Ctx->CursorOffset;
+		const bool bRecheck = Ctx->PendingResponder != INDEX_NONE;
+		const int32 CandSeat = bRecheck ? Ctx->PendingResponder : GetSeatOffsetOrder(TurnOwnerSeat, Ctx->CursorOffset++);
+		Ctx->PendingResponder = INDEX_NONE;
 		if (!IsSeatAlive(CandSeat) || Ctx->DeclinedCurrentLayer.Contains(CandSeat))
 		{
 			continue;
@@ -50,6 +84,18 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 			|| (Ctx->AllowedNullifyCardIds.Num() > 0);
 		if (!bPublicCanPotentiallyRespond)
 		{
+			continue;
+		}
+
+		if (!bRecheck)
+		{
+			Parts.ResponderSeat = CandSeat;
+			Ctx->PendingResponder = CandSeat;
+			if (!PublishSingleFact(EHKAtomicMoment::N02, EHKUnitKind::PerOpportunity,
+				static_cast<uint64>(Ctx->LayerCount) * SeatCount + Ctx->CursorOffset, Parts, Ctx->LayerCount,
+				Ctx->TargetCardId, Parent, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			continue;
 		}
 
@@ -73,9 +119,17 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 
 		Ctx->bWaitingDecision = true;
 		Ctx->WaitingResponderSeat = CandSeat;
-		OpenFlowRequest(FrameEventId, CandSeat, EHKFlowRequestKind::NullifyRespond, true,
-			FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount), MoveTemp(PrivateOpts));
-		return EHKStepOutcome::WaitingInput;
+		return OpenResponseRequest(FrameEventId, CandSeat, EHKFlowRequestKind::NullifyRespond, FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount), MoveTemp(PrivateOpts));
+	}
+
+	if (!Ctx->bClosePublished)
+	{
+		Ctx->bClosePublished = true;
+		Parts.ResponderSeat = INDEX_NONE;
+		if (!PublishSingleFact(EHKAtomicMoment::N04, EHKUnitKind::PerOpportunity, FrameEventId, Parts, Ctx->LayerCount,
+			Ctx->TargetCardId, Parent, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 	}
 
 	// 整圈无新增反制：按奇偶层数回传原目标项（奇数=失效，偶数=有效）。
@@ -125,14 +179,22 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 	MoveIn.TurnOwnerSeat = TurnOwnerSeat;
 	MoveIn.Reason = EHKCardMoveReason::UseCard;
 	MoveIn.ReasonTag = TEXT("NullifyPlay");
+	FHKLogicalCardMeta NullifyMeta;
+	NullifyMeta.LogicalCardId = MoveIn.EventId;
+	NullifyMeta.EffectiveCardId = TEXT("CARD_NULLIFY");
+	NullifyMeta.SourceKey = Sub.ChosenActionKey;
+	NullifyMeta.bIsConversion = Sub.bUseVirtualConvert || MatchedNullifyAuthId != 0ULL;
+	NullifyMeta.bIsZeroBacking = NullifyCards.IsEmpty();
 	for (const FHeroKillEntityCard* NCard : NullifyCards)
 	{
 		FHeroKillCardMoveItem It;
 		It.EntityCardId = NCard->EntityCardId;
 		It.FromLocation = NCard->Location;
-		It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
+		It.ToLocation = FHeroKillCardLocation::MakeSettlement(MoveIn.EventId);
 		MoveIn.BatchRequest.Items.Add(It);
+		NullifyMeta.OrderedBackingCardIds.Add(NCard->EntityCardId);
 	}
+	MoveIn.LogicalCard = MoveTemp(NullifyMeta);
 	bool bNullifyWinNeeded = false;
 	if (!PreviewCardMoveNeedsWindow(MoveIn, true, bNullifyWinNeeded, OutError))
 	{
@@ -146,6 +208,12 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 	MoveIn.EventId = NextEventId++;
 	MoveIn.BusinessBatchId = NextBatchId++;
 	MoveIn.CommitSeq = NextCommitSeq++;
+	MoveIn.LogicalCard->LogicalCardId = MoveIn.EventId;
+	for (FHeroKillCardMoveItem& It : MoveIn.BatchRequest.Items)
+	{
+		It.ToLocation = FHeroKillCardLocation::MakeSettlement(MoveIn.EventId);
+	}
+	const uint64 CommittedNullifyEv = MoveIn.EventId;
 
 	FHKCardMoveWriteResult Res;
 	if (!CommitCardMove(MoveTemp(MoveIn), true, Res, OutError, bNullifyWinNeeded))
@@ -158,6 +226,9 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 	Ctx = NullifyPool.Find(PoolIdx, PoolGen);
 	if (!Ctx) return false;
 	Ctx->bWaitingDecision = false;
+	Ctx->LastResponder = Sub.ResponderSeat;
+	Ctx->PendingRecycleNullifyEventId = CommittedNullifyEv;
+	Ctx->PendingRecycleNullifySeat = Sub.ResponderSeat;
 	++Ctx->LayerCount;
 	Ctx->CursorOffset = 0;
 	Ctx->DeclinedCurrentLayer.Reset();

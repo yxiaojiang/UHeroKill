@@ -1,4 +1,4 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：定义 Step M4 原生 C++ 攻防、伤害濒死、四步判定与锦囊全链内核的纯值数据结构、枚举、配置与诊断载体。
 // 依赖：UE Core、HKAtomicEventModel.h、HKCardMoveWritePoint.h、HKEventFrame.h、HKPrecheckService.h、HKSourceRegistry.h。
 // 生命周期边界：纯 C++ 值类型头文件，热路径零 UObject、零浮点、零 I/O，完全隔离于旧 FHeroKillBattle。
@@ -126,6 +126,13 @@ enum class EHKFlowRequestKind : uint8
  */
 struct HEROKILLCORE_API FHKFlowDiagnostic
 {
+	uint64 BattleId = 0;
+	TArray<uint64> ChargedEvents;
+	TArray<uint64> ParentEvents;
+	TArray<FString> TriggerTrace;
+	TArray<int32> SeatHp;
+	TArray<int32> HandCounts;
+	int32 DrawPileCount = 0;
 	bool bValid = false;
 	EHKFaultCode Code = EHKFaultCode::None;
 	uint64 BattleSeed = 0ULL;
@@ -189,9 +196,13 @@ enum class EHKFlowListenerAction : uint8
 	ModifyDamageDelta,       // 伤害来源增伤/减伤（IntParam）
 	DisableSourceThisTurn,   // 本回合封锁指定来源（如天香封锁技能）
 	ReplaceNormalDraw,       // D01 替代正常摸牌（全局互斥）
+	DrawOnTrickUse,          // 妙计仅随原生或仿用非延时锦囊发动
+	ScheduleSkipSeatFullTurn, // T08 确认时指定存活席跳过下次整回合
 	ModifyNormalDrawDelta,   // D03 修正正常摸牌张数（+N/-N）
 	BeginTrick,              // 监听嵌套发起锦囊子帧（继承根预算，不外部插队）
 	BeginSpecialInteraction, // 监听嵌套发起特殊交互子帧（拼点/攻心/分配，继承根预算）
+	JudgmentDraw,            // 伤后判定匹配时摸牌
+	DiscardHitEquipment,     // 命中后弃置受伤席的装备
 	LoadoutSkill             // 配装技能：触发时按实际配装解析有效定义并结算（仅由配装装配层生成）
 };
 
@@ -216,6 +227,7 @@ struct HEROKILLCORE_API FHKFlowListenerSpec
 	FHKSourceRegistrationSpec Registration;
 	EHKFlowListenerAction Action = EHKFlowListenerAction::None;
 	int32 IntParam = 0;
+	EHeroKillCardColor JudgmentColor = EHeroKillCardColor::None;
 	bool bAskConfirm = false;
 	bool bAllowOnStrikeDamageOnly = false;
 	bool bAllowOnStrikeOrDuelOnly = false;
@@ -290,10 +302,23 @@ struct HEROKILLCORE_API FHKStrikeTargetItem
 	int32 BaseDamage = 1;
 	int32 SourceDamageBonus = 0;
 	bool bMenShenChecked = false;
+	bool bDefenseDeclared = false;
+	bool bDamageReplacePublished = false;
+	bool bStrikeHitPublished = false;
+	bool bTargetStarted = false;
+	bool bTargetNullified = false;
+	bool bTransferWindowPublished = false;
+	bool bTargetLockedPublished = false;
+	bool bForceCheckPublished = false;
+	bool bShieldCheckPublished = false;
+	bool bShieldResultPublished = false;
+	bool bDodgeFailed = false;
+	bool bDodgeFailurePublished = false;
+	int32 DodgeAsked = 0;
+	int32 DodgeProvided = 0;
 	bool bChenYuChecked = false;
 	bool bAfterDodgeAsked = false;
 	bool bPreventAsked = false;
-	bool bHitDispatched = false;
 	bool bEmpowerProbEvaluated = false;
 	bool bDamagePreventedLocked = false;
 	bool bFullDodgeLocked = false;     // 完全闪避已最终确定，不会再改判命中
@@ -345,6 +370,7 @@ struct HEROKILLCORE_API FHKDamageInput
 	EHKDamageCategory Category = EHKDamageCategory::IndependentSkill;
 	int32 BaseAmount = 1;
 	int32 SourceBonus = 0;
+	bool bIgnoreArmor = false;
 	TArray<int32> BackingCardIds;
 	uint64 ParentEventId = 0ULL;
 	bool bEnablePreventBeforeDamage = false;
@@ -369,6 +395,7 @@ struct HEROKILLCORE_API FHKJudgmentInput
 	bool bAllowTakeFinalCard = false;
 	int32 TakeFinalCardSeat = INDEX_NONE;
 	int32 DrawOnMatchCount = 0; // >0 时判定匹配收尾后为判定席摸指定张数（如判定摸牌示范牌）
+	uint64 SourceInstanceId = 0ULL; // 技能来源实例号（B191 翻前取消时本回合封锁该来源，防具与延时为 0）
 	uint64 ParentEventId = 0ULL;
 };
 
@@ -436,6 +463,19 @@ struct HEROKILLCORE_API FHKFlowDecisionSubmission
 	bool bUseArmorZeroBacking = false;
 	bool bUseVirtualConvert = false;
 	bool bIsLvZhiPoisonKill = false;
+};
+
+/** 单席当前被动修正，由对局来源和有效技能定义即时汇总，仅在本次查询内使用。 */
+struct HEROKILLCORE_API FHKAuraTotals
+{
+	int32 Range = 0;
+	int32 Offensive = 0;
+	int32 Defensive = 0;
+	int32 HandLimit = 0;
+	int32 Strikes = 0;
+	int32 DealDamage = 0;
+	int32 TakeDamage = 0;
+	bool bIgnoreArmor = false;
 };
 
 /**
@@ -541,3 +581,29 @@ struct HEROKILLCORE_API FHKSeatActionModifiers
 	FHKSealEffectiveSnapshot LegacySealSnapshot;   // 手工主辅印快照（非正式配装路径兼容）
 	TOptional<FHKEffectiveSkill> LoadoutEffective; // 正式配装来源的唯一有效技能定义
 };
+
+/** 出牌阶段主动技能意图暂存载荷（先只读预检暂存，再取消零副作用或提交消耗）。 */
+struct HEROKILLCORE_API FHKActiveSkillIntent
+{
+	int32 ActorSeat = INDEX_NONE;
+	FString SkillId;
+	TArray<int32> CostCardIds;
+	int32 TargetSeat = INDEX_NONE;
+};
+
+#if WITH_DEV_AUTOMATION_TESTS
+/** 测试专用受限延时定义（仅用于验证旧谓词参数拦截、成功补摸与故障注入，不放宽正式放置口径）。 */
+struct HEROKILLCORE_API FHKTestDelayedSpec
+{
+	FString EffectiveCardId;
+	bool bHasSuit = false;
+	EHeroKillCardSuit MatchSuit = EHeroKillCardSuit::None;
+	bool bHasColor = false;
+	EHeroKillCardColor MatchColor = EHeroKillCardColor::None;
+	bool bHasRankRange = false;
+	int32 MinRank = 0;
+	int32 MaxRank = 0;
+	int32 DrawOnSuccess = 0;
+	bool bSkipPlayOnFail = false;
+};
+#endif

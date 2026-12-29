@@ -21,6 +21,7 @@ struct HEROKILLCORE_API FHKCardEquipRuleInfo
 	int32 OffensiveDistanceDelta = 0;
 	int32 DefensiveDistanceDelta = 0;
 	bool bGrantsUnlimitedStrike = false;
+	bool bLastHandStrikeThreeTargets = false;
 	bool bForbidDiscardSelf = false;
 	bool bIsEquipment = false;
 };
@@ -62,6 +63,8 @@ struct HEROKILLCORE_API FHKPaymentPrecheckInput
 
 	/** 附加攻击范围修正（来自主辅印/光环等数值象限修正，默认 0）。 */
 	int32 ExtraAttackRange = 0;
+	int32 OffensiveAura = 0;
+	TMap<int32, int32> DefensiveAuras;
 
 	/** 附加有效距离放宽量（来自主辅印/光环等数值象限修正，默认 0）。 */
 	int32 ExtraDistanceAllowance = 0;
@@ -107,7 +110,7 @@ public:
 		const TMap<FString, FHKCardEquipRuleInfo>& EquipRulesByCardId,
 		int32 FromSeat,
 		int32 ToSeat,
-		const TSet<int32>& ExcludedCardIds);
+		const TSet<int32>& ExcludedCardIds, int32 AuraDelta = 0);
 
 	/**
 	 * 查询模拟排除 ExcludedCardIds 后指定席位的有效攻击范围与虎符无限杀许可（A01）。

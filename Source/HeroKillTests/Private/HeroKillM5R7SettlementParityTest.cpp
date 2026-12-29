@@ -35,7 +35,7 @@ bool FHKM5R7MandatoryStrikeTest::RunTest(const FString& Parameters)
 	const auto Run = [&](EDefend Defend, bool bAddCost)
 	{
 		const FString Case = FString::Printf(TEXT("[应对=%d 加费=%d] "), static_cast<int32>(Defend), bAddCost ? 1 : 0);
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2521ULL, 2521001ULL, { BeforeId, AfterId }, {}, {
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2521ULL, 2521001ULL, { BeforeId, AfterId }, {}, {
 			{ BeforeId, MakeSkill(BeforeId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Other"), 10000, MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), 1)) },
 			{ AfterId, MakeSkill(AfterId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterStrikeDefended"), TEXT("None"), 10000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1)) } });
 		FHeroKillDeckEntry Dodge;
@@ -133,7 +133,7 @@ bool FHKM5R7PrecheckTest::RunTest(const FString& Parameters)
 	ConvertEffect.Params.Add(TEXT("VirtualCardId"), FHeroKillEffectParamValue::MakeString(TEXT("CARD_DEMO_DRAW_TWO")));
 	FHeroKillSkillDefinition Convert = MakeSkill(ConvertId, EHeroKillSkillTriggerMode::Active, TEXT("ActivePlayPhase"), TEXT("Self"), 10000, ConvertEffect);
 	Convert.Cost.CardCount = Convert.CostCardCount = 1;
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2511ULL, 2511001ULL, { ActiveId, OptId, ConvertId }, {},
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2511ULL, 2511001ULL, { ActiveId, OptId, ConvertId }, {},
 		{ { ActiveId, Active }, { OptId, Opt }, { ConvertId, Convert } });
 	Req.CardsById.Add(TEXT("CARD_DEMO_DRAW_TWO"), HeroKillS21TestInternal::MakeCardDef(TEXT("CARD_DEMO_DRAW_TWO"), EHeroKillCardCategory::Trick,
 		TEXT("Instant"), TEXT("PlayPhase"), TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
@@ -235,7 +235,7 @@ bool FHKM5R7CostTest::RunTest(const FString& Parameters)
 	const FHeroKillSkillDefinition Mand = MakeSkill(MandId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("OnPhaseEnd"), TEXT("Self"), 5000, DrawOne);
 	FHeroKillSkillDefinition Opt = MakeSkill(OptId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 5000, DrawOne);
 	Opt.Cost.DiscardCount = Opt.CostDiscardCount = 1;
-	FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2512ULL, 2512001ULL, { ConvertId, MandId, OptId }, {},
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2512ULL, 2512001ULL, { ConvertId, MandId, OptId }, {},
 		{ { ConvertId, Convert }, { MandId, Mand }, { OptId, Opt } });
 	Req.CardsById.Add(TEXT("CARD_DEMO_DRAW_TWO"), HeroKillS21TestInternal::MakeCardDef(TEXT("CARD_DEMO_DRAW_TWO"), EHeroKillCardCategory::Trick,
 		TEXT("Instant"), TEXT("PlayPhase"), TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
@@ -349,7 +349,7 @@ bool FHKM5R7SwapTest::RunTest(const FString& Parameters)
 		Active.LimitPerTurn = 1;
 		Active.Cost.DiscardCount = Active.CostDiscardCount = 1;
 		Active.ConditionIds = { TEXT("COND_TARGET_LEGAL") };
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2502ULL, 2502001ULL, { SkillId }, {}, { { SkillId, Active } });
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2502ULL, 2502001ULL, { SkillId }, {}, { { SkillId, Active } });
 		Req.Seat0Hero.InitialHp = 2;
 		Req.Seat0Hero.SupportSealSlotCount = 2;
 		using EKind = EHeroKillSealModifierKind;
@@ -464,7 +464,7 @@ bool FHKM5R7SwapTest::RunTest(const FString& Parameters)
 		TArray<FString> FirstLog;
 		for (const bool bSwap : { false, true })
 		{
-			FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2505ULL, 2505001ULL, { DupSkill }, {},
+			FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2505ULL, 2505001ULL, { DupSkill }, {},
 				{ { DupSkill, MakeSkill(DupSkill, EHeroKillSkillTriggerMode::Active, TEXT("ActivePlayPhase"), TEXT("Self"), 3000, MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1)) } });
 			Req.Seat0Hero.SupportSealSlotCount = 2;
 			Req.SupportSealsById.Add(Dup.SealId, Dup);
@@ -492,7 +492,7 @@ bool FHKM5R7BudgetTest::RunTest(const FString& Parameters)
 	for (const int32 Budget : { 3, 2 })
 	{
 		const TCHAR* SkillId = TEXT("SKILL_S25_BUDGET");
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2513ULL, 2513001ULL, { SkillId }, {},
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2513ULL, 2513001ULL, { SkillId }, {},
 			{ { SkillId, MakeSkill(SkillId, EHeroKillSkillTriggerMode::Active, TEXT("ActivePlayPhase"), TEXT("Self"), 10000, DrawOne) } });
 		Req.Seat0Hero.InitialHp = 2;
 		Req.Seat0Hero.SupportSealSlotCount = 1;
@@ -537,7 +537,7 @@ bool FHKM5R7BudgetTest::RunTest(const FString& Parameters)
 		const TCHAR* ChildId = TEXT("SKILL_S25_NESTED_CHILD");
 		FHeroKillSkillDefinition Child = MakeSkill(ChildId, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnRecover"), TEXT("Self"), 10000, HealOne);
 		Child.LimitPerTurn = 1;
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2523ULL, 2523001ULL, { ParentId, ChildId }, {},
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2523ULL, 2523001ULL, { ParentId, ChildId }, {},
 			{ { ParentId, MakeSkill(ParentId, EHeroKillSkillTriggerMode::Active, TEXT("ActivePlayPhase"), TEXT("Self"), 10000, HealOne) }, { ChildId, Child } });
 		Req.Seat0Hero.InitialHp = 2;
 		Req.Seat0Hero.SupportSealSlotCount = 1;
@@ -630,7 +630,7 @@ bool FHKM5R7SharedQuotaTest::RunTest(const FString& Parameters)
 	for (const FCase& Case : Cases)
 	{
 		const FString Tag = FString::Printf(TEXT("[%s] "), Case.Name);
-		FHeroKillBattleStartRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, {}, {}, {});
+		FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(8840ULL, 8840ULL, {}, {}, {});
 		Req.Seat0Hero.InitialHp = 3;
 		FHKBattleFlowStartConfig Cfg = MakeConfig(Req, true);
 		for (int32 i = 0; i < 2; ++i)

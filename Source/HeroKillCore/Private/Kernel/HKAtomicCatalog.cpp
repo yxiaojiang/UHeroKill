@@ -35,17 +35,9 @@ namespace HKAtomicCatalogInternal
 		{
 			Desc.WritePointStatus = EHKWritePointStatus::FixtureOnly;
 		}
-		else if (Desc.FirstVerifyMilestone == TEXT("M2") || Desc.FirstVerifyMilestone == TEXT("M3"))
-		{
-			Desc.WritePointStatus = EHKWritePointStatus::ImplementedInKernel;
-		}
-		else if (Desc.FirstVerifyMilestone == TEXT("M4"))
-		{
-			Desc.WritePointStatus = EHKWritePointStatus::PlannedForM4;
-		}
 		else
 		{
-			Desc.WritePointStatus = EHKWritePointStatus::PlannedForM5;
+			Desc.WritePointStatus = EHKWritePointStatus::ImplementedInKernel;
 		}
 		return Desc;
 	}

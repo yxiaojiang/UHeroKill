@@ -318,7 +318,9 @@ bool FHeroKillKA06RootScopeAndBudgetTest::RunTest(const FString& Parameters)
 		const int32 FactsBeforeRec = K.GetPublishedFacts().Num();
 		TestTrue(TEXT("无监听 TryRecoverHp 在预算=1 下成功"), K.TryRecoverHp(0, 1, TEXT("IndepRec"), ActualRec, Err));
 		TestEqual(TEXT("TryRecoverHp 根预算已用为 1"), K.GetBudget().UsedCount, 1);
-		const FHKAtomicFactRecord& RecFact = K.GetPublishedFacts()[FactsBeforeRec];
+		TestEqual(TEXT("回复尝试先行"), K.GetPublishedFacts()[FactsBeforeRec].Moment, EHKAtomicMoment::H14);
+		const FHKAtomicFactRecord& RecFact = K.GetPublishedFacts().Last();
+		TestEqual(TEXT("实际回复结清"), RecFact.Moment, EHKAtomicMoment::H15);
 		const uint64 Root3 = RecFact.RootEventId;
 		TestTrue(TEXT("独立回复获得独立根号"), Root3 != Root2 && Root3 > Root2);
 		TestEqual(TEXT("独立根事实 H15 父事件号必须为 0（严禁自指）"), RecFact.ParentEventId, 0ULL);
@@ -409,7 +411,9 @@ bool FHeroKillKA06RootScopeAndBudgetTest::RunTest(const FString& Parameters)
 		int32 ActualRec = 0;
 		TestTrue(TEXT("独立 TryRecoverHp 预算=2 挂起于 H15 确认"), K.TryRecoverHp(0, 1, TEXT("ExactRec"), ActualRec, Err));
 		TestEqual(TEXT("独立回复实际回复 1"), ActualRec, 1);
-		const FHKAtomicFactRecord& H15Fact = K.GetPublishedFacts()[0];
+		TestEqual(TEXT("尝试先于实际回复"), K.GetPublishedFacts()[0].Moment, EHKAtomicMoment::H14);
+		const FHKAtomicFactRecord& H15Fact = K.GetPublishedFacts().Last();
+		TestEqual(TEXT("监听挂在实际回复"), H15Fact.Moment, EHKAtomicMoment::H15);
 		TestEqual(TEXT("独立 H15 事实父事件号为 0（不自指）"), H15Fact.ParentEventId, 0ULL);
 		TestEqual(TEXT("独立 H15 监听窗父号指向 H15 事件"), K.GetTopFrameParentEventId(), H15Fact.EventId);
 		TestTrue(TEXT("独立 H15 监听窗拥有独立事件号"), K.GetOpenRequestOwnerEventId() != H15Fact.EventId);
@@ -703,7 +707,7 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		}
 	};
 
-	// 1. Mode 10 反例：普通实体出杀全链（出牌 -> A02 -> 放弃闪 -> A07 -> 伤害 -> 底牌唯一回收）
+	// 1. Mode 10 反例：普通实体出杀全链（出牌 -> A02 -> A07 -> 放弃闪 -> A15 -> 伤害 -> 底牌唯一回收）
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillKernelHardeningBTests::MakeConfig(92110ULL,
 			{ TEXT("CARD_STRIKE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 2, 1);
@@ -738,6 +742,7 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		RecycleBatchCnt = RecycleBatches.Num();
 		TestEqual(TEXT("产出 1 条 A02"), A02Cnt, 1);
 		TestEqual(TEXT("产出 1 条 A07"), A07Cnt, 1);
+		TestEqual(TEXT("命中一次"), K.CountFactsByMoment(EHKAtomicMoment::A15), 1);
 		TestEqual(TEXT("底牌仅回收 1 次"), RecycleBatchCnt, 1);
 		TestEqual(TEXT("结算区已清空"), K.GetZones().GetSettlementCardsByEvent(StrikeEv).Num(), 0);
 	}
@@ -782,6 +787,8 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 			if (F.Moment == EHKAtomicMoment::A02 || F.Moment == EHKAtomicMoment::A07)
 			{
 				NestedStrikeEv = F.EventId;
+				if (F.Moment == EHKAtomicMoment::A07)
+					TestEqual(TEXT("借刀攻击类型"), F.Amount, static_cast<int32>(EHKStrikeUsageKind::CollateralEmbed));
 				TestTrue(TEXT("嵌套攻击事件号独立于外层借刀"), F.EventId != TrickEv);
 				TestEqual(TEXT("嵌套攻击 A02/A07 保留真实父号 TrickEv"), F.ParentEventId, TrickEv);
 			}
@@ -794,29 +801,29 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("借刀与嵌套杀底牌各自回收一次"), RecycleOwners.Contains(TrickEv) && RecycleOwners.Contains(NestedStrikeEv));
 	}
 
-	// 3. 结算区归属与事实父号分离：根出杀 A07 监听取走底牌仍成功且 N2 不重复回收
+	// 3. 结算区归属与事实父号分离：根出杀 A15 监听取走底牌仍成功且 N2 不重复回收
 	{
 		FHKBattleFlowStartConfig Cfg = HeroKillKernelHardeningBTests::MakeConfig(92112ULL,
 			{ TEXT("CARD_STRIKE"), TEXT("CARD_OTHER_1"), TEXT("CARD_OTHER_2"), TEXT("CARD_OTHER_3") }, 2, 1);
-		FHKFlowListenerSpec ClaimA07;
-		ClaimA07.Registration.Category = EHKSourceCategory::Innate;
-		ClaimA07.Registration.OwnerSeat = 1;
-		ClaimA07.Registration.SkillId = TEXT("SK_CLAIM_A07");
-		ClaimA07.Registration.HandlerId = TEXT("H_CLAIM_A07");
-		ClaimA07.Registration.ListenMoment = EHKAtomicMoment::A07;
-		ClaimA07.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
-		ClaimA07.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
-		ClaimA07.Registration.bMandatory = true;
-		ClaimA07.Action = EHKFlowListenerAction::ClaimSettlementBaseCard;
-		Cfg.Listeners.Add(ClaimA07);
+		FHKFlowListenerSpec ClaimA15;
+		ClaimA15.Registration.Category = EHKSourceCategory::Innate;
+		ClaimA15.Registration.OwnerSeat = 1;
+		ClaimA15.Registration.SkillId = TEXT("SK_CLAIM_A15");
+		ClaimA15.Registration.HandlerId = TEXT("H_CLAIM_A15");
+		ClaimA15.Registration.ListenMoment = EHKAtomicMoment::A15;
+		ClaimA15.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
+		ClaimA15.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+		ClaimA15.Registration.bMandatory = true;
+		ClaimA15.Action = EHKFlowListenerAction::ClaimSettlementBaseCard;
+		Cfg.Listeners.Add(ClaimA15);
 
 		FHKBattleFlowKernel K;
-		TestTrue(TEXT("A07取底牌局开局"), K.TryStart(Cfg, Err));
+		TestTrue(TEXT("A15取底牌局开局"), K.TryStart(Cfg, Err));
 		const int32 StrikeCardId = K.GetZones().GetHandCards(0)[0];
 		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { StrikeCardId }; In.TargetSeats = { 1 };
 		uint64 StrikeEv = 0ULL;
 		TestTrue(TEXT("出杀挂起于出闪"), K.TryBeginStrike(In, StrikeEv, Err));
-		TestTrue(TEXT("放弃出闪触发 A07 取底牌"), K.SubmitDecision(HeroKillKernelHardeningBTests::MakeSub(K, false), Err));
+		TestTrue(TEXT("放弃出闪触发 A15 取底牌"), K.SubmitDecision(HeroKillKernelHardeningBTests::MakeSub(K, false), Err));
 		TestTrue(TEXT("席 1 成功从结算区取走攻击底牌"), K.GetZones().GetHandCards(1).Contains(StrikeCardId));
 		int32 FinishCnt = 0;
 		for (const FHKAtomicFactRecord& F : K.GetPublishedFacts())
@@ -824,7 +831,7 @@ bool FHeroKillKA10EventTreeIntegrityTest::RunTest(const FString& Parameters)
 			if (F.ReasonTag == TEXT("SettlementFinish")) ++FinishCnt;
 		}
 		TestEqual(TEXT("底牌已被取走，N2 不重复回收"), FinishCnt, 0);
-		VerifyEventTree(TEXT("A07取底牌分离"), K.GetPublishedFacts(), 0, StrikeEv, false);
+		VerifyEventTree(TEXT("A15取底牌分离"), K.GetPublishedFacts(), 0, StrikeEv, false);
 	}
 
 	// 4. 同形路径全查：四步判定、五谷公开池、非终局死亡 L09 与攻心特殊交互均零自指且树形完整

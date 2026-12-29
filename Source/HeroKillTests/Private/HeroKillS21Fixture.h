@@ -4,8 +4,40 @@
 
 #pragma once
 
-#include "Battle/HeroKillBattle.h"
 #include "Cards/HeroKillCardAttributes.h"
+#include "Cards/HeroKillCardDefinition.h"
+#include "Decks/HeroKillDeckDefinition.h"
+#include "Heroes/HeroKillHeroDefinition.h"
+#include "Seals/HeroKillSealDefinition.h"
+#include "Seals/HeroKillSealLoadout.h"
+#include "Seals/HeroKillSingleHeroLoadout.h"
+#include "Skills/HeroKillSkillDefinition.h"
+
+/** 测试夹具纯值开局配装请求（供 HKLoadoutParity::MakeConfig 转换为 FHKBattleFlowStartConfig）。 */
+struct FHKLoadoutTestRequest
+{
+	uint64 BattleId = 1ULL;
+	FString RuleSetId;
+	FString ContentVersion;
+	uint64 BattleSeed = 1ULL;
+	int32 OpeningCardsPerSeat = 4;
+	int32 DrawPerTurn = 2;
+	int32 EventStackBudget = 256;
+	EHeroKillLoadoutMode LoadoutMode = EHeroKillLoadoutMode::Demo;
+	FHeroKillDeckDefinition Deck;
+	TMap<FString, FHeroKillCardDefinition> CardsById;
+	TMap<FString, FHeroKillSkillDefinition> SkillsById;
+	TMap<FString, FHeroKillMainSealDefinition> MainSealsById;
+	TMap<FString, FHeroKillSupportSealDefinition> SupportSealsById;
+	FHeroKillHeroDefinition Seat0Hero;
+	FHeroKillHeroDefinition Seat1Hero;
+	int32 Seat0HeroStar = 1;
+	int32 Seat0HeroLevel = 1;
+	int32 Seat1HeroStar = 1;
+	int32 Seat1HeroLevel = 1;
+	TArray<FHeroKillSealSlot> Seat0Seals;
+	TArray<FHeroKillSealSlot> Seat1Seals;
+};
 
 namespace HeroKillS21TestInternal
 {
@@ -41,7 +73,7 @@ namespace HeroKillS21TestInternal
 		return Def;
 	}
 
-	inline FHeroKillBattleStartRequest MakeBaseRequest(
+	inline FHKLoadoutTestRequest MakeBaseRequest(
 		uint64 BattleId,
 		uint64 Seed,
 		const TArray<FString>& Seat0Skills,
@@ -49,7 +81,7 @@ namespace HeroKillS21TestInternal
 		const TMap<FString, FHeroKillSkillDefinition>& SkillsById,
 		int32 EventBudget = 256)
 	{
-		FHeroKillBattleStartRequest Req;
+		FHKLoadoutTestRequest Req;
 		Req.BattleId = BattleId;
 		Req.RuleSetId = TEXT("RULE_S21");
 		Req.ContentVersion = TEXT("0.1.0-s21");
@@ -123,62 +155,5 @@ namespace HeroKillS21TestInternal
 		Req.Seat1Hero.MaxHp = 4;
 		Req.Seat1Hero.InnateSkillIds = Seat1Skills;
 		return Req;
-	}
-
-	inline bool AdvanceToPlay(FHeroKillBattle& Battle, FString& OutError)
-	{
-		return Battle.TryAdvancePhase(OutError)
-			&& Battle.TryAdvancePhase(OutError)
-			&& Battle.TryAdvancePhase(OutError);
-	}
-
-	inline uint64 FindInstId(const FHeroKillBattle& Battle, int32 Seat, const FString& DefId)
-	{
-		for (const FHeroKillSkillInstance& Inst : Battle.GetSkillRegistry().GetAllInstances())
-		{
-			if (Inst.OwnerSeat == Seat && Inst.DefId == DefId)
-			{
-				return Inst.StableInstanceId;
-			}
-		}
-		return 0ULL;
-	}
-
-	inline bool SubmitSimpleResponse(FHeroKillBattle& Battle, const TCHAR* Action, FString& OutError, int32 EntityCardId = 0)
-	{
-		const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
-		if (Open == nullptr)
-		{
-			OutError = TEXT("没有挂起请求");
-			return false;
-		}
-		FHeroKillResponse Resp;
-		Resp.BattleId = Battle.GetBattleId();
-		Resp.RequestSeq = Open->RequestSeq;
-		Resp.ResponderSeat = Open->ResponderSeat;
-		Resp.Kind = Open->Kind;
-		if (Open->Kind == EHeroKillRequestKind::SkillOrderChoice && FString(Action) == TEXT("Activate"))
-		{
-			Resp.ChosenAction = TEXT("SubmitOrder");
-			Resp.OrderedSkillInstanceIds = Open->PendingSkillInstanceIds;
-			if (!Battle.TrySubmitResponse(Resp, OutError))
-			{
-				return false;
-			}
-			Open = Battle.GetOpenRequest();
-			if (Open == nullptr)
-			{
-				OutError = TEXT("自选顺序后没有后续确认请求");
-				return false;
-			}
-			Resp = FHeroKillResponse();
-			Resp.BattleId = Battle.GetBattleId();
-			Resp.RequestSeq = Open->RequestSeq;
-			Resp.ResponderSeat = Open->ResponderSeat;
-			Resp.Kind = Open->Kind;
-		}
-		Resp.ChosenAction = Action;
-		Resp.EntityCardId = EntityCardId;
-		return Battle.TrySubmitResponse(Resp, OutError);
 	}
 }

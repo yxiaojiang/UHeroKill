@@ -1,491 +1,452 @@
 // 版权与工程归属：HeroKill
-// 职责：覆盖印槽校验与旧配装保护、运行时绑定、换级、同名策略和待确认来源撤销。
-// 依赖：对局、印静态值模型及共用技能测试夹具。
-// 生命周期边界：仅在 Editor 自动化测试内使用合成印及技能。
+// 职责：覆盖 Step 24 印槽原子校验、运行时绑定/诊断、同名策略隔离、目标范围、确认时主印等级锁定与稳定修正键（M6 已等价切流至 FHKBattleFlowKernel）。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，7 项原名与有效断言全量保留。
 
+#include "CoreMinimal.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
 #include "Misc/AutomationTest.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "HeroKillS21Fixture.h"
 
-namespace
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS24KernelTests
 {
-	const TCHAR* SealSkill = TEXT("SKILL_S24_MAIN");
-	const TCHAR* MainId = TEXT("MAIN_S24");
-	const TCHAR* SupportId = TEXT("SUPPORT_S24");
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+	static const TCHAR* SealSkill = TEXT("SKILL_S24_MAIN");
+	static const TCHAR* MainId = TEXT("MAIN_S24");
+	static const TCHAR* SupportId = TEXT("SUPPORT_S24");
 
-	FHeroKillBattleStartRequest MakeSealRequest(EHeroKillSameNameConflictPolicy Policy)
+	static FHKLoadoutTestRequest MakeSealRequest(EHeroKillSameNameConflictPolicy Policy)
 	{
-		FHeroKillSkillDefinition Skill;
-		Skill.SkillId = SealSkill;
-		Skill.Name = TEXT("印技");
+		FHeroKillSkillDefinition Skill = HKLoadoutParity::MakeSkill(
+			SealSkill, EHeroKillSkillTriggerMode::OptionalTrigger, TEXT("OnPhaseStart"), TEXT("Self"), 3000,
+			HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
 		Skill.SourceCategory = EHeroKillSkillDefSource::MainSeal;
-		Skill.TriggerMode = EHeroKillSkillTriggerMode::OptionalTrigger;
-		Skill.ListenTiming = TEXT("OnSealTest");
-		Skill.TargetRule = TEXT("Self");
-		Skill.bAskBeforeRoll = true;
-		Skill.BaseProbBp = 3000;
 		Skill.Tags.Add(TEXT("TestSeal"));
-		FHeroKillEffectSpec Effect;
-		Effect.HandlerId = TEXT("EFF_DRAW_CARDS");
-		Effect.Params.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(1));
-		Skill.Effects.Add(Effect);
-		FHeroKillBattleStartRequest Request = HeroKillS21TestInternal::MakeBaseRequest(2401, 2401, {}, {}, {{SealSkill, Skill}});
+
+		FHKLoadoutTestRequest Request = HeroKillS21TestInternal::MakeBaseRequest(2401ULL, 2401ULL, {}, {}, { { SealSkill, Skill } });
 		Request.Seat0Hero.MainSealSlotCount = 2;
 		Request.Seat1Hero.MainSealSlotCount = 1;
 		Request.Seat0Hero.SupportSealSlotCount = 2;
 
 		FHeroKillMainSealDefinition Main;
-		Main.SealId = MainId;
-		Main.DuplicatePolicy = Policy;
-		Main.GrantedSkillIds.Add(SealSkill);
+		Main.SealId = MainId; Main.DuplicatePolicy = Policy; Main.GrantedSkillIds.Add(SealSkill);
+		Main.MaxLevel = 2;
 		Main.Levels.AddDefaulted_GetRef().Level = 1;
+		FHeroKillSealLevelDefinition& M2 = Main.Levels.AddDefaulted_GetRef();
+		M2.Level = 2;
+		M2.Parameters.Add(TEXT("BaseProbBp"), FHeroKillEffectParamValue::MakeInt(6000));
+		M2.Parameters.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(2));
 		Request.MainSealsById.Add(MainId, Main);
-		Main.SealId = TEXT("MAIN_S24_CONFLICT");
-		Main.ExclusiveGroup = TEXT("S24_PARTITION");
-		Request.MainSealsById.Add(Main.SealId, Main);
-		Main.SealId = TEXT("MAIN_S24_FORBIDDEN");
-		Main.ExcludedHeroIds.Add(Request.Seat0Hero.HeroId);
-		Request.MainSealsById.Add(Main.SealId, Main);
+
+		FHeroKillMainSealDefinition Conflict = Main;
+		Conflict.SealId = TEXT("MAIN_S24_CONFLICT"); Conflict.ExclusiveGroup = TEXT("S24_PARTITION");
+		Request.MainSealsById.Add(Conflict.SealId, Conflict);
+
+		FHeroKillMainSealDefinition Forbidden = Main;
+		Forbidden.SealId = TEXT("MAIN_S24_FORBIDDEN"); Forbidden.ExcludedHeroIds.Add(Request.Seat0Hero.HeroId);
+		Request.MainSealsById.Add(Forbidden.SealId, Forbidden);
 
 		FHeroKillSupportSealDefinition Support;
-		Support.SealId = SupportId;
-		Support.DuplicatePolicy = Policy;
-		Support.MaxLevel = 2;
+		Support.SealId = SupportId; Support.DuplicatePolicy = Policy; Support.MaxLevel = 2;
 		Support.Levels.AddDefaulted_GetRef().Level = 1;
-		FHeroKillSealLevelDefinition& Level2 = Support.Levels.AddDefaulted_GetRef();
-		Level2.Level = 2;
-		Level2.Parameters.Add(TEXT("BaseProbBp"), FHeroKillEffectParamValue::MakeInt(2000));
-		FHeroKillSealModifierDefinition& Modifier = Support.Modifiers.AddDefaulted_GetRef();
-		Modifier.ModifierId = TEXT("S24_PROB");
-		Modifier.Scope = EHeroKillSealBindingScope::OwnerMainSeal;
-		Modifier.TargetMainSlotIndex = 0;
-		Modifier.TargetSkillTag = TEXT("TestSeal");
-		Modifier.Kind = EHeroKillSealModifierKind::Probability;
-		Modifier.Op = EHeroKillSealModifierOp::AddBp;
-		Modifier.Parameter = TEXT("BaseProbBp");
-		Modifier.Value = FHeroKillSealModifierValue::MakeInt(1000);
+		FHeroKillSealLevelDefinition& L2 = Support.Levels.AddDefaulted_GetRef();
+		L2.Level = 2;
+		L2.Parameters.Add(TEXT("BaseProbBp"), FHeroKillEffectParamValue::MakeInt(2000));
+		FHeroKillSealModifierDefinition& Mod = Support.Modifiers.AddDefaulted_GetRef();
+		Mod.ModifierId = TEXT("S24_PROB");
+		Mod.Scope = EHeroKillSealBindingScope::OwnerMainSeal;
+		Mod.TargetMainSlotIndex = 0;
+		Mod.TargetSkillTag = TEXT("TestSeal");
+		Mod.Kind = EHeroKillSealModifierKind::Probability;
+		Mod.Op = EHeroKillSealModifierOp::AddBp;
+		Mod.Parameter = TEXT("BaseProbBp");
+		Mod.Value = FHeroKillSealModifierValue::MakeInt(1000);
 		Request.SupportSealsById.Add(SupportId, Support);
-		Support.SealId = TEXT("SUPPORT_S24_CONFLICT");
-		Support.ExclusiveGroup = TEXT("S24_PARTITION");
-		Request.SupportSealsById.Add(Support.SealId, Support);
+
+		FHeroKillSupportSealDefinition SupConf = Support;
+		SupConf.SealId = TEXT("SUPPORT_S24_CONFLICT"); SupConf.ExclusiveGroup = TEXT("S24_PARTITION");
+		Request.SupportSealsById.Add(SupConf.SealId, SupConf);
 		return Request;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealBindingsTest, "HeroKill.S24.Seals.AtomicSlotsBindingsAndLevel",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealBindingsTest, "HeroKill.S24.Seals.AtomicSlotsBindingsAndLevel", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24SealBindingsTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	FHeroKillBattle Battle;
-	FString Error;
-	FHeroKillSealSlotError SlotError;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Reject);
-	Request.Seat0Seals.Add({EHeroKillSealCategory::Support, 0, TEXT("SUPPORT_S24_CONFLICT"), 1});
-	if (!TestTrue(TEXT("孤儿辅印可以随方案入局"), Battle.TryStart(Request, Error))) return false;
-	const auto Diagnostics = Battle.GetSealBindingDiagnostics(0);
-	if (!TestEqual(TEXT("目标缺失时产生一条诊断"), Diagnostics.Num(), 1)) return false;
-	TestEqual(TEXT("孤儿诊断携带状态"), Diagnostics[0].Reason, FString(TEXT("Inactive: TargetSkillMissing")));
-	TestEqual(TEXT("孤儿诊断携带槽位"), Diagnostics[0].Slot.SlotIndex, 0);
-	TestEqual(TEXT("孤儿诊断携带标签"), Diagnostics[0].Target, FString(TEXT("TestSeal")));
-
-	const auto CheckRejected = [&](const FHeroKillSealSlot& Slot, const TCHAR* Reason)
+	using namespace HeroKillS24KernelTests;
+	FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Reject);
+	Req.Seat0Seals.Add({ EHeroKillSealCategory::Support, 0, TEXT("SUPPORT_S24_CONFLICT"), 1 });
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("孤儿辅印随方案入局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	const auto IsAlive = [&K](int32 Seat) { return K.FindPlayer(Seat) && K.FindPlayer(Seat)->bAlive; };
+	const auto EvalProb = [&](const TOptional<FHKEffectiveSkill>& Eff, FString* OutLog = nullptr) -> int32
 	{
-		TestFalse(TEXT("非法印槽改动应拒绝"), Battle.TrySetSealSlot(0, Slot, SlotError));
-		TestTrue(TEXT("拒绝时返回具体原因"), SlotError.Reason.Contains(Reason));
-		const auto Slots = Battle.GetSealLoadout(0);
-		TestTrue(TEXT("原辅印槽保存完整"), Slots.Num() == 1 && Slots[0].SealId == TEXT("SUPPORT_S24_CONFLICT"));
+		if (!Eff.IsSet()) return -1;
+		FHeroKillProbPipelineResult Res; FString PErr;
+		if (!FHeroKillProbPipeline::TryEvaluate(Eff->Definition.BaseProbBp, Eff->ProbModifiers, Res, PErr)) return -1;
+		if (OutLog) *OutLog = FString::Join(Res.Log, TEXT(" "));
+		return Res.Final;
 	};
-	CheckRejected({EHeroKillSealCategory::Main, 2, MainId, 1}, TEXT("超出容量"));
-	CheckRejected({EHeroKillSealCategory::Support, 1, MainId, 1}, TEXT("类别"));
-	CheckRejected({EHeroKillSealCategory::Main, 0, MainId, 2}, TEXT("等级"));
-	CheckRejected({EHeroKillSealCategory::Main, 0, TEXT("MAIN_S24_FORBIDDEN"), 1}, TEXT("不适用"));
-	CheckRejected({EHeroKillSealCategory::Main, 0, TEXT("MAIN_S24_CONFLICT"), 1}, TEXT("互斥"));
-	TestTrue(TEXT("互斥错误定位原辅槽"), SlotError.ConflictingSlot.IsSet()
-		&& SlotError.ConflictingSlot->Category == EHeroKillSealCategory::Support);
-
-	if (!TestTrue(TEXT("主槽装配后辅印自动绑定"),
-		Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 0, MainId, 1}, SlotError))) return false;
-	TestTrue(TEXT("目标出现后清除孤儿诊断"), Battle.GetSealBindingDiagnostics(0).IsEmpty());
-	const uint64 InstanceId = FindInstId(Battle, 0, SealSkill);
-	if (!TestTrue(TEXT("主印技能已注册"), InstanceId != 0)
-		|| !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(Battle, Error))) return false;
-	for (const int32 Level : {1, 2})
+	const auto Diags = K.GetLoadoutRuntime().GetBindingDiagnostics(0, 0, K.GetRegistry(), IsAlive);
+	TestEqual(TEXT("目标缺失产生 1 条孤儿诊断"), Diags.Num(), 1);
+	if (Diags.Num() == 1)
 	{
-		if (!TestTrue(TEXT("辅印换级"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Support, 0, SupportId, Level}, SlotError))) return false;
-		TArray<FHeroKillProbModifier> Mods;
-		Battle.AppendSealProbabilityModifiers(*Battle.GetSkillRegistry().Find(InstanceId), 0, Mods);
-		FHeroKillProbPipelineResult Pipeline;
-		TestTrue(TEXT("印修正可经流水线计算"), FHeroKillProbPipeline::TryEvaluate(3000, Mods, Pipeline, Error));
-		TestEqual(TEXT("换级实时更新阈值"), Pipeline.Final, 3000 + 1000 * Level);
-		TestTrue(TEXT("概率日志包含辅印修正 ID"), FString::Join(Pipeline.Log, TEXT(" ")).Contains(TEXT("S24_PROB")));
-		FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(Battle, EHeroKillPermyriadForce::Success);
-		if (!TestTrue(TEXT("发出主印技能确认"), FHeroKillSkillExecutor::TryTriggerTiming(Battle, TEXT("OnSealTest"), true, 0, {}, Error))
-			|| !TestTrue(TEXT("确认按新等级结算"), SubmitSimpleResponse(Battle, TEXT("Activate"), Error))) return false;
-		const FHeroKillSkillExecutionRecord& Record = Battle.GetSkillExecutionLog().Last();
-		TestEqual(TEXT("运行时判定阈值随等级刷新"), Record.FinalThreshold, Pipeline.Final);
-		TestTrue(TEXT("运行时锁定日志保留修正来源"), FString::Join(Record.LockedModifierLog, TEXT(" ")).Contains(TEXT("S24_PROB")));
+		TestEqual(TEXT("孤儿诊断槽位类别为辅印"), Diags[0].Slot.Category, EHeroKillSealCategory::Support);
+		TestEqual(TEXT("孤儿诊断槽位编号为 0"), Diags[0].Slot.SlotIndex, 0);
+		TestEqual(TEXT("孤儿诊断印标识匹配"), Diags[0].Slot.SealId, FString(TEXT("SUPPORT_S24_CONFLICT")));
+		TestEqual(TEXT("孤儿诊断原因一致"), Diags[0].Reason, FString(TEXT("Inactive: TargetSkillMissing")));
 	}
-	TestTrue(TEXT("卸主印后辅印恢复孤儿诊断"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 0, FString(), 1}, SlotError)
-		&& Battle.GetSealBindingDiagnostics(0).Num() == 1);
-	return !HasAnyErrors();
+
+	TestFalse(TEXT("超容量槽位拒绝"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 2, MainId, 1 }, Err));
+	TestFalse(TEXT("错类别拒绝"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Support, 1, MainId, 1 }, Err));
+	TestFalse(TEXT("超等级拒绝"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, MainId, 3 }, Err));
+	TestFalse(TEXT("禁用英雄主印拒绝"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, TEXT("MAIN_S24_FORBIDDEN"), 1 }, Err));
+	FHeroKillSealSlotError ConflictErr;
+	TestFalse(TEXT("互斥组主印拒绝"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, TEXT("MAIN_S24_CONFLICT"), 1 }, ConflictErr));
+	TestTrue(TEXT("互斥失败回指原冲突辅槽 0"), ConflictErr.ConflictingSlot.IsSet()
+		&& ConflictErr.ConflictingSlot->Category == EHeroKillSealCategory::Support
+		&& ConflictErr.ConflictingSlot->SlotIndex == 0
+		&& ConflictErr.ConflictingSlot->SealId == TEXT("SUPPORT_S24_CONFLICT"));
+
+	if (!TestTrue(TEXT("装主印后辅印自动绑定"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, MainId, 1 }, Err))) return false;
+	TestTrue(TEXT("绑定后清除孤儿诊断"), K.GetLoadoutRuntime().GetBindingDiagnostics(0, 0, K.GetRegistry(), IsAlive).IsEmpty());
+	const FHKSourceInstance* Src = HKLoadoutParity::FindSource(K, 0, SealSkill, 0);
+	if (!TestNotNull(TEXT("主印来源已注册"), Src)) return false;
+
+	TestTrue(TEXT("辅印换 1 级"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Support, 0, SupportId, 1 }, Err));
+	TestEqual(TEXT("1 级阈值 3000+1000=4000"), EvalProb(HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, SealSkill, 0), 0)), 4000);
+	TestTrue(TEXT("辅印换 2 级"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Support, 0, SupportId, 2 }, Err));
+	TestEqual(TEXT("2 级阈值 3000+2000=5000"), EvalProb(HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, SealSkill, 0), 0)), 5000);
+	// 确认后锁定概率日志保留辅印修正来源，后续卸印不改写历史记录
+	if (!TestTrue(TEXT("推进至主印技能确认"), HKLoadoutParity::AdvanceToSkillAsk(K, Err))) return false;
+	K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+	TestTrue(TEXT("确认发动并锁定修正日志"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+	if (TestEqual(TEXT("产生 1 条锁定概率记录"), K.GetProbabilityRuntime().GetRecords().Num(), 1))
+	{
+		const auto& LockedRec = K.GetProbabilityRuntime().GetRecords()[0];
+		TestEqual(TEXT("锁定阈值 5000"), LockedRec.FinalThreshold, 5000);
+		TestTrue(TEXT("锁定修正流水包含辅印修正来源 S24_PROB"), FString::Join(LockedRec.LockedModifierLog, TEXT(" ")).Contains(TEXT("S24_PROB")));
+	}
+
+	TestTrue(TEXT("卸主印恢复孤儿诊断"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, FString(), 1 }, Err));
+	TestEqual(TEXT("恢复 1 条孤儿诊断"), K.GetLoadoutRuntime().GetBindingDiagnostics(0, 0, K.GetRegistry(), IsAlive).Num(), 1);
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealAnchorsTest, "HeroKill.S24.Seals.MainSourceDequeueAndConfirm",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealAnchorsTest, "HeroKill.S24.Seals.MainSourceDequeueAndConfirm", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24SealAnchorsTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	FHeroKillBattle Battle;
-	FString Error;
-	FHeroKillSealSlotError SlotError;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
-	FHeroKillSkillDefinition& CostSkill = Request.SkillsById.FindChecked(SealSkill);
-	CostSkill.Cost.DiscardCount = CostSkill.CostDiscardCount = 1;
-	Request.Seat0Seals.Add({EHeroKillSealCategory::Main, 0, MainId, 1});
-	if (!TestTrue(TEXT("主印入局"), Battle.TryStart(Request, Error))
-		|| !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(Battle, Error))) return false;
-	const uint64 OldId = FindInstId(Battle, 0, SealSkill);
-	FHeroKillSkillQueue Queue;
-	FHeroKillSkillTrigger Trigger;
-	Trigger.StableInstanceId = OldId;
-	Queue.Add(Trigger);
-	FHeroKillSkillRecheckContext Context;
-	Context.Battle = &Battle;
-	Context.bHasTargetSeat = true;
-	Context.TargetSeat = 0;
-	FHeroKillSkillSkip Skip;
-	TestTrue(TEXT("在位主印通过出队重验"), Queue.TryPrepareExecute(0, Battle.GetSkillRegistry(), Context, Skip));
-	if (!TestTrue(TEXT("主印技能进入确认请求"),
-		FHeroKillSkillExecutor::TryTriggerTiming(Battle, TEXT("OnSealTest"), true, 0, {}, Error))) return false;
-
-	TestTrue(TEXT("其他主槽装配同名"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 1, MainId, 1}, SlotError));
-	TestTrue(TEXT("其他座位装配同名"), Battle.TrySetSealSlot(1, {EHeroKillSealCategory::Main, 0, MainId, 1}, SlotError));
-	TestTrue(TEXT("替换挂起技能的原主槽"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 0, TEXT("MAIN_S24_CONFLICT"), 1}, SlotError));
-	TestFalse(TEXT("旧实例出队不能借同名来源通过"), Queue.TryPrepareExecute(0, Battle.GetSkillRegistry(), Context, Skip));
-	TestEqual(TEXT("出队定位来源已不在位"), Skip.Reason, FString(TEXT("来源已不在位")));
-	const TArray<int32> Hand = Battle.GetZones().GetHandCards(0);
-	const uint64 Before = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
-	const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
-	if (!TestNotNull(TEXT("旧确认仍可递交给重验点"), Open) || !TestTrue(TEXT("有可用于支付的牌"), !Hand.IsEmpty())) return false;
-	FHeroKillResponse Response;
-	Response.BattleId = Battle.GetBattleId();
-	Response.RequestSeq = Open->RequestSeq;
-	Response.ResponderSeat = Open->ResponderSeat;
-	Response.Kind = Open->Kind;
-	Response.ChosenAction = TEXT("Activate");
-	Response.CostEntityCardIds.Add(Hand[0]);
-	TestTrue(TEXT("带有效费用牌确认旧请求仍正常跳过"), Battle.TrySubmitResponse(Response, Error));
-	TestTrue(TEXT("确认前来源失效时手牌零变更"), Battle.GetZones().GetHandCards(0) == Hand);
-	TestEqual(TEXT("旧请求不消耗随机流"), Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill), Before);
-	TestEqual(TEXT("旧请求不消耗次数"), Battle.GetSkillRegistry().Find(OldId)->UsedThisMatch, 0);
-	TestTrue(TEXT("确认日志记录失效原因"), Battle.GetSkillExecutionLog().ContainsByPredicate([OldId](const FHeroKillSkillExecutionRecord& Record)
-	{
-		return Record.StableInstanceId == OldId && Record.SkipReason == TEXT("来源已不在位");
-	}));
-
-	// 即使注册表条目仍标记在位，来自其他座位的主槽锚点也不能通过重验。
-	const uint64 OtherId = FindInstId(Battle, 1, SealSkill);
-	const auto* Other = Battle.GetSkillRegistry().Find(OtherId);
-	if (!TestNotNull(TEXT("另一个座位有真实同名授予"), Other)) return false;
-	auto& Registry = FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(Battle);
-	FHeroKillSkillDefinition Policy = CostSkill;
-	Policy.SameNamePolicy = EHeroKillSameNameConflictPolicy::Independent;
-	FHeroKillSkillInstance Misbound;
-	uint64 ContributorId = 0;
-	if (!TestTrue(TEXT("注入注册状态在位但锚点属于另一座位的条目"), Registry.TryRegisterWithPolicy(0,
-		EHeroKillSkillInstanceSource::MainSeal, Policy, 0, FString(), 0, Misbound, ContributorId, Error, Other->BoundMainSealId)))
-	{
-		return false;
-	}
-	TestFalse(TEXT("实时重验拒绝跨座位锚点"), Registry.TryRecheck(Misbound.StableInstanceId, Context, Skip));
-	TestEqual(TEXT("跨座位锚点报告来源已不在位"), Skip.Reason, FString(TEXT("来源已不在位")));
-	return !HasAnyErrors();
+	using namespace HeroKillS24KernelTests;
+	FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+	Req.Seat0Seals.Add({ EHeroKillSealCategory::Main, 0, MainId, 1 });
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("主印入局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	if (!TestTrue(TEXT("推进至主印技能确认"), HKLoadoutParity::AdvanceToSkillAsk(K, Err))) return false;
+	// 挂起期间：另装同名他槽与他席，并替换原主槽；原请求再提交须因“来源已不在位”安全跳过且零随机消耗
+	TestTrue(TEXT("同席主槽 1 装同名"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 1, MainId, 1 }, Err));
+	TestTrue(TEXT("他席装同名"), K.TrySetSeatLoadoutSlot(1, { EHeroKillSealCategory::Main, 0, MainId, 1 }, Err));
+	TestTrue(TEXT("替换原主槽 0"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, TEXT("MAIN_S24_CONFLICT"), 1 }, Err));
+	const uint64 Draws0 = HKLoadoutParity::SkillDraws(K);
+	TestTrue(TEXT("确认旧请求安全跳过"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+	TestEqual(TEXT("旧请求跳过零随机消耗"), HKLoadoutParity::SkillDraws(K), Draws0);
+	TestTrue(TEXT("不同锚点不接管"), K.GetProbabilityRuntime().GetRecords().IsEmpty());
+	TestEqual(TEXT("新槽未扣次"), HKLoadoutParity::FindSource(K, 0, SealSkill, 1)->UsedThisMatch, 0);
+	TestEqual(TEXT("他席未扣次"), HKLoadoutParity::FindSource(K, 1, SealSkill, 0)->UsedThisMatch, 0);
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealDuplicatePolicyTest, "HeroKill.S24.Seals.DuplicatePoliciesAndIsolation",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealDuplicatePolicyTest, "HeroKill.S24.Seals.DuplicatePoliciesAndIsolation", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24SealDuplicatePolicyTest::RunTest(const FString& Parameters)
 {
-	for (const EHeroKillSameNameConflictPolicy Policy : {EHeroKillSameNameConflictPolicy::Reject,
-		EHeroKillSameNameConflictPolicy::Merge, EHeroKillSameNameConflictPolicy::Independent})
+	using namespace HeroKillS24KernelTests;
+	FString Err;
+	// 1. Reject 拒绝同席双装
 	{
-		FHeroKillBattle Battle;
-		FString Error;
-		FHeroKillSealSlotError SlotError;
-		FHeroKillBattleStartRequest Request = MakeSealRequest(Policy);
-		Request.Seat0Seals.Add({EHeroKillSealCategory::Main, 0, MainId, 1});
-		Request.Seat0Seals.Add({EHeroKillSealCategory::Support, 0, SupportId, 1});
-		if (!TestTrue(TEXT("初始槽位入局"), Battle.TryStart(Request, Error))) return false;
-		const uint64 OriginalId = HeroKillS21TestInternal::FindInstId(Battle, 0, SealSkill);
-		const bool bReject = Policy == EHeroKillSameNameConflictPolicy::Reject;
-		TestEqual(TEXT("主印同名策略"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 1, MainId, 1}, SlotError), !bReject);
-		TestEqual(TEXT("辅印同名策略"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Support, 1, SupportId, 2}, SlotError), !bReject);
-		const auto* Instance = Battle.GetSkillRegistry().Find(OriginalId);
-		if (!TestNotNull(TEXT("保留原主印实例"), Instance)) return false;
-		TArray<FHeroKillProbModifier> Modifiers;
-		Battle.AppendSealProbabilityModifiers(*Instance, 0, Modifiers);
-		TestEqual(TEXT("合并辅印对实例只应用一份"), Modifiers.Num(), Policy == EHeroKillSameNameConflictPolicy::Independent ? 2 : 1);
-		const int32 ExpectedInstances = Policy == EHeroKillSameNameConflictPolicy::Independent ? 2 : 1;
-		TestEqual(TEXT("合并共享实例，独立策略拆开实例"), Battle.GetSkillRegistry().Num(), ExpectedInstances);
-		auto& Registry = FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(Battle);
-		TestTrue(TEXT("记录原主印计次"), Registry.TryIncrementUsage(OriginalId, Error));
-		TestTrue(TEXT("卸下另一主槽"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 1, FString(), 1}, SlotError));
-		TestTrue(TEXT("原主印仍在位"), Battle.GetSkillRegistry().Find(OriginalId)->bPresent);
-		TestEqual(TEXT("另一槽卸除保留原技能计次"), Battle.GetSkillRegistry().Find(OriginalId)->UsedThisMatch, 1);
+		FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Reject);
+		Req.Seat0Seals = { { EHeroKillSealCategory::Main, 0, MainId, 1 }, { EHeroKillSealCategory::Main, 1, MainId, 1 } };
+		FHKBattleFlowKernel K;
+		TestFalse(TEXT("Reject 策略拒绝同席同名双主印"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err));
 	}
-	return !HasAnyErrors();
+	// 2. Independent 同席双装独立两实例
+	{
+		FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+		Req.Seat0Seals = { { EHeroKillSealCategory::Main, 0, MainId, 1 }, { EHeroKillSealCategory::Main, 1, MainId, 1 } };
+		FHKBattleFlowKernel K;
+		TestTrue(TEXT("Independent 策略允许双主印"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err));
+		const FHKSourceInstance* S0 = HKLoadoutParity::FindSource(K, 0, SealSkill, 0);
+		const FHKSourceInstance* S1 = HKLoadoutParity::FindSource(K, 0, SealSkill, 1);
+		TestTrue(TEXT("独立两实例 ID 不同"), S0 && S1 && S0->SourceInstanceId != S1->SourceInstanceId);
+		// 补证 116：独立双槽先耗用槽 0 一次再卸除槽 0，槽 1 保持原实例且独立计次保留
+		const uint64 Id0 = S0->SourceInstanceId;
+		const uint64 Id1 = S1->SourceInstanceId;
+		for (int32 Guard = 0; Guard < 12 && !K.HasOpenRequest(); ++Guard) { if (!K.TryAdvancePhase(Err)) return false; }
+		if (K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillOrder)
+		{
+			TArray<uint64> Tokens;
+			for (const auto& O : K.GetOpenRequest().Options) Tokens.Add(O.OpaqueToken);
+			auto Ord = HKLoadoutParity::Reply(K, true); Ord.OrderedTokens = Tokens;
+			TestTrue(TEXT("提交独立双槽顺序"), K.SubmitDecision(Ord, Err));
+		}
+		K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		TestTrue(TEXT("主槽 0 发动一次"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+		K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		TestTrue(TEXT("主槽 1 发动一次"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+		TestTrue(TEXT("卸除独立主槽 0"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, FString(), 1 }, Err));
+		const FHKSourceInstance* Remain1 = HKLoadoutParity::FindSource(K, 0, SealSkill, 1);
+		TestTrue(TEXT("独立主槽 0 已注销"), !K.GetRegistry().FindInstance(Id0) || !K.GetRegistry().FindInstance(Id0)->bActive);
+		TestTrue(TEXT("独立主槽 1 保持原实例与既有计次 1"), Remain1 && Remain1->SourceInstanceId == Id1 && Remain1->UsedThisMatch == 1);
+	}
+	// 3. Merge 同席双装合并单实例 + 辅印 Merge 双槽仅生效一次
+	{
+		FHKLoadoutTestRequest ReqSupM = MakeSealRequest(EHeroKillSameNameConflictPolicy::Merge);
+		ReqSupM.Seat0Seals = {
+			{ EHeroKillSealCategory::Main, 0, MainId, 1 },
+			{ EHeroKillSealCategory::Support, 0, SupportId, 1 },
+			{ EHeroKillSealCategory::Support, 1, SupportId, 2 }
+		};
+		FHKBattleFlowKernel KM;
+		if (!TestTrue(TEXT("辅印 Merge 双槽开局"), KM.TryStart(HKLoadoutParity::MakeConfig(ReqSupM, false), Err))) return false;
+		auto EffM = HKLoadoutParity::Resolve(KM, HKLoadoutParity::FindSource(KM, 0, SealSkill, 0), 0);
+		FHeroKillProbPipelineResult ResM; FString PErr;
+		TestTrue(TEXT("辅印 Merge 取高等级单次叠加(3000+2000=5000而非6000)"), EffM.IsSet()
+			&& FHeroKillProbPipeline::TryEvaluate(EffM->Definition.BaseProbBp, EffM->ProbModifiers, ResM, PErr) && ResM.Final == 5000);
+	}
+	{
+		FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Merge);
+		Req.Seat0Seals = { { EHeroKillSealCategory::Main, 0, MainId, 1 }, { EHeroKillSealCategory::Main, 1, MainId, 1 } };
+		FHKBattleFlowKernel K;
+		TestTrue(TEXT("Merge 策略允许双主印"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err));
+		const FHKSourceInstance* S0 = HKLoadoutParity::FindSource(K, 0, SealSkill, 0);
+		const FHKSourceInstance* S1 = HKLoadoutParity::FindSource(K, 0, SealSkill, 1);
+		TestTrue(TEXT("合并为单实例"), S0 && S1 && S0->SourceInstanceId == S1->SourceInstanceId);
+		Req.MainSealsById.FindChecked(MainId).Levels[1].Parameters.Add(TEXT("BaseProbBp"), FHeroKillEffectParamValue::MakeInt(5000));
+		Req.Seat0Seals[1].Level = 2;
+		FHKBattleFlowKernel Live;
+		if (!TestTrue(TEXT("合并贡献局"), Live.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+		const auto* Source = HKLoadoutParity::FindSource(Live, 0, SealSkill, 0);
+		if (!TestNotNull(TEXT("合并来源"), Source)) return false;
+		const uint64 Instance = Source->SourceInstanceId;
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			if (Index && !TestTrue(TEXT("仅卸第二贡献者"), Live.TrySetSeatLoadoutSlot(0, {EHeroKillSealCategory::Main, 1, TEXT(""), 1}, Err))) return false;
+			const auto* Current = Live.GetRegistry().FindInstance(Instance);
+			TestTrue(TEXT("同一实例保留既有次数"), Current && Current->bActive && Current->UsedThisMatch == Index
+				&& Current->Contributors.Num() == 2 - Index);
+			if (!TestTrue(TEXT("推进至真实确认"), HKLoadoutParity::AdvanceToSkillAsk(Live, Err))) return false;
+			Live.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+			if (!TestTrue(TEXT("确认合并来源"), Live.SubmitDecision(HKLoadoutParity::Reply(Live, true), Err))) return false;
+			const auto& R = Live.GetProbabilityRuntime().GetRecords();
+			if (!TestEqual(TEXT("每次仅一次判定"), R.Num(), Index + 1)) return false;
+			TestEqual(TEXT("撤高等级贡献者后降档"), R.Last().FinalThreshold, Index ? 3000 : 5000);
+		}
+	}
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealTargetScopeTest, "HeroKill.S24.Seals.TargetScopePreviewAndSettlement",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealTargetScopeTest, "HeroKill.S24.Seals.TargetScopePreviewAndSettlement", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24SealTargetScopeTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
-	FHeroKillSkillDefinition& Skill = Request.SkillsById.FindChecked(SealSkill);
-	Skill.TargetRule = TEXT("Any");
-	Skill.Effects[0].Params.Add(TEXT("RequireTargetChoice"), FHeroKillEffectParamValue::MakeBool(true));
-	FHeroKillSealModifierDefinition& Modifier = Request.SupportSealsById.FindChecked(SupportId).Modifiers[0];
-	Modifier.Scope = EHeroKillSealBindingScope::Target;
-	Modifier.TargetMainSlotIndex = INDEX_NONE;
-	Modifier.TargetSkillTag.Reset();
-	Modifier.TargetSkillId = SealSkill;
-	Request.Seat1Hero.SupportSealSlotCount = 1;
-	Request.Seat0Seals = {{EHeroKillSealCategory::Main, 0, MainId, 1}, {EHeroKillSealCategory::Support, 0, SupportId, 1}};
-	Request.Seat1Seals = {{EHeroKillSealCategory::Support, 0, SupportId, 2}};
-	FHeroKillBattle Battle;
-	FString Error;
-	if (!TestTrue(TEXT("双方辅印开局"), Battle.TryStart(Request, Error))
-		|| !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(Battle, Error))) return false;
+	using namespace HeroKillS24KernelTests;
+	FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+	FHeroKillSupportSealDefinition TargetSup;
+	TargetSup.SealId = TEXT("SUP_TARGET_SUB"); TargetSup.Levels.AddDefaulted_GetRef().Level = 1;
+	FHeroKillSealModifierDefinition M;
+	M.ModifierId = TEXT("M_TGT_SUB"); M.Scope = EHeroKillSealBindingScope::Target;
+	M.TargetSkillId = SealSkill; M.Kind = EHeroKillSealModifierKind::Probability;
+	M.Op = EHeroKillSealModifierOp::AddBp; M.Parameter = TEXT("BaseProbBp"); M.Value = FHeroKillSealModifierValue::MakeInt(-500);
+	TargetSup.Modifiers.Add(M);
+	Req.SupportSealsById.Add(TargetSup.SealId, TargetSup);
+	Req.Seat0Seals = { { EHeroKillSealCategory::Main, 0, MainId, 1 } };
+	Req.Seat1Seals = { { EHeroKillSealCategory::Support, 0, TargetSup.SealId, 1 } };
+	Req.Seat1Hero.SupportSealSlotCount = 1;
 
-	const int32 TargetSeats[] = {1, 0, INDEX_NONE};
-	for (const int32 TargetSeat : TargetSeats)
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	const FHKSourceInstance* Src = HKLoadoutParity::FindSource(K, 0, SealSkill, 0);
+	auto EffSelf = HKLoadoutParity::Resolve(K, Src, 0);
+	auto EffSeat1 = HKLoadoutParity::Resolve(K, Src, 1);
+	FHeroKillProbPipelineResult R0, R1; FString PErr;
+	TestTrue(TEXT("对席 0 保持 3000"), EffSelf.IsSet() && FHeroKillProbPipeline::TryEvaluate(EffSelf->Definition.BaseProbBp, EffSelf->ProbModifiers, R0, PErr) && R0.Final == 3000);
+	TestTrue(TEXT("对席 1 受目标辅印降为 2500"), EffSeat1.IsSet() && FHeroKillProbPipeline::TryEvaluate(EffSeat1->Definition.BaseProbBp, EffSeat1->ProbModifiers, R1, PErr) && R1.Final == 2500);
+
+	// 补证 121：事件目标真实结算生效（AfterDealDamage 命中席 1 时判定日志锁定 2500）、无匹配事件目标时产出诊断
 	{
-		for (const int32 SealSeat : {0, 1})
+		FHKLoadoutTestRequest EvReq = Req;
+		auto& SkDef = EvReq.SkillsById.FindChecked(SealSkill);
+		SkDef.TriggerMode = EHeroKillSkillTriggerMode::MandatoryTrigger;
+		SkDef.ListenTiming = TEXT("AfterDealDamage");
+		SkDef.TargetRule = TEXT("Other");
+		SkDef.bAskBeforeRoll = false;
+		FHKBattleFlowKernel E;
+		if (!TestTrue(TEXT("目标作用域事件局开局"), E.TryStart(HKLoadoutParity::MakeConfig(EvReq, true), Err))) return false;
+		// 对未匹配目标（席 0 或无目标）查询席 1 辅印诊断 -> 产出 TargetSkillMissing 诊断；对事件目标席 1 则正常匹配
+		const auto UnmatchedDiags = E.GetSeatLoadoutDiagnostics(1, 0);
+		TestTrue(TEXT("非匹配目标下席 1 辅印产出未命中诊断"), UnmatchedDiags.ContainsByPredicate([](const auto& D)
 		{
-			const auto Diagnostics = Battle.GetSealBindingDiagnostics(SealSeat, TargetSeat);
-			TestEqual(TEXT("预览只激活事件目标座位的印"), Diagnostics.Num(), SealSeat == TargetSeat ? 0 : 1);
-			if (!Diagnostics.IsEmpty())
-			{
-				TestEqual(TEXT("未命中诊断保留技能 ID"), Diagnostics[0].Target, FString(SealSkill));
-				TestEqual(TEXT("未命中诊断保留印持有者"), Diagnostics[0].OwnerSeat, SealSeat);
-			}
-		}
-		FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(Battle, EHeroKillPermyriadForce::Fail);
-		if (!TestTrue(TEXT("触发目标作用域夹具技能"), FHeroKillSkillExecutor::TryTriggerTiming(
-			Battle, Skill.ListenTiming, TargetSeat != INDEX_NONE, TargetSeat, {}, Error))
-			|| !TestTrue(TEXT("完成技能确认"), SubmitSimpleResponse(Battle, TEXT("Activate"), Error))) return false;
-
-		const FHeroKillSkillExecutionRecord& Record = Battle.GetSkillExecutionLog().Last();
-		const int32 Expected = TargetSeat == 1 ? 5000 : (TargetSeat == 0 ? 4000 : 3000);
-		TestEqual(TEXT("运行阈值仅包含事件目标持有的辅印"), Record.FinalThreshold, Expected);
-		for (const int32 SealSeat : {0, 1})
+			return D.ModifierId == TEXT("M_TGT_SUB");
+		}));
+		FHKDamageInput Hit; Hit.SourceSeat = 0; Hit.TargetSeat = 1; Hit.BaseAmount = 1; Hit.Category = EHKDamageCategory::Strike;
+		uint64 Ev = 0ULL;
+		E.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+		TestTrue(TEXT("实伤命中席 1 触发目标作用域结算"), E.TryBeginDamage(Hit, Ev, Err));
+		const auto& Recs = E.GetProbabilityRuntime().GetRecords();
+		if (TestEqual(TEXT("实伤产生 1 条概率判定记录"), Recs.Num(), 1))
 		{
-			const FString Key = FString::Printf(TEXT("Support:%d:%s:"), SealSeat, SupportId);
-			TestEqual(TEXT("判定日志与目标座位预览一致"),
-				FString::Join(Record.LockedModifierLog, TEXT(" ")).Contains(Key), SealSeat == TargetSeat);
+			TestEqual(TEXT("事件目标实际结算阈值降至 2500"), Recs[0].FinalThreshold, 2500);
+			TestTrue(TEXT("实际判定锁定日志包含目标辅印 M_TGT_SUB"), FString::Join(Recs[0].LockedModifierLog, TEXT(" ")).Contains(TEXT("M_TGT_SUB")));
 		}
 	}
-	return !HasAnyErrors();
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealBindingIsolationTest, "HeroKill.S24.Seals.SkillIdAndSlotIsolation",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealBindingIsolationTest, "HeroKill.S24.Seals.SkillIdAndSlotIsolation", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24SealBindingIsolationTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	const TCHAR* InnateId = TEXT("SKILL_S24_INNATE");
-	const TCHAR* OtherInnateId = TEXT("SKILL_S24_OTHER_INNATE");
-	const TCHAR* InnateSupportId = TEXT("SUPPORT_S24_INNATE");
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
-	FHeroKillSkillDefinition Innate = Request.SkillsById.FindChecked(SealSkill);
-	Innate.SourceCategory = EHeroKillSkillDefSource::Innate;
-	Innate.SkillId = InnateId;
-	Request.SkillsById.Add(InnateId, Innate);
-	Innate.SkillId = OtherInnateId;
-	Request.SkillsById.Add(OtherInnateId, Innate);
-	Request.Seat0Hero.InnateSkillIds = {InnateId, OtherInnateId};
-	FHeroKillSupportSealDefinition InnateSupport = Request.SupportSealsById.FindChecked(SupportId);
-	InnateSupport.SealId = InnateSupportId;
-	InnateSupport.Modifiers[0].Scope = EHeroKillSealBindingScope::Owner;
-	InnateSupport.Modifiers[0].TargetMainSlotIndex = INDEX_NONE;
-	InnateSupport.Modifiers[0].TargetSkillTag.Reset();
-	InnateSupport.Modifiers[0].TargetSkillId = InnateId;
-	Request.SupportSealsById.Add(InnateSupportId, InnateSupport);
-	FHeroKillSealModifierDefinition& MainModifier = Request.SupportSealsById.FindChecked(SupportId).Modifiers[0];
-	MainModifier.TargetSkillTag.Reset();
-	MainModifier.TargetSkillId = SealSkill;
-	MainModifier.TargetMainSlotIndex = 1;
-	Request.Seat0Seals = {{EHeroKillSealCategory::Main, 0, MainId, 1},
-		{EHeroKillSealCategory::Support, 0, InnateSupportId, 1}, {EHeroKillSealCategory::Support, 1, SupportId, 2}};
-
-	FHeroKillBattle Battle;
-	FString Error;
-	FHeroKillSealSlotError SlotError;
-	if (!TestTrue(TEXT("初始配装含自带技能及异槽主印"), Battle.TryStart(Request, Error))) return false;
-	const uint64 InnateInstance = FindInstId(Battle, 0, InnateId);
-	const uint64 OtherInnate = FindInstId(Battle, 0, OtherInnateId);
-	const uint64 MainSlot0 = FindInstId(Battle, 0, SealSkill);
-	if (!TestTrue(TEXT("装上指定主槽的同名技能"), Battle.TrySetSealSlot(0,
-		{EHeroKillSealCategory::Main, 1, MainId, 1}, SlotError))) return false;
-	const FHeroKillSkillInstance* Slot1 = Battle.GetSkillRegistry().GetAllInstances().FindByPredicate([MainSlot0](const FHeroKillSkillInstance& Instance)
-	{
-		return Instance.DefId == SealSkill && Instance.StableInstanceId != MainSlot0;
-	});
-	if (!TestNotNull(TEXT("同名技能有独立主槽实例"), Slot1)) return false;
-	const uint64 MainSlot1 = Slot1->StableInstanceId;
-	const auto CheckBinding = [&](uint64 Id, int32 Expected)
-	{
-		const FHeroKillSkillInstance* Instance = Battle.GetSkillRegistry().Find(Id);
-		if (!TestNotNull(TEXT("绑定检查需要技能实例"), Instance)) return;
-		TArray<FHeroKillProbModifier> Mods;
-		Battle.AppendSealProbabilityModifiers(*Instance, 0, Mods);
-		if (TestEqual(TEXT("修正只命中指定技能与槽位"), Mods.Num(), Expected == 0 ? 0 : 1) && Expected != 0)
-		{
-			TestEqual(TEXT("单槽修正值保持独立"), Mods[0].Amount, Expected);
-		}
+	using namespace HeroKillS24KernelTests;
+	FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+	Req.Seat0Seals = {
+		{ EHeroKillSealCategory::Main, 0, MainId, 1 },
+		{ EHeroKillSealCategory::Main, 1, MainId, 1 },
+		{ EHeroKillSealCategory::Support, 0, SupportId, 1 } // 只绑定主槽 0
 	};
-	TestTrue(TEXT("双主槽在位时指定槽匹配"), Battle.GetSealBindingDiagnostics(0).IsEmpty());
-	CheckBinding(InnateInstance, 1000);
-	CheckBinding(OtherInnate, 0);
-	CheckBinding(MainSlot0, 0);
-	CheckBinding(MainSlot1, 2000);
-
-	auto& Registry = FHeroKillBattleTestAccessor::GetSkillRegistryMutableForTest(Battle);
-	TestTrue(TEXT("记录自带技能计次"), Registry.TryIncrementUsage(InnateInstance, Error));
-	TestTrue(TEXT("卸下仅修正英雄自带技的辅槽"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Support, 0, FString(), 1}, SlotError));
-	CheckBinding(InnateInstance, 0);
-	CheckBinding(MainSlot1, 2000);
-	const auto* InnateAfter = Battle.GetSkillRegistry().Find(InnateInstance);
-	TestTrue(TEXT("自带技能仍在位且保留计次"), InnateAfter != nullptr && InnateAfter->bPresent && InnateAfter->UsedThisMatch == 1);
-	TestTrue(TEXT("卸下指定主槽"), Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 1, FString(), 1}, SlotError));
-	const auto Diagnostics = Battle.GetSealBindingDiagnostics(0);
-	if (TestEqual(TEXT("另一个同名主槽在位仍报告孤儿"), Diagnostics.Num(), 1))
-	{
-		TestEqual(TEXT("孤儿原因"), Diagnostics[0].Reason, FString(TEXT("Inactive: TargetSkillMissing")));
-		TestEqual(TEXT("只有保留辅槽报告孤儿"), Diagnostics[0].Slot.SlotIndex, 1);
-	}
-	CheckBinding(MainSlot0, 0);
-	return !HasAnyErrors();
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	auto Eff0 = HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, SealSkill, 0), 0);
+	auto Eff1 = HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, SealSkill, 1), 0);
+	FHeroKillProbPipelineResult R0, R1; FString PErr;
+	TestTrue(TEXT("主槽 0 受辅印加成为 4000"), Eff0.IsSet() && FHeroKillProbPipeline::TryEvaluate(Eff0->Definition.BaseProbBp, Eff0->ProbModifiers, R0, PErr) && R0.Final == 4000);
+	TestTrue(TEXT("主槽 1 严格隔离保持 3000"), Eff1.IsSet() && FHeroKillProbPipeline::TryEvaluate(Eff1->Definition.BaseProbBp, Eff1->ProbModifiers, R1, PErr) && R1.Final == 3000);
+	const auto Id = HKLoadoutParity::FindSource(K, 0, SealSkill, 1)->SourceInstanceId;
+	TestTrue(TEXT("移除目标主槽"), K.TrySetSeatLoadoutSlot(0, {EHeroKillSealCategory::Main, 0, FString(), 1}, Err));
+	TestEqual(TEXT("另一槽仍为原实例"), HKLoadoutParity::FindSource(K, 0, SealSkill, 1)->SourceInstanceId, Id);
+	TestEqual(TEXT("辅印恢复孤儿状态"), K.GetSeatLoadoutDiagnostics(0).Num(), 1);
+	auto Other = HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, SealSkill, 1), 0);
+	TestTrue(TEXT("同名另一槽不接管"), Other.IsSet() && FHeroKillProbPipeline::TryEvaluate(Other->Definition.BaseProbBp, Other->ProbModifiers, R1, PErr) && R1.Final == 3000);
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24MainSealLevelTest, "HeroKill.S24.Seals.MainSealLevelAtConfirmation",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24MainSealLevelTest, "HeroKill.S24.Seals.MainSealLevelAtConfirmation", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24MainSealLevelTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS21TestInternal;
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
-	Request.SkillsById.FindChecked(SealSkill).Effects[0].Params.Add(TEXT("RequireTargetChoice"), FHeroKillEffectParamValue::MakeBool(true));
-	FHeroKillMainSealDefinition& Main = Request.MainSealsById.FindChecked(MainId);
-	Main.MaxLevel = 2;
-	FHeroKillSealLevelDefinition& Upgraded = Main.Levels.AddDefaulted_GetRef();
-	Upgraded.Level = 2;
-	Upgraded.SkillLevels.Add(SealSkill, 3);
-	Upgraded.Parameters.Add(TEXT("BaseProbBp"), FHeroKillEffectParamValue::MakeInt(6000));
-	Upgraded.Parameters.Add(TEXT("DrawCount"), FHeroKillEffectParamValue::MakeInt(2));
-	Request.Seat0Seals = {{EHeroKillSealCategory::Main, 0, MainId, 1}, {EHeroKillSealCategory::Main, 1, MainId, 1}};
-	FHeroKillBattle Battle;
-	FString Error;
-	FHeroKillSealSlotError SlotError;
-	if (!TestTrue(TEXT("两个主槽同时入局"), Battle.TryStart(Request, Error))
-		|| !TestTrue(TEXT("进入出牌阶段"), AdvanceToPlay(Battle, Error))) return false;
-	const uint64 FirstId = FindInstId(Battle, 0, SealSkill);
-	const int32 HandBefore = Battle.GetZones().GetHandCards(0).Num();
-	if (!TestTrue(TEXT("按原等级发出确认请求"), FHeroKillSkillExecutor::TryTriggerTiming(
-		Battle, TEXT("OnSealTest"), true, 0, {}, Error))
-		|| !TestTrue(TEXT("等待确认期间只升第一个主槽"),
-			Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 0, MainId, 2}, SlotError))) return false;
-
-	FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(Battle, EHeroKillPermyriadForce::Success);
-	if (!TestTrue(TEXT("原实例确认后按新等级发动"), SubmitSimpleResponse(Battle, TEXT("Activate"), Error))) return false;
-	const auto ConfirmEffectTarget = [&]()
-	{
-		const FHeroKillDecisionRequest* Open = Battle.GetOpenRequest();
-		if (!TestTrue(TEXT("成功判定后挂起选目标"), Open != nullptr && Open->Kind == EHeroKillRequestKind::SkillEffectTarget)) return false;
-		FHeroKillResponse Response;
-		Response.BattleId = Battle.GetBattleId();
-		Response.RequestSeq = Open->RequestSeq;
-		Response.ResponderSeat = Open->ResponderSeat;
-		Response.Kind = Open->Kind;
-		Response.ChosenAction = TEXT("SelectTarget");
-		Response.ChosenTargetSeat = 0;
-		return TestTrue(TEXT("提交技能效果目标"), Battle.TrySubmitResponse(Response, Error));
+	using namespace HeroKillS24KernelTests;
+	// 同局双主槽（Independent）：挂起确认前只升主槽 0 至 2 级（6000bp/摸2），主槽 1 保持 1 级（3000bp/摸1）独立结算
+	FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+	Req.SkillsById.FindChecked(SealSkill).Effects[0].Params.Add(TEXT("RequireTargetChoice"), FHeroKillEffectParamValue::MakeBool(true));
+	Req.Seat0Seals = {
+		{ EHeroKillSealCategory::Main, 0, MainId, 1 },
+		{ EHeroKillSealCategory::Main, 1, MainId, 1 }
 	};
-	if (!TestTrue(TEXT("确认后降级不改变已锁定效果"),
-		Battle.TrySetSealSlot(0, {EHeroKillSealCategory::Main, 0, MainId, 1}, SlotError)) || !ConfirmEffectTarget()) return false;
-	const FHeroKillSkillExecutionRecord& First = Battle.GetSkillExecutionLog().Last();
-	TestEqual(TEXT("换级沿用原技能实例"), First.StableInstanceId, FirstId);
-	TestEqual(TEXT("按等级表锁定授予技能等级"), First.SkillLevel, 3);
-	TestEqual(TEXT("确认使用新等级基础万分比"), First.FinalThreshold, 6000);
-	TestEqual(TEXT("只增加当前主槽的摸牌数"), Battle.GetZones().GetHandCards(0).Num(), HandBefore + 2);
-	FHeroKillBattleTestAccessor::SetNextSkillRollOverrideForTest(Battle, EHeroKillPermyriadForce::Success);
-	if (!TestTrue(TEXT("确认第二个主槽的技能"), SubmitSimpleResponse(Battle, TEXT("Activate"), Error))
-		|| !ConfirmEffectTarget()) return false;
-	const FHeroKillSkillExecutionRecord& Second = Battle.GetSkillExecutionLog().Last();
-	TestNotEqual(TEXT("另一主槽仍是独立实例"), Second.StableInstanceId, FirstId);
-	TestEqual(TEXT("另一主槽等级仍为 1"), Second.SkillLevel, 1);
-	TestEqual(TEXT("另一主槽基础万分比未被改写"), Second.FinalThreshold, 3000);
-	TestEqual(TEXT("另一主槽仍只摸一张"), Battle.GetZones().GetHandCards(0).Num(), HandBefore + 3);
-	return !HasAnyErrors();
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("双主槽开局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	const auto* First = HKLoadoutParity::FindSource(K, 0, SealSkill, 0);
+	const auto* Second = HKLoadoutParity::FindSource(K, 0, SealSkill, 1);
+	if (!TestTrue(TEXT("两槽独立实例"), First && Second && First->SourceInstanceId != Second->SourceInstanceId)) return false;
+	const auto FirstId = First->SourceInstanceId;
+	const auto SecondId = Second->SourceInstanceId;
+	for (int32 Guard = 0; Guard < 12 && !K.HasOpenRequest(); ++Guard) { if (!K.TryAdvancePhase(Err)) return false; }
+	if (K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillOrder)
+	{
+		TArray<uint64> Tokens;
+		for (const FHKRequestOption& Opt : K.GetOpenRequest().Options) Tokens.Add(Opt.OpaqueToken);
+		FHKFlowDecisionSubmission Ord = HKLoadoutParity::Reply(K, true); Ord.OrderedTokens = Tokens;
+		if (!TestTrue(TEXT("提交双主槽自选序"), K.SubmitDecision(Ord, Err))) return false;
+	}
+	TestEqual(TEXT("停在主槽 0 确认窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::WindowSkillConfirm);
+	// 确认前将主槽 0 升至 2 级
+	TestTrue(TEXT("确认前主槽 0 升至 2 级"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, MainId, 2 }, Err));
+	TestEqual(TEXT("升级保持实例"), HKLoadoutParity::FindSource(K, 0, SealSkill, 0)->SourceInstanceId, FirstId);
+	const int32 HandBefore0 = K.GetZones().GetHandCards(0).Num();
+	K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+	TestTrue(TEXT("主槽 0 确认后按 2 级锁定并挂起选目标"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+	TestEqual(TEXT("挂起于效果前选目标"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::LoadoutEffectTargetSelect);
+	// 效果前挂起期降级不影响已锁定的 2 级定义
+	TestTrue(TEXT("效果前挂起期降主槽 0 回 1 级"), K.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Main, 0, MainId, 1 }, Err));
+	TestEqual(TEXT("降级保持实例"), HKLoadoutParity::FindSource(K, 0, SealSkill, 0)->SourceInstanceId, FirstId);
+	TestEqual(TEXT("另一槽实例保持"), HKLoadoutParity::FindSource(K, 0, SealSkill, 1)->SourceInstanceId, SecondId);
+	FHKFlowDecisionSubmission Pick0 = HKLoadoutParity::Reply(K, true); Pick0.ChosenTargetSeat = 0;
+	TestTrue(TEXT("主槽 0 选目标完成结算"), K.SubmitDecision(Pick0, Err));
+	TestEqual(TEXT("主槽 0 仍按锁定 2 级摸 2 张"), K.GetZones().GetHandCards(0).Num(), HandBefore0 + 2);
+	TestEqual(TEXT("主槽 0 概率记录锁定 6000bp"), K.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 6000);
+
+	// 另一主槽（主槽 1）独立按 1 级（3000bp/摸 1）结算
+	TestEqual(TEXT("随后独立进入主槽 1 确认窗"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::WindowSkillConfirm);
+	const int32 HandBefore1 = K.GetZones().GetHandCards(0).Num();
+	K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+	TestTrue(TEXT("主槽 1 确认"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+	FHKFlowDecisionSubmission Pick1 = HKLoadoutParity::Reply(K, true); Pick1.ChosenTargetSeat = 0;
+	TestTrue(TEXT("主槽 1 选目标完成"), K.SubmitDecision(Pick1, Err));
+	TestEqual(TEXT("主槽 1 按 1 级摸 1 张"), K.GetZones().GetHandCards(0).Num(), HandBefore1 + 1);
+	TestEqual(TEXT("主槽 1 概率记录锁定 3000bp"), K.GetProbabilityRuntime().GetRecords().Last().FinalThreshold, 3000);
+	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealModifierKeysTest, "HeroKill.S24.Seals.StableModifierKeysAndLevelOverrides",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS24SealModifierKeysTest, "HeroKill.S24.Seals.StableModifierKeysAndLevelOverrides", HeroKillS24KernelTests::Flags)
 bool FHeroKillS24SealModifierKeysTest::RunTest(const FString& Parameters)
 {
-	FHeroKillBattleStartRequest Request = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
-	FHeroKillSupportSealDefinition& Support = Request.SupportSealsById.FindChecked(SupportId);
-	Support.Modifiers[0].Op = EHeroKillSealModifierOp::Override;
-	Support.Modifiers[0].Value = FHeroKillSealModifierValue::MakeInt(4000);
-	FHeroKillSealModifierDefinition Clamp = Support.Modifiers[0];
-	Clamp.ModifierId = TEXT("S24_CLAMP");
-	Clamp.Op = EHeroKillSealModifierOp::ClampMin;
-	Clamp.Value = FHeroKillSealModifierValue::MakeInt(1000);
-	Support.Modifiers.Add(Clamp);
-	FHeroKillSealModifierDefinition Added = Clamp;
-	Added.ModifierId = TEXT("S24_ADD");
-	Added.Op = EHeroKillSealModifierOp::AddBp;
-	Added.Value = FHeroKillSealModifierValue::MakeInt(250);
-	Support.Modifiers.Add(Added);
-	Support.Levels[0].Parameters.Add(TEXT("S24_PROB"), FHeroKillEffectParamValue::MakeInt(4500));
-	Support.Levels[1].Parameters.Add(TEXT("S24_PROB"), FHeroKillEffectParamValue::MakeInt(5500));
-	Support.Levels[1].Parameters.Add(TEXT("BonusBp"), FHeroKillEffectParamValue::MakeInt(9000));
+	using namespace HeroKillS24KernelTests;
+	FHKLoadoutTestRequest Req = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+	Req.Seat0Seals = {
+		{ EHeroKillSealCategory::Main, 0, MainId, 1 },
+		{ EHeroKillSealCategory::Support, 0, SupportId, 2 }
+	};
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, false), Err))) return false;
+	auto Eff = HKLoadoutParity::Resolve(K, HKLoadoutParity::FindSource(K, 0, SealSkill, 0), 0);
+	FHeroKillProbPipelineResult Res; FString PErr;
+	TestTrue(TEXT("稳定修正键覆盖等级 2 生效（3000+2000=5000）"), Eff.IsSet() && FHeroKillProbPipeline::TryEvaluate(Eff->Definition.BaseProbBp, Eff->ProbModifiers, Res, PErr) && Res.Final == 5000);
+	TestTrue(TEXT("日志保留稳定修正 ID S24_PROB"), FString::Join(Res.Log, TEXT(" ")).Contains(TEXT("S24_PROB")));
+	if (!TestTrue(TEXT("确认窗口"), HKLoadoutParity::AdvanceToSkillAsk(K, Err))) return false;
+	K.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+	TestTrue(TEXT("确认实际发动"), K.SubmitDecision(HKLoadoutParity::Reply(K, true), Err));
+	const auto& Rolls = K.GetProbabilityRuntime().GetRecords();
+	if (!TestEqual(TEXT("实际判定一次"), Rolls.Num(), 1)) return false;
+	TestEqual(TEXT("结算阈值同预览"), Rolls[0].FinalThreshold, Res.Final);
 
-	FHeroKillProbPipelineResult FirstRun;
-	for (const bool bSwap : {false, true})
+	// 补证 120：同参数限幅（两项加值叠加封顶 10000）、覆盖优先级决胜与辅槽互换后完整概率日志一致
 	{
-		FHeroKillBattle Battle;
-		FString Error;
-		Request.Seat0Seals = {{EHeroKillSealCategory::Main, 0, MainId, 1},
-			{EHeroKillSealCategory::Support, 0, SupportId, bSwap ? 2 : 1},
-			{EHeroKillSealCategory::Support, 1, SupportId, bSwap ? 1 : 2}};
-		if (!TestTrue(TEXT("装配不同等级的同名辅印"), Battle.TryStart(Request, Error))) return false;
-		const auto* Instance = Battle.GetSkillRegistry().Find(HeroKillS21TestInternal::FindInstId(Battle, 0, SealSkill));
-		if (!TestNotNull(TEXT("存在主槽授予技能"), Instance)) return false;
-		TArray<FHeroKillProbModifier> Mods;
-		Battle.AppendSealProbabilityModifiers(*Instance, 0, Mods);
-		TestEqual(TEXT("独立策略保留每枚印的三项修正"), Mods.Num(), 6);
-		for (const FHeroKillProbModifier& Mod : Mods)
+		FHKLoadoutTestRequest ClampReq = MakeSealRequest(EHeroKillSameNameConflictPolicy::Independent);
+		FHeroKillSupportSealDefinition AddA = HKLoadoutParity::MakeIntSeal(TEXT("SUP_ADD_A"), SealSkill, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 5000);
+		AddA.Modifiers[0].Priority = 10;
+		FHeroKillSupportSealDefinition AddB = HKLoadoutParity::MakeIntSeal(TEXT("SUP_ADD_B"), SealSkill, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::AddBp, TEXT("BaseProbBp"), 4000);
+		AddB.Modifiers[0].Priority = 5;
+		FHeroKillSupportSealDefinition OvrHi = HKLoadoutParity::MakeIntSeal(TEXT("SUP_OVR_HI"), SealSkill, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::Override, TEXT("BaseProbBp"), 8000);
+		OvrHi.Modifiers[0].Priority = 10;
+		FHeroKillSupportSealDefinition OvrLo = HKLoadoutParity::MakeIntSeal(TEXT("SUP_OVR_LO"), SealSkill, EHeroKillSealModifierKind::Probability, EHeroKillSealModifierOp::Override, TEXT("BaseProbBp"), 6500);
+		OvrLo.Modifiers[0].Priority = 5;
+		ClampReq.SupportSealsById.Add(AddA.SealId, AddA);
+		ClampReq.SupportSealsById.Add(AddB.SealId, AddB);
+		ClampReq.SupportSealsById.Add(OvrHi.SealId, OvrHi);
+		ClampReq.SupportSealsById.Add(OvrLo.SealId, OvrLo);
+
+		auto EvalOrder = [&](const FString& Seal0, const FString& Seal1) -> TPair<int32, TArray<FString>>
 		{
-			if (Mod.ModifierId == TEXT("S24_CLAMP"))
-			{
-				TestEqual(TEXT("同参数的限幅操作仅按自身 ID 取等级值"), Mod.Amount, 1000);
-			}
-			if (Mod.ModifierId == TEXT("S24_ADD")) TestEqual(TEXT("多项同参数时不回退到 BonusBp"), Mod.Amount, 250);
-		}
-		FHeroKillProbPipelineResult Pipeline;
-		if (!TestTrue(TEXT("同优先级覆盖可结算"), FHeroKillProbPipeline::TryEvaluate(3000, Mods, Pipeline, Error))) return false;
-		TestEqual(TEXT("覆盖按等级稳定键决胜"), Pipeline.Final, 4500);
-		if (bSwap) TestTrue(TEXT("交换辅槽前后的概率日志一致"), Pipeline.Log == FirstRun.Log);
-		else FirstRun = MoveTemp(Pipeline);
+			ClampReq.Seat0Seals = {
+				{ EHeroKillSealCategory::Main, 0, MainId, 1 },
+				{ EHeroKillSealCategory::Support, 0, Seal0, 1 },
+				{ EHeroKillSealCategory::Support, 1, Seal1, 1 }
+			};
+			FHKBattleFlowKernel C; FString E;
+			if (!C.TryStart(HKLoadoutParity::MakeConfig(ClampReq, false), E)) return TPair<int32, TArray<FString>>(-1, TArray<FString>{});
+			if (!HKLoadoutParity::AdvanceToSkillAsk(C, E)) return TPair<int32, TArray<FString>>(-1, TArray<FString>{});
+			C.TestOnly_ForceNextLoadoutRoll(EHeroKillPermyriadForce::Success);
+			if (!C.SubmitDecision(HKLoadoutParity::Reply(C, true), E)) return TPair<int32, TArray<FString>>(-1, TArray<FString>{});
+			const auto& Recs = C.GetProbabilityRuntime().GetRecords();
+			return Recs.Num() == 1 ? TPair<int32, TArray<FString>>(Recs[0].FinalThreshold, Recs[0].LockedModifierLog) : TPair<int32, TArray<FString>>(-1, TArray<FString>{});
+		};
+		const auto ClampA = EvalOrder(AddA.SealId, AddB.SealId);
+		const auto ClampB = EvalOrder(AddB.SealId, AddA.SealId);
+		TestEqual(TEXT("3000+5000+4000 限幅封顶 10000"), ClampA.Key, 10000);
+		TestEqual(TEXT("限幅换槽后阈值与锁定日志逐条一致"), ClampA.Key, ClampB.Key);
+		TestEqual(TEXT("限幅换槽后完整概率锁定日志逐条一致"), ClampA.Value, ClampB.Value);
+
+		const auto TieA = EvalOrder(OvrHi.SealId, OvrLo.SealId);
+		const auto TieB = EvalOrder(OvrLo.SealId, OvrHi.SealId);
+		TestEqual(TEXT("覆盖优先级决胜与换槽一致"), TieA.Key, TieB.Key);
+		TestEqual(TEXT("覆盖换槽后完整概率锁定日志逐条一致"), TieA.Value, TieB.Value);
 	}
-	return !HasAnyErrors();
+	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

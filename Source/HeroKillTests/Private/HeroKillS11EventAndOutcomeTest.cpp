@@ -1,258 +1,237 @@
 // 版权与工程归属：HeroKill
-// 职责：实现 Step 11 无头用例 HeroKill.S11.*，核验意图取消、事件入栈、请求防重入、
-//       子事件只恢复一次，以及轮末终局优先级和预算异常。
-// 依赖：HeroKillCore 对局、事件栈和随机流。不实现攻防结算。
-// 生命周期边界：Editor 测试运行期执行，纯内存。
+// 职责：Step 11 请求护栏、单次父恢复、意图取消重提交、终局优先级与事件预算门禁测试（M6 已等价切流至 FHKBattleFlowKernel）。
+// 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
+// 生命周期边界：纯内存无头回归，原名与有效断言全量保留。
 
 #include "CoreMinimal.h"
-#include "Battle/HeroKillBattle.h"
-#include "Battle/HeroKillBattleTestAccessor.h"
-#include "Misc/AutomationTest.h"
 #include "StaticData/HeroKillGameDataStore.h"
+#include "HeroKillLoadoutParityFixture.h"
+#include "Kernel/HKBattleFlowKernel.h"
+#include "Misc/AutomationTest.h"
 
-namespace HeroKillS11TestInternal
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace HeroKillS11KernelTests
 {
-	FHeroKillHeroDefinition MakeHero(const TCHAR* HeroId, int32 Hp)
-	{
-		FHeroKillHeroDefinition Hero;
-		Hero.HeroId = HeroId;
-		Hero.Name = HeroId;
-		Hero.MaxHp = FMath::Max(1, Hp);
-		Hero.InitialHp = FMath::Max(1, Hp);
-		Hero.InnateSkillIds.Add(TEXT("SKILL_DEMO_ONCE_DRAW"));
-		return Hero;
-	}
+	static constexpr uint32 Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
 
-	bool StartBattle(FHeroKillBattle& Battle, int32 MaxRounds, int32 Budget, FString& Error)
+	static FHKBattleFlowStartConfig MakeConfig(uint64 Id, int32 MaxBudget = 256)
 	{
-		FHeroKillBattleStartRequest Request;
-		Request.BattleId = 11001ULL;
-		Request.RuleSetId = TEXT("RULE_V1_DEMO");
-		Request.ContentVersion = TEXT("0.1.0-demo");
-		Request.Deck.DeckId = TEXT("DECK_S11");
-		Request.Deck.Name = TEXT("Step11测试牌表");
-		Request.Deck.Version = TEXT("0.1.0-test");
-		Request.Deck.bShuffle = false;
-		Request.Deck.bAllowDiscardRecycle = false;
-		Request.Deck.ExpectedTotalCount = 8;
-		FHeroKillDeckEntry Entry;
-		Entry.CardId = TEXT("CARD_DEMO_STRIKE");
-		Entry.Suit = EHeroKillCardSuit::Spade;
-		FHeroKillCardRank::TryCreatePhysical(7, Entry.Rank);
-		Entry.Count = 8;
-		Request.Deck.Entries.Add(MoveTemp(Entry));
-		Request.Seat0Hero = MakeHero(TEXT("HERO_DEMO_VANGUARD"), 4);
-		Request.Seat1Hero = MakeHero(TEXT("HERO_DEMO_STRATEGIST"), 4);
-		Request.OpeningCardsPerSeat = 1;
-		Request.DrawPerTurn = 1;
-		Request.MaxRounds = MaxRounds;
-		Request.EventStackBudget = Budget;
-		return Battle.TryStart(Request, Error);
-	}
-
-	bool ReachPlay(FHeroKillBattle& Battle, FString& Error)
-	{
-		return Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error) && Battle.TryAdvancePhase(Error);
-	}
-
-	bool FinishTurnFromPlay(FHeroKillBattle& Battle, FString& Error)
-	{
-		if (!Battle.TryEndPlay(Battle.GetActiveSeat(), Error))
+		FHKBattleFlowStartConfig Cfg;
+		Cfg.BattleId = Id;
+		Cfg.BattleSeed = Id;
+		Cfg.FirstActiveSeat = 0;
+		Cfg.OpeningCardsPerSeat = 2;
+		Cfg.MaxRootBudget = MaxBudget;
+		Cfg.bStartInPlayPhase = true;
+		Cfg.Deck.DeckId = TEXT("DECK_S11_NEW");
+		Cfg.Deck.Name = TEXT("S11 新内核事件测试牌表");
+		Cfg.Deck.Version = TEXT("1.0");
+		Cfg.Deck.bShuffle = false;
+		Cfg.Deck.bAllowDiscardRecycle = true;
+		for (int32 i = 0; i < 16; ++i)
 		{
-			return false;
+			FHeroKillDeckEntry E;
+			E.CardId = (i % 2 == 0) ? TEXT("CARD_STRIKE") : TEXT("CARD_DODGE");
+			E.Suit = EHeroKillCardSuit::Spade;
+			FHeroKillCardRank::TryCreatePhysical((i % 13) + 1, E.Rank);
+			E.Count = 1;
+			Cfg.Deck.Entries.Add(E);
+			++Cfg.Deck.ExpectedTotalCount;
 		}
-		const int32 Seat = Battle.GetActiveSeat();
-		const TArray<int32> Hand = Battle.FindPlayer(Seat)->GetHandView(Battle.GetZones());
-		if (Hand.Num() > 0 && Battle.GetPhase() == EHeroKillTurnPhase::Discard)
+		for (int32 s = 0; s < 2; ++s)
 		{
-			const int32 Limit = Battle.FindPlayer(Seat)->CurrentHp;
-			if (Hand.Num() > Limit)
-			{
-				TArray<int32> Excess;
-				for (int32 Index = 0; Index < Hand.Num() - Limit; ++Index)
-				{
-					Excess.Add(Hand[Index]);
-				}
-				if (!Battle.TryDiscardForTurn(Seat, Excess, Error))
-				{
-					return false;
-				}
-			}
-			else if (!Battle.TryAdvancePhase(Error))
-			{
-				return false;
-			}
+			FHKSeatStartConfig Seat;
+			Seat.Seat = s;
+			Seat.Faction = (s == 0) ? EHeroKillBattleFaction::Ally : EHeroKillBattleFaction::Enemy;
+			Seat.bIsHuman = (s == 0);
+			Seat.MaxHp = 4;
+			Seat.InitialHp = 4;
+			Cfg.Seats.Add(Seat);
 		}
-		return Battle.GetPhase() == EHeroKillTurnPhase::End && Battle.TryAdvancePhase(Error);
+		return Cfg;
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS11IntentTest,
-	"HeroKill.S11.Intent.CancelThenCommit",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 取消意图不移牌、不推进随机流。正式提交后才出现父事件号为 0 的事件。
- */
-bool FHeroKillS11IntentTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS11RequestGuardTest, "HeroKill.S11.Event.RequestGuardAndSingleParentRestore", HeroKillS11KernelTests::Flags)
+bool FHeroKillS11RequestGuardTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS11TestInternal;
+	FHKBattleFlowKernel K; FString Err;
+	if (!TestTrue(TEXT("开局"), K.TryStart(HeroKillS11KernelTests::MakeConfig(1101ULL), Err))) return false;
+	FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
+	uint64 Ev = 0ULL;
+	if (!TestTrue(TEXT("出杀挂起防御请求"), K.TryBeginStrike(In, Ev, Err))) return false;
+	const uint64 Seq = K.GetOpenRequest().RequestSeq;
+	const auto Before = K.GetZones().GetLastMoveSeq();
+	const auto Progress = K.TestOnly_GetTopProgress();
+	const auto Root = K.GetBudget().ActiveRootEventId;
+	const auto Used = K.GetBudget().UsedCount;
+	const auto Facts = K.GetPublishedFacts().Num();
+	TestEqual(TEXT("防御挂在攻击根"), K.GetOpenRequestOwnerEventId(), Ev);
+	TestEqual(TEXT("根无父帧"), K.GetTopFrameParentEventId(), 0ULL);
 
+	// 错局号、错序号、错席位全部零副作用拒绝并保留原请求
+	FHKFlowDecisionSubmission BadBattle = HKLoadoutParity::Reply(K, false); BadBattle.BattleId = 9999ULL;
+	TestFalse(TEXT("错局号拒绝"), K.SubmitDecision(BadBattle, Err));
+	FHKFlowDecisionSubmission BadSeq = HKLoadoutParity::Reply(K, false); BadSeq.RequestSeq = Seq + 10ULL;
+	TestFalse(TEXT("错序号拒绝"), K.SubmitDecision(BadSeq, Err));
+	FHKFlowDecisionSubmission BadSeat = HKLoadoutParity::Reply(K, false); BadSeat.ResponderSeat = 0;
+	TestFalse(TEXT("错应答席拒绝"), K.SubmitDecision(BadSeat, Err));
+	TestEqual(TEXT("原请求号不变"), K.GetOpenRequest().RequestSeq, Seq);
+	TestEqual(TEXT("原父帧进度"), K.TestOnly_GetTopProgress(), Progress);
+	TestEqual(TEXT("原根"), K.GetBudget().ActiveRootEventId, Root);
+	TestEqual(TEXT("预算保持"), K.GetBudget().UsedCount, Used);
+	TestEqual(TEXT("牌区保持"), K.GetZones().GetLastMoveSeq(), Before);
+	TestEqual(TEXT("事实保持"), K.GetPublishedFacts().Num(), Facts);
+
+	// 合法放弃一次恢复父流程并结清，重复提交旧请求必须拒绝
+	FHKFlowDecisionSubmission Good = HKLoadoutParity::Reply(K, false);
+	TestTrue(TEXT("合法响应结清父流程"), K.SubmitDecision(Good, Err));
+	TestEqual(TEXT("仅扣 1 血，单次父恢复"), K.FindPlayer(1)->CurrentHp, 3);
+	TestFalse(TEXT("重复提交旧序号拒绝"), K.SubmitDecision(Good, Err));
+	TestEqual(TEXT("重复提交不二次扣血"), K.FindPlayer(1)->CurrentHp, 3);
+	TestEqual(TEXT("仅一笔伤害"), K.CountFactsByMoment(EHKAtomicMoment::H01), 1);
+	TestEqual(TEXT("父攻击仅完成一次"), K.CountFactsByMoment(EHKAtomicMoment::A17), 1);
+	TestEqual(TEXT("子帧结清后父项只处理一次"), K.CountFactsByMoment(EHKAtomicMoment::A15), 1);
+	const auto* Damage = K.GetPublishedFacts().FindByPredicate([](const auto& F){return F.Moment == EHKAtomicMoment::H01;});
+	if (!TestNotNull(TEXT("实际伤害子事件"), Damage)) return false;
+	TestEqual(TEXT("伤害父号"), Damage->ParentEventId, Ev);
+	TestTrue(TEXT("伤害子号独立"), Damage->EventId != Ev);
+	TestEqual(TEXT("栈清空"), K.GetFrameStackDepth(), 0);
+	TestFalse(TEXT("无子结果残留"), K.TestOnly_HasPendingChildResult());
+	TestFalse(TEXT("无遗留请求"), K.HasOpenRequest());
+	TestTrue(TEXT("底牌归还弃堆"), K.GetZones().GetSettlementPile().IsEmpty() && K.GetZones().GetDiscardPile().Contains(1));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS11IntentCancelTest, "HeroKill.S11.Intent.CancelThenCommit", HeroKillS11KernelTests::Flags)
+bool FHeroKillS11IntentCancelTest::RunTest(const FString& Parameters)
+{
+	FHKBattleFlowKernel K; FString Err;
 	FHeroKillGameDataStore Store;
-	const FHeroKillDataLoadResult Loaded = Store.ReloadDefaultDemoBatch();
-	TestTrue(TEXT("演示规则应能加载"), Loaded.bSuccess && Loaded.Snapshot.IsValid());
-	if (Loaded.Snapshot.IsValid())
-	{
-		TestEqual(TEXT("演示最大轮数应为 200"), Loaded.Snapshot->MaxRounds, 200);
-		TestEqual(TEXT("演示事件预算应为 256"), Loaded.Snapshot->EventStackBudget, 256);
-	}
+	const auto Loaded = Store.ReloadDefaultDemoBatch();
+	if (!TestTrue(TEXT("加载演示规则"), Loaded.bSuccess && Loaded.Snapshot.IsValid())) return false;
+	TestEqual(TEXT("最大轮数"), Loaded.Snapshot->MaxRounds, 200);
+	TestEqual(TEXT("事件预算"), Loaded.Snapshot->EventStackBudget, 256);
+	auto Config = HeroKillS11KernelTests::MakeConfig(1102, Loaded.Snapshot->EventStackBudget);
+	Config.MaxRounds = Loaded.Snapshot->MaxRounds;
+	if (!TestTrue(TEXT("开局"), K.TryStart(Config, Err))) return false;
+	// 预检只读不消耗任何额度与手牌，随后正式提交成功
+	FHKStrikeActionInput BadIn; BadIn.AttackerSeat = 0; BadIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; BadIn.TargetSeats = { 0 }; // 杀自己非法
+	TestFalse(TEXT("非法意图预检拒绝"), K.PreviewStrikeEligibility(BadIn, Err));
+	uint64 Ev0 = 0ULL;
+	TestFalse(TEXT("非法意图提交拒绝"), K.TryBeginStrike(BadIn, Ev0, Err));
+	TestEqual(TEXT("失败不耗出杀额度"), K.GetStrikesUsedThisTurn(), 0);
 
-	FHeroKillBattle Battle;
-	FString Error;
-	TestTrue(TEXT("对局应进入出牌阶段"), StartBattle(Battle, 200, 256, Error) && ReachPlay(Battle, Error));
-	const int32 CardId = Battle.FindPlayer(0)->GetHandView(Battle.GetZones())[0];
-	const int32 HandCount = Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num();
-	const uint64 MoveSeq = Battle.GetZones().GetLastMoveSeq();
-	const uint64 ShuffleDraws = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
-	const uint64 SkillDraws = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
-	const uint64 AiDraws = Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI);
-	const int32 TurnCounter = Battle.FindPlayer(0)->PerTurnCounter;
-
-	TestTrue(TEXT("应能记下出牌意图"), Battle.TrySetPlayIntent(0, CardId, 1, Error));
-	TestTrue(TEXT("应能取消意图"), Battle.TryCancelPlayIntent(0, Error));
-	TestEqual(TEXT("取消后手牌张数不变"), Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num(), HandCount);
-	TestEqual(TEXT("取消后移牌序号不变"), Battle.GetZones().GetLastMoveSeq(), MoveSeq);
-	TestEqual(TEXT("取消后洗牌流不推进"), Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle), ShuffleDraws);
-	TestEqual(TEXT("取消后技能流不推进"), Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill), SkillDraws);
-	TestEqual(TEXT("取消后电脑流不推进"), Battle.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI), AiDraws);
-	TestEqual(TEXT("取消后本回合计数不变"), Battle.FindPlayer(0)->PerTurnCounter, TurnCounter);
-	TestEqual(TEXT("取消后事件栈仍为空"), Battle.GetEventCount(), 0);
-	TestFalse(TEXT("取消后不能再提交"), FHeroKillBattleTestAccessor::TryCommitPlayIntent(Battle, 0, Error));
-
-	TestTrue(TEXT("应能重新选择意图"), Battle.TrySetPlayIntent(0, CardId, 1, Error));
-	TestTrue(TEXT("正式提交应成功"), FHeroKillBattleTestAccessor::TryCommitPlayIntent(Battle, 0, Error));
-	TestEqual(TEXT("提交后栈中应有 1 个事件"), Battle.GetEventCount(), 1);
-	const FHeroKillEventFrame* Root = Battle.GetEventFrame(0);
-	if (TestNotNull(TEXT("根事件应存在"), Root))
-	{
-		TestEqual(TEXT("根事件号应为 1"), Root->EventId, 1ULL);
-		TestEqual(TEXT("根事件的父事件号应为 0"), Root->ParentEventId, 0ULL);
-	}
-	TestEqual(TEXT("提交后手牌少一张"), Battle.FindPlayer(0)->GetHandView(Battle.GetZones()).Num(), HandCount - 1);
-	TestEqual(TEXT("提交后的牌应在结算区"), Battle.GetZones().GetSettlementPile().Num(), 1);
-	TestTrue(TEXT("夹具收尾根帧后应清空栈并弃置结算牌"), FHeroKillBattleTestAccessor::TryFinishRootEventForTest(Battle, 1ULL, Error));
-	TestEqual(TEXT("收尾后事件栈应为空"), Battle.GetEventCount(), 0);
+	FHKStrikeActionInput GoodIn; GoodIn.AttackerSeat = 0; GoodIn.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; GoodIn.TargetSeats = { 1 };
+	TestTrue(TEXT("合法意图预检通过"), K.PreviewStrikeEligibility(GoodIn, Err));
+	TestEqual(TEXT("只读预检不扣额度"), K.GetStrikesUsedThisTurn(), 0);
+	uint64 Ev1 = 0ULL;
+	const auto Before = K.GetZones().GetLastMoveSeq();
+	const auto Hand = K.GetZones().GetHandCards(0);
+	const auto Ids = K.TestOnly_GetNextIds();
+	const auto Rng = K.GetRng();
+	TestTrue(TEXT("设意图"), K.TrySetStrikeIntent(GoodIn, Err));
+	TestFalse(TEXT("错席不能取消"), K.TryCancelStrikeIntent(1, Err));
+	TestTrue(TEXT("取消意图"), K.TryCancelStrikeIntent(0, Err));
+	TestFalse(TEXT("取消后不能提交"), K.TryCommitStrikeIntent(0, Ev1, Err));
+	TestEqual(TEXT("未移牌"), K.GetZones().GetLastMoveSeq(), Before);
+	TestEqual(TEXT("保留手牌"), K.GetZones().GetHandCards(0), Hand);
+	TestEqual(TEXT("未分配事件号"), K.TestOnly_GetNextIds(), Ids);
+	TestEqual(TEXT("未扣次数"), K.GetStrikesUsedThisTurn(), 0);
+	TestEqual(TEXT("取消后清栈"), K.GetFrameStackDepth(), 0);
+	TestFalse(TEXT("取消后无请求"), K.HasOpenRequest());
+	TestTrue(TEXT("取消后结算区为空"), K.GetZones().GetSettlementPile().IsEmpty());
+	for (auto Stream : {EHeroKillRngStream::Shuffle, EHeroKillRngStream::Skill, EHeroKillRngStream::AI})
+		TestEqual(TEXT("未抽样"), K.GetRng().GetStreamConsumedDraws(Stream), Rng.GetStreamConsumedDraws(Stream));
+	TestTrue(TEXT("重设并正式提交"), K.TrySetStrikeIntent(GoodIn, Err) && K.TryCommitStrikeIntent(0, Ev1, Err));
+	TestEqual(TEXT("正式提交扣 1 次额度"), K.GetStrikesUsedThisTurn(), 1);
+	TestEqual(TEXT("开局占用一号，首个攻击根号"), Ev1, 2ULL);
+	TestEqual(TEXT("根预算归属"), K.GetBudget().ActiveRootEventId, Ev1);
+	TestEqual(TEXT("手牌少一"), K.GetZones().GetHandCards(0).Num(), Hand.Num() - 1);
+	TestEqual(TEXT("结算区归根"), K.GetZones().GetSettlementCardsByEvent(Ev1), GoodIn.BackingCardIds);
+	const auto* Root = K.GetPublishedFacts().FindByPredicate([Ev1](const auto& F){return F.EventId == Ev1;});
+	if (!TestNotNull(TEXT("根事实"), Root)) return false;
+	TestEqual(TEXT("根父号为零"), Root->ParentEventId, 0ULL);
+	TestTrue(TEXT("结清出杀"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
+	TestEqual(TEXT("根结清后清栈"), K.GetFrameStackDepth(), 0);
+	TestEqual(TEXT("结算牌入弃堆"), K.GetZones().GetDiscardPile(), GoodIn.BackingCardIds);
+	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS11RequestAndChildTest,
-	"HeroKill.S11.Event.RequestGuardAndSingleParentRestore",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 错对局号、过期序号和错响应方都被拒绝。子事件出栈只把父游标恢复一次。
- */
-bool FHeroKillS11RequestAndChildTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS11OutcomePriorityTest, "HeroKill.S11.Outcome.PriorityAndBudget", HeroKillS11KernelTests::Flags)
+bool FHeroKillS11OutcomePriorityTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS11TestInternal;
-
-	FHeroKillBattle Battle;
-	FString Error;
-	TestTrue(TEXT("对局应进入出牌阶段"), StartBattle(Battle, 200, 256, Error) && ReachPlay(Battle, Error));
-	const int32 CardId = Battle.FindPlayer(0)->GetHandView(Battle.GetZones())[0];
-	TestTrue(TEXT("先提交根事件"), Battle.TrySetPlayIntent(0, CardId, 1, Error) && FHeroKillBattleTestAccessor::TryCommitPlayIntent(Battle, 0, Error));
-	TestTrue(TEXT("应能挂起并请求座位 1 响应"), FHeroKillBattleTestAccessor::TrySuspendForDecision(Battle, 1, { TEXT("Respond"), TEXT("Pass") }, Error));
-	const FHeroKillDecisionRequest* Request = Battle.GetOpenRequest();
-	if (!TestNotNull(TEXT("应有未完成请求"), Request))
+	for (int32 Cards : {2, 8})
 	{
-		return false;
+		auto Cfg = HeroKillS11KernelTests::MakeConfig(11030 + Cards);
+		Cfg.MaxRounds = Cfg.OpeningCardsPerSeat = Cfg.BaseDrawPerTurn = 1;
+		Cfg.bStartInPlayPhase = false;
+		Cfg.Deck.Entries.SetNum(Cards);
+		Cfg.Deck.ExpectedTotalCount = Cards;
+		FHKBattleFlowKernel B;
+		FString Error;
+		if (!TestTrue(TEXT("满轮竞争局开局"), B.TryStart(Cfg, Error))) return false;
+		for (int32 Seat : {0, 1})
+		{
+			if (!TestTrue(TEXT("完成回合"), B.TryAdvancePhase(Error) && B.TryAdvancePhase(Error)
+				&& B.TryAdvancePhase(Error) && B.TryEndPlay(Seat, Error) && B.TryAdvancePhase(Error) && B.TryAdvancePhase(Error))) return false;
+		}
+		TestEqual(TEXT("双空优先于满轮"), B.GetOutcome(), Cards == 2 ? EHKBattleOutcome::DrawExhausted : EHKBattleOutcome::DrawRoundLimit);
+		TestEqual(TEXT("仅一次胜负判定"), B.CountFactsByMoment(EHKAtomicMoment::G07), 1);
+		TestFalse(TEXT("终局拒绝推进"), B.TryAdvancePhase(Error));
+		TestTrue(TEXT("守恒"), B.GetZones().VerifyConservation(Error));
 	}
-	const uint64 Seq = Request->RequestSeq;
-	TestFalse(TEXT("旧对局号应被拒绝"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 1ULL, Seq, 1, TEXT("Pass"), Error));
-	TestFalse(TEXT("过期序号应被拒绝"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq + 1ULL, 1, TEXT("Pass"), Error));
-	TestFalse(TEXT("非指定响应方应被拒绝"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq, 0, TEXT("Pass"), Error));
-	TestTrue(TEXT("指定响应方用当前序号应通过"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq, 1, TEXT("Pass"), Error));
-	TestFalse(TEXT("同一请求不能再提交一次"), FHeroKillBattleTestAccessor::TrySubmitSkeletonDecision(Battle, 11001ULL, Seq, 1, TEXT("Pass"), Error));
-	TestTrue(TEXT("请求关闭后栈顶不再挂起"), Battle.GetEventFrame(0) != nullptr && !Battle.GetEventFrame(0)->bSuspended);
-
-	TestTrue(TEXT("应能把父游标设为 4"), FHeroKillBattleTestAccessor::TrySetResumeCursor(Battle, 1ULL, 4, Error));
-	TestTrue(TEXT("应能压入子事件"), FHeroKillBattleTestAccessor::TryPushChildEvent(Battle, Error));
-	TestEqual(TEXT("子事件的父事件号应为 1"), Battle.GetEventFrame(1)->ParentEventId, 1ULL);
-	TestTrue(TEXT("子事件在栈期间把父游标改成 7"), FHeroKillBattleTestAccessor::TrySetResumeCursor(Battle, 1ULL, 7, Error));
-	TestTrue(TEXT("子事件出栈应成功"), FHeroKillBattleTestAccessor::TryPopChildEvent(Battle, Error));
-	TestEqual(TEXT("父游标应恢复成压栈时的 4"), Battle.GetEventFrame(0)->ResumeCursor, 4);
-	TestFalse(TEXT("不能把同一个子事件再出栈一次"), FHeroKillBattleTestAccessor::TryPopChildEvent(Battle, Error));
-	TestEqual(TEXT("第二次出栈失败后父游标仍是 4"), Battle.GetEventFrame(0)->ResumeCursor, 4);
-	TestTrue(TEXT("游标验证后由夹具完成根帧收尾"), FHeroKillBattleTestAccessor::TryFinishRootEventForTest(Battle, 1ULL, Error));
-	TestEqual(TEXT("收尾后事件栈为空"), Battle.GetEventCount(), 0);
+	{
+		auto Cfg = HeroKillS11KernelTests::MakeConfig(11039);
+		Cfg.MaxRounds = Cfg.OpeningCardsPerSeat = 1;
+		Cfg.Deck.Entries.SetNum(2);
+		Cfg.Deck.ExpectedTotalCount = 2;
+		FHKBattleFlowKernel B;
+		FString Error;
+		if (!TestTrue(TEXT("双空同死局开局"), B.TryStart(Cfg, Error))) return false;
+		TestTrue(TEXT("同死布场"), B.TestOnly_SetSeatAliveTransition(1, false, Error) && B.TestOnly_ForceMarkSeatDeadForTerminal(0, Error));
+		TestEqual(TEXT("同死优先"), B.GetOutcome(), EHKBattleOutcome::TieDeath);
+		TestFalse(TEXT("死亡席不得推进"), B.TryAdvancePhase(Error));
+	}
+	// 1. 预算超限单列为 Faulted(BudgetExceeded)，绝不误判平局
+	{
+		FHKBattleFlowStartConfig Cfg = HeroKillS11KernelTests::MakeConfig(11031ULL, 6);
+		FHKFlowListenerSpec Loop;
+		Loop.Registration.Category = EHKSourceCategory::Innate; Loop.Registration.OwnerSeat = 0;
+		Loop.Registration.SkillId = TEXT("SK_S11_LOOP"); Loop.Registration.HandlerId = TEXT("EFF_DRAW_CARDS");
+		Loop.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat; Loop.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+		Loop.Registration.ListenMoment = EHKAtomicMoment::D05; Loop.Registration.bMandatory = true;
+		Loop.Action = EHKFlowListenerAction::DrawCards; Loop.IntParam = 1;
+		Cfg.Listeners.Add(Loop);
+		FHKBattleFlowKernel K; FString Err;
+		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
+		FHKFlowListenerSpec Start = Loop; Start.Registration.SkillId = TEXT("SK_S11_START"); Start.Registration.ListenMoment = EHKAtomicMoment::H08;
+		uint64 Sid = 0ULL; TestTrue(TEXT("挂启动"), K.TestOnly_AddListener(Start, Sid, Err));
+		FHKDamageInput Dmg; Dmg.SourceSeat = 0; Dmg.TargetSeat = 1; Dmg.BaseAmount = 1; Dmg.Category = EHKDamageCategory::Strike;
+		uint64 Ev = 0ULL; K.TryBeginDamage(Dmg, Ev, Err);
+		TestEqual(TEXT("预算越界置 Faulted"), K.GetOutcome(), EHKBattleOutcome::Faulted);
+		TestEqual(TEXT("故障码为 BudgetExceeded"), K.GetDiagnostic().Code, EHKFaultCode::BudgetExceeded);
+	}
+	// 2. 真人死亡优先级最高，立即终局
+	{
+		FHKBattleFlowStartConfig Cfg = HeroKillS11KernelTests::MakeConfig(11032ULL, 256);
+		Cfg.Seats[0].InitialHp = 1;
+		Cfg.OpeningCardsPerSeat = Cfg.MaxRounds = 1;
+		Cfg.Deck.Entries.SetNum(2);
+		Cfg.Deck.ExpectedTotalCount = 2;
+		FHKBattleFlowKernel K; FString Err;
+		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
+		FHKDamageInput Dmg; Dmg.SourceSeat = 1; Dmg.TargetSeat = 0; Dmg.BaseAmount = 1; Dmg.Category = EHKDamageCategory::Strike;
+		uint64 Ev = 0ULL; TestTrue(TEXT("击杀真人"), K.TryBeginDamage(Dmg, Ev, Err));
+		while (K.HasOpenRequest()) { TestTrue(TEXT("放弃救援"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err)); }
+		TestEqual(TEXT("真人死亡立即判敌胜"), K.GetOutcome(), EHKBattleOutcome::EnemyWin);
+		TestTrue(TEXT("单死同时双空"), K.GetZones().GetDrawPile().IsEmpty() && K.GetZones().GetDiscardPile().IsEmpty());
+		TestFalse(TEXT("终局后不能再次判定"), K.TryAdvancePhase(Err));
+		TestEqual(TEXT("胜负只写一次"), K.CountFactsByMoment(EHKAtomicMoment::G07), 1);
+	}
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FHeroKillS11OutcomeTest,
-	"HeroKill.S11.Outcome.PriorityAndBudget",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-/**
- * 同死优先于平局，双空无进展是 DrawExhausted，有进展才轮到满轮平局。超预算不是平局。
- */
-bool FHeroKillS11OutcomeTest::RunTest(const FString& Parameters)
-{
-	using namespace HeroKillS11TestInternal;
-
-	{
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("同死夹具应开局"), StartBattle(Battle, 1, 8, Error));
-		TestTrue(TEXT("双方体力降到 0"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 0, 0, Error) && FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 0, Error));
-		const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-		TestTrue(TEXT("把摸牌堆挪走以便同时满足双空"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
-		FHeroKillBattleTestAccessor::BeginRoundProgressWindow(Battle);
-		TestFalse(TEXT("死亡座位不得推进阶段"), Battle.TryAdvancePhase(Error));
-		TestEqual(TEXT("双方同死应判平局，而不是双空或满轮"), FHeroKillBattleTestAccessor::EvaluateRoundEnd(Battle), EHeroKillMatchOutcome::TieDeath);
-	}
-
-	{
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("单方死亡夹具应开局"), StartBattle(Battle, 1, 8, Error));
-		TestTrue(TEXT("座位 1 死亡"), FHeroKillBattleTestAccessor::TrySetSeatHp(Battle, 1, 0, Error));
-		TestTrue(TEXT("单方死亡走完存活座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestEqual(TEXT("座位 0 存活应直接获胜，不把回合交给死人"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::Seat0Win);
-		TestFalse(TEXT("终局后不得再推进阶段"), Battle.TryAdvancePhase(Error));
-	}
-
-	{
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("双空夹具应开局"), StartBattle(Battle, 1, 8, Error));
-		const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-		TestTrue(TEXT("双空夹具挪空摸牌堆"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
-		FHeroKillBattleTestAccessor::BeginRoundProgressWindow(Battle);
-		TestTrue(TEXT("双空夹具走完座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestTrue(TEXT("双空夹具走完座位 1"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestEqual(TEXT("双空且无进展应是 DrawExhausted，即使已经满轮"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::DrawExhausted);
-	}
-
-	{
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("满轮夹具应开局"), StartBattle(Battle, 1, 8, Error));
-		TestTrue(TEXT("满轮夹具走完座位 0"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestTrue(TEXT("满轮夹具走完座位 1"), ReachPlay(Battle, Error) && FinishTurnFromPlay(Battle, Error));
-		TestEqual(TEXT("有摸牌进展且满一轮应是 DrawRoundLimit"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::DrawRoundLimit);
-	}
-
-	{
-		FHeroKillBattle Battle;
-		FString Error;
-		TestTrue(TEXT("预算夹具应开局"), StartBattle(Battle, 1, 2, Error));
-		const TArray<int32> DrawIds = Battle.GetZones().GetDrawPile();
-		TestTrue(TEXT("预算夹具也把牌堆挪空"), FHeroKillBattleTestAccessor::TryArrangeCards(Battle, DrawIds, FHeroKillCardLocation::MakeDrawPile(), FHeroKillCardLocation::MakeRemoved(), Error));
-		TestFalse(TEXT("一次派发 3 个事件应超过预算 2"), FHeroKillBattleTestAccessor::TryDispatchEvents(Battle, 3, Error));
-		TestEqual(TEXT("超预算应是 BudgetExceeded，不是平局"), Battle.GetMatchOutcome(), EHeroKillMatchOutcome::BudgetExceeded);
-	}
-	return true;
-}
+#endif // WITH_DEV_AUTOMATION_TESTS

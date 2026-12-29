@@ -1,4 +1,4 @@
-﻿// 版权与工程归属：HeroKill
+// 版权与工程归属：HeroKill
 // 职责：实现 Step M4 攻防命中与目标转移子系统（28C-08 全部 12 行、B222/B273、B76/B289、N2 非终局底牌收尾与 M2-D02 杀白名单诊断）。
 // 依赖：HKBattleFlowKernel.h、HKPrecheckService.h。
 // 生命周期边界：纯 C++ 隔离战斗内核编译单元，热路径零 UObject、零浮点、零 I/O。
@@ -45,6 +45,36 @@ namespace HKStrikeFlowInternal
 bool FHKBattleFlowKernel::TryBeginStrike(const FHKStrikeActionInput& Input, uint64& OutRootEventId, FString& OutError)
 {
 	return BeginStrikeInternal(Input, false, OutRootEventId, OutError);
+}
+
+bool FHKBattleFlowKernel::TrySetStrikeIntent(const FHKStrikeActionInput& Input, FString& OutError)
+{
+	if (!PreviewStrikeEligibility(Input, OutError)) return false;
+	StrikeIntent = Input;
+	return true;
+}
+
+bool FHKBattleFlowKernel::TryCancelStrikeIntent(int32 Seat, FString& OutError)
+{
+	if (!StrikeIntent.IsSet() || StrikeIntent->AttackerSeat != Seat)
+	{
+		OutError = TEXT("本席没有待确认的攻击意图");
+		return false;
+	}
+	StrikeIntent.Reset();
+	return true;
+}
+
+bool FHKBattleFlowKernel::TryCommitStrikeIntent(int32 Seat, uint64& Root, FString& OutError)
+{
+	Root = 0;
+	if (!StrikeIntent.IsSet() || StrikeIntent->AttackerSeat != Seat)
+	{
+		OutError = TEXT("本席没有待确认的攻击意图");
+		return false;
+	}
+	const auto Input = StrikeIntent.GetValue();
+	return TryBeginStrike(Input, Root, OutError);
 }
 
 bool FHKBattleFlowKernel::PreviewStrikeEligibility(const FHKStrikeActionInput& Input, FString& OutError) const
@@ -95,6 +125,13 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	if (!IsSeatAlive(Input.AttackerSeat))
 	{
 		OutError = TEXT("攻击发起席非法或已阵亡");
+		return false;
+	}
+
+	// 忽略距离只解除射程限制，主动出杀仍须指定其他席位。
+	if (Input.UsageKind == EHKStrikeUsageKind::ActivePlay && Input.TargetSeats.Contains(Input.AttackerSeat))
+	{
+		OutError = TEXT("主动出杀不能指定自己");
 		return false;
 	}
 
@@ -266,9 +303,16 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	const FString StrikeSealSkillKey = Input.SourceKey.IsEmpty() ? StrikeDefKey : Input.SourceKey;
 	const FHKSeatActionModifiers ActionMods = ResolveSeatActionModifiers(
 		Input.AttackerSeat, StrikeSealSkillKey, MatchedAuthSourceId, ScopeSeat, ExcludedCards);
+	const int32 Weapon = Zones.GetEquipmentCardInSlot(Input.AttackerSeat, EHeroKillEquipmentSlot::Weapon);
+	const auto* WeaponCard = Zones.FindEntityCard(Weapon);
+	const auto* WeaponRule = WeaponCard ? EquipRulesByCardId.Find(WeaponCard->CardId) : nullptr;
+	const auto& Hand = Zones.GetHandCards(Input.AttackerSeat);
+	const bool bLastHand = Input.UsageKind == EHKStrikeUsageKind::ActivePlay && Hand.Num() == 1
+		&& Input.BackingCardIds.Num() == 1 && Input.BackingCardIds[0] == Hand[0];
+	const bool bWolf = WeaponRule && WeaponRule->bLastHandStrikeThreeTargets && !ExcludedCards.Contains(Weapon) && bLastHand;
 	const int64 RawMaxTargets = bIsRestrictedExtra
 		? (1LL + static_cast<int64>(ActionMods.TargetCountDelta))
-		: (static_cast<int64>(AttProfile.MaxStrikeTargets) + static_cast<int64>(ActionMods.TargetCountDelta));
+		: (static_cast<int64>(bWolf ? FMath::Max(3, AttProfile.MaxStrikeTargets) : AttProfile.MaxStrikeTargets) + static_cast<int64>(ActionMods.TargetCountDelta));
 	if (RawMaxTargets <= 0LL)
 	{
 		OutError = TEXT("目标数量修正后无合法目标");
@@ -298,8 +342,11 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	PreIn.bIsStrikeIntent = (Input.UsageKind == EHKStrikeUsageKind::ActivePlay);
 	PreIn.bRequireAttackRange = !bEffIgnoreDistance;
 	PreIn.StrikesUsedThisTurn = StrikesUsedThisTurn;
-	PreIn.BaseStrikeLimit = ActionMods.BaseStrikeLimit;
-	PreIn.ExtraAttackRange = ActionMods.ExtraAttackRange;
+	const auto Aura = GetAura(Input.AttackerSeat, ExcludedCards);
+	PreIn.BaseStrikeLimit = FMath::Max(0, ActionMods.BaseStrikeLimit + Aura.Strikes);
+	PreIn.ExtraAttackRange = ActionMods.ExtraAttackRange + Aura.Range;
+	PreIn.OffensiveAura = Aura.Offensive;
+	for (int32 Target : Input.TargetSeats) PreIn.DefensiveAuras.Add(Target, GetAura(Target, ExcludedCards).Defensive);
 	PreIn.MinTargets = 1;
 	PreIn.MaxTargets = AllowedMaxTargets;
 	PreIn.TargetSeats = Input.TargetSeats;
@@ -379,6 +426,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	PreviewMoveIn.ActorSeat = Input.AttackerSeat;
 	PreviewMoveIn.TurnOwnerSeat = TurnOwnerSeat;
 	PreviewMoveIn.Reason = EHKCardMoveReason::UseCard;
+	PreviewMoveIn.bActiveCardUse = !bInternalCall;
 	PreviewMoveIn.ReasonTag = TEXT("StrikeUse");
 	FHKLogicalCardMeta Logical;
 	Logical.LogicalCardId = PreviewStrikeEvId;
@@ -416,34 +464,61 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	if (bIsNewRoot)
 	{
 		const FString WlStr = EncodeWhitelistForDiagnostic(TEXT("Responses="), EffAllowedResponses);
-		const FString Cmd = FString::Printf(TEXT("BeginStrike(Attacker=%d,Card=%s,%s)"),
-			Input.AttackerSeat, *Input.EffectiveCardId, *WlStr);
+		const int32 Damage = StrikeDef && StrikeDef->Damage > 0 ? StrikeDef->Damage : Input.BaseDamage;
+		const auto Targets = FString::JoinBy(Input.TargetSeats, TEXT(","), [](int32 Seat){ return FString::FromInt(Seat); });
+		const auto Cards = FString::JoinBy(Input.BackingCardIds, TEXT(","), [](int32 Id){ return FString::FromInt(Id); });
+		const FString Cmd = FString::Printf(TEXT("BeginStrike(Attacker=%d,Card=%s,Targets=[%s],Backing=[%s],BaseDamage=%d,StrikeLimit=%d,Used=%d,Dodge=%d,%s)"),
+			Input.AttackerSeat, *StrikeDefKey, *Targets, *Cards, Damage, ActionMods.BaseStrikeLimit,
+			StrikesUsedThisTurn, EffRequiredDodgeCount, *WlStr);
 		if (!BeginFreshRootScope(Cmd, { WlStr }, false, OutError, false))
 		{
 			return false;
 		}
 	}
 
-	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0);
-	if (!TryReserveBudgetSlots(NeededSlots, TEXT("StrikeBeginPreReserve"), OutError))
-	{
-		return false;
-	}
-
-	// 借刀内杀与普通杀共享完整只读预检，联合预留成功才消费父问。
+	const int32 Target = Input.TargetSeats.Num() == 1 ? Input.TargetSeats[0] : INDEX_NONE;
+	bool bDeferred = false;
 	if (PendingCollateral)
 	{
+		TrustedOpportunitySeq = OpenRequest.RequestSeq;
 		OpenRequest.Reset();
 		OpenFlowRequestKind = EHKFlowRequestKind::None;
 		PendingCollateral->bWaitingDecision = false;
 		PendingCollateral->bWaitingSubFrame = true;
 	}
+	const auto Resume = [Input, bInternalCall, TrustedOpportunitySeq, bSkipAuthQuotaCheck](FHKBattleFlowKernel& Battle, FString& Error)
+	{
+		uint64 Event = 0;
+		return Battle.BeginStrikeInternal(Input, bInternalCall, Event, Error, nullptr, TrustedOpportunitySeq, bSkipAuthQuotaCheck);
+	};
+	if (!bResumingOpportunity && (Input.UsageKind == EHKStrikeUsageKind::FollowupSlash || Input.UsageKind == EHKStrikeUsageKind::CounterStrike
+		|| Input.UsageKind == EHKStrikeUsageKind::FinishOffSlash))
+	{
+		if (!PublishActionPreflight(EHKAtomicMoment::A19, Input.AttackerSeat, Target, Input.SourceKey,
+			[Resume](FHKBattleFlowKernel& Battle, FString& Error)
+			{
+				TGuardValue<bool> Guard(Battle.bResumingOpportunity, true);
+				TGuardValue<bool> Recheck(Battle.bResumingAction, false);
+				return Resume(Battle, Error);
+			}, bDeferred, OutError)) return false;
+		if (bDeferred) return true;
+	}
+	if (!PublishActionPreflight(EHKAtomicMoment::C02, Input.AttackerSeat, Target, StrikeDefKey, Resume, bDeferred, OutError)) return false;
+	if (bDeferred)
+	{
+		OutRootEventId = CurrentRootEventId;
+		return true;
+	}
+	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0);
+	if (!TryReserveBudgetSlots(NeededSlots, TEXT("StrikeBeginPreReserve"), OutError)) return false;
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
 	FStrikeContext& Ctx = StrikePool.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.Input.bIgnoreDistance = bEffIgnoreDistance;
-	Ctx.Input.bIgnoreArmor = bEffIgnoreArmor;
+	TSet<int32> Paid(Input.BackingCardIds);
+	for (int32 Cost : Input.CostCardIds) Paid.Add(Cost);
+	Ctx.Input.bIgnoreArmor = bEffIgnoreArmor || GetAura(Input.AttackerSeat, Paid).bIgnoreArmor;
 	Ctx.Input.bForceHitByCard = bEffForceHitByCard;
 	Ctx.Input.bIsThreeAxe = bEffIsThreeAxe;
 	Ctx.Input.RequiredDodgeCount = EffRequiredDodgeCount;
@@ -475,6 +550,17 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	ConsumeSourceAuthorization(MatchedAuthSourceId, bSkipAuthQuotaCheck, Input.TargetSeats.Num() == 1 ? Input.TargetSeats[0] : INDEX_NONE);
 	LastAttackEventId = StrikeEvId;
 	OutRootEventId = StrikeEvId;
+	if (bIsNewRoot && !Input.SourceKey.IsEmpty())
+	{
+		FHeroKillVirtualCard Virtual;
+		if (!FHeroKillVirtualCard::TryCreate(StrikeDefKey, Input.SourceKey, StrikeEvId, Input.BackingCardIds,
+			Zones.GetAllEntityCards(), Virtual, OutError))
+		{
+			SealFault(EHKFaultCode::InternalWriteFailure, Input.SourceKey, OutError);
+			return false;
+		}
+		LastVirtualCard = MoveTemp(Virtual);
+	}
 	bAnyProgressThisRound = true;
 
 	if (Input.UsageKind == EHKStrikeUsageKind::ActivePlay)
@@ -516,4 +602,65 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		}
 	}
 	return true;
+}
+
+void FHKBattleFlowKernel::LockStrikeTargetSnapshots(FStrikeContext& Ctx)
+{
+	Ctx.Targets.Reset();
+	const FHKSeatCombatProfile AttProfile = GetProfile(Ctx.Input.AttackerSeat);
+	for (int32 Seat : Ctx.Input.TargetSeats)
+	{
+		FHKStrikeTargetItem Item;
+		Item.TargetItemId = NextTargetItemId++;
+		Item.OriginalTargetSeat = Seat;
+		Item.CurrentTargetSeat = Seat;
+		Item.TransferVisitedSeats.Add(Seat);
+		Item.RequiredDodgeCount = Ctx.Input.bIsThreeAxe ? 2 : FMath::Max(1, Ctx.Input.RequiredDodgeCount);
+		Item.BaseDamage = Ctx.Input.bIsThreeAxe ? 2 : FMath::Max(1, Ctx.Input.BaseDamage);
+		Item.bIsThreeAxeStrike = Ctx.Input.bIsThreeAxe;
+		Item.bIgnoreArmor = Ctx.Input.bIgnoreArmor;
+		Item.bB289SurviveSourceDeath = Ctx.Input.bB289SingleTargetExempt;
+		// 首人响应前按指定时快照锁定所有目标的豹头结果，禁止轮到下一人时才读取其变化后的手牌数。
+		if (AttProfile.bHasBaoTouSnapshot && Zones.GetHandCards(Seat).Num() <= AttProfile.BaoTouHandThreshold)
+		{
+			Item.bSnapshotForceHit = true;
+		}
+		EvaluateStrikeTargetDefenseMarks(Ctx, Item);
+		Ctx.Targets.Add(MoveTemp(Item));
+	}
+	Ctx.bTargetsLocked = true;
+}
+
+void FHKBattleFlowKernel::EvaluateStrikeTargetDefenseMarks(FStrikeContext& Ctx, FHKStrikeTargetItem& Item)
+{
+	const FHKSeatCombatProfile AttProfile = GetProfile(Ctx.Input.AttackerSeat);
+	const FHKSeatCombatProfile TgtProfile = GetProfile(Item.CurrentTargetSeat);
+
+	Item.bPrecisionForceHit = false;
+	Item.bNegatedByColorShield = false;
+
+	// 强命优先序：豹头快照 / 按张强命（刺秦红/红杀反击）→ 精准 → 适用颜色盾（无色跳过双盾）。
+	const bool bAlreadyForceHit = Item.bSnapshotForceHit || Ctx.Input.bForceHitByCard;
+	if (bAlreadyForceHit)
+	{
+		return;
+	}
+	if (AttProfile.bHasPrecision)
+	{
+		if (AttProfile.bPrecisionSucceeds)
+		{
+			Item.bPrecisionForceHit = true;
+			return;
+		}
+	}
+	if (Ctx.EffectiveColor == EHeroKillCardColor::Red && TgtProfile.bHasRedStrikeShield)
+	{
+		Item.bNegatedByColorShield = true;
+	}
+	else if (Ctx.EffectiveColor == EHeroKillCardColor::Black && TgtProfile.bHasBlackStrikeShield)
+	{
+		Item.bNegatedByColorShield = true;
+	}
+	// 接入统一概率运行期：执行精准（先）与红/黑杀盾（后）的真实概率判定与批内条件推进。
+	EvaluateCombatStrikeDefenseProb(Ctx, Item, LastAttackEventId);
 }

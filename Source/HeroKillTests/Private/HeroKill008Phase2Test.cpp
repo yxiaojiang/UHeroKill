@@ -200,12 +200,17 @@ bool FHeroKill008DuelDynamicSlashTest::RunTest(const FString& Parameters)
 		auto S1A = Reply(K, true); S1A.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席1交第1杀"), K.SubmitDecision(S1A, Err));
 		TestEqual(TEXT("触发M02挂起"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::WindowSkillConfirm);
+		const auto First = K.GetOpenRequest().RequestSeq;
 		TestTrue(TEXT("恢复M02挂起"), K.SubmitDecision(Reply(K, false), Err));
+		TestTrue(TEXT("响应结算回收另起移牌窗"), K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm
+			&& K.GetOpenRequest().RequestSeq > First && K.GetZones().GetDiscardPile().Contains(S1A.ChosenEntityCardId));
+		TestTrue(TEXT("结束回收窗"), K.SubmitDecision(Reply(K, false), Err));
+		TestEqual(TEXT("仍只支付一次"), K.CountFactsByMoment(EHKAtomicMoment::C05), 1);
 		TestEqual(TEXT("交1未足不换边，仍问席1"), K.GetOpenRequest().ResponderSeat, 1);
 
 		auto S1B = Reply(K, true); S1B.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席1交第2杀换边"), K.SubmitDecision(S1B, Err));
-		if (K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm)
+		for (int32 Window = 0; Window < 2 && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm; ++Window)
 		{
 			TestTrue(TEXT("结清M02"), K.SubmitDecision(Reply(K, false), Err));
 		}
@@ -214,7 +219,7 @@ bool FHeroKill008DuelDynamicSlashTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("换边问席0"), K.GetOpenRequest().ResponderSeat, 0);
 		auto S0A = Reply(K, true); S0A.ChosenEntityCardId = K.GetZones().GetHandCards(0)[0];
 		TestTrue(TEXT("席0仅交1杀即换边"), K.SubmitDecision(S0A, Err));
-		if (K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm)
+		for (int32 Window = 0; Window < 2 && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm; ++Window)
 		{
 			TestTrue(TEXT("结清M02"), K.SubmitDecision(Reply(K, false), Err));
 		}
@@ -223,7 +228,7 @@ bool FHeroKill008DuelDynamicSlashTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("再次轮到席1"), K.GetOpenRequest().ResponderSeat, 1);
 		auto S1C = Reply(K, true); S1C.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
 		TestTrue(TEXT("席1第二轮交第1杀"), K.SubmitDecision(S1C, Err));
-		if (K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm)
+		for (int32 Window = 0; Window < 2 && K.GetOpenFlowRequestKind() == EHKFlowRequestKind::WindowSkillConfirm; ++Window)
 		{
 			TestTrue(TEXT("结清M02"), K.SubmitDecision(Reply(K, false), Err));
 		}
