@@ -130,6 +130,53 @@ bool FHeroKillS25PrecheckAppendedEffectsTest::RunTest(const FString& Parameters)
 		const int32 HandBeforeWT = B.GetZones().GetHandCards(0).Num();
 		TestTrue(TEXT("主技能正常执行，错误时点追加静默隔离"), B.TryActivateActiveSkill(0, BadParamSk.SkillId, {}, 0, Err));
 		TestEqual(TEXT("仅执行主摸 1 不执行错误时点追加"), B.GetZones().GetHandCards(0).Num(), HandBeforeWT + 1);
+
+		// 错误参数类型（DrawCount / Heal 为字符串）预检写前拦截零变更 + 挂起被动确认前热换坏辅印安全跳过
+		auto MakeBadTypeSeal = [&](const TCHAR* SId, const TCHAR* TargetSk, const TCHAR* Handler, const TCHAR* ParamKey)
+		{
+			FHeroKillSupportSealDefinition S; S.SealId = SId; S.Levels.AddDefaulted_GetRef().Level = 1;
+			FHeroKillSealModifierDefinition M;
+			M.ModifierId = SId; M.Scope = EHeroKillSealBindingScope::Owner; M.TargetSkillId = TargetSk;
+			M.Kind = EHeroKillSealModifierKind::AppendedSubEffect; M.Op = EHeroKillSealModifierOp::AppendEffect;
+			M.Parameter = TEXT("Effects"); M.Value.Type = FHeroKillSealModifierValue::EType::SubEffect;
+			M.Value.SubEffect.TriggerTiming = TEXT("OnSuccess");
+			M.Value.SubEffect.Effect.HandlerId = Handler;
+			M.Value.SubEffect.Effect.Params.Add(ParamKey, FHeroKillEffectParamValue::MakeString(TEXT("not_an_int")));
+			S.Modifiers.Add(M);
+			return S;
+		};
+		const auto BadDrawSeal = MakeBadTypeSeal(TEXT("SUP_BAD_DRAW_T"), *BadParamSk.SkillId, TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"));
+		const auto BadHealSeal = MakeBadTypeSeal(TEXT("SUP_BAD_HEAL_T"), *BadParamSk.SkillId, TEXT("EFF_HEAL_HP"), TEXT("Heal"));
+		auto ReqT = HeroKillS21TestInternal::MakeBaseRequest(25116ULL, 25116ULL, { BadParamSk.SkillId }, {}, { { BadParamSk.SkillId, BadParamSk } });
+		ReqT.Seat0Hero.SupportSealSlotCount = 1;
+		ReqT.SupportSealsById.Add(BadDrawSeal.SealId, BadDrawSeal);
+		ReqT.SupportSealsById.Add(BadHealSeal.SealId, BadHealSeal);
+		ReqT.Seat0Seals = { { EHeroKillSealCategory::Support, 0, BadDrawSeal.SealId, 1 } };
+		FHKBattleFlowKernel BT;
+		if (!TestTrue(TEXT("错型追加局开局"), BT.TryStart(HKLoadoutParity::MakeConfig(ReqT, true), Err))) return false;
+		const auto MoveT = BT.GetZones().GetLastMoveSeq(); const auto RngT = HKLoadoutParity::SkillDraws(BT);
+		TestFalse(TEXT("错型 DrawCount 拒绝"), BT.TryActivateActiveSkill(0, BadParamSk.SkillId, {}, 0, Err));
+		TestTrue(TEXT("报错含 DrawCount"), Err.Contains(TEXT("DrawCount")));
+		TestTrue(TEXT("换装错型 Heal 辅印"), BT.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Support, 0, BadHealSeal.SealId, 1 }, Err));
+		TestFalse(TEXT("错型 Heal 拒绝"), BT.TryActivateActiveSkill(0, BadParamSk.SkillId, {}, 0, Err));
+		TestTrue(TEXT("报错含 Heal"), Err.Contains(TEXT("Heal")));
+		TestEqual(TEXT("错型拒绝零移牌"), BT.GetZones().GetLastMoveSeq(), MoveT);
+		TestEqual(TEXT("错型拒绝零抽样"), HKLoadoutParity::SkillDraws(BT), RngT);
+
+		// 被动可选技先进入确认等待，确认前装回缺参坏辅印 -> 安全跳过零变更
+		auto ReqHot = Req;
+		ReqHot.SupportSealsById.Add(BadSub.SealId, BadSub);
+		ReqHot.SupportSealsById.FindChecked(BadSub.SealId).Modifiers[0].TargetSkillId = TEXT("SK_25G_APP");
+		ReqHot.Seat0Seals.Reset();
+		FHKBattleFlowKernel HotK;
+		if (!TestTrue(TEXT("挂起热换坏印局开局"), HotK.TryStart(HKLoadoutParity::MakeConfig(ReqHot, false), Err)
+			&& HKLoadoutParity::AdvanceToSkillAsk(HotK, Err))) return false;
+		const auto HandHot = HotK.GetZones().GetHandCards(0); const auto RngHot = HKLoadoutParity::SkillDraws(HotK);
+		TestTrue(TEXT("确认前热换缺参坏辅印"), HotK.TrySetSeatLoadoutSlot(0, { EHeroKillSealCategory::Support, 0, BadSub.SealId, 1 }, Err));
+		TestTrue(TEXT("确认时安全跳过缺参坏追加"), HotK.SubmitDecision(HKLoadoutParity::Reply(HotK, true), Err));
+		TestEqual(TEXT("热换坏印跳过零手牌变更"), HotK.GetZones().GetHandCards(0), HandHot);
+		TestEqual(TEXT("热换坏印跳过零抽样"), HKLoadoutParity::SkillDraws(HotK), RngHot);
+		TestEqual(TEXT("热换坏印跳过零计次"), HKLoadoutParity::FindSource(HotK, 0, TEXT("SK_25G_APP"))->UsedThisMatch, 0);
 	}
 	return true;
 }
@@ -198,7 +245,11 @@ bool FHeroKillS25CostModificationTest::RunTest(const FString& Parameters)
 		const auto* MandSrc = HKLoadoutParity::FindSource(C, 0, MandSk.SkillId);
 		TestTrue(TEXT("强制加费零计次"), MandSrc && MandSrc->UsedThisMatch == 0);
 		TestEqual(TEXT("强制加费零抽样"), HKLoadoutParity::SkillDraws(C), RngStart);
-		// 转化技能有效费用已减至 0，可直接零底牌出杀命中
+		TestTrue(TEXT("强制加费记录隔离日志"), C.GetExecutionLog().ContainsByPredicate([&MandSk](const FString& Line)
+		{
+			return Line.Contains(TEXT("ListenerSkipped:")) && Line.Contains(MandSk.SkillId);
+		}));
+		// 转化技能有效费用已减至 0，交 1 张旧费用底牌被拒，零底牌直接出杀命中
 		const auto* ConvSrc = HKLoadoutParity::FindSource(C, 0, ConvZero.SkillId);
 		if (!TestNotNull(TEXT("转化来源在位"), ConvSrc)) return false;
 		const auto EffConv = HKLoadoutParity::Resolve(C, ConvSrc, 1);
@@ -207,6 +258,8 @@ bool FHeroKillS25CostModificationTest::RunTest(const FString& Parameters)
 		ZStrike.SourceKey = ConvZero.SkillId; ZStrike.SourceInstanceId = ConvSrc->SourceInstanceId; ZStrike.SourceGeneration = ConvSrc->SourceGeneration;
 		uint64 Ev = 0ULL;
 		const int32 HandBeforeZero = C.GetZones().GetHandCards(0).Num();
+		FHKStrikeActionInput OldFeeStrike = ZStrike; OldFeeStrike.BackingCardIds = { C.GetZones().GetHandCards(0)[0] };
+		TestFalse(TEXT("减费至 0 后提交 1 张旧费用底牌被拒"), C.TryBeginStrike(OldFeeStrike, Ev, Err));
 		TestTrue(TEXT("费用减至 0 后零底牌转化杀成功"), C.TryBeginStrike(ZStrike, Ev, Err) && HKLoadoutParity::DeclineAll(C, Err));
 		TestEqual(TEXT("零底牌杀不消耗手牌"), C.GetZones().GetHandCards(0).Num(), HandBeforeZero);
 		TestEqual(TEXT("零底牌杀命中席 1 扣 1 血"), C.FindPlayer(1)->CurrentHp, 3);
@@ -257,6 +310,17 @@ bool FHeroKillS25SubEffectBudgetTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("高优先级回血先提交"), Live.FindPlayer(0)->CurrentHp, 3);
 		TestEqual(TEXT("主摸一及末项摸二"), Live.GetZones().GetHandCards(0).Num(), StartHand + (Slots == 3 ? 3 : 1));
 		TestEqual(TEXT("少一格封口"), Live.GetOutcome(), Slots == 3 ? EHKBattleOutcome::InProgress : EHKBattleOutcome::Faulted);
+		if (Slots == 3)
+		{
+			int32 HealIdx = INDEX_NONE, DrawIdx = INDEX_NONE;
+			for (int32 i = 0; i < Live.GetExecutionLog().Num(); ++i)
+			{
+				if (Live.GetExecutionLog()[i].Contains(TEXT("Appended=SUP_SUB_A"))) HealIdx = i;
+				if (Live.GetExecutionLog()[i].Contains(TEXT("Appended=SUP_SUB_B"))) DrawIdx = i;
+			}
+			TestTrue(TEXT("高优回血子效果先于低优摸牌执行"), HealIdx != INDEX_NONE && DrawIdx != INDEX_NONE && HealIdx < DrawIdx);
+		}
+		else TestTrue(TEXT("超限保留有效诊断"), Live.GetDiagnostic().bValid);
 		TestTrue(TEXT("超限也须守恒"), Live.GetZones().VerifyConservation(Err));
 	}
 	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));
@@ -427,49 +491,62 @@ bool FHeroKillS25NumericConsumptionTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS25RealStrikeMandatoryCostTest, "HeroKill.S25.Seals.RealStrikeMandatoryCostIsolation", HeroKillS25GateTests::Flags)
 bool FHeroKillS25RealStrikeMandatoryCostTest::RunTest(const FString& Parameters)
 {
-	FHeroKillSkillDefinition Mand = HKLoadoutParity::MakeSkill(TEXT("SK_25G_MC"), EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterDealDamage"), TEXT("Self"), 9999,
+	// 补证 130（对照 21ded6f S25 L579～729）：分别覆盖伤前增伤（BeforeStrikeDamage）与被闪摸牌（AfterStrikeDefended）两种强制技加费隔离
+	const TCHAR* BeforeDmgId = TEXT("SK_25G_MAND_BEFORE_DMG");
+	const TCHAR* AfterDefId = TEXT("SK_25G_MAND_AFTER_DEF");
+	FHeroKillSkillDefinition BeforeDmg = HKLoadoutParity::MakeSkill(BeforeDmgId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("BeforeStrikeDamage"), TEXT("Other"), 10000,
+		HKLoadoutParity::MakeEffect(TEXT("EFF_MODIFY_DAMAGE"), TEXT("DamageDelta"), 1));
+	FHeroKillSkillDefinition AfterDef = HKLoadoutParity::MakeSkill(AfterDefId, EHeroKillSkillTriggerMode::MandatoryTrigger, TEXT("AfterStrikeDefended"), TEXT("None"), 10000,
 		HKLoadoutParity::MakeEffect(TEXT("EFF_DRAW_CARDS"), TEXT("DrawCount"), 1));
-	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2515ULL, 2515ULL, { TEXT("SK_25G_MC") }, {}, { { TEXT("SK_25G_MC"), Mand } });
-	Req.Seat0Hero.SupportSealSlotCount = 1;
-	Req.SupportSealsById.Add(TEXT("SUP_MC"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_MC"), TEXT("SK_25G_MC"), EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), 1));
-	Req.Seat0Seals = { { EHeroKillSealCategory::Support, 0, TEXT("SUP_MC"), 1 } };
-	FHKBattleFlowKernel K; FString Err;
-	if (!TestTrue(TEXT("开局"), K.TryStart(HKLoadoutParity::MakeConfig(Req, true), Err))) return false;
-	int32 StrikeId = FHeroKillEntityCard::InvalidEntityCardId;
-	for (int32 CId : K.GetZones().GetHandCards(0))
+	FHKLoadoutTestRequest Req = HeroKillS21TestInternal::MakeBaseRequest(2515ULL, 2515ULL, { BeforeDmgId, AfterDefId }, {},
+		{ { BeforeDmgId, BeforeDmg }, { AfterDefId, AfterDef } });
+	Req.Seat0Hero.SupportSealSlotCount = 2;
+	Req.SupportSealsById.Add(TEXT("SUP_MC_BEFORE"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_MC_BEFORE"), BeforeDmgId, EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), 1));
+	Req.SupportSealsById.Add(TEXT("SUP_MC_AFTER"), HKLoadoutParity::MakeIntSeal(TEXT("SUP_MC_AFTER"), AfterDefId, EHeroKillSealModifierKind::QuotaCostCondition, EHeroKillSealModifierOp::Add, TEXT("DiscardCount"), 1));
+	Req.Seat0Seals = {
+		{ EHeroKillSealCategory::Support, 0, TEXT("SUP_MC_BEFORE"), 1 },
+		{ EHeroKillSealCategory::Support, 1, TEXT("SUP_MC_AFTER"), 1 }
+	};
+	for (const bool bDefendWithDodge : { false, true })
 	{
-		if (const FHeroKillEntityCard* C = K.GetZones().FindEntityCard(CId)) { if (C->CardId == TEXT("CARD_STRIKE")) { StrikeId = CId; break; } }
+		auto Cfg = HKLoadoutParity::MakeConfig(Req, true);
+		Cfg.BattleId = bDefendWithDodge ? 2522ULL : 2521ULL;
+		if (bDefendWithDodge) Cfg.Deck.Entries[1].CardId = TEXT("CARD_DODGE");
+		FHKBattleFlowKernel K; FString Err;
+		if (!TestTrue(TEXT("实杀强制加费隔离局开局"), K.TryStart(Cfg, Err))) return false;
+		int32 StrikeId = FHeroKillEntityCard::InvalidEntityCardId;
+		for (int32 CId : K.GetZones().GetHandCards(0))
+			if (const FHeroKillEntityCard* C = K.GetZones().FindEntityCard(CId); C && C->CardId == TEXT("CARD_STRIKE")) { StrikeId = CId; break; }
+		const int32 Hand0 = K.GetZones().GetHandCards(0).Num();
+		const int32 Hp1 = K.FindPlayer(1)->CurrentHp;
+		const auto BeforeRoll = HKLoadoutParity::SkillDraws(K);
+		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { StrikeId }; In.TargetSeats = { 1 };
+		uint64 Ev = 0ULL;
+		if (!TestTrue(TEXT("实杀挂起防御"), K.TryBeginStrike(In, Ev, Err))) return false;
+		if (bDefendWithDodge)
+		{
+			auto Dodge = HKLoadoutParity::Reply(K, true);
+			for (int32 Id : K.GetZones().GetHandCards(1))
+				if (K.GetZones().FindEntityCard(Id)->CardId == TEXT("CARD_DODGE")) { Dodge.ChosenEntityCardId = Id; break; }
+			TestTrue(TEXT("交闪免伤且被闪强制技隔离不崩"), K.SubmitDecision(Dodge, Err));
+		}
+		else
+		{
+			TestTrue(TEXT("放弃防御承伤且伤前强制技隔离不崩"), HKLoadoutParity::DeclineAll(K, Err));
+		}
+		const TCHAR* ExpectedSkill = bDefendWithDodge ? AfterDefId : BeforeDmgId;
+		TestEqual(TEXT("对局继续"), K.GetOutcome(), EHKBattleOutcome::InProgress);
+		TestEqual(TEXT("仅扣原杀，零技能弃牌与零误摸"), K.GetZones().GetHandCards(0).Num(), Hand0 - 1);
+		TestEqual(TEXT("体力按原规则结算"), K.FindPlayer(1)->CurrentHp, bDefendWithDodge ? Hp1 : Hp1 - 1);
+		const auto* Inst = HKLoadoutParity::FindSource(K, 0, ExpectedSkill);
+		TestTrue(TEXT("被隔离强制技零计次"), Inst && !Inst->UsedThisTurn && !Inst->UsedThisMatch);
+		TestEqual(TEXT("技能随机流零消耗"), HKLoadoutParity::SkillDraws(K), BeforeRoll);
+		TestTrue(TEXT("隔离日志精确指向目标强制技"), K.GetExecutionLog().ContainsByPredicate([ExpectedSkill](const FString& Line)
+		{
+			return Line.Contains(TEXT("ListenerSkipped:")) && Line.Contains(ExpectedSkill);
+		}));
+		TestTrue(TEXT("隔离后可结束出牌且守恒"), K.TryEndPlay(0, Err) && K.GetZones().VerifyConservation(Err));
 	}
-	const int32 Hand0 = K.GetZones().GetHandCards(0).Num();
-	FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { StrikeId }; In.TargetSeats = { 1 };
-	uint64 Ev = 0ULL;
-	TestTrue(TEXT("实杀命中"), K.TryBeginStrike(In, Ev, Err));
-	const auto BeforeRoll = HKLoadoutParity::SkillDraws(K);
-	TestTrue(TEXT("不闪承伤，强制加费被安全隔离对局不崩"), HKLoadoutParity::DeclineAll(K, Err));
-	TestEqual(TEXT("对局继续"), K.GetOutcome(), EHKBattleOutcome::InProgress);
-	TestEqual(TEXT("强制加费未偷摸"), K.GetZones().GetHandCards(0).Num(), Hand0 - 1);
-	const auto* Inst = HKLoadoutParity::FindSource(K, 0, TEXT("SK_25G_MC"));
-	TestTrue(TEXT("强制加费不扣次"), Inst && !Inst->UsedThisTurn && !Inst->UsedThisMatch);
-	TestEqual(TEXT("强制加费不抽样"), HKLoadoutParity::SkillDraws(K), BeforeRoll);
-	TestTrue(TEXT("加费隔离日志"), K.GetExecutionLog().ContainsByPredicate([](const FString& Line)
-	{
-		return Line.Contains(TEXT("ListenerSkipped:")) && Line.Contains(TEXT("Skill=SK_25G_MC"));
-	}));
-	TestTrue(TEXT("隔离后可结束出牌"), K.TryEndPlay(0, Err));
-	auto Cfg = HKLoadoutParity::MakeConfig(Req, true);
-	Cfg.Deck.Entries[1].CardId = TEXT("CARD_DODGE");
-	FHKBattleFlowKernel B;
-	if (!TestTrue(TEXT("交闪局"), B.TryStart(Cfg, Err) && B.TryBeginStrike(In, Ev, Err))) return false;
-	auto Dodge = HKLoadoutParity::Reply(B, true);
-	for (int32 Id : B.GetZones().GetHandCards(1))
-	{
-		if (B.GetZones().FindEntityCard(Id)->CardId == TEXT("CARD_DODGE")) Dodge.ChosenEntityCardId = Id;
-	}
-	const int32 Hp = B.FindPlayer(1)->CurrentHp;
-	TestTrue(TEXT("交闪免伤"), B.SubmitDecision(Dodge, Err));
-	TestEqual(TEXT("交闪保血"), B.FindPlayer(1)->CurrentHp, Hp);
-	TestEqual(TEXT("没有伤后摸牌"), B.GetZones().GetHandCards(0).Num(), Hand0 - 1);
-	TestTrue(TEXT("交闪后守恒"), !B.HasOpenRequest() && B.GetZones().VerifyConservation(Err));
 	return true;
 }
 

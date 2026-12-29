@@ -1,0 +1,376 @@
+{
+  "start_time": "2026-12-29T16:49:44+08:00",
+  "end_time": "2026-12-29T16:49:45+08:00",
+  "iso_source_count_before": 345,
+  "iso_source_count_after": 278,
+  "main_source_count": 278,
+  "removed_files_count": 67,
+  "removed_64_core_count": 64,
+  "removed_3_pair_probes": [
+    "Source/HeroKillTests/Private/HeroKillM6PairProbe.cpp",
+    "Source/HeroKillTests/Private/HeroKillM6PairDiffProbe.cpp",
+    "Source/HeroKillTests/Private/HeroKillM6PairExtProbe.cpp"
+  ],
+  "removed_empty_dirs": [
+    "Source/HeroKillCore/Private/Battle",
+    "Source/HeroKillCore/Private/Effects",
+    "Source/HeroKillCore/Private/Events",
+    "Source/HeroKillCore/Private/Turns",
+    "Source/HeroKillCore/Public/Battle",
+    "Source/HeroKillCore/Public/Effects",
+    "Source/HeroKillCore/Public/Events"
+  ],
+  "build_cs_restored": true,
+  "build_cs_diff_before_restore": "--- iso_before/HeroKillTests.Build.cs\n+++ iso_after(=main)/HeroKillTests.Build.cs\n@@ -16,7 +16,6 @@\n \t/// <param name=\"Target\">UBT 传入的只读目标信息。</param>\n \tpublic HeroKillTests(ReadOnlyTargetRules Target) : base(Target)\n \t{\n-\t\tbUseUnity = false;\n \t\tPCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;\n \n \t\tPrivateDependencyModuleNames.AddRange(new string[]",
+  "old_still_present": [],
+  "scope_parity": {
+    "main_scope_count": 297,
+    "iso_scope_count": 297,
+    "only_main": [],
+    "only_iso": [],
+    "mismatches_main_vs_iso": [],
+    "mismatches_main_vs_frozen": [],
+    "frozen_aggregate_scope_sha256": "16794eb4c918042c7fc69f413a1cac4f74cc384580b71d97e322679b16e51d9a",
+    "iso_aggregate_scope_sha256": "16794eb4c918042c7fc69f413a1cac4f74cc384580b71d97e322679b16e51d9a",
+    "frozen_aggregate_source_sha256": "ef84fb9d00202ea24170c801d16f87f2f3d772fdaae142a5243e6b8a0e6f4434",
+    "iso_aggregate_source_sha256": "ef84fb9d00202ea24170c801d16f87f2f3d772fdaae142a5243e6b8a0e6f4434",
+    "scope_100pct_match": true
+  },
+  "removed_files": [
+    {
+      "path": "Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp",
+      "size": 15896,
+      "sha256_before_delete": "4ececb4002a5a273490bba284370c9fef518ce6a79383337328bd7172cc51649"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Battle/HeroKillBattleTestAccessor.cpp",
+      "size": 21205,
+      "sha256_before_delete": "c94953575161c9d4b47974bb7b4bff71487e82d3048c8cd46ee76f20365fa8a9"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Decks/HeroKillHandEmptyFacts.cpp",
+      "size": 3586,
+      "sha256_before_delete": "cd656bf550823be91763f47a460600301830ecd01923dbaa1a14a7c90b14dea0"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillCardPlayDispatcher.cpp",
+      "size": 24075,
+      "sha256_before_delete": "64d01e58e42bbc36d841230dd00c5e58da1b7a5c541fcebd825ce9dcaedbf835"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp",
+      "size": 30572,
+      "sha256_before_delete": "29d44044f8bd492f99c859d43540a11888aad907ee8dbe7e26a90f8c692cdcfc"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillDelayedPlay.cpp",
+      "size": 34136,
+      "sha256_before_delete": "44f2046a21750a1abfcd8a0e7e71f6694dd34c9dda438ab93153f66a11f6120b"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillDyingExclusive.cpp",
+      "size": 10314,
+      "sha256_before_delete": "add8e1da5ac3c201db4ef5e84557547ed92f1dd128fe0f7b8b34241c5471332d"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillEquipmentPlay.cpp",
+      "size": 11198,
+      "sha256_before_delete": "fbf0531c7777dd8959c26d423e906154d309a130674c4384b0a2453e183662e1"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillJudgment.cpp",
+      "size": 27925,
+      "sha256_before_delete": "7aad97bff258ecfb10ea82e85709cf92f5accb0430f815867205a9cc599ca161"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp",
+      "size": 30466,
+      "sha256_before_delete": "b01a07c2e6ec89a5eba6dcde2c2a9c87b0d077feb0e908c8e59d653f84a61540"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillTrickModes.cpp",
+      "size": 16049,
+      "sha256_before_delete": "4d6f2783df7e3e1bd143962599be603cc596a9a063c2c54a1794998a948f7cc0"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp",
+      "size": 18626,
+      "sha256_before_delete": "2846b78223d334d8b905321e860df723dc9144ab3c062c421bd609a40f91d810"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillVitality.cpp",
+      "size": 6876,
+      "sha256_before_delete": "eb6da52311bfc1504eeefbd7ff043cb9c2143efcb0fcc0026b05bfc1352282d4"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Effects/HeroKillZoneEffects.cpp",
+      "size": 5220,
+      "sha256_before_delete": "a6789e14d10a51db26925756042cd63a4331723b4699923671bc06fee7ca3e1f"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Events/HeroKillDecisionPrecheck.cpp",
+      "size": 27298,
+      "sha256_before_delete": "bbe08416d002b426d7ea2bec406f31fe15ba7001e050ec36421e6824a9b51a74"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Events/HeroKillEventResumeRouter.cpp",
+      "size": 18091,
+      "sha256_before_delete": "628db1c54320530abf43f43ee2e6d50e5e34ced46e14553248d07b71c0e0850c"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp",
+      "size": 21117,
+      "sha256_before_delete": "6c7fe759f2c4ff70b6613de2de28048fcdefd078c974c7987d7c73a0597ccb8a"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Events/HeroKillObserverView.cpp",
+      "size": 5474,
+      "sha256_before_delete": "89d06cdbfda3ae9ca58b0a7819da3369f748406952100277dcb33c19841f358e"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Events/HeroKillPaymentPrecheck.cpp",
+      "size": 6573,
+      "sha256_before_delete": "37981f6da6e03509dd8af1df70a7c08b8dd5f9757e9c3648b1b43e129173ae7a"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Events/HeroKillUnifiedResponse.cpp",
+      "size": 1751,
+      "sha256_before_delete": "5e6edd6f5f51c927e44d67e935518fcf3fd9eda37ca9cfb4c4c60e12c8dbf367"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Seals/HeroKillSealBinding.cpp",
+      "size": 8579,
+      "sha256_before_delete": "124867afff5352cc710995a35cc174ddcb9480fb163091bdd572b16738376201"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Seals/HeroKillSealLoadout.cpp",
+      "size": 11351,
+      "sha256_before_delete": "b92caa5e5de7a60ad54ad32e744ec57f72d6639f3147db7321283d8d7749fb79"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Seals/HeroKillSealRuntime.cpp",
+      "size": 12047,
+      "sha256_before_delete": "12ee6301de66bf5e7019b05fa60d56b3d0ef760f8caf307a27ecc094a5607cb7"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillEffectiveSuit.cpp",
+      "size": 2015,
+      "sha256_before_delete": "62d32840fb0d15f1e8ebfc81a163da42fd932a6518e4c02068fca8f116634d62"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillAuras.cpp",
+      "size": 4858,
+      "sha256_before_delete": "54988d161c19e8f83814c95fa6f4ac262ecc04f37c46d9d4abe2b810ee5bd376"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillChain.cpp",
+      "size": 7942,
+      "sha256_before_delete": "a8d2b1fa58041f6f87c60000c206630ea22320ecd8ee3f22f64f927be86f6598"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillCombatHooks.cpp",
+      "size": 6673,
+      "sha256_before_delete": "c19bb860339f46ef370d1d07e3f81f24bfd7e7dd4bd7639635234b4193b122f5"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillDamageAndPhaseHooks.cpp",
+      "size": 8560,
+      "sha256_before_delete": "0f0e55f15c4ae12fb93cdf40fff2f662fda415646cdafd70a4ca291db5ab17f5"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillEffects.cpp",
+      "size": 27098,
+      "sha256_before_delete": "4b920bbfe85d6cca03107cfa7d92043b8acda6f2da197327261a8dd2fd5139e8"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillExecutor.cpp",
+      "size": 33145,
+      "sha256_before_delete": "7cb0044738121df9800ed8320edca8f7a8a00199d8b10c5b4567c56fb8f01d01"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillInteraction.cpp",
+      "size": 19380,
+      "sha256_before_delete": "1b26795e057977a99033184530dbc0835a0105a2885f3418f1145a4338c5752b"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillRecheckAndQueue.cpp",
+      "size": 16357,
+      "sha256_before_delete": "e71effc59394dbaaf34092d67491fe1e9462db2f4227af58f91adcfb640bae67"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillRegistry.cpp",
+      "size": 13007,
+      "sha256_before_delete": "46cfe08472f80dae80c76e55eb74b58899f61e02e15c91e400fb03b8419159cc"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillRegistryInternal.h",
+      "size": 1973,
+      "sha256_before_delete": "8c4153a48f30ca3fbc8cb7658d9cb1617b898df591c251cd40904236a0872770"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillUsageAndDisable.cpp",
+      "size": 2899,
+      "sha256_before_delete": "5100ccc5d83cfbe65f7d7fcf2e75f1db45884ed20cab709cb19e5cbd2e72edd3"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillVirtualCardConvert.cpp",
+      "size": 26038,
+      "sha256_before_delete": "ace28cf38fcfed2c7329e3619c32134ce03d1713ce3c65b78bed310cc3593e2c"
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp",
+      "size": 14804,
+      "sha256_before_delete": "f456586e75b7bbee715361e096b9ad934a71990069a12cdec3aeb69046b727c8"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Battle/HeroKillBattle.h",
+      "size": 43088,
+      "sha256_before_delete": "23a909ea10eaf146507de5aa7db5a077c1180ada691753c03a485ee8588765a6"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Battle/HeroKillBattleTestAccessor.h",
+      "size": 13538,
+      "sha256_before_delete": "8cf0e0bd85472de1ead06abd4bf87da203b2417c18f112c6ce425c09bedefb18"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Decks/HeroKillHandEmptyFacts.h",
+      "size": 1706,
+      "sha256_before_delete": "5de1ad3ab8d3ec5aa38933d86e2d191c2346542c9b87ada07e8cc92741f8e86d"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillCardPlayDispatcher.h",
+      "size": 2081,
+      "sha256_before_delete": "e82819921a289493b9d1dafd0ec2c23b15ddb0e3cb20b5c273105bc9589f126f"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillDamagePlay.h",
+      "size": 6195,
+      "sha256_before_delete": "275607f9bdc6d7a50fbce67a72ad1f5834d95d437892897ab7395277249cd4b5"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillDelayedPlay.h",
+      "size": 4149,
+      "sha256_before_delete": "d9804717988cafd8333312e8675813a919a5832f6e6362810e93a21744637bff"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillDyingExclusive.h",
+      "size": 1750,
+      "sha256_before_delete": "ef77ae25b843601eacf042567dc1eb9bc270a457c3a414296a711d279cab50ba"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillEquipmentPlay.h",
+      "size": 2812,
+      "sha256_before_delete": "70f520acd6007ffc479813067646341edde77fa2fe14817404ecd8554901d229"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillJudgment.h",
+      "size": 5946,
+      "sha256_before_delete": "69a5c1f3cebab1c2fdb2456c36cfb32ee8011572a2b57c86f8c2132fd3e9eb30"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillStrikePlay.h",
+      "size": 5377,
+      "sha256_before_delete": "e878ffa0ce38d6af9ed5b7eb27a11cd8ad4871ebcde728cb92321ecc21378b8e"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillTrickPlay.h",
+      "size": 7275,
+      "sha256_before_delete": "99da712853b2eec9c92e47e5b6f0d8c227ffcd791249212ba3fb062f86fad137"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillVitality.h",
+      "size": 2443,
+      "sha256_before_delete": "e6ef0a5b36c13a3d08594f6d5b08361e7cd012ce2c94cd08400c0a4af71ecf7f"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Effects/HeroKillZoneEffects.h",
+      "size": 2449,
+      "sha256_before_delete": "64ca055da5e4263c0f657f4e9aaef741a1456d5651421a2e58ebcce76713825c"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Events/HeroKillEventTypes.h",
+      "size": 17992,
+      "sha256_before_delete": "c77c6a720a70ddee5989b9f267b8892beaffeeb1893d8dbf014aab79dafe5878"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Events/HeroKillObserverView.h",
+      "size": 2235,
+      "sha256_before_delete": "b2462edae6c706475f003a7b152fc80b854f5dce057cead60572b8e936d1c104"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Events/HeroKillPaymentPrecheck.h",
+      "size": 1728,
+      "sha256_before_delete": "99189674da04c04ad6cd2a98476b8803456f21e54a2553d4c9a63db7d29e02ee"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Events/HeroKillResumeTypes.h",
+      "size": 15701,
+      "sha256_before_delete": "8dfc1d4fdf3e9d9c874e8cad4019c53dfc4da888b78048ddc7043e31faca2809"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Events/HeroKillS28BTypes.h",
+      "size": 5930,
+      "sha256_before_delete": "142365738985726edea6068f39871ccd70d4183df5171529d3a82a0c46be15a4"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Events/HeroKillUnifiedResponse.h",
+      "size": 1263,
+      "sha256_before_delete": "914bc8b57e0508f2f776f1e64383a0fada46b55ef072b9655063fe3c68a0a24f"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillEffectiveSuit.h",
+      "size": 1326,
+      "sha256_before_delete": "ce5ad13b33cf91a890154c36c008aebb6d8bcdf0d36c3c121211c90badac6cb3"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillAuras.h",
+      "size": 4022,
+      "sha256_before_delete": "db4b8c5c931ece2d5a01dd660e47c07f050fe0d1320deb1e8a810643e433a1d8"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillChain.h",
+      "size": 3673,
+      "sha256_before_delete": "52e88a30456670edba80272f601bd0b1ac2950e5a2620b94350a99285d890304"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillEffects.h",
+      "size": 8551,
+      "sha256_before_delete": "8aaaa96496e88a9e49f40182bbffcfa8efe87107ad4b3a0903753684eff2bae2"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillExecutor.h",
+      "size": 15190,
+      "sha256_before_delete": "30eeb07875d6d669d256015aaa264d840b19397f7a48110f30e1e4b233523a2d"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillInteraction.h",
+      "size": 3123,
+      "sha256_before_delete": "e6a460f4fb229c98e3f8a668d869b48ee4ce419a3563be54b2d8450b4abf8c07"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillRegistry.h",
+      "size": 17030,
+      "sha256_before_delete": "3a83418c965a5e48c38b792853fffb83da2f88e79689ca197981e698c082e3f8"
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillVirtualCardConvert.h",
+      "size": 3880,
+      "sha256_before_delete": "d6b6e44b29dc3de77bdf9956792527e8cab378b26650a9e43daace5d08dbe39a"
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6PairProbe.cpp",
+      "size": 28537,
+      "sha256_before_delete": "72bd49dea1fb9b4a89352f5bf3b431e681a2d3964d73997153a5d4f09364d023"
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6PairDiffProbe.cpp",
+      "size": 37075,
+      "sha256_before_delete": "aba4ef584c1cf4bc7fcf687f805636ec4f2b45cdb574784c2e0fbd60f2dc27cf"
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6PairExtProbe.cpp",
+      "size": 15725,
+      "sha256_before_delete": "7ed410f7011519ef4283454b4a7ba20bc0131fd0d3a6c5417b44090f4d88861f"
+    }
+  ]
+}

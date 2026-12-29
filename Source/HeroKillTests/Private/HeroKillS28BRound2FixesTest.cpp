@@ -172,9 +172,13 @@ bool FHeroKillS28BR2DyingSheshenTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("席 1 先自救回至 0 血"), Po.SubmitDecision(Rescue1, Err));
 		TestEqual(TEXT("席 1 回到 0 血仍濒死"), Po.FindPlayer(1)->CurrentHp, 0);
 		while (Po.HasOpenRequest() && Po.GetOpenRequest().ResponderSeat != 2) TestTrue(TEXT("过非鸩杀席"), Po.SubmitDecision(HKLoadoutParity::Reply(Po, false), Err));
-		auto BadPo = HKLoadoutParity::Reply(Po, true); BadPo.bIsLvZhiPoisonKill = true; BadPo.bUseVirtualConvert = true; BadPo.ChosenEntityCardId = Po.GetZones().GetHandCards(2)[0];
+		const uint64 PoSeq = Po.GetOpenRequest().RequestSeq;
+		const auto Hand2Pre = Po.GetZones().GetHandCards(2);
+		auto BadPo = HKLoadoutParity::Reply(Po, true); BadPo.bIsLvZhiPoisonKill = true; BadPo.bUseVirtualConvert = true; BadPo.ChosenEntityCardId = Hand2Pre[0];
 		TestFalse(TEXT("拒绝转化药鸩杀"), Po.SubmitDecision(BadPo, Err));
-		auto GoodPo = HKLoadoutParity::Reply(Po, true); GoodPo.bIsLvZhiPoisonKill = true; GoodPo.ChosenEntityCardId = Po.GetZones().GetHandCards(2)[0];
+		TestEqual(TEXT("转化药鸩杀拒绝保留原号"), Po.GetOpenRequest().RequestSeq, PoSeq);
+		TestEqual(TEXT("转化药鸩杀拒绝不消耗手牌"), Po.GetZones().GetHandCards(2), Hand2Pre);
+		auto GoodPo = HKLoadoutParity::Reply(Po, true); GoodPo.bIsLvZhiPoisonKill = true; GoodPo.ChosenEntityCardId = Hand2Pre[0];
 		TestTrue(TEXT("原生药鸩杀打断续救"), Po.SubmitDecision(GoodPo, Err));
 		TestFalse(TEXT("席 1 即死"), Po.FindPlayer(1)->bAlive);
 		TestFalse(TEXT("无后续求药"), Po.HasOpenRequest());

@@ -72,6 +72,7 @@ struct HEROKILLCORE_API FHKProbOpportunityContext
 	EHeroKillCardColor CardColor = EHeroKillCardColor::None;
 	bool bIsPreviewOnly = false;
 	bool bPlayerDeclined = false;
+	bool bConditionFailed = false;
 	bool bAlreadyForceHit = false;
 	bool bPrecisionSucceeded = false;
 	bool bIsStrikeDamage = true;
@@ -128,6 +129,14 @@ public:
 	/** 生成唯一判定键，确保同一来源在同一机会单位内绝不重复掷骰或重复计次。 */
 	static FString MakeJudgmentKey(const FHKProbSourceSpec& Spec, const FHKProbOpportunityContext& Ctx);
 
+	/** 生成与发动递增计数解耦的稳定配装机会锚点键（绑定窗口、来源实例、世代、处理项与事实号）。 */
+	static FString MakeStableLoadoutOpportunityKey(
+		uint64 WindowEventId,
+		uint64 SourceInstanceId,
+		uint32 SourceGeneration,
+		int32 HandlerIndex,
+		uint64 FactId);
+
 	/**
 	 * 统一资格预检（绝不消耗任何随机流）。
 	 * 返回值：true 表示满足实时资格，可进入概率管线；false 时 OutSkipReason 说明跳过原因。
@@ -177,6 +186,19 @@ public:
 	 * 挂起恢复后最终确认延迟生效记录（仅允许结清一次；目标仍有效记 NaturalSuccessApplied，失效记 NaturalSuccessTargetLost）。
 	 */
 	bool FinalizeDeferredEffect(const FString& JudgmentKey, bool bTargetStillValid, FString& OutError);
+
+	/**
+	 * 纯记录配装/机会的放弃或条件跳过漏斗（不消耗随机流、不锁额度、按稳定判定键防重）。
+	 * 参数：bPlayerDeclined - 合格时是否按玩家放弃/支付取消记账；bOutRecorded - 本次是否实际新增漏斗条目。
+	 */
+	bool RecordOpportunitySkipOrDecline(
+		const FHKProbSourceSpec& Spec,
+		const FHKProbOpportunityContext& Ctx,
+		bool bPlayerDeclined,
+		bool& bOutRecorded,
+		int32& OutFinalThreshold,
+		FString& OutSkipReason,
+		FString& OutError);
 
 	/** 按判定键查找历史记录（用于挂起恢复时查询已锁定的自然判定结果，避免重掷）。 */
 	const FHKProbJudgmentRecord* FindRecordByKey(const FString& JudgmentKey) const;

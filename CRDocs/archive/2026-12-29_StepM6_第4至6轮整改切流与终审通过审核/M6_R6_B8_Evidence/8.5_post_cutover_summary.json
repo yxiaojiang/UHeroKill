@@ -1,0 +1,174 @@
+{
+  "iso_post_cutover": {
+    "label": "iso",
+    "start": "2026-12-29T16:51:37+08:00",
+    "end": "2026-12-29T16:52:29+08:00",
+    "exit": 0,
+    "run_name": "Run_20261229_165138_8acd23",
+    "index_path": "D:\\TEmp\\HeroKill_M6R5_20261227_105803\\AutomationReports\\Run_20261229_165138_8acd23\\index.json",
+    "reportCreatedOn": "2026.12.29-16.52.28",
+    "succeeded": 508,
+    "succeededWithWarnings": 0,
+    "failed": 0,
+    "notRun": 0,
+    "inProcess": 0,
+    "total": 508,
+    "has_s19b_fuzz": true,
+    "pair_count": 0,
+    "key_messages": {
+      "HeroKill.KernelPilot.KP08.DeterminismSlotSwapAndBenchmark": [
+        "[M1 Benchmark] HitB437(200x): avg=0.0521 ms, p95=0.0605 ms, maxDepth=5, peakBudget=8/256 | BaseMove(200x): avg=0.0078 ms, p95=0.0079 ms | HotPathUObjectDelta=0 | Rng3=(Shuf:0,Skill:1,AI:0) | PeakPhysMB(50/200/500)=(1599.5/1599.5/1599.5)"
+      ],
+      "HeroKill.M6.Bench.SameMachinePerformanceAndZeroUObject": [
+        "M6 Post-Cutover Perf (N=200): NewKernel Avg=0.1010ms P95=0.1186ms | PeakBudget=2/256 | UObjectDelta=0"
+      ],
+      "HeroKill.M6.Fuzz.MultiMechanismAndDeterministicReplay": [
+        "[M6 Comprehensive Fuzz] 20 seeds: Finished=20, Deaths=43, EmptyHands=47, Judgments=219, ThunderPasses=115, SkipPhases=45, Recoveries=36"
+      ],
+      "HeroKill.M6.Scale.HundredThousandConservationZeroUObject": [
+        "[M6 100k Production Conservation] MoveSeqDelta=100000, M11(Draw)=33350, M08(Discard)=33350, M02(BatchCommit)=33350, TotalCards=20, UObjectDelta=0"
+      ],
+      "HeroKill.M6.Scale.HundredThousandProbabilityFiveSigma": [
+        "[M6 100k 5-Sigma] Trials=100000, BaseBp=3500, Hits=35153, Range=[34246, 35754], UObjectDelta=0"
+      ],
+      "HeroKill.S19B.Fuzz.RandomActionsInvariant": [
+        "[Orig69-PCG199] Normal=29 Trunc=1(A=0,B=1) Budget=0 Fault=0 | Rng(Driver=11265, Shuffle=1889, Skill=0, AI=0) | Probes(Legal=5338, Stale=243, WrongSeat=1962, WrongEnd=1762, PendingPlay=150, PostOut=29, NonTopRestore=325) | Hits(Equip=74, Rem=32, Death=24, Skip=31, Judge=112, Recov=65, Nested=1096)",
+        "[MultiSeat-30] Normal=30 Trunc=0(A=0,B=0) Budget=0 Fault=0 | Probes(Legal=2946, Stale=756, WrongSeat=756, WrongEnd=890, PendingPlay=188, PostOut=30) | Hits(Death=39, Skip=25, Multi=35, Nested=508, Empty=21, Judge=210, Recov=64)"
+      ]
+    }
+  },
+  "main_post_cutover": {
+    "label": "main",
+    "start": "2026-12-29T16:52:29+08:00",
+    "end": "2026-12-29T16:53:18+08:00",
+    "exit": 0,
+    "run_name": "Run_20261229_165229_0fef14",
+    "index_path": "D:\\TEmp\\HeroKill\\AutomationReports\\Run_20261229_165229_0fef14\\index.json",
+    "reportCreatedOn": "2026.12.29-16.53.18",
+    "succeeded": 508,
+    "succeededWithWarnings": 0,
+    "failed": 0,
+    "notRun": 0,
+    "inProcess": 0,
+    "total": 508,
+    "has_s19b_fuzz": true,
+    "pair_count": 0,
+    "key_messages": {
+      "HeroKill.KernelPilot.KP08.DeterminismSlotSwapAndBenchmark": [
+        "[M1 Benchmark] HitB437(200x): avg=0.0504 ms, p95=0.0842 ms, maxDepth=5, peakBudget=8/256 | BaseMove(200x): avg=0.0068 ms, p95=0.0076 ms | HotPathUObjectDelta=0 | Rng3=(Shuf:0,Skill:1,AI:0) | PeakPhysMB(50/200/500)=(1598.9/1598.9/1598.9)"
+      ],
+      "HeroKill.M6.Bench.SameMachinePerformanceAndZeroUObject": [
+        "M6 Post-Cutover Perf (N=200): NewKernel Avg=0.0758ms P95=0.0813ms | PeakBudget=2/256 | UObjectDelta=0"
+      ],
+      "HeroKill.M6.Fuzz.MultiMechanismAndDeterministicReplay": [
+        "[M6 Comprehensive Fuzz] 20 seeds: Finished=20, Deaths=43, EmptyHands=47, Judgments=219, ThunderPasses=115, SkipPhases=45, Recoveries=36"
+      ],
+      "HeroKill.M6.Scale.HundredThousandConservationZeroUObject": [
+        "[M6 100k Production Conservation] MoveSeqDelta=100000, M11(Draw)=33350, M08(Discard)=33350, M02(BatchCommit)=33350, TotalCards=20, UObjectDelta=0"
+      ],
+      "HeroKill.M6.Scale.HundredThousandProbabilityFiveSigma": [
+        "[M6 100k 5-Sigma] Trials=100000, BaseBp=3500, Hits=35153, Range=[34246, 35754], UObjectDelta=0"
+      ],
+      "HeroKill.S19B.Fuzz.RandomActionsInvariant": [
+        "[Orig69-PCG199] Normal=29 Trunc=1(A=0,B=1) Budget=0 Fault=0 | Rng(Driver=11265, Shuffle=1889, Skill=0, AI=0) | Probes(Legal=5338, Stale=243, WrongSeat=1962, WrongEnd=1762, PendingPlay=150, PostOut=29, NonTopRestore=325) | Hits(Equip=74, Rem=32, Death=24, Skip=31, Judge=112, Recov=65, Nested=1096)",
+        "[MultiSeat-30] Normal=30 Trunc=0(A=0,B=0) Budget=0 Fault=0 | Probes(Legal=2946, Stale=756, WrongSeat=756, WrongEnd=890, PendingPlay=188, PostOut=30) | Hits(Death=39, Skip=25, Multi=35, Nested=508, Empty=21, Judge=210, Recov=64)"
+      ]
+    }
+  },
+  "name_checks": {
+    "iso_vs_main_diff": [],
+    "pre83_minus_post85_iso": [
+      "HeroKill.M6.Pair.DemoCards",
+      "HeroKill.M6.Pair.Equipment",
+      "HeroKill.M6.Pair.ExtendedActions",
+      "HeroKill.M6.Pair.OriginalFuzzDiff",
+      "HeroKill.M6.Pair.Performance",
+      "HeroKill.M6.Pair.Rescue",
+      "HeroKill.M6.Pair.SeededTurns",
+      "HeroKill.M6.Pair.Strike"
+    ],
+    "post85_iso_minus_pre83": [],
+    "baseline483_missing_in_main": [],
+    "baseline483_missing_in_iso": [],
+    "main_extra_over_baseline483_count": 25,
+    "main_extra_over_baseline483": [
+      "HeroKill.M6.Batch7.CatalogWritePointsAligned",
+      "HeroKill.M6.Batch7.P02DeclineCancelSkipPreviewAndStorage",
+      "HeroKill.M6.Batch7.Row0528RealWaitExtraAdvanceAndReplayDedup",
+      "HeroKill.M6.Batch7.Row0602EmptyHandAndDuelDuplicateRetry",
+      "HeroKill.M6.Batch7.S10S11AndQ01To05Lifecycle",
+      "HeroKill.M6.Bench.SameMachinePerformanceAndZeroUObject",
+      "HeroKill.M6.Catalog.QueryRecordPayloadsAndNegativeGuards",
+      "HeroKill.M6.D04.PersistenceRoundTripAndNewKernelSettlement",
+      "HeroKill.M6.Fuzz.MultiMechanismAndDeterministicReplay",
+      "HeroKill.M6.Scale.HundredThousandConservationZeroUObject",
+      "HeroKill.M6.Scale.HundredThousandProbabilityFiveSigma",
+      "HeroKill.M6.UnifiedState.M1ToM3CrossStageChain",
+      "HeroKill.M6.UnifiedState.SameMatchM1ToM3Closure",
+      "HeroKill.S28C12.01.FullCatalogPositiveNegativeAndZeroCandidate",
+      "HeroKill.S28C12.02.SingleHandFirstDiscardNoRefillZeroDamage",
+      "HeroKill.S28C12.03.FirstDiscardRefillsTwoSecondAskTwoNewTokens",
+      "HeroKill.S28C12.04.LuckyInheritThenSingleRecoverBeforeSecondAsk",
+      "HeroKill.S28C12.05.AllAcquireRecoverPerCardThreeVsPerBatchTwo",
+      "HeroKill.S28C12.06.MultiSuspendInheritHealAndSecondDiscardNoThirdAsk",
+      "HeroKill.S28C12.07.TwoClaimantsAndReshuffleNoDuplicate",
+      "HeroKill.S28C12.08.ThreeZoneMixedSelectAndEmptyStop",
+      "HeroKill.S28C12.09.MultiLayerDamageRescueCounterAndBystander",
+      "HeroKill.S28C12.10.DeathTerminalAndReviveFixtureOnce",
+      "HeroKill.S28C12.11.DeepChainBudgetFaultSwapAndObserverReplay",
+      "HeroKill.S28C12.12.Legacy30RowsRegisterAndCatalogClosure"
+    ]
+  },
+  "kernel_lines_iso": {
+    "count": 77,
+    "over_800": [],
+    "top5": [
+      [
+        798,
+        "Source/HeroKillCore/Public/Kernel/HKBattleFlowKernel.h"
+      ],
+      [
+        790,
+        "Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp"
+      ],
+      [
+        787,
+        "Source/HeroKillCore/Private/Kernel/HKBattleFlowKernel.cpp"
+      ],
+      [
+        780,
+        "Source/HeroKillCore/Private/Kernel/HKKernelWritePoints.cpp"
+      ],
+      [
+        779,
+        "Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp"
+      ]
+    ]
+  },
+  "kernel_lines_main": {
+    "count": 77,
+    "over_800": [],
+    "top5": [
+      [
+        798,
+        "Source/HeroKillCore/Public/Kernel/HKBattleFlowKernel.h"
+      ],
+      [
+        790,
+        "Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp"
+      ],
+      [
+        787,
+        "Source/HeroKillCore/Private/Kernel/HKBattleFlowKernel.cpp"
+      ],
+      [
+        780,
+        "Source/HeroKillCore/Private/Kernel/HKKernelWritePoints.cpp"
+      ],
+      [
+        779,
+        "Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp"
+      ]
+    ]
+  }
+}

@@ -71,12 +71,16 @@ bool FHeroKillS28BUnifiedAndPaymentTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("实装射程二武器"), Live.TryStart(WeaponCfg, Err) && Live.TryPlayEquipment(0, 5, Err))) return false;
 	TestTrue(TEXT("持武器可及"), Live.PreviewStrikeEligibility(In, Err));
 	const auto Before = Live.GetZones().GetLastMoveSeq();
+	const uint64 ShufPre = Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
+	const uint64 SkillPre = Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
+	const uint64 AiPre = Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI);
 	In.CostCardIds = {5};
 	uint64 Root = 0;
 	TestFalse(TEXT("支付武器后失距"), Live.TryBeginStrike(In, Root, Err));
 	TestTrue(TEXT("失距原因"), Err.Contains(TEXT("支付移出装备后目标超出剩余攻击范围")));
 	TestEqual(TEXT("支付前拒绝不移牌"), Live.GetZones().GetLastMoveSeq(), Before);
 	TestEqual(TEXT("不扣出杀次数"), Live.GetStrikesUsedThisTurn(), 0);
+	TestEqual(TEXT("失距拒绝三随机流不变"), Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle) + Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill) + Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI), ShufPre + SkillPre + AiPre);
 	In.CostCardIds.Reset();
 	TestTrue(TEXT("保留武器重试"), Live.TryBeginStrike(In, Root, Err) && HKLoadoutParity::DeclineAll(Live, Err));
 	TestEqual(TEXT("远席实际受伤"), Live.FindPlayer(2)->CurrentHp, 3);
@@ -398,9 +402,34 @@ bool FHeroKillS28BObserverAndInteractionTest::RunTest(const FString& Parameters)
 	GIn.SourceKey = TEXT("SK_GX"); GIn.SourceInstanceId = AId; GIn.SourceGeneration = AGen;
 	TestTrue(TEXT("发起攻心"), K.TryBeginSpecialInteraction(GIn, Ev, Err));
 	TestFalse(TEXT("攻心期间他席不可见猜色请求"), K.BuildObserverView(2).VisibleRequest.bOpen);
-	TestEqual(TEXT("攻心猜测前不公开实体"), K.BuildObserverView(2).RevealedGongxinCardId, FHeroKillEntityCard::InvalidEntityCardId);
+	for (int32 Viewer = 0; Viewer < 3; ++Viewer)
+	{
+		const FHKObserverView GV = K.BuildObserverView(Viewer);
+		TestEqual(TEXT("攻心猜测前全席不公开实体"), GV.RevealedGongxinCardId, FHeroKillEntityCard::InvalidEntityCardId);
+		for (int32 Other = 0; Other < 3; ++Other)
+		{
+			if (Other == Viewer) continue;
+			for (int32 HiddenId : K.GetZones().GetHandCards(Other))
+			{
+				TestFalse(TEXT("攻心猜测前不泄露他席暗手"), GV.ViewerHandEntityIds.Contains(HiddenId));
+			}
+		}
+	}
 	FHKFlowDecisionSubmission GSub = HKLoadoutParity::Reply(K, true); GSub.ChosenSuit = EHeroKillCardSuit::Heart;
 	TestTrue(TEXT("提交攻心猜色"), K.SubmitDecision(GSub, Err));
+	for (int32 Viewer = 0; Viewer < 3; ++Viewer)
+	{
+		const FHKObserverView GVAfter = K.BuildObserverView(Viewer);
+		TestTrue(TEXT("攻心揭示后全席可见实体"), GVAfter.RevealedGongxinCardId != FHeroKillEntityCard::InvalidEntityCardId);
+		for (int32 Other = 0; Other < 3; ++Other)
+		{
+			if (Other == Viewer) continue;
+			for (int32 HiddenId : K.GetZones().GetHandCards(Other))
+			{
+				TestFalse(TEXT("攻心揭示后不泄露他席暗手"), GVAfter.ViewerHandEntityIds.Contains(HiddenId));
+			}
+		}
+	}
 
 	// 3. 舍身直接分配私密暂存区他席不可见且不经发动者手牌
 	TestTrue(TEXT("找舍身源"), FindAuth(TEXT("SK_SH"), AId, AGen));
@@ -409,10 +438,34 @@ bool FHeroKillS28BObserverAndInteractionTest::RunTest(const FString& Parameters)
 	DIn.SourceKey = TEXT("SK_SH"); DIn.SourceInstanceId = AId; DIn.SourceGeneration = AGen;
 	TestTrue(TEXT("发起舍身"), K.TryBeginSpecialInteraction(DIn, Ev, Err));
 	TestEqual(TEXT("舍身暂存不经发动者手牌"), K.GetZones().GetHandCards(0).Num(), ActorHandBeforeSh);
-	TestFalse(TEXT("舍身私密暂存期他席不可见明细"), K.BuildObserverView(2).VisibleRequest.bOpen);
+	for (int32 Viewer = 0; Viewer < 3; ++Viewer)
+	{
+		const FHKObserverView SV = K.BuildObserverView(Viewer);
+		TestEqual(TEXT("舍身私密暂存期仅发动者可见请求"), SV.VisibleRequest.bOpen, Viewer == 0);
+		for (int32 Other = 0; Other < 3; ++Other)
+		{
+			if (Other == Viewer) continue;
+			for (int32 HiddenId : K.GetZones().GetHandCards(Other))
+			{
+				TestFalse(TEXT("舍身暂存期不泄露他席暗手"), SV.ViewerHandEntityIds.Contains(HiddenId));
+			}
+		}
+	}
 	FHKFlowDecisionSubmission DSub = HKLoadoutParity::Reply(K, true); DSub.ChosenTargetSeats = { 1, 2 };
 	TestTrue(TEXT("提交舍身分配"), K.SubmitDecision(DSub, Err));
 	TestEqual(TEXT("舍身分配给他人后发动者手牌不变"), K.GetZones().GetHandCards(0).Num(), ActorHandBeforeSh);
+	for (int32 Viewer = 0; Viewer < 3; ++Viewer)
+	{
+		const FHKObserverView SVAfter = K.BuildObserverView(Viewer);
+		for (int32 Other = 0; Other < 3; ++Other)
+		{
+			if (Other == Viewer) continue;
+			for (int32 HiddenId : K.GetZones().GetHandCards(Other))
+			{
+				TestFalse(TEXT("舍身分配后不泄露他席暗手"), SVAfter.ViewerHandEntityIds.Contains(HiddenId));
+			}
+		}
+	}
 
 	// 4. 五谷丰登公开池全席可见
 	int32 HarvId = FHeroKillEntityCard::InvalidEntityCardId;

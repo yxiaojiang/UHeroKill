@@ -239,6 +239,8 @@ public:
 	const FHKSourceRegistry& GetRegistry() const { return Registry; }
 	const FHeroKillPlayerState* FindPlayer(int32 Seat) const { return Players.IsValidIndex(Seat) ? &Players[Seat] : nullptr; }
 	const TArray<FHKAtomicFactRecord>& GetPublishedFacts() const { return PublishedFacts; }
+	const TArray<FHKAtomicFactRecord>& GetAuditRecords() const { return AuditRecords; }
+	int32 CountAuditRecordsByMoment(EHKAtomicMoment Moment) const;
 	const TArray<FString>& GetExecutionLog() const { return ExecutionLog; }
 	int32 GetStrikesUsedThisTurn() const { return StrikesUsedThisTurn; }
 	int32 CountFactsByMoment(EHKAtomicMoment Moment) const;
@@ -559,6 +561,9 @@ private:
 	bool PublishSkillMoment(EHKAtomicMoment Moment, int32 Actor, int32 Target, uint64 SourceId,
 		const FString& Skill, uint64 Parent, int32 Result, FString& Error);
 	void OpenFlowRequest(uint64 SourceEventId, int32 ResponderSeat, EHKFlowRequestKind FlowKind, bool bCanDecline, const FString& PromptKey, TArray<FHKRequestOption> Options);
+	void RecordRequestMoment(EHKAtomicMoment Moment, uint64 SourceEventId, uint64 RequestSeq, int32 ResponderSeat, EHKFlowRequestKind FlowKind, const FString& Tag);
+	void RecordControlMoment(EHKAtomicMoment Moment, uint64 EventId, uint64 ParentEventId, int32 FrameKind, uint64 UnitIdx, const FString& Tag);
+	void RecordLoadoutConfirmOutcome(const FHKCandidateEntry& Cand, const FHKAtomicFactRecord& Fact, uint64 WindowEventId, bool bPlayerDeclined, bool bCancelPayment);
 	bool PublishAndPushWindow(const TArray<FHKAtomicFactRecord>& Projections, uint64 ParentEventId, bool bChargeBudget, FString& OutError, bool bUseReservedSlot = false, const TArray<TArray<FHKCandidateEntry>>* FrozenCandidates = nullptr);
 	bool PublishSingleFact(EHKAtomicMoment Moment, EHKUnitKind UnitKind, uint64 UnitIndex, const FHKFactParticipants& Participants, int32 Amount, const FString& ReasonTag, uint64 FactParentEventId, uint64 ExplicitEventId, uint64 ExplicitDamageId, bool bPushWindow, bool bChargeBudget, FString& OutError, bool bUseReservedSlot = false, uint64 ExplicitWindowParentEventId = 0ULL);
 	bool RecycleSettlementCardsForEvent(uint64 OwnerEventId, int32 ActorSeat, FString& OutError, bool bPushWindow = true);
@@ -782,8 +787,12 @@ private:
 
 	FHKDecisionRequest OpenRequest;
 	EHKFlowRequestKind OpenFlowRequestKind = EHKFlowRequestKind::None;
+	uint64 LastCompletedRootEventId = 0ULL;
+	uint64 LastClosedRequestSeq = 0ULL;
 	FHKBudgetState Budget;
 	FHKFlowDiagnostic Diagnostic;
 	TArray<FHKAtomicFactRecord> PublishedFacts;
+	TArray<FHKAtomicFactRecord> AuditRecords;
+	uint64 NextAuditFactId = 1ULL;
 	TArray<FString> ExecutionLog;
 };

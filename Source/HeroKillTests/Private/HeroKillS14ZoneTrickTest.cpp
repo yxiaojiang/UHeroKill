@@ -157,15 +157,48 @@ bool FHeroKillS14SettlementStolenTest::RunTest(const FString& Parameters)
 	Action.Amount = 1;
 	if (!TestTrue(TEXT("锦囊挂起"), Trick.TryBeginTrick(Action, Ev, Err) && Trick.HasOpenRequest())) return false;
 	TestEqual(TEXT("原底牌入结算"), Trick.GetZones().GetSettlementCardsByEvent(Ev), Action.BackingCardIds);
+	TestTrue(TEXT("M18 归属本锦囊事件"), Trick.GetPublishedFacts().ContainsByPredicate([Ev](const auto& F)
+	{
+		return F.Moment == EHKAtomicMoment::M18 && F.ToZone == EHeroKillCardZone::Settlement
+			&& F.EventId == Ev && F.EntityCardIds.Contains(1);
+	}));
 	TestTrue(TEXT("全席放弃抵消"), HKLoadoutParity::DeclineAll(Trick, Err));
 	TestTrue(TEXT("受伤者取得原牌"), Trick.GetZones().GetHandCards(1).Contains(1));
 	TestFalse(TEXT("收尾不误弃"), Trick.GetZones().GetDiscardPile().Contains(1));
 	TestTrue(TEXT("结算区已空"), Trick.GetZones().GetSettlementCardsByEvent(Ev).IsEmpty());
+	TestTrue(TEXT("记录跳过默认弃置原因"), Trick.GetExecutionLog().Contains(
+		FString::Printf(TEXT("SettlementSkipDiscard:Event=%llu:底牌已离结算区，跳过默认弃置"), Ev)));
 	TestFalse(TEXT("未执行底牌默认弃置"), Trick.GetPublishedFacts().ContainsByPredicate([](const auto& F)
 	{
 		return F.ReasonTag == TEXT("SettlementFinish") && F.EntityCardIds.Contains(1);
 	}));
 	TestTrue(TEXT("锦囊守恒"), Trick.GetZones().VerifyConservation(Err));
+	// 原例 36 对照：锦囊入结算区后、放弃抵消前底牌被子流程直接移走，收尾跳过默认弃置且归属清晰。
+	{
+		FHKBattleFlowStartConfig PreClaimCfg = HeroKillS14KernelTests::MakeConfig(14012ULL, 2);
+		PreClaimCfg.Deck.Entries[0].CardId = TEXT("CARD_DEMO_TRICK_DAMAGE");
+		FHKBattleFlowKernel PreClaim;
+		if (!TestTrue(TEXT("抵消前移走局开局"), PreClaim.TryStart(PreClaimCfg, Err))) return false;
+		uint64 Ev2 = 0ULL;
+		FHKTrickActionInput Act2;
+		Act2.ActorSeat = 0; Act2.Kind = EHKTrickKind::NormalDamage;
+		Act2.EffectiveCardId = TEXT("CARD_DEMO_TRICK_DAMAGE");
+		Act2.BackingCardIds = {1}; Act2.TargetSeats = {1}; Act2.Amount = 1;
+		if (!TestTrue(TEXT("抵消前锦囊挂起"), PreClaim.TryBeginTrick(Act2, Ev2, Err) && PreClaim.HasOpenRequest())) return false;
+		TestEqual(TEXT("原底牌锁入结算区"), PreClaim.GetZones().GetSettlementCardsByEvent(Ev2), Act2.BackingCardIds);
+		TestTrue(TEXT("夹具移走结算底牌至席 0 手牌"), PreClaim.TestOnly_MoveCardDirect(1, FHeroKillCardLocation::MakeHand(0), Err));
+		TestTrue(TEXT("放弃抵消收尾"), HKLoadoutParity::DeclineAll(PreClaim, Err));
+		TestTrue(TEXT("被移走底牌仍在席 0 手牌"), PreClaim.GetZones().GetHandCards(0).Contains(1));
+		TestFalse(TEXT("收尾未误弃已移走底牌"), PreClaim.GetZones().GetDiscardPile().Contains(1));
+		TestTrue(TEXT("本事件结算区清空"), PreClaim.GetZones().GetSettlementCardsByEvent(Ev2).IsEmpty());
+		TestTrue(TEXT("抵消前移走同样记录跳过默认弃置"), PreClaim.GetExecutionLog().Contains(
+			FString::Printf(TEXT("SettlementSkipDiscard:Event=%llu:底牌已离结算区，跳过默认弃置"), Ev2)));
+		TestFalse(TEXT("未发布底牌 SettlementFinish"), PreClaim.GetPublishedFacts().ContainsByPredicate([](const auto& F)
+		{
+			return F.ReasonTag == TEXT("SettlementFinish") && F.EntityCardIds.Contains(1);
+		}));
+		TestTrue(TEXT("抵消前移走守恒"), PreClaim.GetZones().VerifyConservation(Err));
+	}
 	return true;
 }
 

@@ -448,10 +448,14 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 
 	OpenRequest.Reset();
 	OpenFlowRequestKind = EHKFlowRequestKind::None;
+	LastCompletedRootEventId = 0ULL;
+	LastClosedRequestSeq = 0ULL;
 	Budget = FHKBudgetState();
 	Budget.MaxBudget = FMath::Max(1, Config.MaxRootBudget);
 	Diagnostic = FHKFlowDiagnostic();
 	PublishedFacts = MoveTemp(LocalOpeningFacts);
+	AuditRecords.Reset();
+	NextAuditFactId = 1ULL;
 	DispatchedFactIndices.Reset();
 	ExecutionLog.Reset();
 	return true;

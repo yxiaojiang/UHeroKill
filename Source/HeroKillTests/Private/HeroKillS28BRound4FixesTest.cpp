@@ -64,6 +64,9 @@ bool FHeroKillS28BR4ArmorOpportunityTest::RunTest(const FString& Parameters)
 		if (!TestTrue(TEXT("双闪局"), B.TryStart(Two, Err) && B.TryBeginStrike(In, Ev, Err))) return false;
 		auto First = HKLoadoutParity::Reply(B, true);
 		First.bUseArmorZeroBacking = true;
+		const uint64 FirstSeq = B.GetOpenRequest().RequestSeq;
+		const int32 FlipCard1 = B.GetZones().GetDrawPile()[0];
+		const int32 FlipCard2 = B.GetZones().GetDrawPile()[1];
 		if (!TestTrue(TEXT("第一闪独立判定"), B.SubmitDecision(First, Err))) return false;
 		if (!bFirstRed)
 		{
@@ -72,10 +75,13 @@ bool FHeroKillS28BR4ArmorOpportunityTest::RunTest(const FString& Parameters)
 			if (!TestTrue(TEXT("黑判后交手闪"), B.SubmitDecision(Hand, Err))) return false;
 		}
 		TestEqual(TEXT("第二闪仍需响应"), B.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+		const uint64 SecondSeq = B.GetOpenRequest().RequestSeq;
+		TestTrue(TEXT("第二闪重签新请求号"), SecondSeq > FirstSeq);
 		auto Second = HKLoadoutParity::Reply(B, true);
 		Second.bUseArmorZeroBacking = true;
 		TestTrue(TEXT("第二闪可重新判定"), B.SubmitDecision(Second, Err));
 		TestEqual(TEXT("两次判定"), B.CountFactsByMoment(EHKAtomicMoment::J04), 2);
+		TestTrue(TEXT("两张翻牌均已离开摸牌堆入弃堆"), B.GetZones().GetDiscardPile().Contains(FlipCard1) && B.GetZones().GetDiscardPile().Contains(FlipCard2));
 		TestEqual(TEXT("按首判结果支付手闪"), B.GetZones().GetHandCards(1).Num(), bFirstRed ? 2 : 1);
 		TestEqual(TEXT("双闪无伤"), B.FindPlayer(1)->CurrentHp, 4);
 		TestTrue(TEXT("结清守恒"), !B.HasOpenRequest() && B.GetZones().VerifyConservation(Err));
@@ -145,10 +151,13 @@ bool FHeroKillS28BR4PayMiaojiImitateTest::RunTest(const FString& Parameters)
 		Im.SourceKey = TEXT("SK_R4_IMIT"); Im.SourceInstanceId = IId; Im.SourceGeneration = IGen;
 		TestFalse(TEXT("无主动记录禁止仿用"), M.TryBeginTrick(Im, Ev, Err));
 		TestEqual(TEXT("无记录拒绝零移牌"), M.GetZones().GetLastMoveSeq(), MovePre);
+		TestEqual(TEXT("无记录拒绝零扣次"), M.GetRegistry().FindInstance(IId)->UsedThisTurn, 0);
 
+		const int32 TopCardPre = M.GetZones().GetDrawPile()[0];
 		FHKTrickActionInput Nat; Nat.ActorSeat = 0; Nat.Kind = EHKTrickKind::NormalDraw; Nat.EffectiveCardId = TEXT("CARD_DEMO_DRAW_TWO");
 		Nat.BackingCardIds = { H0[0] }; Nat.TargetSeats = { 0 }; Nat.Amount = 2;
 		TestTrue(TEXT("原生无中生有触发使用者妙计"), M.TryBeginTrick(Nat, Ev, Err) && HKLoadoutParity::DeclineAll(M, Err));
+		TestTrue(TEXT("妙计将牌顶实体发给使用者"), M.GetZones().GetHandCards(0).Contains(TopCardPre));
 		TestEqual(TEXT("他席妙计持有者手牌不变"), M.GetZones().GetHandCards(1).Num(), Seat1Before);
 		const int32 HandBeforeIm = M.GetZones().GetHandCards(0).Num();
 		TestTrue(TEXT("合法仿用并触发妙计"), M.TryBeginTrick(Im, Ev, Err) && HKLoadoutParity::DeclineAll(M, Err));
@@ -159,6 +168,7 @@ bool FHeroKillS28BR4PayMiaojiImitateTest::RunTest(const FString& Parameters)
 		const int32 HandAfterIm = M.GetZones().GetHandCards(0).Num();
 		TestFalse(TEXT("限次 1 二次仿用拒绝"), M.TryBeginTrick(Im, Ev, Err));
 		TestEqual(TEXT("二次拒绝手牌不增"), M.GetZones().GetHandCards(0).Num(), HandAfterIm);
+		TestEqual(TEXT("二次拒绝不增计次"), M.GetRegistry().FindInstance(IId)->UsedThisTurn, 1);
 		TestTrue(TEXT("妙计仿用局守恒"), M.GetZones().VerifyConservation(Err));
 	}
 	return true;

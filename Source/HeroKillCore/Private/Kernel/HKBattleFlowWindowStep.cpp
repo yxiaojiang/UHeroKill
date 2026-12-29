@@ -249,6 +249,7 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		{
 			// 全部原候选目标均已失效，结束本次效果，保留已提交的支付、抽样和计次。
 			ExecutionLog.Add(FString::Printf(TEXT("LoadoutTargetLost:Skill=%s:Seat=%d"), *OpenRequest.PromptKey, TargetSeat));
+			RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("Invalidated"));
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingLoadoutEffectTarget = false;
@@ -334,6 +335,10 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		const FHKCandidateEntry Cand = Ctx->WaitingCand;
 		if (!Sub.bAccept)
 		{
+			if (Ctx->Projections.IsValidIndex(Ctx->ProjIdx))
+			{
+				RecordLoadoutConfirmOutcome(Cand, Ctx->Projections[Ctx->ProjIdx], FrameEventId, true, Sub.bCancelPayment);
+			}
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingConfirm = false;
@@ -353,7 +358,9 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		FString InvalidReason;
 		if (!RevalidateListenerAnchorAndQuota(Cand, FactCopy, nullptr, false, bTransient, InvalidReason))
 		{
+			RecordLoadoutConfirmOutcome(Cand, FactCopy, FrameEventId, false, false);
 			LogIsolatedCandidate(Cand, FactCopy, InvalidReason.IsEmpty() ? FString(TEXT("来源已不在位")) : InvalidReason);
+			RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("Invalidated"));
 			OpenRequest.Reset();
 			OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingConfirm = false;
@@ -380,7 +387,9 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			FString SkipReason;
 			if (!EvaluateLoadoutTrigger(*Inst, FactCopy, LockedSkill, SkipReason))
 			{
+				RecordLoadoutConfirmOutcome(Cand, FactCopy, FrameEventId, false, false);
 				LogIsolatedListener(*Inst, FactCopy, SkipReason);
+				RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("Invalidated"));
 				OpenRequest.Reset();
 				OpenFlowRequestKind = EHKFlowRequestKind::None;
 				Ctx->bWaitingConfirm = false;

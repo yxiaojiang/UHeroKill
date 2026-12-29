@@ -114,14 +114,21 @@ bool FHeroKillS28BFixResponseTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("无防具零底牌拒绝"), K.SubmitDecision(NoArmor, Err));
 	TestEqual(TEXT("全部非法提交后保留原序号"), K.GetOpenRequest().RequestSeq, Seq1);
 	TestEqual(TEXT("非法提交零移牌"), K.GetZones().GetLastMoveSeq(), MovePre);
-	// 独立双闪：第一闪后重签新序号开启第二闪。
-	FHKFlowDecisionSubmission D1 = HKLoadoutParity::Reply(K, true); D1.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
+	// 独立双闪：第一闪后重签新序号开启第二闪，拒绝重投旧号并核两张闪实体入弃堆。
+	const int32 Dodge1Id = K.GetZones().GetHandCards(1)[0];
+	FHKFlowDecisionSubmission D1 = HKLoadoutParity::Reply(K, true); D1.ChosenEntityCardId = Dodge1Id;
 	TestTrue(TEXT("提交第一闪"), K.SubmitDecision(D1, Err));
 	TestEqual(TEXT("进入第二闪独立窗口"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
 	const uint64 Seq2 = K.GetOpenRequest().RequestSeq;
 	TestTrue(TEXT("第二闪重签新号"), Seq2 > Seq1);
-	FHKFlowDecisionSubmission D2 = HKLoadoutParity::Reply(K, true); D2.ChosenEntityCardId = K.GetZones().GetHandCards(1)[0];
+	const int32 Dodge2Id = K.GetZones().GetHandCards(1)[0];
+	FHKFlowDecisionSubmission ReplayOld = HKLoadoutParity::Reply(K, true);
+	ReplayOld.RequestSeq = Seq1; ReplayOld.ChosenEntityCardId = Dodge2Id;
+	TestFalse(TEXT("第二闪窗口拒绝重投旧序号"), K.SubmitDecision(ReplayOld, Err));
+	TestEqual(TEXT("重投旧号拒绝保留第二闪序号"), K.GetOpenRequest().RequestSeq, Seq2);
+	FHKFlowDecisionSubmission D2 = HKLoadoutParity::Reply(K, true); D2.ChosenEntityCardId = Dodge2Id;
 	TestTrue(TEXT("提交第二闪完成防御"), K.SubmitDecision(D2, Err));
+	TestTrue(TEXT("两张不同闪实体均入弃堆"), Dodge1Id != Dodge2Id && K.GetZones().GetDiscardPile().Contains(Dodge1Id) && K.GetZones().GetDiscardPile().Contains(Dodge2Id));
 	TestEqual(TEXT("双闪免伤"), K.FindPlayer(1)->CurrentHp, 4);
 	TestFalse(TEXT("无残留挂起"), K.HasOpenRequest());
 	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));

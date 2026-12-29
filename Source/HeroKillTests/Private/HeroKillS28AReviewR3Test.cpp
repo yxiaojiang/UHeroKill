@@ -118,6 +118,9 @@ bool FHeroKillS28AR3NestedDyingAndCounterTest::RunTest(const FString& Parameters
 		uint64 Ev = 0ULL;
 		TestTrue(TEXT("外层濒死触发内层濒死并结清"), K.TryBeginDamage(Dmg, Ev, Err) && HKLoadoutParity::DeclineAll(K, Err));
 		TestEqual(TEXT("真人死亡判 EnemyWin"), K.GetOutcome(), EHKBattleOutcome::EnemyWin);
+		TestFalse(TEXT("真人死亡后无濒死求药"), K.GetOpenFlowRequestKind() == EHKFlowRequestKind::DyingRescue);
+		TestFalse(TEXT("真人席 0 已阵亡"), K.FindPlayer(0)->bAlive);
+		if (bOuterHuman) TestFalse(TEXT("K16 救援席 1 已阵亡"), K.FindPlayer(1)->bAlive);
 		TestEqual(TEXT("B83 保留真人手牌"), K.GetZones().GetHandCards(0).Num(), Hand0Before);
 		TestEqual(TEXT("栈彻底清空"), K.GetFrameStackDepth(), 0);
 		TestFalse(TEXT("无残留请求"), K.HasOpenRequest());
@@ -139,83 +142,143 @@ bool FHeroKillS28AR3NestedDyingAndCounterTest::RunTest(const FString& Parameters
 		TestEqual(TEXT("进入 DyingRescue"), P.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
 		TestEqual(TEXT("已扣血至 0"), P.FindPlayer(2)->CurrentHp, 0);
 
-		// 双方均持受伤技 + 席 2 反击 + 席 1 回合外补刀（反击先结，恢复后原目标受伤技与补刀顺次结清，原伤不重扣）。
-		FHKBattleFlowStartConfig Cfg = HeroKillS28AR3Tests::MakeConfig(28314ULL, 3);
-		Cfg.Seats[1].Faction = EHeroKillBattleFaction::Ally;
-		// 席 2 受伤后先强制反击席 0，再问席 2 可选受伤技；席 0 被反击受伤也会问席 0 受伤技；席 1 在 H09 后补刀席 2。
-		FHKFlowListenerSpec Cnt2;
-		Cnt2.Registration.OwnerSeat = 2; Cnt2.Registration.SkillId = TEXT("SK_CNT_2"); Cnt2.Registration.HandlerId = TEXT("EFF_CNT");
-		Cnt2.Registration.ListenMoment = EHKAtomicMoment::H09; Cnt2.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
-		Cnt2.Registration.EffectTargetRule = EHKEffectTargetRule::FactOriginalSource; Cnt2.Registration.bMandatory = true;
-		Cnt2.Registration.PhaseOrder = -1;
-		Cnt2.Registration.LimitPerTurn = 1; Cnt2.Action = EHKFlowListenerAction::CounterStrikeBack;
-		Cfg.Listeners.Add(Cnt2);
-		for (int32 Seat : {0, 2})
+		// 双方均持受伤技 + 席 2 反击（命中与闪避两支）+ 席 1 回合外补刀（反击先结，恢复后原目标受伤技与补刀顺次结清，原伤不重扣）。
+		for (bool bCounterHit : { true, false })
 		{
-			FHKFlowListenerSpec React;
-			React.Registration.OwnerSeat = Seat; React.Registration.SkillId = FString::Printf(TEXT("SK_REACT_%d"), Seat);
-			React.Registration.HandlerId = TEXT("EFF_DRAW"); React.Registration.ListenMoment = EHKAtomicMoment::H09;
-			React.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
-			React.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
-			React.bAskConfirm = true; React.Action = EHKFlowListenerAction::DrawCards; React.IntParam = 1;
-			Cfg.Listeners.Add(React);
-		}
-		FHKFlowListenerSpec Bonus;
-		Bonus.Registration.OwnerSeat = 1; Bonus.Registration.SkillId = TEXT("SK_BONUS_1"); Bonus.Registration.HandlerId = TEXT("EFF_BONUS");
-		Bonus.Registration.ListenMoment = EHKAtomicMoment::H09; Bonus.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
-		Bonus.Registration.EffectTargetRule = EHKEffectTargetRule::FactFinalDamaged;
-		Bonus.Registration.PhaseOrder = 1;
-		Bonus.bAskConfirm = true; Bonus.Registration.LimitPerTurn = 1; Bonus.Action = EHKFlowListenerAction::FollowupBonusSlash;
-		Cfg.Listeners.Add(Bonus);
-		FHKBattleFlowKernel B;
-		if (!TestTrue(TEXT("反击与补刀双受伤技局开局"), B.TryStart(Cfg, Err))) return false;
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { B.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 2 };
-		TestTrue(TEXT("0 杀 2"), B.TryBeginStrike(In, Ev, Err));
-		TestTrue(TEXT("2 放弃防御实扣 1 血并触发反击"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
-		TestEqual(TEXT("2 已实扣至 3 血"), B.FindPlayer(2)->CurrentHp, 3);
-		TestEqual(TEXT("先结席 2 反击问席 0 出闪"), B.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
-		TestEqual(TEXT("反击目标为席 0"), B.GetOpenRequest().ResponderSeat, 0);
-		TestTrue(TEXT("0 放弃反击扣 1 血"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
-		TestEqual(TEXT("0 降为 3 血"), B.FindPlayer(0)->CurrentHp, 3);
-		// 内层反击触发席 0 独立受伤技确认，放弃后应恢复外层席 2 的受伤技确认并进入席 1 补刀。
-		TestEqual(TEXT("内层触发席 0 受伤技确认"), B.GetOpenRequest().PromptKey, FString(TEXT("SK_REACT_0")));
-		const uint64 InnerSeq = B.GetOpenRequest().RequestSeq;
-		TestTrue(TEXT("放弃席 0 受伤技"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
-		bool bSawBonus = false, bSawReact2 = false;
-		for (int32 Step = 0; Step < 16 && B.HasOpenRequest(); ++Step)
-		{
-			const FString Key = B.GetOpenRequest().PromptKey;
-			if (Key == TEXT("SK_REACT_2"))
+			FHKBattleFlowStartConfig Cfg = HeroKillS28AR3Tests::MakeConfig(bCounterHit ? 28314ULL : 28315ULL, 3);
+			Cfg.Seats[1].Faction = EHeroKillBattleFaction::Ally;
+			if (!bCounterHit) Cfg.Deck.Entries[3].CardId = TEXT("CARD_DODGE");
+			// 席 2 受伤后先强制反击席 0，再问席 2 可选受伤技；席 0 被反击受伤也会问席 0 受伤技；席 1 在 H09 后补刀席 2。
+			FHKFlowListenerSpec Cnt2;
+			Cnt2.Registration.OwnerSeat = 2; Cnt2.Registration.SkillId = TEXT("SK_CNT_2"); Cnt2.Registration.HandlerId = TEXT("EFF_CNT");
+			Cnt2.Registration.ListenMoment = EHKAtomicMoment::H09; Cnt2.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
+			Cnt2.Registration.EffectTargetRule = EHKEffectTargetRule::FactOriginalSource; Cnt2.Registration.bMandatory = true;
+			Cnt2.Registration.PhaseOrder = -1;
+			Cnt2.Registration.LimitPerTurn = 1; Cnt2.Action = EHKFlowListenerAction::CounterStrikeBack;
+			Cfg.Listeners.Add(Cnt2);
+			for (int32 Seat : {0, 2})
 			{
-				bSawReact2 = true;
-				TestTrue(TEXT("外层受伤技重签新号"), B.GetOpenRequest().RequestSeq > InnerSeq);
-				auto Stale = HKLoadoutParity::Reply(B, false); Stale.RequestSeq = InnerSeq;
-				TestFalse(TEXT("拒绝内层旧号"), B.SubmitDecision(Stale, Err));
-				TestTrue(TEXT("放弃席 2 受伤技"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+				FHKFlowListenerSpec React;
+				React.Registration.OwnerSeat = Seat; React.Registration.SkillId = FString::Printf(TEXT("SK_REACT_%d"), Seat);
+				React.Registration.HandlerId = TEXT("EFF_DRAW"); React.Registration.ListenMoment = EHKAtomicMoment::H09;
+				React.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
+				React.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+				React.bAskConfirm = true; React.Action = EHKFlowListenerAction::DrawCards; React.IntParam = 1;
+				Cfg.Listeners.Add(React);
 			}
-			else if (Key == TEXT("SK_BONUS_1"))
+			FHKFlowListenerSpec Bonus;
+			Bonus.Registration.OwnerSeat = 1; Bonus.Registration.SkillId = TEXT("SK_BONUS_1"); Bonus.Registration.HandlerId = TEXT("EFF_BONUS");
+			Bonus.Registration.ListenMoment = EHKAtomicMoment::H09; Bonus.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
+			Bonus.Registration.EffectTargetRule = EHKEffectTargetRule::FactFinalDamaged;
+			Bonus.Registration.PhaseOrder = 1;
+			Bonus.bAskConfirm = true; Bonus.Registration.LimitPerTurn = 1; Bonus.Action = EHKFlowListenerAction::FollowupBonusSlash;
+			Cfg.Listeners.Add(Bonus);
+			FHKBattleFlowKernel B;
+			if (!TestTrue(TEXT("反击与补刀双受伤技局开局"), B.TryStart(Cfg, Err))) return false;
+			FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { B.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 2 };
+			TestTrue(TEXT("0 杀 2"), B.TryBeginStrike(In, Ev, Err));
+			TestTrue(TEXT("2 放弃防御实扣 1 血并触发反击"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+			TestEqual(TEXT("2 已实扣至 3 血"), B.FindPlayer(2)->CurrentHp, 3);
+			TestEqual(TEXT("先结席 2 反击问席 0 出闪"), B.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+			TestEqual(TEXT("反击目标为席 0"), B.GetOpenRequest().ResponderSeat, 0);
+			uint64 InnerSeq = B.GetOpenRequest().RequestSeq;
+			if (bCounterHit)
 			{
-				if (!bSawReact2)
-				{
-					// 内层席 0 受伤窗不消耗席 1 的每回合限 1 次补刀，留待外层席 2 受伤窗发动。
-					TestTrue(TEXT("内层窗跳过席 1 补刀"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
-				}
-				else
-				{
-					bSawBonus = true;
-					TestEqual(TEXT("补刀前原伤未重扣，席 2 仍为 3 血"), B.FindPlayer(2)->CurrentHp, 3);
-					TestTrue(TEXT("确认发动补刀"), B.SubmitDecision(HKLoadoutParity::Reply(B, true), Err));
-				}
+				TestTrue(TEXT("0 放弃反击扣 1 血"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+				TestEqual(TEXT("0 降为 3 血"), B.FindPlayer(0)->CurrentHp, 3);
+				TestEqual(TEXT("内层触发席 0 受伤技确认"), B.GetOpenRequest().PromptKey, FString(TEXT("SK_REACT_0")));
+				InnerSeq = B.GetOpenRequest().RequestSeq;
+				TestTrue(TEXT("放弃席 0 受伤技"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
 			}
 			else
 			{
-				TestTrue(TEXT("结清剩余请求"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+				int32 Dodge0 = FHeroKillEntityCard::InvalidEntityCardId;
+				for (int32 CId : B.GetZones().GetHandCards(0))
+				{
+					if (const auto* C = B.GetZones().FindEntityCard(CId)) { if (C->CardId == TEXT("CARD_DODGE")) { Dodge0 = CId; break; } }
+				}
+				if (!TestTrue(TEXT("席 0 持闪躲避反击"), Dodge0 != FHeroKillEntityCard::InvalidEntityCardId)) return false;
+				auto Dodge = HKLoadoutParity::Reply(B, true); Dodge.ChosenEntityCardId = Dodge0;
+				TestTrue(TEXT("0 出闪躲避反击"), B.SubmitDecision(Dodge, Err));
+				TestEqual(TEXT("反击落空席 0 保持 4 血"), B.FindPlayer(0)->CurrentHp, 4);
 			}
+			bool bSawBonus = false, bSawReact2 = false;
+			for (int32 Step = 0; Step < 16 && B.HasOpenRequest(); ++Step)
+			{
+				const FString Key = B.GetOpenRequest().PromptKey;
+				if (Key == TEXT("SK_REACT_2"))
+				{
+					bSawReact2 = true;
+					TestTrue(TEXT("外层受伤技重签新号"), B.GetOpenRequest().RequestSeq > InnerSeq);
+					auto Stale = HKLoadoutParity::Reply(B, false); Stale.RequestSeq = InnerSeq;
+					TestFalse(TEXT("拒绝内层旧号"), B.SubmitDecision(Stale, Err));
+					TestTrue(TEXT("放弃席 2 受伤技"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+				}
+				else if (Key == TEXT("SK_BONUS_1"))
+				{
+					if (!bSawReact2)
+					{
+						TestTrue(TEXT("内层窗跳过席 1 补刀"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+					}
+					else
+					{
+						bSawBonus = true;
+						TestEqual(TEXT("补刀前原伤未重扣，席 2 仍为 3 血"), B.FindPlayer(2)->CurrentHp, 3);
+						TestTrue(TEXT("确认发动补刀"), B.SubmitDecision(HKLoadoutParity::Reply(B, true), Err));
+					}
+				}
+				else
+				{
+					TestTrue(TEXT("结清剩余请求"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+				}
+			}
+			TestTrue(TEXT("反击后恢复席 2 受伤技并执行补刀"), bSawReact2 && bSawBonus);
+			TestEqual(TEXT("补刀命中后席 2 降至 2 血"), B.FindPlayer(2)->CurrentHp, 2);
+			TestEqual(TEXT("全部父子帧清空"), B.GetFrameStackDepth(), 0);
+			TestTrue(TEXT("双受伤技补刀守恒"), B.GetZones().VerifyConservation(Err));
 		}
-		TestTrue(TEXT("反击后恢复席 2 受伤技并执行补刀"), bSawReact2 && bSawBonus);
-		TestEqual(TEXT("补刀命中后席 2 降至 2 血"), B.FindPlayer(2)->CurrentHp, 2);
-		TestEqual(TEXT("全部父子帧清空"), B.GetFrameStackDepth(), 0);
-		TestTrue(TEXT("双受伤技补刀守恒"), B.GetZones().VerifyConservation(Err));
+
+		// 场景 14：仅席 2 持受伤技，反击 4 伤致席 0 濒死并由同阵营席 1 桃救回，必须恢复席 2 受伤技确认并完成补刀。
+		{
+			FHKBattleFlowStartConfig S14 = HeroKillS28AR3Tests::MakeConfig(28316ULL, 3);
+			S14.Seats[1].Faction = EHeroKillBattleFaction::Ally;
+			S14.Seats[0].InitialHp = 1;
+			S14.Deck.Entries[1].CardId = TEXT("CARD_PEACH");
+			S14.CardEffectParamsByCardId.FindOrAdd(TEXT("CARD_PEACH")).Heal = 1;
+			FHKFlowListenerSpec Cnt2;
+			Cnt2.Registration.OwnerSeat = 2; Cnt2.Registration.SkillId = TEXT("SK_S14_CNT"); Cnt2.Registration.HandlerId = TEXT("EFF_CNT");
+			Cnt2.Registration.ListenMoment = EHKAtomicMoment::H09; Cnt2.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
+			Cnt2.Registration.EffectTargetRule = EHKEffectTargetRule::FactOriginalSource; Cnt2.Registration.bMandatory = true;
+			Cnt2.Registration.PhaseOrder = -1; Cnt2.Registration.LimitPerTurn = 1;
+			Cnt2.Action = EHKFlowListenerAction::CounterStrikeBack;
+			S14.Listeners.Add(Cnt2);
+			FHKFlowListenerSpec React2;
+			React2.Registration.OwnerSeat = 2; React2.Registration.SkillId = TEXT("SK_S14_REACT2"); React2.Registration.HandlerId = TEXT("EFF_DRAW");
+			React2.Registration.ListenMoment = EHKAtomicMoment::H09; React2.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
+			React2.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+			React2.bAskConfirm = true; React2.Action = EHKFlowListenerAction::DrawCards; React2.IntParam = 1;
+			S14.Listeners.Add(React2);
+			FHKBattleFlowKernel R14;
+			if (!TestTrue(TEXT("场景 14 开局"), R14.TryStart(S14, Err))) return false;
+			FHKStrikeActionInput In14; In14.AttackerSeat = 0; In14.BackingCardIds = { R14.GetZones().GetHandCards(0)[0] }; In14.TargetSeats = { 2 };
+			TestTrue(TEXT("场景 14 出杀 0->2"), R14.TryBeginStrike(In14, Ev, Err));
+			TestTrue(TEXT("席 2 放弃扣血触发反击"), R14.SubmitDecision(HKLoadoutParity::Reply(R14, false), Err));
+			TestEqual(TEXT("先结席 2 反击问席 0"), R14.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+			TestTrue(TEXT("席 0 放弃反击进入濒死"), R14.SubmitDecision(HKLoadoutParity::Reply(R14, false), Err));
+			TestEqual(TEXT("席 0 进入濒死求药"), R14.GetOpenFlowRequestKind(), EHKFlowRequestKind::DyingRescue);
+			const uint64 DyingSeq = R14.GetOpenRequest().RequestSeq;
+			if (R14.GetOpenRequest().ResponderSeat == 0) TestTrue(TEXT("席 0 放弃自救"), R14.SubmitDecision(HKLoadoutParity::Reply(R14, false), Err));
+			TestEqual(TEXT("轮到同阵营席 1 救席 0"), R14.GetOpenRequest().ResponderSeat, 1);
+			auto Peach14 = HKLoadoutParity::Reply(R14, true); Peach14.ChosenEntityCardId = 2;
+			TestTrue(TEXT("席 1 给桃救回席 0"), R14.SubmitDecision(Peach14, Err));
+			TestEqual(TEXT("席 0 救回至 1 血"), R14.FindPlayer(0)->CurrentHp, 1);
+			TestEqual(TEXT("席 2 仍为 3 血"), R14.FindPlayer(2)->CurrentHp, 3);
+			TestEqual(TEXT("恢复席 2 原受伤技确认"), R14.GetOpenRequest().PromptKey, FString(TEXT("SK_S14_REACT2")));
+			TestTrue(TEXT("重签序号大于濒死序号"), R14.GetOpenRequest().RequestSeq > DyingSeq);
+			TestTrue(TEXT("结清席 2 受伤技"), HKLoadoutParity::DeclineAll(R14, Err));
+			TestEqual(TEXT("场景 14 栈彻底清空"), R14.GetFrameStackDepth(), 0);
+			TestTrue(TEXT("场景 14 守恒"), R14.GetZones().VerifyConservation(Err));
+		}
 	}
 	return true;
 }
@@ -318,6 +381,8 @@ bool FHeroKillS28AR3FollowupB274B76B289B132Test::RunTest(const FString& Paramete
 		if (!TestTrue(TEXT("K20 开局"), K20.TryStart(K20Cfg, Err))) return false;
 		FHKFlowTurnStatus St; St.StatusId = TEXT("ST_K20_END"); St.OwnerSeat = 0; St.bClearAtTurnEnd = true;
 		TestTrue(TEXT("给席 0 加回合末到期"), K20.TryAddTurnStatus(St, Err));
+		const int32 Hand1Before = K20.GetZones().GetHandCards(1).Num();
+		const int32 RoundBefore = K20.GetRoundNumber();
 		const int32 Base20 = K20.GetZones().GetHandCards(0)[0];
 		Multi.BackingCardIds = { Base20 };
 		TestTrue(TEXT("K20 发起重叠两刀并反击杀归属者"), K20.TryBeginStrike(Multi, Ev, Err) && HKLoadoutParity::DeclineAll(K20, Err));
@@ -325,9 +390,79 @@ bool FHeroKillS28AR3FollowupB274B76B289B132Test::RunTest(const FString& Paramete
 		TestEqual(TEXT("K20 B76 停第 2 刀，席 1 剩 3 血"), K20.FindPlayer(1)->CurrentHp, 3);
 		TestEqual(TEXT("K20 B132 自动移交下一活席 1"), K20.GetTurnOwnerSeat(), 1);
 		TestEqual(TEXT("K20 新席 1 处于 Start"), K20.GetPhase(), EHeroKillTurnPhase::Start);
+		TestEqual(TEXT("K20 同轮移交不跳轮"), K20.GetRoundNumber(), RoundBefore);
+		TestEqual(TEXT("K20 无普通末奖摸牌"), K20.GetZones().GetHandCards(1).Num(), Hand1Before);
 		TestEqual(TEXT("K20 到期状态清空"), K20.GetActiveTurnStatuses().Num(), 0);
 		TestTrue(TEXT("K20 底牌弃置"), K20.GetZones().GetDiscardPile().Contains(Base20));
 		TestEqual(TEXT("K20 栈清空"), K20.GetFrameStackDepth(), 0);
+
+		// K21：外层 0->2 挂起时，N08/A03 触发反击 2->0 且 2 可完全闪避后追杀；
+		// 席 0 出闪反击后须先结清追击子链，无故障再恢复外层 0->2 并重签新序号。
+		FHKBattleFlowStartConfig K21Cfg = HeroKillS28AR3Tests::MakeConfig(28323ULL, 3);
+		K21Cfg.OpeningCardsPerSeat = 3;
+		K21Cfg.Deck.Entries[1].CardId = TEXT("CARD_DODGE");
+		K21Cfg.Deck.Entries[6].CardId = TEXT("CARD_STRIKE");
+		K21Cfg.SeatProfiles.FindOrAdd(2).bStrikeAllowFollowupOnFullDodge = true;
+		FHKFlowListenerSpec Cnt21;
+		Cnt21.Registration.OwnerSeat = 2; Cnt21.Registration.SkillId = TEXT("SK_K21_CNT"); Cnt21.Registration.HandlerId = TEXT("EFF_CNT");
+		Cnt21.Registration.ListenMoment = EHKAtomicMoment::A03; Cnt21.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
+		Cnt21.Registration.EffectTargetRule = EHKEffectTargetRule::FactActor; Cnt21.Registration.bMandatory = true;
+		Cnt21.Registration.LimitPerTurn = 1; Cnt21.Action = EHKFlowListenerAction::CounterStrikeBack;
+		K21Cfg.Listeners.Add(Cnt21);
+		FHKBattleFlowKernel K21;
+		if (!TestTrue(TEXT("K21 开局"), K21.TryStart(K21Cfg, Err))) return false;
+		int32 Dodge0Id = FHeroKillEntityCard::InvalidEntityCardId;
+		int32 Strike0Id = FHeroKillEntityCard::InvalidEntityCardId;
+		int32 Strike2Id = FHeroKillEntityCard::InvalidEntityCardId;
+		for (int32 Id : K21.GetZones().GetHandCards(0))
+		{
+			if (const auto* C = K21.GetZones().FindEntityCard(Id))
+			{
+				if (C->CardId == TEXT("CARD_DODGE") && Dodge0Id == FHeroKillEntityCard::InvalidEntityCardId) Dodge0Id = Id;
+				if (C->CardId == TEXT("CARD_STRIKE") && Strike0Id == FHeroKillEntityCard::InvalidEntityCardId) Strike0Id = Id;
+			}
+		}
+		if (Dodge0Id == FHeroKillEntityCard::InvalidEntityCardId)
+		{
+			for (int32 Id : K21.GetZones().GetDrawPile())
+			{
+				if (const auto* C = K21.GetZones().FindEntityCard(Id)) { if (C->CardId == TEXT("CARD_DODGE")) { Dodge0Id = Id; break; } }
+			}
+			TestTrue(TEXT("补闪至席 0"), Dodge0Id != FHeroKillEntityCard::InvalidEntityCardId && K21.TestOnly_MoveCardDirect(Dodge0Id, FHeroKillCardLocation::MakeHand(0), Err));
+		}
+		for (int32 Id : K21.GetZones().GetHandCards(2))
+		{
+			if (const auto* C = K21.GetZones().FindEntityCard(Id)) { if (C->CardId == TEXT("CARD_STRIKE")) { Strike2Id = Id; break; } }
+		}
+		if (Strike2Id == FHeroKillEntityCard::InvalidEntityCardId)
+		{
+			for (int32 Id : K21.GetZones().GetDrawPile())
+			{
+				if (const auto* C = K21.GetZones().FindEntityCard(Id)) { if (C->CardId == TEXT("CARD_STRIKE")) { Strike2Id = Id; break; } }
+			}
+			TestTrue(TEXT("补杀至席 2"), Strike2Id != FHeroKillEntityCard::InvalidEntityCardId && K21.TestOnly_MoveCardDirect(Strike2Id, FHeroKillCardLocation::MakeHand(2), Err));
+		}
+		if (!TestTrue(TEXT("K21 席 0 持杀且席 0 持闪且席 2 持杀"), Strike0Id != FHeroKillEntityCard::InvalidEntityCardId && Dodge0Id != FHeroKillEntityCard::InvalidEntityCardId && Strike2Id != FHeroKillEntityCard::InvalidEntityCardId)) return false;
+		FHKStrikeActionInput Outer21; Outer21.AttackerSeat = 0; Outer21.BackingCardIds = { Strike0Id }; Outer21.TargetSeats = { 2 };
+		TestTrue(TEXT("K21 发起外层 0->2 触发反击 2->0"), K21.TryBeginStrike(Outer21, Ev, Err));
+		TestEqual(TEXT("K21 反击先问席 0 出闪"), K21.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+		TestEqual(TEXT("K21 反击目标为席 0"), K21.GetOpenRequest().ResponderSeat, 0);
+		auto D0 = HKLoadoutParity::Reply(K21, true); D0.ChosenEntityCardId = Dodge0Id;
+		TestTrue(TEXT("K21 席 0 出闪反击无故障"), K21.SubmitDecision(D0, Err));
+		TestNotEqual(TEXT("K21 未进入 Faulted"), K21.GetOutcome(), EHKBattleOutcome::Faulted);
+		if (!TestEqual(TEXT("K21 触发反击追杀选择"), K21.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeAfterDodgeChoice)) return false;
+		const uint64 ChoiceSeq = K21.GetOpenRequest().RequestSeq;
+		auto Fup21 = HKLoadoutParity::Reply(K21, true); Fup21.ChosenActionKey = TEXT("FollowupSlash"); Fup21.ChosenEntityCardId = Strike2Id;
+		TestTrue(TEXT("K21 发动追击子链"), K21.SubmitDecision(Fup21, Err));
+		TestEqual(TEXT("K21 追击目标为席 0"), K21.GetOpenRequest().ResponderSeat, 0);
+		TestTrue(TEXT("K21 席 0 放弃追击扣 1 血"), K21.SubmitDecision(HKLoadoutParity::Reply(K21, false), Err));
+		TestEqual(TEXT("K21 追击后席 0 剩 3 血"), K21.FindPlayer(0)->CurrentHp, 3);
+		TestEqual(TEXT("K21 恢复外层 0->2 防闪"), K21.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge);
+		TestEqual(TEXT("K21 外层响应席为 2"), K21.GetOpenRequest().ResponderSeat, 2);
+		TestTrue(TEXT("K21 外层重签新号"), K21.GetOpenRequest().RequestSeq > ChoiceSeq);
+		TestTrue(TEXT("K21 结清剩余请求"), HKLoadoutParity::DeclineAll(K21, Err));
+		TestEqual(TEXT("K21 栈清空"), K21.GetFrameStackDepth(), 0);
+		TestTrue(TEXT("K21 守恒"), K21.GetZones().VerifyConservation(Err));
 	}
 
 	// 3. 原 B289 自减四案（救回、授权非终局死、真人终局、未授权死亡 + 目标受伤技归属）。

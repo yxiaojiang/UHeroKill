@@ -624,7 +624,7 @@ bool FHeroKillM6SameMatchM1ToM3ClosureTest::RunTest(const FString& Parameters)
 	Cfg.SeatLoadouts.Reset();
 	Cfg.OpeningCardsPerSeat = 2;
 	Cfg.BaseDrawPerTurn = 2;
-	Cfg.MaxRounds = 2;
+	Cfg.MaxRounds = 3;
 	Cfg.Deck.bShuffle = false;
 	Cfg.Seats[0].bIsHuman = true;
 	Cfg.Seats[0].Faction = EHeroKillBattleFaction::Ally;
@@ -636,10 +636,13 @@ bool FHeroKillM6SameMatchM1ToM3ClosureTest::RunTest(const FString& Parameters)
 	Cfg.Seats[2].Faction = EHeroKillBattleFaction::Enemy;
 	Cfg.Seats[2].MaxHp = 4;
 	Cfg.Seats[2].InitialHp = 1;
-	// 精确排布牌堆：席0起手(0,3)=杀/画地，席1起手(1,4)，席2起手(2,5)，首摸(6,7)，弃后换牌(8)，画地判定牌(9)=黑桃(触发跳出牌)
+	// 精确排布牌堆：Entries[9] 含 4 份展开至索引 10..13；设索引 9..12 为黑桃确保席 1 次轮结算画地真实判定命中跳出牌。
 	Cfg.Deck.Entries[0].CardId = TEXT("CARD_DEMO_STRIKE");
 	Cfg.Deck.Entries[3].CardId = TEXT("CARD_IMPRISON");
-	Cfg.Deck.Entries[9].Suit = EHeroKillCardSuit::Spade;
+	for (int32 DeckIdx = 9; DeckIdx < Cfg.Deck.Entries.Num(); ++DeckIdx)
+	{
+		Cfg.Deck.Entries[DeckIdx].Suit = EHeroKillCardSuit::Spade;
+	}
 
 	auto AddHook = [&](const TCHAR* Id, EHKAtomicMoment Moment, EHKFlowListenerAction Action, int32 Param = 1)
 	{
@@ -723,8 +726,8 @@ bool FHeroKillM6SameMatchM1ToM3ClosureTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("席 1 放弃防御受 1 伤"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
 	TestEqual(TEXT("席 1 体力减至 3"), K.FindPlayer(1)->CurrentHp, 3);
 
-	// 放画地给席 2（席 0 此时手牌剩 2 张，先给席 0 再摸 1 张使其手牌 3 > 上限 2，确保真实触发超限弃牌）
-	TestTrue(TEXT("对席 2 正式放画地"), K.TryPlaceDelayedTrick(0, 2, ImprisonCard, TEXT("CARD_IMPRISON"), false, Err));
+	// 放画地给被跳席本人（席 1），配合 07.10 验证被跳整回合时零提前翻牌并延长同局至席 1 再次轮到实际判定
+	TestTrue(TEXT("对被跳席本人（席 1）正式放画地"), K.TryPlaceDelayedTrick(0, 1, ImprisonCard, TEXT("CARD_IMPRISON"), false, Err));
 	TestTrue(TEXT("结束出牌进入弃牌阶段"), K.TryEndPlay(0, Err));
 	TestEqual(TEXT("当前为弃牌阶段"), K.GetPhase(), EHeroKillTurnPhase::Discard);
 
@@ -770,12 +773,55 @@ bool FHeroKillM6SameMatchM1ToM3ClosureTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("跳过席 1 后轮转至席 2"), K.GetTurnOwnerSeat(), 2);
 	TestEqual(TEXT("席 1 到期状态已清除"), K.GetActiveTurnStatuses().Num(), 0);
 	TestEqual(TEXT("T10 跳整回合恰 1 次"), K.CountFactsByMoment(EHKAtomicMoment::T10), 1);
+	TestTrue(TEXT("07.10 被跳席 1 延时实体原位保留在判定区"), K.GetZones().GetJudgmentCards(1).Contains(ImprisonCard));
+	TestEqual(TEXT("07.10 被跳席 1 零提前翻牌"), K.CountFactsByMoment(EHKAtomicMoment::J04), 0);
 
-	TestTrue(TEXT("席 2 进判定结算画地"), K.TryAdvancePhase(Err) && HKLoadoutParity::DeclineAll(K, Err));
-	TestTrue(TEXT("黑桃画地生效标记跳过出牌"), K.IsPhaseScheduledToSkip(2, EHeroKillTurnPhase::Play));
-	TestTrue(TEXT("席 2 进摸牌再推进越过出牌"), K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
-	TestEqual(TEXT("席 2 越过出牌直达弃牌"), K.GetPhase(), EHeroKillTurnPhase::Discard);
-	TestFalse(TEXT("跳过出牌标记已消费"), K.IsPhaseScheduledToSkip(2, EHeroKillTurnPhase::Play));
+	// 推进完席 2 回合，延长同局至席 1 再次轮到并真实结算其判定区画地
+	TestTrue(TEXT("席 2 进判定阶段"), K.TryAdvancePhase(Err));
+	TestTrue(TEXT("席 2 进摸牌阶段"), K.TryAdvancePhase(Err));
+	TestTrue(TEXT("席 2 进出牌阶段"), K.TryAdvancePhase(Err));
+	TestTrue(TEXT("席 2 结束出牌进弃牌阶段"), K.TryEndPlay(2, Err));
+	const TArray<int32> S2Hand = K.GetZones().GetHandCards(2);
+	if (S2Hand.Num() > K.GetHandLimit(2))
+	{
+		TArray<int32> ToDisc2;
+		for (int32 i = 0; i < S2Hand.Num() - K.GetHandLimit(2); ++i) ToDisc2.Add(S2Hand[i]);
+		TestTrue(TEXT("席 2 弃牌至上限"), K.TryDiscardForTurn(2, ToDisc2, Err));
+	}
+	else
+	{
+		TestTrue(TEXT("席 2 无需弃牌推进至结束"), K.TryAdvancePhase(Err));
+	}
+	TestTrue(TEXT("席 2 结束阶段轮转至席 0"), K.TryAdvancePhase(Err));
+	TestEqual(TEXT("轮转回席 0"), K.GetTurnOwnerSeat(), 0);
+	TestTrue(TEXT("席 0 再次轮到推进判定"), K.TryAdvancePhase(Err));
+	TestTrue(TEXT("席 0 再次轮到推进摸牌"), K.TryAdvancePhase(Err) && HKLoadoutParity::DeclineAll(K, Err));
+	TestTrue(TEXT("席 0 再次轮到推进出牌"), K.TryAdvancePhase(Err));
+	TestTrue(TEXT("席 0 再次轮到结束出牌"), K.TryEndPlay(0, Err));
+	const TArray<int32> S0Hand = K.GetZones().GetHandCards(0);
+	if (S0Hand.Num() > K.GetHandLimit(0))
+	{
+		TArray<int32> ToDisc;
+		for (int32 i = 0; i < S0Hand.Num() - K.GetHandLimit(0); ++i) ToDisc.Add(S0Hand[i]);
+		TestTrue(TEXT("席 0 弃牌至上限并跳过第二次 T06"), K.TryDiscardForTurn(0, ToDisc, Err) && HKLoadoutParity::DeclineAll(K, Err));
+	}
+	else
+	{
+		TestTrue(TEXT("席 0 无需弃牌推进至结束并跳过第二次 T06"), K.TryAdvancePhase(Err) && HKLoadoutParity::DeclineAll(K, Err));
+	}
+	TestTrue(TEXT("席 0 结束阶段后取消跳过并轮转至席 1"), K.TryAdvancePhase(Err) && HKLoadoutParity::DeclineAll(K, Err));
+	TestEqual(TEXT("07.10 延长同局再次轮到席 1"), K.GetTurnOwnerSeat(), 1);
+	TestEqual(TEXT("07.10 再次轮到前席 1 仍未提前翻牌"), K.CountFactsByMoment(EHKAtomicMoment::J04), 0);
+	TestTrue(TEXT("07.10 席 1 进判定阶段结算画地"), K.TryAdvancePhase(Err));
+	TestEqual(TEXT("07.10 画地触发无懈询问"), K.GetOpenFlowRequestKind(), EHKFlowRequestKind::NullifyRespond);
+	TestTrue(TEXT("07.10 放弃无懈完成画地翻牌"), HKLoadoutParity::DeclineAll(K, Err));
+	TestEqual(TEXT("07.10 席 1 实际翻牌恰 1 次"), K.CountFactsByMoment(EHKAtomicMoment::J04), 1);
+	TestFalse(TEXT("07.10 判定后画地已离席 1 判定区"), K.GetZones().GetJudgmentCards(1).Contains(ImprisonCard));
+	TestTrue(TEXT("07.10 画地实体已入弃牌堆"), K.GetZones().GetDiscardPile().Contains(ImprisonCard));
+	TestTrue(TEXT("07.10 黑桃画地生效标记跳过席 1 出牌"), K.IsPhaseScheduledToSkip(1, EHeroKillTurnPhase::Play));
+	TestTrue(TEXT("07.10 席 1 进摸牌再推进越过出牌"), K.TryAdvancePhase(Err) && K.TryAdvancePhase(Err));
+	TestEqual(TEXT("07.10 席 1 越过出牌直达弃牌"), K.GetPhase(), EHeroKillTurnPhase::Discard);
+	TestFalse(TEXT("07.10 跳过出牌标记已消费"), K.IsPhaseScheduledToSkip(1, EHeroKillTurnPhase::Play));
 	TestEqual(TEXT("T07 阶段跳过恰 1 次"), K.CountFactsByMoment(EHKAtomicMoment::T07), 1);
 
 	// Step E: 同局终局（真人阵亡优先判败，G07/G08 只写一次，终局冻结与全过程守恒）

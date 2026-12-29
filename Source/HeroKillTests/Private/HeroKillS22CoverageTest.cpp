@@ -152,10 +152,19 @@ namespace HeroKillS22KernelTests
 			In.EffectiveCardId = Dodge;
 			In.TargetSeats = {1};
 			const auto Seq = B.GetZones().GetLastMoveSeq();
+			const auto ActHand = B.GetZones().GetHandCards(0);
+			const auto ActPile = B.GetZones().GetDrawPile();
+			const auto ActBudget = B.GetBudget().UsedCount;
+			const auto ActRng = B.GetRng();
 			Test.TestFalse(TEXT("行动方主动打闪拒绝"), B.TryBeginStrike(In, Event, Error));
 			Test.TestTrue(TEXT("拒绝原因"), !Error.IsEmpty());
 			Test.TestEqual(TEXT("无移牌"), B.GetZones().GetLastMoveSeq(), Seq);
 			Test.TestEqual(TEXT("无出杀计次"), B.GetStrikesUsedThisTurn(), 0);
+			Test.TestTrue(TEXT("拒绝不改手牌牌堆预算与栈"), B.GetZones().GetHandCards(0) == ActHand
+				&& B.GetZones().GetDrawPile() == ActPile && B.GetBudget().UsedCount == ActBudget
+				&& !B.HasOpenRequest() && B.GetFrameStackDepth() == 0);
+			for (auto Stream : {EHeroKillRngStream::Shuffle, EHeroKillRngStream::Skill, EHeroKillRngStream::AI})
+				Test.TestEqual(TEXT("行动方拒闪无抽样"), B.GetRng().GetStreamConsumedDraws(Stream), ActRng.GetStreamConsumedDraws(Stream));
 		}
 		Test.TestTrue(TEXT("拒绝不改牌区、序号、预算和续点"), K.GetZones().GetHandCards(0) == Hand
 			&& K.GetZones().GetDrawPile() == Pile && K.TestOnly_GetNextIds() == Ids && K.GetBudget().UsedCount == Budget
@@ -169,6 +178,8 @@ namespace HeroKillS22KernelTests
 		auto End = Discard;
 		if (bStrike)
 		{
+			Test.TestEqual(TEXT("杀底牌在结算区等待防御"), K.GetZones().FindEntityCard(1)->Location.Zone, EHeroKillCardZone::Settlement);
+			Test.TestEqual(TEXT("主动出杀计次 1"), K.GetStrikesUsedThisTurn(), 1);
 			auto Defense = HKLoadoutParity::Reply(K, bDodge);
 			if (bDodge) Defense.ChosenEntityCardId = 2;
 			Test.TestTrue(TEXT("防御结清"), K.SubmitDecision(Defense, Error));
@@ -192,10 +203,19 @@ namespace HeroKillS22KernelTests
 				if (!K.SubmitDecision(HKLoadoutParity::Reply(K, false), Error)) return false;
 			}
 			if (!Test.TestTrue(TEXT("实际盲选"), K.HasOpenRequest() && !K.GetOpenRequest().Options.IsEmpty())) return false;
+			for (const auto& Opt : K.GetOpenRequest().Options)
+			{
+				if (Opt.Zone == EHeroKillCardZone::Hand)
+				{
+					Test.TestTrue(TEXT("暗手牌盲选令牌遮蔽实体 ID"), Opt.OpaqueToken > 0
+						&& Opt.PublicEntityCardId == FHeroKillEntityCard::InvalidEntityCardId);
+				}
+			}
 			auto Pick = HKLoadoutParity::Reply(K, true);
 			Pick.ChosenToken = K.GetOpenRequest().Options[0].OpaqueToken;
 			Test.TestTrue(TEXT("选择首项"), K.SubmitDecision(Pick, Error));
 			Test.TestEqual(TEXT("被取走仅顺手发生"), K.CountFactsByMoment(EHKAtomicMoment::M09), bSteal ? 1 : 0);
+			Test.TestEqual(TEXT("目标弃置仅过拆发生"), K.CountFactsByMoment(EHKAtomicMoment::M08), bDiscard ? 1 : 0);
 			Test.TestEqual(TEXT("目标实体去向"), K.GetZones().FindEntityCard(2)->Location, bSteal ? FHeroKillCardLocation::MakeHand(0) : Discard);
 		}
 		else if (bDelay)
@@ -230,6 +250,10 @@ namespace HeroKillS22KernelTests
 				bool bUnlimited = false;
 				FHKPrecheckService::QueryAttackRangeAndStrikeQuota(K.GetZones(), K.TestOnly_GetEquipRules(), 0, {}, 1, 0, Range, bUnlimited, Remaining);
 				Test.TestEqual(TEXT("武器射程"), Range, 2);
+				Test.TestTrue(TEXT("武器已注册有效来源"), K.GetRegistry().GetAllInstances().ContainsByPredicate([](const auto& I)
+				{
+					return I.bActive && I.Spec.Category == EHKSourceCategory::Equipment && I.Spec.AnchorKey == TEXT("Equip:1");
+				}));
 			}
 			else Test.TestEqual(TEXT("进攻马修正"), Rule.OffensiveDistanceDelta, -1);
 		}
@@ -355,6 +379,8 @@ bool FHeroKillS22MountMinusTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("未装进攻马够不到席 2"), K.PreviewStrikeEligibility(In, Err));
 	TestTrue(TEXT("装进攻马"), K.TryPlayEquipment(0, MountId, Err));
 	TestTrue(TEXT("装进攻马后够到席 2"), K.PreviewStrikeEligibility(In, Err));
+	TestTrue(TEXT("卸下进攻马"), K.TestOnly_MoveCardDirect(MountId, FHeroKillCardLocation::MakeDiscardPile(), Err));
+	TestFalse(TEXT("卸装后恢复超距"), K.PreviewStrikeEligibility(In, Err));
 	return true;
 }
 
@@ -894,11 +920,19 @@ bool FHeroKillS22VanguardTest::RunTest(const FString& Parameters)
 		Strike.TargetSeats = {1};
 		Strike.EffectiveCardId = TEXT("CARD_DEMO_STRIKE");
 		Strike.BackingCardIds = {B.GetZones().GetHandCards(0)[1]};
+		const auto MoveBeforeBad = B.GetZones().GetLastMoveSeq();
+		const auto BudgetBeforeBad = B.GetBudget().UsedCount;
+		const auto RngBeforeBad = B.GetRng();
 		TestFalse(TEXT("黑牌拒绝"), B.TryBeginStrike(Strike, Ev, Err));
 		TestTrue(TEXT("黑牌留手"), B.GetZones().GetHandCards(0).Contains(Strike.BackingCardIds[0]));
 		Strike.BackingCardIds = {B.GetZones().GetHandCards(0)[0]};
 		TestTrue(TEXT("禁用化杀"), B.TryDisableSourceByToken(Convert->SourceInstanceId, TEXT("LOCK"), Err));
 		TestFalse(TEXT("禁用拒绝"), B.TryBeginStrike(Strike, Ev, Err));
+		TestEqual(TEXT("拒绝期间无移牌"), B.GetZones().GetLastMoveSeq(), MoveBeforeBad);
+		TestEqual(TEXT("拒绝期间无预算消耗"), B.GetBudget().UsedCount, BudgetBeforeBad);
+		TestEqual(TEXT("拒绝期间无出杀计次"), B.GetStrikesUsedThisTurn(), 0);
+		for (auto Stream : {EHeroKillRngStream::Shuffle, EHeroKillRngStream::Skill, EHeroKillRngStream::AI})
+			TestEqual(TEXT("拒绝期间无抽样"), B.GetRng().GetStreamConsumedDraws(Stream), RngBeforeBad.GetStreamConsumedDraws(Stream));
 		TestTrue(TEXT("恢复化杀"), B.TryEnableSourceByToken(Convert->SourceInstanceId, TEXT("LOCK"), Err));
 		if (!TestTrue(TEXT("红牌出杀并放弃闪"), B.TryBeginStrike(Strike, Ev, Err)
 			&& B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err))) { AddError(Err); return false; }
@@ -909,10 +943,45 @@ bool FHeroKillS22VanguardTest::RunTest(const FString& Parameters)
 		const auto& Rolls = B.GetProbabilityRuntime().GetRecords();
 		if (!TestEqual(TEXT("一次判定"), Rolls.Num(), 1)) return false;
 		TestEqual(TEXT("真实暴击阈值"), Rolls[0].FinalThreshold, 3500);
+		TestTrue(TEXT("强制样本单列不入自然分母"), Rolls[0].bForced && !Rolls[0].bNatural
+			&& Rolls[0].SkillDrawsAfter == Rolls[0].SkillDrawsBefore);
+		FHeroKillFunnelKey CritKey;
+		CritKey.SourceId = Critical->Spec.SkillId; CritKey.Level = 1;
+		CritKey.JudgmentUnit = TEXT("PerCard"); CritKey.FinalThreshold = 3500;
+		TestEqual(TEXT("强制样本下自然触发率显示无有效判定"), B.GetProbabilityRuntime().GetFunnel().FormatNaturalRate(CritKey), TEXT("无有效判定"));
 		TestEqual(TEXT("加伤分支"), B.FindPlayer(1)->CurrentHp, Force == EHeroKillPermyriadForce::Success ? 2 : 3);
 		TestTrue(TEXT("底牌弃置且清栈"), B.GetZones().GetDiscardPile().Contains(Strike.BackingCardIds[0]) && !B.HasOpenRequest());
 		TestEqual(TEXT("帧栈清空"), B.GetFrameStackDepth(), 0);
 		TestEqual(TEXT("暴击计次"), Critical->UsedThisMatch, 1);
+		TestTrue(TEXT("先锋局守恒"), B.GetZones().VerifyConservation(Err));
+	}
+	// 4. 真实演武先锋暴击禁用期间不询问仅扣 1 血，恢复启用后再次询问暴击确认。
+	{
+		auto Demo = HeroKillS22KernelTests::MakeDeckConfig(22002, {
+			{ TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Heart }, { TEXT("CARD_DEMO_DODGE"), EHeroKillCardSuit::Spade },
+			{ TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Heart }, { TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Spade },
+			{ TEXT("CARD_DEMO_STRIKE"), EHeroKillCardSuit::Heart }, { TEXT("CARD_DEMO_PEACH"), EHeroKillCardSuit::Spade }
+		}, 2, false);
+		Demo.BattleSeed = 7914; Demo.BaseDrawPerTurn = 1; Demo.Deck.bAllowDiscardRecycle = false;
+		if (!TestTrue(TEXT("装配真实演武先锋禁用局"), HeroKillS22KernelTests::BindDemoHero(Demo, TEXT("HERO_DEMO_VANGUARD"), Err))) return false;
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("真实先锋进入出牌"), B.TryStart(Demo, Err) && HKLoadoutParity::AdvanceToPlay(B, Err))) { AddError(Err); return false; }
+		const auto* RealCrit = HKLoadoutParity::FindSource(B, 0, TEXT("SKILL_DEMO_PROB_EXTRA_DMG"));
+		if (!TestNotNull(TEXT("真实暴击来源"), RealCrit)) return false;
+		TestTrue(TEXT("禁用真实暴击"), B.TryDisableSourceByToken(RealCrit->SourceInstanceId, TEXT("LOCK_CRIT"), Err));
+		FHKDamageInput RealDmg; RealDmg.SourceSeat = 0; RealDmg.TargetSeat = 1; RealDmg.BaseAmount = 1; RealDmg.Category = EHKDamageCategory::Strike;
+		TestTrue(TEXT("禁用期伤害不询问"), B.TryBeginDamage(RealDmg, Ev, Err));
+		TestFalse(TEXT("禁用期无暴击确认窗"), B.HasOpenRequest());
+		TestEqual(TEXT("禁用期仅扣 1 血"), B.FindPlayer(1)->CurrentHp, 3);
+		TestEqual(TEXT("禁用期零判定记录"), B.GetProbabilityRuntime().GetRecords().Num(), 0);
+		TestTrue(TEXT("恢复真实暴击"), B.TryEnableSourceByToken(RealCrit->SourceInstanceId, TEXT("LOCK_CRIT"), Err));
+		TestTrue(TEXT("恢复期伤害再次询问暴击"), B.TryBeginDamage(RealDmg, Ev, Err));
+		TestTrue(TEXT("恢复后弹出暴击确认"), B.HasOpenRequest() && B.GetOpenRequest().PromptKey == RealCrit->Spec.SkillId);
+		TestEqual(TEXT("确认前仍为 3 血"), B.FindPlayer(1)->CurrentHp, 3);
+		TestTrue(TEXT("放弃暴击仅扣 1 血"), B.SubmitDecision(HKLoadoutParity::Reply(B, false), Err));
+		TestEqual(TEXT("放弃暴击后为 2 血"), B.FindPlayer(1)->CurrentHp, 2);
+		TestEqual(TEXT("放弃暴击零判定记录"), B.GetProbabilityRuntime().GetRecords().Num(), 0);
+		TestTrue(TEXT("禁用恢复局守恒"), B.GetZones().VerifyConservation(Err));
 	}
 	return true;
 }

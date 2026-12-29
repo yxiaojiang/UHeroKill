@@ -1,0 +1,91 @@
+START=2026-12-29T16:48:13+08:00
+END=2026-12-29T16:48:16+08:00
+EXIT=0
+GIT_DIR=D:\TEmp\HeroKill\.git
+GIT_WORK_TREE=D:\TEmp\HeroKill_M6R5_20261227_105803
+GIT_INDEX_FILE=D:\UserTemp\herokill_m6r6_b83_iso.index
+SCOPE_COUNT=353
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillDelayedPlay.cpp  935 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillCore/Private/Skills/HeroKillSkillEffects.cpp  813 行，接近技能／事件拆分单元设计余量（800 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillCore/Private/Skills/HeroKillSkillExecutor.cpp  893 行，接近技能／事件拆分单元设计余量（800 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillCore/Public/Battle/HeroKillBattle.h  969 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillData/Private/Storage/HeroKillProgressionService.cpp  934 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillData/Private/Storage/HeroKillStorageRecovery.cpp  944 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp  927 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillTests/Private/HeroKillM4KernelHardeningB_Test.cpp  922 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillTests/Private/HeroKillM5R8Batch1FoundationTest.cpp  932 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillTests/Private/HeroKillS22CoverageTest.cpp  990 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp  944 行，接近预警线（900 行），新增业务前先评估归属
+
+[INFO] 生产代码  共 82 处注释写有审查编号（27 个文件），应归入 CRDocs 与提交说明，改到对应文件时顺手清理
+
+[INFO] Source/HeroKillCore/Private/Battle/HeroKillBattleTestAccessor.cpp  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp  6 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillDelayedPlay.cpp  7 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillJudgment.cpp  6 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp  6 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillTrickModes.cpp  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp  2 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Events/HeroKillDecisionPrecheck.cpp  2 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Events/HeroKillEventResumeRouter.cpp  3 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp  3 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Seals/HeroKillSingleHeroLoadout.cpp  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Skills/HeroKillSkillCombatHooks.cpp  2 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Skills/HeroKillSkillDamageAndPhaseHooks.cpp  3 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Skills/HeroKillVirtualCardConvert.cpp  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Battle/HeroKillBattle.h  6 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Battle/HeroKillBattleTestAccessor.h  4 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Effects/HeroKillDamagePlay.h  3 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Effects/HeroKillJudgment.h  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Effects/HeroKillStrikePlay.h  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Events/HeroKillEventTypes.h  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Events/HeroKillResumeTypes.h  11 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillCore/Public/Skills/HeroKillSkillExecutor.h  1 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillData/Private/StaticData/HeroKillProgressionJson.cpp  2 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp  4 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillData/Private/Storage/HeroKillProgressionService.cpp  2 处审查编号注释（--verbose 列出行号）
+
+[INFO] Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp  1 处审查编号注释（--verbose 列出行号）
+
+[静态红线] 扫描 353 个手写文件，最长 990 行（Source/HeroKillTests/Private/HeroKillS22CoverageTest.cpp）。
+
+[静态红线] ERROR 0 / WARN 0 / INFO 39
+
+[静态红线通过] 无阻断项。

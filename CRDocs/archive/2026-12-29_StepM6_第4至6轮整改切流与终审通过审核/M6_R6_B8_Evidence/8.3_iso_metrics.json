@@ -1,0 +1,223 @@
+{
+  "run_name": "Run_20261229_164822_7a589f",
+  "index_path": "D:\\TEmp\\HeroKill_M6R5_20261227_105803\\AutomationReports\\Run_20261229_164822_7a589f\\index.json",
+  "reportCreatedOn": "2026.12.29-16.49.13",
+  "succeeded": 516,
+  "succeededWithWarnings": 0,
+  "failed": 0,
+  "notRun": 0,
+  "inProcess": 0,
+  "total": 516,
+  "pair_tests": [
+    "HeroKill.M6.Pair.DemoCards",
+    "HeroKill.M6.Pair.Equipment",
+    "HeroKill.M6.Pair.ExtendedActions",
+    "HeroKill.M6.Pair.OriginalFuzzDiff",
+    "HeroKill.M6.Pair.Performance",
+    "HeroKill.M6.Pair.Rescue",
+    "HeroKill.M6.Pair.SeededTurns",
+    "HeroKill.M6.Pair.Strike"
+  ],
+  "has_s19b_fuzz": true,
+  "key_entries": {
+    "HeroKill.KernelPilot.KP01.B437NestedAndControls": {
+      "state": "Success",
+      "duration": 0.0165242999792099,
+      "messages": []
+    },
+    "HeroKill.M4.KernelHardening.KA08_GenerationalPoolReuseAndMemoryBound": {
+      "state": "Success",
+      "duration": 0.016013000160455704,
+      "messages": []
+    },
+    "HeroKill.M6.Bench.SameMachinePerformanceAndZeroUObject": {
+      "state": "Success",
+      "duration": 0.018695101141929626,
+      "messages": [
+        "M6 Post-Cutover Perf (N=200): NewKernel Avg=0.0802ms P95=0.0896ms | PeakBudget=2/256 | UObjectDelta=0"
+      ]
+    },
+    "HeroKill.M6.Fuzz.MultiMechanismAndDeterministicReplay": {
+      "state": "Success",
+      "duration": 0.1666676104068756,
+      "messages": [
+        "[M6 Comprehensive Fuzz] 20 seeds: Finished=20, Deaths=43, EmptyHands=47, Judgments=219, ThunderPasses=115, SkipPhases=45, Recoveries=36"
+      ]
+    },
+    "HeroKill.M6.Pair.DemoCards": {
+      "state": "Success",
+      "duration": 0.017118800431489944,
+      "messages": [
+        "CARD_DEMO_STRIKE，实体1去向5，体力4/3，手牌2/2，弃堆1",
+        "CARD_DEMO_DODGE，实体1去向5，体力4/4，手牌2/1，弃堆2",
+        "CARD_DEMO_PEACH，实体1去向5，体力4/4，手牌2/2，弃堆1",
+        "CARD_DEMO_DRAW_TWO，实体1去向5，体力4/4，手牌4/2，弃堆1",
+        "CARD_DEMO_DISCARD_ONE，实体1去向5，体力4/4，手牌2/1，弃堆2",
+        "CARD_DEMO_STEAL_ONE，实体1去向5，体力4/4，手牌3/1，弃堆1",
+        "CARD_DEMO_DELAY_SKIP，实体1去向5，体力4/4，手牌2/3，弃堆2",
+        "CARD_DEMO_JUDGMENT_DRAW，实体1去向5，体力4/4，手牌4/2，弃堆2",
+        "CARD_DEMO_EQUIP_MOUNT_MINUS，实体1去向3，体力4/4，手牌2/2，弃堆0",
+        "CARD_DEMO_EQUIP_WEAPON_TRIGGER，实体1去向3，体力4/4，手牌2/2，弃堆0"
+      ]
+    },
+    "HeroKill.M6.Pair.Equipment": {
+      "state": "Success",
+      "duration": 0.016451697796583176,
+      "messages": [
+        "实体1，旧核1，新核1，武器1，马0，弃堆0",
+        "实体3，旧核1，新核1，武器3，马0，弃堆1",
+        "实体5，旧核1，新核1，武器3，马5，弃堆1",
+        "实体5，旧核0，新核0，武器3，马5，弃堆1",
+        "实体2，旧核0，新核0，武器3，马5，弃堆1"
+      ]
+    },
+    "HeroKill.M6.Pair.ExtendedActions": {
+      "state": "Success",
+      "duration": 0.06459389626979828,
+      "messages": [
+        "[ExtTerm Seed=11400714819309884863 Dead=0] DeadJudge=[] NewSettle=[5] DiffIds=[12,24,23,5]",
+        "[ExtTerm Seed=4354685564954464640 Dead=0] DeadJudge=[] NewSettle=[4] DiffIds=[10,23,4]",
+        "[ExtTerm Seed=15755400384243981717 Dead=0] DeadJudge=[] NewSettle=[5] DiffIds=[8,24,5]",
+        "[ExtTerm Seed=8709371129856055806 Dead=1] DeadJudge=[] NewSettle=[5] DiffIds=[12,5]",
+        "[ExtTerm Seed=1663341875500762563 Dead=0] DeadJudge=[] NewSettle=[3] DiffIds=[24,3]",
+        "[ExtTerm Seed=13064056694790406612 Dead=1] DeadJudge=[] NewSettle=[6] DiffIds=[11,24,6]",
+        "[ExtTerm Seed=6018027440410742073 Dead=0] DeadJudge=[] NewSettle=[3] DiffIds=[3]",
+        "[ExtTerm Seed=17418742259765397762 Dead=0] DeadJudge=[21(CARD_DEMO_DELAY_SKIP)] NewSettle=[6] DiffIds=[8,24,21,6]",
+        "[ExtTerm Seed=10372713005345109271 Dead=1] DeadJudge=[] NewSettle=[5] DiffIds=[8,23,5]",
+        "[ExtTerm Seed=3326683750990737784 Dead=0] DeadJudge=[] NewSettle=[6] DiffIds=[6]",
+        "[ExtTerm Seed=14727398570311712077 Dead=0] DeadJudge=[21(CARD_DEMO_DELAY_SKIP)] NewSettle=[5] DiffIds=[21,5]",
+        "[ExtTerm Seed=7681369315891280214 Dead=0] DeadJudge=[] NewSettle=[6] DiffIds=[11,24,6]",
+        "[ExtendedActions-12] Discard=40 Steal=37 Delay=20 JudgeDraw=20 NullifyFlushed=255 TerminalChecked=12 DeadJudgeNonEmpty=2 UnexplainedDiff=0"
+      ]
+    },
+    "HeroKill.M6.Pair.OriginalFuzzDiff": {
+      "state": "Success",
+      "duration": 0.217980295419693,
+      "messages": [
+        "[Orig69Diff #00 Seed=11400714819309884744] FirstDiv@Step26 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Adv(P2) New=Adv(P2) | TailSteps(O=277,N=368) TailOut(O=5,N=2) DrvRng(O=385,N=519)",
+        "[Orig69Diff #01 Seed=4354685564954464631] FirstDiv@Step8 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=332,N=201) TailOut(O=5,N=2) DrvRng(O=500,N=303)",
+        "[Orig69Diff #02 Seed=15755400384243981666] FirstDiv@Step7 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(19) New=Play:CARD_DEMO_STEAL_ONE(19) | TailSteps(O=244,N=200) TailOut(O=2,N=2) DrvRng(O=360,N=293)",
+        "[Orig69Diff #03 Seed=8709371129856055561] FirstDiv@Step10 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Adv(P2) New=Adv(P2) | TailSteps(O=292,N=341) TailOut(O=2,N=5) DrvRng(O=453,N=477)",
+        "[Orig69Diff #04 Seed=1663341875500762420] FirstDiv@Step22 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(18) New=Play:CARD_DEMO_DISCARD_ONE(18) | TailSteps(O=288,N=157) TailOut(O=5,N=2) DrvRng(O=442,N=235)",
+        "[Orig69Diff #05 Seed=13064056694790406435] FirstDiv@Step39 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=290,N=298) TailOut(O=5,N=2) DrvRng(O=417,N=425)",
+        "[Orig69Diff #06 Seed=6018027440410742222] FirstDiv@Step21 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Adv(P2) New=Adv(P2) | TailSteps(O=196,N=215) TailOut(O=1,N=1) DrvRng(O=276,N=309)",
+        "[Orig69Diff #07 Seed=17418742259765398005] FirstDiv@Step13 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=100,N=349) TailOut(O=2,N=5) DrvRng(O=150,N=506)",
+        "[Orig69Diff #08 Seed=10372713005345109472] FirstDiv@Step18 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(20) New=Play:CARD_DEMO_STEAL_ONE(20) | TailSteps(O=242,N=212) TailOut(O=2,N=2) DrvRng(O=368,N=316)",
+        "[Orig69Diff #09 Seed=3326683750990737807] FirstDiv@Step8 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(20) New=Play:CARD_DEMO_STEAL_ONE(20) | TailSteps(O=293,N=357) TailOut(O=5,N=2) DrvRng(O=425,N=521)",
+        "[Orig69Diff #10 Seed=11400714819309884747] FirstDiv@Step26 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=215,N=336) TailOut(O=2,N=5) DrvRng(O=318,N=493)",
+        "[Orig69Diff #11 Seed=4354685564954464628] FirstDiv@Step5 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=222,N=75) TailOut(O=2,N=2) DrvRng(O=339,N=116)",
+        "[Orig69Diff #12 Seed=15755400384243981665] FirstDiv@Step21 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=206,N=241) TailOut(O=2,N=2) DrvRng(O=304,N=363)",
+        "[Orig69Diff #13 Seed=8709371129856055562] FirstDiv@Step37 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(20) New=Play:CARD_DEMO_STEAL_ONE(20) | TailSteps(O=280,N=195) TailOut(O=5,N=2) DrvRng(O=420,N=292)",
+        "[Orig69Diff #14 Seed=1663341875500762423] FirstDiv@Step15 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(19) New=Play:CARD_DEMO_STEAL_ONE(19) | TailSteps(O=283,N=125) TailOut(O=5,N=2) DrvRng(O=418,N=168)",
+        "[Orig69Diff #15 Seed=13064056694790406432] FirstDiv@Step12 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(20) New=Play:CARD_DEMO_STEAL_ONE(20) | TailSteps(O=306,N=156) TailOut(O=5,N=2) DrvRng(O=474,N=224)",
+        "[Orig69Diff #16 Seed=6018027440410742221] FirstDiv@Step7 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(18) New=Play:CARD_DEMO_DISCARD_ONE(18) | TailSteps(O=301,N=326) TailOut(O=5,N=5) DrvRng(O=465,N=474)",
+        "[Orig69Diff #17 Seed=17418742259765398006] FirstDiv@Step25 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(17) New=Play:CARD_DEMO_DISCARD_ONE(17) | TailSteps(O=208,N=352) TailOut(O=2,N=5) DrvRng(O=311,N=515)",
+        "[Orig69Diff #18 Seed=10372713005345109475] FirstDiv@Step9 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=285,N=261) TailOut(O=5,N=1) DrvRng(O=430,N=387)",
+        "[Orig69Diff #19 Seed=3326683750990737804] FirstDiv@Step7 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(18) New=Play:CARD_DEMO_DISCARD_ONE(18) | TailSteps(O=270,N=219) TailOut(O=2,N=2) DrvRng(O=410,N=337)",
+        "[Orig69Diff #20 Seed=11400714819309884746] FirstDiv@Step23 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(20) New=Play:CARD_DEMO_STEAL_ONE(20) | TailSteps(O=356,N=364) TailOut(O=2,N=2) DrvRng(O=495,N=500)",
+        "[Orig69Diff #21 Seed=4354685564954464629] FirstDiv@Step6 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(18) New=Play:CARD_DEMO_DISCARD_ONE(18) | TailSteps(O=233,N=500) TailOut(O=1,N=0) DrvRng(O=341,N=769)",
+        "[Orig69Diff #22 Seed=15755400384243981664] FirstDiv@Step23 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(19) New=Play:CARD_DEMO_STEAL_ONE(19) | TailSteps(O=240,N=116) TailOut(O=1,N=2) DrvRng(O=332,N=167)",
+        "[Orig69Diff #23 Seed=8709371129856055563] FirstDiv@Step9 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(19) New=Play:CARD_DEMO_STEAL_ONE(19) | TailSteps(O=103,N=157) TailOut(O=2,N=2) DrvRng(O=144,N=233)",
+        "[Orig69Diff #24 Seed=1663341875500762422] FirstDiv@Step23 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(18) New=Play:CARD_DEMO_DISCARD_ONE(18) | TailSteps(O=411,N=354) TailOut(O=2,N=2) DrvRng(O=622,N=529)",
+        "[Orig69Diff #25 Seed=13064056694790406433] FirstDiv@Step17 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(17) New=Play:CARD_DEMO_DISCARD_ONE(17) | TailSteps(O=245,N=274) TailOut(O=2,N=2) DrvRng(O=340,N=394)",
+        "[Orig69Diff #26 Seed=6018027440410742220] FirstDiv@Step32 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DISCARD_ONE(18) New=Play:CARD_DEMO_DISCARD_ONE(18) | TailSteps(O=166,N=269) TailOut(O=2,N=1) DrvRng(O=233,N=402)",
+        "[Orig69Diff #27 Seed=17418742259765398007] FirstDiv@Step10 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(16) New=Play:CARD_DEMO_DRAW_TWO(16) | TailSteps(O=111,N=331) TailOut(O=2,N=1) DrvRng(O=156,N=490)",
+        "[Orig69Diff #28 Seed=10372713005345109474] FirstDiv@Step28 Reason=OpenRequestKind_NullifyVsOther Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_STEAL_ONE(19) New=Play:CARD_DEMO_STEAL_ONE(19) | TailSteps(O=466,N=157) TailOut(O=2,N=1) DrvRng(O=704,N=224)",
+        "[Orig69Diff #29 Seed=3326683750990737805] FirstDiv@Step4 Reason=OpenRequestPresence Rule=B310/M4(新核对锦囊开放无懈反制窗,旧核无无懈牌直过) | Old=Play:CARD_DEMO_DRAW_TWO(15) New=Play:CARD_DEMO_DRAW_TWO(15) | TailSteps(O=119,N=187) TailOut(O=2,N=2) DrvRng(O=173,N=284)",
+        "[Orig69Diff Summary] ExactMatch=0 Diverged=30 SameOutcome=12 DiffOutcome=18"
+      ]
+    },
+    "HeroKill.M6.Pair.Performance": {
+      "state": "Success",
+      "duration": 0.030506398528814316,
+      "messages": [
+        "旧核 N=200 Avg=0.02955ms P95=0.03320ms",
+        "新核 N=200 Avg=0.10620ms P95=0.11360ms"
+      ]
+    },
+    "HeroKill.M6.Pair.Rescue": {
+      "state": "Success",
+      "duration": 0.015404600650072098,
+      "messages": [
+        "救援1，旧核血量1，候选血量0，旧核弃堆3，候选弃堆1，候选结算区1",
+        "救援0，旧核血量0，候选血量-1，旧核弃堆2，候选弃堆0，候选结算区1"
+      ]
+    },
+    "HeroKill.M6.Pair.SeededTurns": {
+      "state": "Success",
+      "duration": 0.37470999360084534,
+      "messages": [
+        "[EnemyRescue #1 Seed=8709371129856055561 Step=111 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=8709371129856055561 Step=112 Dead=0] OldDisc=5 NewDisc=2 DeadHand=[19] DeadEquip=[24] DeadJudge=[] NewSettle=[3] DiffIds=[19,24,3] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #2 Seed=6018027440410742222 Step=184 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=6018027440410742222 Step=185 Dead=0] OldDisc=16 NewDisc=13 DeadHand=[19] DeadEquip=[24] DeadJudge=[] NewSettle=[3] DiffIds=[19,24,3] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #3 Seed=17418742259765398005 Step=99 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=17418742259765398005 Step=100 Dead=0] OldDisc=18 NewDisc=14 DeadHand=[22] DeadEquip=[24,23] DeadJudge=[] NewSettle=[6] DiffIds=[22,24,23,6] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #4 Seed=4354685564954464628 Step=105 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=4354685564954464628 Step=106 Dead=0] OldDisc=3 NewDisc=0 DeadHand=[6] DeadEquip=[23] DeadJudge=[] NewSettle=[2] DiffIds=[6,23,2] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #5 Seed=13064056694790406432 Step=162 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=13064056694790406432 Step=163 Dead=0] OldDisc=6 NewDisc=2 DeadHand=[19] DeadEquip=[24,23] DeadJudge=[] NewSettle=[6] DiffIds=[19,24,23,6] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #6 Seed=11400714819309884746 Step=280 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=11400714819309884746 Step=281 Dead=0] OldDisc=18 NewDisc=15 DeadHand=[22] DeadEquip=[23] DeadJudge=[] NewSettle=[1] DiffIds=[22,23,1] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #7 Seed=4354685564954464629 Step=392 Dying=1 Asked=0 Action=Pass] OldHp=3/0 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=4354685564954464629 Step=393 Dead=1] OldDisc=18 NewDisc=16 DeadHand=[17] DeadEquip=[] DeadJudge=[] NewSettle=[2] DiffIds=[17,2] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #8 Seed=15755400384243981664 Step=904 Dying=1 Asked=0 Action=Pass] OldHp=3/0 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=15755400384243981664 Step=905 Dead=1] OldDisc=14 NewDisc=10 DeadHand=[1] DeadEquip=[24,23] DeadJudge=[] NewSettle=[5] DiffIds=[1,24,23,5] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #9 Seed=8709371129856055563 Step=128 Dying=1 Asked=0 Action=Pass] OldHp=3/0 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=8709371129856055563 Step=129 Dead=1] OldDisc=11 NewDisc=9 DeadHand=[19] DeadEquip=[] DeadJudge=[] NewSettle=[2] DiffIds=[19,2] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #10 Seed=1663341875500762422 Step=500 Dying=1 Asked=0 Action=Pass] OldHp=3/0 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=1663341875500762422 Step=501 Dead=1] OldDisc=7 NewDisc=4 DeadHand=[22] DeadEquip=[24] DeadJudge=[] NewSettle=[3] DiffIds=[22,24,3] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #11 Seed=13064056694790406433 Step=548 Dying=0 Asked=1 Action=Pass] OldHp=0/1 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=13064056694790406433 Step=549 Dead=0] OldDisc=9 NewDisc=6 DeadHand=[20] DeadEquip=[23] DeadJudge=[] NewSettle=[4] DiffIds=[20,23,4] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #12 Seed=6018027440410742220 Step=128 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=6018027440410742220 Step=129 Dead=0] OldDisc=7 NewDisc=5 DeadHand=[20] DeadEquip=[] DeadJudge=[] NewSettle=[4] DiffIds=[20,4] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #13 Seed=17418742259765398007 Step=134 Dying=0 Asked=1 Action=Pass] OldHp=0/4 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=17418742259765398007 Step=135 Dead=0] OldDisc=12 NewDisc=9 DeadHand=[1] DeadEquip=[24] DeadJudge=[] NewSettle=[3] DiffIds=[1,24,3] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #14 Seed=10372713005345109474 Step=500 Dying=1 Asked=0 Action=Pass] OldHp=2/0 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=10372713005345109474 Step=501 Dead=1] OldDisc=8 NewDisc=5 DeadHand=[21] DeadEquip=[23] DeadJudge=[] NewSettle=[2] DiffIds=[21,23,2] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[EnemyRescue #15 Seed=3326683750990737805 Step=247 Dying=1 Asked=0 Action=Pass] OldHp=3/0 NewOutcome=0 Rule=B2(仅同阵营救援,新核跳过敌方求药)",
+        "[TermDiff Seed=3326683750990737805 Step=248 Dead=1] OldDisc=3 NewDisc=0 DeadHand=[6] DeadEquip=[23] DeadJudge=[] NewSettle=[1] DiffIds=[6,23,1] OldAliveJudge=[] NewAliveJudge=[] Rule=B83(终局冻结L11=0,旧核清区+回收结算杀)",
+        "[SeededTurns-30] Completed=30 Attack=759 Dodge=564 Nullify=522 Equip=60 Intent=759 Discard=450 EnemyRescue=15 TerminalDiff=15"
+      ]
+    },
+    "HeroKill.M6.Pair.Strike": {
+      "state": "Success",
+      "duration": 0.016668099910020828,
+      "messages": [
+        "闪=0 出牌前：血量4/4，手牌2/1，摸堆1，弃堆0，结算0，等待席-1",
+        "闪=0 待闪：血量4/4，手牌1/1，摸堆1，弃堆0，结算1，等待席1",
+        "闪=0 收尾：血量4/3，手牌1/1，摸堆1，弃堆1，结算0，等待席-1",
+        "闪=1 出牌前：血量4/4，手牌2/1，摸堆1，弃堆0，结算0，等待席-1",
+        "闪=1 待闪：血量4/4，手牌1/1，摸堆1，弃堆0，结算1，等待席1",
+        "闪=1 收尾：血量4/4，手牌1/0，摸堆1，弃堆2，结算0，等待席-1"
+      ]
+    },
+    "HeroKill.M6.Scale.HundredThousandConservationZeroUObject": {
+      "state": "Success",
+      "duration": 2.6046788692474365,
+      "messages": [
+        "[M6 100k Production Conservation] MoveSeqDelta=100000, M11(Draw)=33350, M08(Discard)=33350, M02(BatchCommit)=33350, TotalCards=20, UObjectDelta=0"
+      ]
+    },
+    "HeroKill.M6.Scale.HundredThousandProbabilityFiveSigma": {
+      "state": "Success",
+      "duration": 0.800297200679779,
+      "messages": [
+        "[M6 100k 5-Sigma] Trials=100000, BaseBp=3500, Hits=35153, Range=[34246, 35754], UObjectDelta=0"
+      ]
+    },
+    "HeroKill.S08.Conservation.HundredThousandZeroUObject": {
+      "state": "Success",
+      "duration": 0.14594849944114685,
+      "messages": []
+    },
+    "HeroKill.S19B.Fuzz.RandomActionsInvariant": {
+      "state": "Success",
+      "duration": 1.5284184217453003,
+      "messages": [
+        "[Orig69-PCG199] Normal=29 Trunc=1(A=0,B=1) Budget=0 Fault=0 | Rng(Driver=11265, Shuffle=1889, Skill=0, AI=0) | Probes(Legal=5338, Stale=243, WrongSeat=1962, WrongEnd=1762, PendingPlay=150, PostOut=29, NonTopRestore=325) | Hits(Equip=74, Rem=32, Death=24, Skip=31, Judge=112, Recov=65, Nested=1096)",
+        "[MultiSeat-30] Normal=30 Trunc=0(A=0,B=0) Budget=0 Fault=0 | Probes(Legal=2946, Stale=756, WrongSeat=756, WrongEnd=890, PendingPlay=188, PostOut=30) | Hits(Death=39, Skip=25, Multi=35, Nested=508, Empty=21, Judge=210, Recov=64)"
+      ]
+    }
+  }
+}

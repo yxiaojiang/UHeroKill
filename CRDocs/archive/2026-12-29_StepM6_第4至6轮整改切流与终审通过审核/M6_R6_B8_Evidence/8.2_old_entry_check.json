@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-12-29T16:48:10+08:00",
+  "old_core_64_count": 64,
+  "iso_pair_probes": [
+    "Source/HeroKillTests/Private/HeroKillM6PairDiffProbe.cpp",
+    "Source/HeroKillTests/Private/HeroKillM6PairExtProbe.cpp",
+    "Source/HeroKillTests/Private/HeroKillM6PairProbe.cpp"
+  ],
+  "iso_build_cs_diff": "bUseUnity = false;",
+  "hero_kill_module_shell_old_deps": 0,
+  "hero_kill_data_old_deps": 0,
+  "main_core_old_header_includes": 0
+}

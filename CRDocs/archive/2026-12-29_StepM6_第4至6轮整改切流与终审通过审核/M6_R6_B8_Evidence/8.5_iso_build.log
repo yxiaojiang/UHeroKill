@@ -1,0 +1,81 @@
+START=2026-12-29T16:49:56+08:00
+END=2026-12-29T16:51:20+08:00
+EXIT=0
+
+[编译] UE 版本：5.4.3（注册表 HKCU\Software\Epic Games\Unreal Engine\Builds\{EE0914CA-4ABD-7312-EF97-09983D199F71}）
+
+[编译] UE 路径：D:\Ga\UEEngine\UnrealEngine-5.4.3-release
+
+[编译] 工程文件：D:\TEmp\HeroKill_M6R5_20261227_105803\HeroKill.uproject
+
+[编译] 目标：HeroKillEditor Win64 Development
+
+Using bundled DotNet SDK version: 6.0.302
+
+Running UnrealBuildTool: dotnet "..\..\Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll" HeroKillEditor Win64 Development -Project=D:\TEmp\HeroKill_M6R5_20261227_105803\HeroKill.uproject -WaitMutex -UTF8Output
+
+Log file: D:\Ga\UEEngine\UnrealEngine-5.4.3-release\Engine\Programs\UnrealBuildTool\Log.txt
+
+Invalidating makefile for HeroKillEditor (source file removed)
+
+Building HeroKillEditor...
+
+Using Visual Studio 2022 14.38.33145 toolchain (C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.38.33130) and Windows 10.0.19041.0 SDK (C:\Program Files (x86)\Windows Kits\10).
+
+Determining max actions to execute in parallel (6 physical cores, 12 logical cores)
+
+  Executing up to 6 processes, one per physical core
+
+  Requested 1.5 GB memory per action, 4.75 GB available: limiting max parallel actions to 3
+
+Using Parallel executor to run 17 action(s)
+
+------ Building 17 action(s) started ------
+
+[1/17] Compile [x64] Module.HeroKillCore.2.cpp
+
+[2/17] Compile [x64] Module.HeroKillCore.3.cpp
+
+[3/17] Compile [x64] Module.HeroKillCore.4.cpp
+
+[4/17] Compile [x64] Module.HeroKillCore.1.cpp
+
+[5/17] Link [x64] UnrealEditor-HeroKillCore.lib
+
+   Creating library D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillCore\UnrealEditor-HeroKillCore.lib and object D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillCore\UnrealEditor-HeroKillCore.exp
+
+[6/17] Link [x64] UnrealEditor-HeroKillCore.dll
+
+   Creating library D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillCore\UnrealEditor-HeroKillCore.sup.lib and object D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillCore\UnrealEditor-HeroKillCore.sup.exp
+
+[7/17] Compile [x64] Module.HeroKillTests.2.cpp
+
+[8/17] Compile [x64] Module.HeroKillTests.1.cpp
+
+[9/17] Compile [x64] Module.HeroKillTests.4.cpp
+
+[10/17] Compile [x64] Module.HeroKillTests.3.cpp
+
+[11/17] Compile [x64] Module.HeroKillTests.5.cpp
+
+[12/17] Compile [x64] Module.HeroKillTests.7.cpp
+
+[13/17] Compile [x64] Module.HeroKillTests.6.cpp
+
+[14/17] Compile [x64] Module.HeroKillTests.8.cpp
+
+[15/17] Link [x64] UnrealEditor-HeroKillTests.lib
+
+   Creating library D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillTests\UnrealEditor-HeroKillTests.lib and object D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillTests\UnrealEditor-HeroKillTests.exp
+
+[16/17] Link [x64] UnrealEditor-HeroKillTests.dll
+
+   Creating library D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillTests\UnrealEditor-HeroKillTests.sup.lib and object D:\TEmp\HeroKill_M6R5_20261227_105803\Intermediate\Build\Win64\x64\UnrealEditor\Development\HeroKillTests\UnrealEditor-HeroKillTests.sup.exp
+
+[17/17] WriteMetadata HeroKillEditor.target
+
+Total time in Parallel executor: 75.21 seconds
+
+Total execution time: 83.86 seconds
+
+[编译] Build.bat 退出码：0

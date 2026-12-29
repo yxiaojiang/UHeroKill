@@ -1,0 +1,1876 @@
+{
+  "timestamp": "2026-12-29T16:47:52+08:00",
+  "branch": "codex/architecture-eval",
+  "head_commit": "65ea80176067e9178816b4d030b662f9aa0d6dca",
+  "baseline_commit": "21ded6f",
+  "total_scope_files": 297,
+  "source_files_count": 278,
+  "untracked_in_scope_count": 4,
+  "untracked_other_source": [],
+  "aggregate_scope_sha256": "16794eb4c918042c7fc69f413a1cac4f74cc384580b71d97e322679b16e51d9a",
+  "aggregate_source_sha256": "ef84fb9d00202ea24170c801d16f87f2f3d772fdaae142a5243e6b8a0e6f4434",
+  "counts_by_root": {
+    "HeroKill.uproject": 1,
+    "Source": 278,
+    "Content/GameData": 7,
+    "Config": 3,
+    "Tools/Scripts": 8
+  },
+  "non_source_iso_diff": {
+    "only_main": [],
+    "only_iso": [],
+    "sha256_mismatch": []
+  },
+  "toolchain": {
+    "ue_root": "D:\\Ga\\UEEngine\\UnrealEngine-5.4.3-release",
+    "ue_build_version": {
+      "MajorVersion": 5,
+      "MinorVersion": 4,
+      "PatchVersion": 3,
+      "Changelist": 0,
+      "CompatibleChangelist": 33043543,
+      "IsLicenseeVersion": 0,
+      "IsPromotedBuild": 0,
+      "BranchName": "UE5"
+    },
+    "msvc_versions": [
+      "14.36.32532",
+      "14.38.33130",
+      "14.44.35207"
+    ],
+    "windows_sdk_versions": [
+      "10.0.10240.0",
+      "10.0.19041.0",
+      "10.0.26100.0"
+    ],
+    "python": "Python 3.13.14",
+    "git": "git version 2.54.0.windows.1",
+    "build_params": "HeroKillEditor Win64 Development (BuildEditor.bat -> Ue5Tool.py build)",
+    "test_params": "RunHeadlessTests.bat (UnrealEditor-Cmd.exe -NullRHI -NoSound -Unattended -NoSplash StartsWith:HeroKill)"
+  },
+  "git_status_short": [
+    " M CRDocs/IMPLEMENTATION.md",
+    " M CRDocs/REVIEW.md",
+    " M CRDocs/STATUS.md",
+    " M Source/HeroKillCore/Private/Kernel/HKAtomicCatalog.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowDiagnostics.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowKernel.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowStartup.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowTestSupport.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowTurns.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKBattleFlowWindowStep.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKLoadoutFlow.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKProbabilityRuntime.cpp",
+    " M Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp",
+    " M Source/HeroKillCore/Public/Kernel/HKBattleFlowKernel.h",
+    " M Source/HeroKillCore/Public/Kernel/HKProbabilityRuntime.h",
+    " M Source/HeroKillCore/Public/Kernel/HKWindowScheduler.h",
+    " M Source/HeroKillTests/Private/HeroKillM6PersistenceAndUnifiedTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS14ZoneTrickTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS19BDispatcherTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS19BFuzzTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS22CoverageTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS25CrossSourceAndSwapTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28AReviewR3Test.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BPaymentResponseTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BReviewFixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BRound2FixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BRound3FixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BRound4FixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BRound5FixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28BRound7FixesTest.cpp",
+    " M Source/HeroKillTests/Private/HeroKillS28C05ControlledNestingB_Test.cpp",
+    "?? Source/HeroKillCore/Private/Kernel/HKBattleFlowAuditRecords.cpp",
+    "?? Source/HeroKillTests/Private/HeroKillM6Batch7AuditTest.cpp",
+    "?? Source/HeroKillTests/Private/HeroKillS19BFuzzSupport.h",
+    "?? Source/HeroKillTests/Private/HeroKillS28AR2DeathOverlapTest.cpp"
+  ],
+  "files": [
+    {
+      "path": "Config/DefaultEngine.ini",
+      "size": 469,
+      "sha256": "dc7b5493eebb3706649f2aa49650715d62bd0a60a4bb51eb5198a0f044260ca9",
+      "untracked": false
+    },
+    {
+      "path": "Config/DefaultGame.ini",
+      "size": 390,
+      "sha256": "57a6e2062b1d8dc10fa90cad5bdec7a98e7a2e8dd2b5b043ef32f24be2d86af2",
+      "untracked": false
+    },
+    {
+      "path": "Config/DefaultInput.ini",
+      "size": 9016,
+      "sha256": "640a118bbb5f7744e4f214a3deda7abb70492fbbd486f32e4cfde73f829b5c53",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Cards/demo_cards.json",
+      "size": 4998,
+      "sha256": "2160cb018e599a50a055316955c0a663345c11bf70e4cb2370b61010b5c174d2",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Decks/demo_deck.json",
+      "size": 1366,
+      "sha256": "24bb561cb550847f84d4359a3a43de43f59cb1152fc9fe2d0562f81dacd56196",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Heroes/demo_heroes.json",
+      "size": 562,
+      "sha256": "0deb202bd0a2212a6da02d521e9b4a7000482accf3eabacf36528f9cb8d5fd74",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Rules/demo_rules.json",
+      "size": 3242,
+      "sha256": "05700865c7bd0b218a49f07fdcf7645c345137b64a1dfa20cd32ea67da257a73",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Seals/Main/demo_main_seals.json",
+      "size": 1148,
+      "sha256": "dfdf497cafe0e8899fad7b6059203b4bf1cbc7046e7d81be06986d55c522a8f5",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Seals/Support/demo_support_seals.json",
+      "size": 4178,
+      "sha256": "77a4f399d60977eacc7ffb466ab13dd0ff515c9c1d989e677a9549f388af8bcd",
+      "untracked": false
+    },
+    {
+      "path": "Content/GameData/Skills/demo_skills.json",
+      "size": 2566,
+      "sha256": "3c985dd907c33f548b88d7d1577792fcc261580f4945270240fa26a8ad90107d",
+      "untracked": false
+    },
+    {
+      "path": "HeroKill.uproject",
+      "size": 674,
+      "sha256": "d5b7d1aa5e8560e3bfe1099a934947503056f8147fdea01f809118ee5d8a7e51",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKill.Target.cs",
+      "size": 1055,
+      "sha256": "dc3a935c981e70f26be1c0c293e80a60852652792195a03229dc71421d41e226",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKill/HeroKill.Build.cs",
+      "size": 811,
+      "sha256": "423b9f6369eb5dfc5753b780e9c564518af0b654ece33ef614271af1b8a592be",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKill/Private/HeroKillModule.cpp",
+      "size": 635,
+      "sha256": "480eec05e6e6920efe8974d5f0b1f24e9ad75d5cfc98bc33344c2eedaac21882",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKill/Public/HeroKillModule.h",
+      "size": 772,
+      "sha256": "f0b43b457ab46a288f64465500fea6683cd9e218858f0a73af4de6f8d0f33234",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/HeroKillCore.Build.cs",
+      "size": 921,
+      "sha256": "e453c61f53499afccc2c727815b9fc480b6c5aa96b7e16fa0f1b0269fbb84734",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Cards/HeroKillCardAttributes.cpp",
+      "size": 4838,
+      "sha256": "dadd1c6678bd2941754fd68009a91bee390fd049f0dd66aad048882b5584a7c2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Cards/HeroKillCardDefinition.cpp",
+      "size": 4533,
+      "sha256": "3704ba8bc5cdf4ed4d12182675a0be6905514f1ec091bf9c3aa667d69ecbc7f1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Cards/HeroKillRuntimeCards.cpp",
+      "size": 7677,
+      "sha256": "05aabca296ecedff0ee15cc29e910c1fc3a063f44ffd92b72162057edc865449",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp",
+      "size": 23963,
+      "sha256": "c5a1ef53506a1292c935c850a7fc6108236845839ce597310123ea3d772ac1c6",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Decks/HeroKillDeckDefinition.cpp",
+      "size": 2931,
+      "sha256": "b66fcf93945de7e784f14fe01f8f200a155af913a0a1d0eb64fac0b2bec8e759",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Decks/HeroKillDrawRecycle.cpp",
+      "size": 9287,
+      "sha256": "f24aaa13d6d1d7a9f91eb5080a6e0114acb94f8a4833ead040311d67b4e23c1b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/HeroKillCoreHealth.cpp",
+      "size": 946,
+      "sha256": "da8b07e719b3703709ee3a6815844ce560367b51b588222d1de89aed3aeaea8b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/HeroKillCoreModule.cpp",
+      "size": 753,
+      "sha256": "e1335d7e3196ede29cf9a5f96bc94c7a8516dac30d3bcf79314585dcd998999f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Heroes/HeroKillHeroDefinition.cpp",
+      "size": 2824,
+      "sha256": "47348d742c8fb192d8454bc2ca36a459828338a5d04512f8846b681792652680",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKActiveSkillFlow.cpp",
+      "size": 20014,
+      "sha256": "c2cd763b2eb0bcd8dd4a05c83ef9ff38c6bc779554e3aa24278c5bbc18da1b2b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKAtomicCatalog.cpp",
+      "size": 39414,
+      "sha256": "530bcf39cbfdbf5cd9c34c31bcc7bee7cbc88a4073d223484c0676ad7a46654d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKAtomicEventModel.cpp",
+      "size": 16917,
+      "sha256": "672e75769fbfd6c8702dd7113676622b846dfcdc947ef4cd6dc1d9b1b5ffb1de",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowAuditRecords.cpp",
+      "size": 10072,
+      "sha256": "c5fbf32f7c67f9205b3ba6bec1435b6db98f81333667da2b39443229c6c65083",
+      "untracked": true
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowAuth.cpp",
+      "size": 19820,
+      "sha256": "6d961492dc73fe343f05462846045e5cfa17a5105352db2d142db28f7925e7b0",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp",
+      "size": 15006,
+      "sha256": "fb3797dcb5b22d2c1750eb15a99bc5ecb9db193f3da39f7bc520092bbcce515d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowCombatProb.cpp",
+      "size": 22245,
+      "sha256": "ea77ff4425ed75b90bb6640a669077b3dabf22889d62ea1ce3a4e4a9ad49e0ca",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowDiagnostics.cpp",
+      "size": 27288,
+      "sha256": "83d9ca48e99ce61094bd1140660866905a1897c8025c6fa0d3f4e860753e3858",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowKernel.cpp",
+      "size": 31193,
+      "sha256": "72291cf8651c3e2e13477be28f94b4394b6526c393207a8c11c6702290391acb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowQuotaAndModifiers.cpp",
+      "size": 15808,
+      "sha256": "05e5c81f87f02f1256f7830fbe73b3e0ac1e55e8d1e23cde2285280949ac7bd1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowSealsAndProb.cpp",
+      "size": 13882,
+      "sha256": "9e2943a7c7213119397a632e472bca14a70fd87f33ce3e9e60e6916c243c10be",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowStartup.cpp",
+      "size": 17912,
+      "sha256": "b3eb4ce9f7828c455c2dd1f105fc903d22082cfceb434939acd8543adbe3aaf8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowTestSupport.cpp",
+      "size": 15063,
+      "sha256": "7505d894a53fefef9b7529dc2cb9c15325d783e6f8a403ed972011e6e83abae4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowTurns.cpp",
+      "size": 26853,
+      "sha256": "34cfd34ca0d5f9326a1af9955d70f831a3109ee76d277e33a3e47bc5e8f1176a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowWindowStep.cpp",
+      "size": 20606,
+      "sha256": "917a9b77b946c5825e894ab36c2400a68da9d868314838fcd0e3bad2fd0d6740",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp",
+      "size": 21990,
+      "sha256": "fe1d6a2914ca7c52ec9a6ff72e4050eedb3db0db301bc972328e561c507052b3",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKCardMoveWriteInternal.h",
+      "size": 860,
+      "sha256": "eb64daf95237ca10e82136a3aab83c722ad1f8bec936f20023c21a7cf2f9e3e2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKCardMoveWritePoint.cpp",
+      "size": 26710,
+      "sha256": "b4ef9bf8bbdd1fc6c2a000161f157e84f5f895beaf98e4ef015803060d492702",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKCardMoveWriteSupport.cpp",
+      "size": 10159,
+      "sha256": "a455ccfac287fbd2741929f889a7dcade82f5ddfa07e1ed7ea8d5fd0a08b6a47",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKCombatKernel.cpp",
+      "size": 22711,
+      "sha256": "9fdb3d07e5aeb81619765edfba4318b7fb0ec6039a990f37253c8f92ecb015c5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKControlledNestingFrames.cpp",
+      "size": 19466,
+      "sha256": "c17ebc00b8c2e83aa11696659cf51afe850b9fbb005e48d1d00983116ff3b84f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKControlledNestingKernel.cpp",
+      "size": 25008,
+      "sha256": "60ae7075466c4a2f9d10f676d0ef5dc7d8c5acda6f4b35e0422e0eeca373c1e8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKControlledNestingRouter.cpp",
+      "size": 21287,
+      "sha256": "badbc315dc834fff3bf534bbaf5636a098bfbfa55dc5c29f5dddb612a088b75d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKDamageResolve.cpp",
+      "size": 21257,
+      "sha256": "d0726b481147c3276db159de90faf2180243447e6041200bde953fa5cc76e4a5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKDecisionPolicy.cpp",
+      "size": 6215,
+      "sha256": "0bc5d3856145d8a9c7f6384afaac3e14b13b8dae604394c5891d17ec7b871d3e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp",
+      "size": 29676,
+      "sha256": "e2291caed8a18133d3450782e85d353254c73c952c9a97ea7d98aa46d554fe00",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKDyingDeathFlow.cpp",
+      "size": 26674,
+      "sha256": "d23b141411d5c2009c25fa99c6d30a2dc325d827cea3fdf0d4ac74a8bf5247cd",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKEffectiveSuit.cpp",
+      "size": 1694,
+      "sha256": "a4ca1de786edca9a183f10b58a4d19ec240d450a5f60ea8b78074e72a5bfae92",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKFrameAdvance.h",
+      "size": 3640,
+      "sha256": "b4309115c03f7ed7e2be1d00cb6bf5ad6086ba2fe171edd6e5520c879a79f94c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKJudgmentDecision.cpp",
+      "size": 9310,
+      "sha256": "ebae22c3987fdee9ecececbbf6fd62e38835f797ce2efc2d9ccb0cf95c17eb1e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKJudgmentFlow.cpp",
+      "size": 30281,
+      "sha256": "aadb7da03860236c4f0ba75dfab9b1804f4cdd42d4354d25f7db778f12524e05",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKKernelFrames.cpp",
+      "size": 19617,
+      "sha256": "5f559128299a2ee8bedf4d3a0e6a4c2611ba7244a0a80842de50e5840763f6a1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKKernelStatePools.cpp",
+      "size": 12999,
+      "sha256": "4832b6733894462d756aa5e085a44831927e13b378a4fd6b28e961615aa102d4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKKernelVitalityAndExitFrames.cpp",
+      "size": 13543,
+      "sha256": "44affad74b738a6909635f2a296e8968aa03b3b2bc5599419d0b8997a4252233",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKKernelWritePoints.cpp",
+      "size": 25359,
+      "sha256": "a14b1117d0eed6b1c7f9374d9f91afe05677e86af3755655628e615e62978c32",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKLoadoutAssembly.cpp",
+      "size": 19068,
+      "sha256": "65dd2991431a69f7b1f247a3fb29c143e395644ce58bea1cd1fa8864ba172362",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKLoadoutEvaluation.cpp",
+      "size": 23546,
+      "sha256": "120fd376cc5eef9ea31e49387377065ece2943e82c93ac56722d596e7ae6c29e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKLoadoutFlow.cpp",
+      "size": 29875,
+      "sha256": "a57fd5c6aa90aa60316b58382ee4a7ba295e7c886b0ce2c67cb02ca8eb3f73e5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKLoadoutRoles.cpp",
+      "size": 6311,
+      "sha256": "c0038349fdd4cf683e30c1ed2e18c9335b51209e9969088229f1eabb3ffa11cd",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKNullifyFlow.cpp",
+      "size": 10148,
+      "sha256": "96c03d778d24d44aa1dc9712d09e2816fcdfcd90b88eaad0d1537f124f3d93bd",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKPrecheckService.cpp",
+      "size": 11901,
+      "sha256": "630ee2f1a33c3ba88efc5eb26374fc2f782c3282cd95a271c886a2b71522e4ea",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKProbabilityRuntime.cpp",
+      "size": 15272,
+      "sha256": "80a34003e0b70891cf5be27751b0b3df27aff7e65633d55ea39775209c7339ce",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKSealLinkage.cpp",
+      "size": 17782,
+      "sha256": "c392828b63732c667244adc90ff1ab6846c7e2cf8079810c8e07891b229b1ae5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKSourceRegistry.cpp",
+      "size": 15208,
+      "sha256": "6eefcbf0f920db0bec17061503a2f6c12e82ece5f3c6bc4dbea0b1367fcf4e2d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKSourceRegistryQuery.cpp",
+      "size": 12956,
+      "sha256": "eb3f5814b5c95e4922073c54ea7c7b6d709a1929456409a761dbadce76728c3e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKSpecialInteractionDecision.cpp",
+      "size": 3424,
+      "sha256": "9cb65f8b4223f08f6b4c7a23b0b8ff6025043fed3d1c3e0fa46509da3f191a29",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp",
+      "size": 31963,
+      "sha256": "d6467b4ffc868ce2a35e55788e00ea714a5454991de8583b109e99929d744b88",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKStrikeFlow.cpp",
+      "size": 28526,
+      "sha256": "3a952b442186051eb59ea70551805f25bae93ca3469ca58df75ff5bd6d4c1bb3",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKStrikeResolve.cpp",
+      "size": 32699,
+      "sha256": "a4e3d6b6bf5da3303959d9ad8906a3f8a1e6d48d37d18dcdc16edb2be2351dcf",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp",
+      "size": 29692,
+      "sha256": "f7b9443272c69e05fa83a23340a5c57fd0ae123da7cb920db28793d586ffb9ee",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp",
+      "size": 31529,
+      "sha256": "9a940dd04c3a528a5e08021c9c7714043ad3b156d00f085710098ddfeda16b92",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKTurnPhaseFrames.cpp",
+      "size": 21920,
+      "sha256": "d2b07cfa569420e67c1b6e7827a2ab378e8a9d8b2616c1be49e6642ee95a5bd7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKTurnPhaseKernel.cpp",
+      "size": 22009,
+      "sha256": "dc29c1e2021454adb405c2c987c0e527c107cedc14ed528781791871337197b4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKTurnPhaseResume.cpp",
+      "size": 14289,
+      "sha256": "63501f162a7842a52e80bb19421763d088304ee9d5ff167208389a7416023d15",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKTurnPhaseWindows.cpp",
+      "size": 23952,
+      "sha256": "c16165f4752804c0dbcea9461cbcf2e3c305dbe8727ab8db9fab85b35416a836",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKVitalityFlow.cpp",
+      "size": 18195,
+      "sha256": "afb5e04a79fec2db074784aa2626ad67eefc167b9a1674e11f79f01afdb49345",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKWindowListenerExecution.cpp",
+      "size": 15541,
+      "sha256": "8d5ffcd7724635359cd3f22a31a468c1411667460c2bd6b0f8f1c14698105a7b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Kernel/HKWindowScheduler.cpp",
+      "size": 13226,
+      "sha256": "528cf0022b3729474206cbfd879f136000571889c43fba2d85dd2a499876020c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Players/HeroKillPlayerState.cpp",
+      "size": 2388,
+      "sha256": "eefe5adba644b4fbef1b1c5425ef591cf612d23eaed03f3b9727c0c16cc3c8ae",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Probability/HeroKillBattleRng.cpp",
+      "size": 1884,
+      "sha256": "d5b7b41eee3c511c930c10a96e3d4e7126c75bfffd81650f13297974b26ceea2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Probability/HeroKillFunnel.cpp",
+      "size": 3444,
+      "sha256": "0bdccb5b25d2c6a68fd6581274bea85308cf98f220eecb794d9fec55069e0e3c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Probability/HeroKillPcg32.cpp",
+      "size": 3172,
+      "sha256": "4ebbbc55d77edbd0a80433f78d1a978801cdf6bb99dc7e65fa245efb508fd516",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Probability/HeroKillPermyriad.cpp",
+      "size": 3776,
+      "sha256": "9dc6efffb4abd92911aa6049c7b60b3aa410c43d3fa28f10420a624a9cfbec73",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Probability/HeroKillProbPipeline.cpp",
+      "size": 8074,
+      "sha256": "65126b8521753654fddfdc755dabae70d487ef17160183f92ee913f314f2b7f2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Rules/HeroKillCombatRules.cpp",
+      "size": 1868,
+      "sha256": "8a0f9c93cb31c8c28cc3c3f25b5d2cd2a91c12bcabb4071d27014a522958c2f7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Seals/HeroKillSealDefinition.cpp",
+      "size": 3645,
+      "sha256": "33a7db3a91a9ef3e5418539c276719f66388ee6073b23f3e126d913b1d5df4a7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Seals/HeroKillSingleHeroLoadout.cpp",
+      "size": 17129,
+      "sha256": "446f52287fa5b87644590f491ad9039186234817cbb54bb2bdd0c6e33f497892",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillCapabilityQuery.cpp",
+      "size": 3948,
+      "sha256": "43756d1af57faf32743f0d0c610a9bc4a198260c8acda5c45c552e88d229dac5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Cards/HeroKillCardAttributes.h",
+      "size": 7266,
+      "sha256": "dd6ab8981f3f42e3c9f1f78a28b93c5bce417b890ee8ad08c4870a795054489f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Cards/HeroKillCardDefinition.h",
+      "size": 5656,
+      "sha256": "28ec755dfd40a6d2fb47e29584e4df6eb23f4b21cb412338bce61fc0b6294889",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Cards/HeroKillRuntimeCards.h",
+      "size": 8642,
+      "sha256": "347b919e76a6b5172ddf68e4f594349c94c8555783cd62cb6af2fccb49ca1fcf",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Decks/HeroKillCardZoneManager.h",
+      "size": 20040,
+      "sha256": "b6114c85513361e575ac94a1ac6b6df126a672f5033cfa4e15d028376c6a1749",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Decks/HeroKillDeckDefinition.h",
+      "size": 2976,
+      "sha256": "05706f96e9b941dd9eb8006eb96b3d6f6a2fca294c0b7130e909d70f3aa66ccb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/HeroKillCoreHealth.h",
+      "size": 1429,
+      "sha256": "188d7f1332327384c6e2173d28443bbe4cce4342f7601dae52f34bc5549a7ac3",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/HeroKillCoreModule.h",
+      "size": 1194,
+      "sha256": "8836c936ff167f5d7ca31d3ff54204917e222a38cd342aba5e91c1e7e4d3339a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Heroes/HeroKillHeroDefinition.h",
+      "size": 2690,
+      "sha256": "700336b2f3c7e1ece2a4e177ee9ef33fa1e4f86dbb22a66816c8e21c29ba096c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKAtomicCatalog.h",
+      "size": 6211,
+      "sha256": "12ccd599ec73591a8749bfd3e17f4928bbee9d7403339121396371c1909ffe9c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKAtomicEventModel.h",
+      "size": 9977,
+      "sha256": "d2ddf82d14823554edda07952ffe1de0005f4dd561a3e597a58c51ab7157e112",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKBattleFlowContexts.h",
+      "size": 15903,
+      "sha256": "118b1b004a1213ea2ba3e7f3dbcfaa98dda57e9053117e566251e31cf344f494",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKBattleFlowKernel.h",
+      "size": 57571,
+      "sha256": "636def92dee0f559214016227500eb013128989c5717b250969fe548629b0a3e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKBattleFlowTypes.h",
+      "size": 28654,
+      "sha256": "7dee2dab102684b8257e6ac582c4512c6ab991344f73f1a12261012ded70ea15",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKCardMoveWritePoint.h",
+      "size": 7618,
+      "sha256": "f35c7b7828fe46739f6fd64dd847e7631ff2257caedb8847152f0a7fd566b8a3",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKCombatKernel.h",
+      "size": 13316,
+      "sha256": "94104e84e7c524c223179db57ed5a4f91a23a9d99a83182a259e6992bc32a9e3",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKControlledNestingKernel.h",
+      "size": 13190,
+      "sha256": "1012e562f5bbfcd72d075257893d02c2c76640b1a058e6e7e2639f8069fe1a95",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKEffectiveSuit.h",
+      "size": 2227,
+      "sha256": "b5c3646d3679a4c021ccfd54a5b16555d56a760669b4c5c11744951d49c9af6c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKEventFrame.h",
+      "size": 9564,
+      "sha256": "dc6409623e3c936d898f67471c8290712c7c1822aa456b19f2b0e3ab087d0589",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKFramePool.h",
+      "size": 4255,
+      "sha256": "871ff6462aff42ed7cb8d4fae9c1adc341c9bd144a799b900f5c9e3dee3b2a26",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKLoadoutAssembly.h",
+      "size": 10795,
+      "sha256": "1ab7305fb19a06b58cd2b5369cd386c181c30f374fe4df57e88160d0f857c6cb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKPilotRules.h",
+      "size": 5307,
+      "sha256": "9a0d86265bf282e4364087b2efb6a26db4cfa62d246beebe24ab451f33a63b07",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKPrecheckService.h",
+      "size": 5428,
+      "sha256": "816c5bc500cd82dc588b2f200f010339c7e1f356a2cb6beb87e1364583d03f8c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKProbabilityRuntime.h",
+      "size": 9403,
+      "sha256": "c7919162a9eaeb1c37dec97019acdebe240ad14bea760110a9f43df80a28caa1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKSealLinkage.h",
+      "size": 6503,
+      "sha256": "287a8d633d7b9489c4a5d7b6274a33e8a0591a40e3ec21b3c9875757baa4e96f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKSourceRegistry.h",
+      "size": 12686,
+      "sha256": "24b706d5e54ac6ffca1b88f3b6b5f7a1b7c952675f2b943a0669d103775033d7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKTurnPhaseKernel.h",
+      "size": 18183,
+      "sha256": "850db3984757c3d30d9f11ff0a36643002ebabca2ba2106e44f09562b895a702",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Kernel/HKWindowScheduler.h",
+      "size": 7054,
+      "sha256": "934021018150b5cdd8ad831df71097223d8dfa07f70d9cf01fead5ed6ba3c76f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Players/HeroKillPlayerState.h",
+      "size": 4648,
+      "sha256": "f1e12d2c604f585882d235fe1a65dafdecf3cb421e784d721beb27adde24358a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Probability/HeroKillBattleRng.h",
+      "size": 4140,
+      "sha256": "3e616310cef826092d9773034ce88c7f2c7adb15ab0db5fbcdf47779fe76b771",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Probability/HeroKillFunnel.h",
+      "size": 5432,
+      "sha256": "fd7ca986243920ac629587be2feec2d8f8e933a5586dbafd4da2587ffef7dbc0",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Probability/HeroKillPcg32.h",
+      "size": 5493,
+      "sha256": "97601b3d532f2077c35bab54783eaebdaf407f8a77d08d6424539400b7ce9b9c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Probability/HeroKillPermyriad.h",
+      "size": 4616,
+      "sha256": "6ab0abac8e8e8d06aca9bc03759b8247754310c79104ef253fbc1f8183d20946",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Probability/HeroKillProbPipeline.h",
+      "size": 4982,
+      "sha256": "63cfd7c7c8c980c097f9d14c8390f5586b08c9a062394c268214d2c08f2c1da2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Rules/HeroKillCombatRules.h",
+      "size": 3086,
+      "sha256": "7fde2f1b62f8ef19ad23621355bcdfde9af3545b300b2e3056da22fc7e68de56",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Seals/HeroKillSealDefinition.h",
+      "size": 7210,
+      "sha256": "00e90244fd29fb1145a6cc396db1104e573e67f151ce866ad40aa9d4b29b8a3c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Seals/HeroKillSealLoadout.h",
+      "size": 1145,
+      "sha256": "5e0b3a8d950831f387e60005a6dd6cc2168785070586b852332b693da771a4a4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Seals/HeroKillSingleHeroLoadout.h",
+      "size": 3212,
+      "sha256": "61ed67d1fd3c139982e27f2ba872d93d94fbd9ab8e0eb6eb695027d48a460183",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillCapabilityQuery.h",
+      "size": 3688,
+      "sha256": "e398a82987027727515e9dd52cb2034e1c3c9efb40bf7d4e3865f2fd8a6f6e0f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillDefinition.h",
+      "size": 6220,
+      "sha256": "d923c096d4b108fab085ce9c385a72e53664b7155f52d4c8c7c124ef0cfca955",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillCore/Public/Turns/HeroKillTurnPhase.h",
+      "size": 960,
+      "sha256": "24b0115caceb08bd6ee8d74558ac359d27510bf722b6878415ba7ca84b88b5fa",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/HeroKillData.Build.cs",
+      "size": 1051,
+      "sha256": "bc1e4a376c05b06bad61a91031b2599c0371febd4f0741bebc02bae0d1d1099d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/HeroKillDataModule.cpp",
+      "size": 435,
+      "sha256": "9f3e1e52847ac6362e67367ac559dcfc72476bd84c9ee65a10f89c5212980688",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillCardsJson.cpp",
+      "size": 9221,
+      "sha256": "540e5d6322ee13f9e8d8fe444652f2c54be72c1ddb3bcbcab189245ce2d7517f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillDecksJson.cpp",
+      "size": 6519,
+      "sha256": "4e6bd3dc26f695a839e7694fb40059d9127972637baa2044f6f429422ec6f360",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillGameDataLoader.cpp",
+      "size": 7788,
+      "sha256": "c37750038baf0ea65d3d992bde0b1ec4bea227136c76adb1a581448af5560134",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillGameDataPath.cpp",
+      "size": 3865,
+      "sha256": "a1718781c85f3a406dae046ea9acdc6aad9382d42c75186d9039a3ec64e78586",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillGameDataReader.cpp",
+      "size": 12138,
+      "sha256": "ba79f38b3c21d63b8d1fe55d94a9481ad9904bfe2536cfc2270dafd9b3017f46",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillGameDataReader.h",
+      "size": 5835,
+      "sha256": "e31f35081de310effdab638cb75faf745b507ef6d8d9cd0e7449c679fd50dfb1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillGameDataStore.cpp",
+      "size": 977,
+      "sha256": "1520f44dbe8ed949c3669bf9c17151376b9e39d86a44e59a60df22629b1be6d1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillHeroJson.cpp",
+      "size": 8642,
+      "sha256": "3b04c28232bb75227618f352125c08238b5da05760c56482e8db37480dd343d3",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillPermyriadJson.cpp",
+      "size": 3347,
+      "sha256": "0d49ca17fadf5628b6dc50c3744986fe7bb6bef7e00da63115209abf9ef9d667",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillProgressionJson.cpp",
+      "size": 30999,
+      "sha256": "fcf81dded83844e8e1a4ba45efba02b0f512e808888b526b53352c3cc9ce5e32",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillRulesJson.cpp",
+      "size": 3567,
+      "sha256": "6431c5289602d4fa8d5ad972af203433905b2cf2b40fbcd765af508901f3c4ff",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillSealJson.cpp",
+      "size": 26213,
+      "sha256": "123aa247d4e936bacac4f0ff0252338c1e712a9000628dc56a2d83803f048563",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/StaticData/HeroKillSkillJson.cpp",
+      "size": 17537,
+      "sha256": "81192aee8692fbec3570348620d56d53a8d9863d1575efe47a2bbd4655587b3c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillBattleSettlement.cpp",
+      "size": 35683,
+      "sha256": "f65d1f0185f392f79daf16da1f15342ce67df122808fe1ed0bd0d761cca5edac",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillLoadoutValidator.cpp",
+      "size": 2322,
+      "sha256": "72dc3735d8313448208acb94e99236118c0da20d3ddb6e5aa0a8d57f7234a5bf",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillProgressionService.cpp",
+      "size": 40701,
+      "sha256": "4374e9d03bcc102f91a2218cffd96d9047a2f391f1d54b5d5d29a5b2b4bf1ca1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageInternal.h",
+      "size": 9165,
+      "sha256": "579d38aa02149ef202093c0507be7afe83b485742d6fa6612025f8d9606d9004",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageLoadouts.cpp",
+      "size": 11329,
+      "sha256": "84b8a012bafa3fb27dcd015bbeb82936e7bd854a1e212a4ccd1c889f85340518",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageProgression.cpp",
+      "size": 13486,
+      "sha256": "1cbb368aedd90223ef5c902f47e9b6e5ae6b71fd8d08a6411f0716699f735316",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageReadOnlyVfs.cpp",
+      "size": 9926,
+      "sha256": "5c73b58fd785c004fd08d485a31dfe9d32b4e0748edc014fe2df8d2d9164ae68",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageRecovery.cpp",
+      "size": 38618,
+      "sha256": "113810996120572d09bc0c928cd45638319eac3cd1f7bb202a591e5111648f32",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageSchema.cpp",
+      "size": 15038,
+      "sha256": "74db24e488bfe9c40f734ac68001c97c937bea018cfb257869a238ab6dbf883c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Private/Storage/HeroKillStorageService.cpp",
+      "size": 32152,
+      "sha256": "6221eed2cf098314bd3cb4d618dc4b38e4f7604233a351954de81251db2b74b9",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/HeroKillDataModule.h",
+      "size": 684,
+      "sha256": "2084020956496441845c57567d1a6d5f6800beab37155e2acb3a02792a3770a0",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/StaticData/HeroKillGameDataLoader.h",
+      "size": 2634,
+      "sha256": "af261e8c0af454a3cefaa94426db0443188262bf40e867aee5128b2ff05b33ee",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/StaticData/HeroKillGameDataStore.h",
+      "size": 1910,
+      "sha256": "7e5c28b01d5d606debbba1e8405740cc050b10bdf9389861c54b2310b20dae26",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/StaticData/HeroKillGameDataTypes.h",
+      "size": 5957,
+      "sha256": "ec10be2f1d9289fb8f8fed4eae488c6a0610092f77996ff6b022676c48b0266a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/StaticData/HeroKillPermyriadJson.h",
+      "size": 1384,
+      "sha256": "f0f21159b2de38f166cace4c326ebfc37260c4de9ae512fad16f10528b14e88f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/StaticData/HeroKillProgressionConfig.h",
+      "size": 4538,
+      "sha256": "ad180dc4686d549c52af233123f44e23fb7f1e33ab3832976ae64633f718eabb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/Storage/HeroKillLoadoutValidator.h",
+      "size": 1470,
+      "sha256": "b2db839be84bf7fd4f9e116598c0ec29405d9e03957ef26d8f22222ddb65f4bf",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/Storage/HeroKillProgressionService.h",
+      "size": 8360,
+      "sha256": "216319112a33587a44b8f755986cebb8bb4f57f00253a7fd29db4906de8eb29f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/Storage/HeroKillStorageService.h",
+      "size": 4731,
+      "sha256": "0679eb2549b12c4c1f0130262e48065f900304e0e19c20b91eeab18993b82dad",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillData/Public/Storage/HeroKillStorageTypes.h",
+      "size": 5055,
+      "sha256": "8f384796acabb9cf389813a44ed652b6d3018c3b795c2ec3e9d8379cc669a3f8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillEditor.Target.cs",
+      "size": 1026,
+      "sha256": "86b151587203e54a7fcc98df563c91ab58759a9b17058b18bfccf913df435153",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/HeroKillTests.Build.cs",
+      "size": 1049,
+      "sha256": "8ca7224556ffa7984f24e9b2a7623b105ba3db1c88f3b6e254f8ab60e27e6e58",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKill008Fixture.h",
+      "size": 4841,
+      "sha256": "1a4f48d5cba8a544adb53b763905acb718485659489767132b1c16e1156ffc4f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKill008Phase2R3ReviewTest.cpp",
+      "size": 34028,
+      "sha256": "d2b869c51785fcf38ef11ebafe4f65c886a610663aea7bed01c9c1cf1be48da5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKill008Phase2ReviewTest.cpp",
+      "size": 35989,
+      "sha256": "a776fffba0f33a2d8c18322140d13c55f72aa830f0578c659271614fb9ff0efa",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKill008Phase2Test.cpp",
+      "size": 25969,
+      "sha256": "90af4e416b9953ecbf71a891a4b8138e80ec2690640c629e99afb2986330bddb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKill008ReviewTest.cpp",
+      "size": 14340,
+      "sha256": "96e6cb1dcaf5ca3f3e246a991f9f3ca4a0336e0f7cfb44afc199803967e51fd1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKill008Test.cpp",
+      "size": 36769,
+      "sha256": "6d9b7860e0873723ee6cac2feb133b7e1ba4ffb7d7ba98f2b3ddcebcd9c3b871",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillFlowTestHelpers.h",
+      "size": 1068,
+      "sha256": "6de045162aa2455eb62515d37e483879246d2a3b9a16188733435ca6e30685bb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillKernelPilotGatesTest.cpp",
+      "size": 39711,
+      "sha256": "5b1d3988c0b125da6f90e8fb2aeba55901079b7d0ccd701e4fcd0718352abef4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillKernelPilotTest.cpp",
+      "size": 24814,
+      "sha256": "89f51d4da3bc9e3ff25cfaf711bda59d51039fe5a0a6c88d370c1e2194ce3df0",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillKernelPilotTestHelper.h",
+      "size": 15700,
+      "sha256": "c295d732da19d02459fccfa61d230a5c7bdda3e1b1c7232838bcaba5f95df91e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillLoadoutParityFixture.h",
+      "size": 8819,
+      "sha256": "9b159a4d5608b18d0aa117ff3c2a02beae57cd13a401b8b2e313aac2bb70512f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM2MigrationRegressionTest.cpp",
+      "size": 24199,
+      "sha256": "dd6790d9e0d8d1821ab7f7243bba20403c6b726a7b857c221d0694cde3568f55",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM3MigrationRegressionTest.cpp",
+      "size": 39539,
+      "sha256": "1a7cbec5603a86393e1a7d037855a56564b278616aa2c4a5a67cf14b39147dfe",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM3ReviewHardeningTest.cpp",
+      "size": 6884,
+      "sha256": "f79698cd46027997d29632d9e54aef5b4a0675d004bf1617705cbae83c0a5ec1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM3Round2HardeningTest.cpp",
+      "size": 20014,
+      "sha256": "8255a82bbd1a8ea10cc798b2f554431a5bfab87ce2d8f919e59ad8036c051eb2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM3Round3HardeningTest.cpp",
+      "size": 14550,
+      "sha256": "fa9ffc3fe1dab61c129b47d70372599f48484e27c5368e82c36873d676c3eb0e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM3Round4HardeningTest.cpp",
+      "size": 15127,
+      "sha256": "e6fdd093b33d5f781a3f55ad58d613272cae6ce2cd44898268896e40a131fc54",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4FullMigration53Test.cpp",
+      "size": 31763,
+      "sha256": "804970e0eb4877b2e054acb1da22c169e42267861f8784a0697be2ec38b55715",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4KernelHardeningA_Test.cpp",
+      "size": 46476,
+      "sha256": "96ae6ea32057d5087d5ad473ba9ee61337e5cf9f13f32521501169ee4e0bd3ef",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4KernelHardeningB_Test.cpp",
+      "size": 52375,
+      "sha256": "b7460d9fde4ddc8f201b9b1ea6a7ef875265dc338f0b1addba2f04e5d8a05e08",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4MigrationRegressionTest.cpp",
+      "size": 33946,
+      "sha256": "495f3b88ae9a70209b035a408ea7302264d31aaa7e45070c4044253328fe7a53",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4ReviewHardeningTest.cpp",
+      "size": 37680,
+      "sha256": "5c3a6d58674834abdaa9bafc91e99adbb8ac1b48088d099454bd1dc53167599d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4ReviewR4Test.cpp",
+      "size": 5582,
+      "sha256": "bdec923d41b34c20c2e113da06d8686cd1c2af47cef0c0918d494b2a07656a76",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4ReviewR5Test.cpp",
+      "size": 28846,
+      "sha256": "88ee53d45fe0768364b6b24bd2dc8f4f3c9669803eacf02cc7ac3a52f360a763",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4ReviewR6Test.cpp",
+      "size": 21160,
+      "sha256": "52226ce83cf05fe034ea04bbd9355bd6d0bfb56e66a59ad8bf3b491ce0877f2e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4ReviewR7Test.cpp",
+      "size": 14304,
+      "sha256": "a592afb20f067f5698923b07513e8366f05386ed49b76d1e0e5b8d5d9fb0e690",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM4ReviewR8Test.cpp",
+      "size": 29570,
+      "sha256": "b821e678ce0c4bc4814519b97d62945ffdb6f760ea4f5c0fca4db695245d1f91",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5MultiSourceAndObserverTest.cpp",
+      "size": 29312,
+      "sha256": "83f43361bab81f69c3296afee20931d711475788b809bd8eac58e47d35a809b5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R2D03RealFramesTest.cpp",
+      "size": 15642,
+      "sha256": "ffd78d29d0bb3eec4e7b522ab5812357ebf45001ec97bfb7bec0e35cdb77bd2c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R2IntegrationAndCounterexamplesTest.cpp",
+      "size": 41167,
+      "sha256": "3394e6c5c66d2efa4c10a78e0fc8e46d41c0771874fc375d8ea19c30b49bead0",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R3VerificationTest.cpp",
+      "size": 40544,
+      "sha256": "01e9660a706d10075141681705811d9c4059d1580a81444181313d9020916f3e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R4VerificationTest.cpp",
+      "size": 34481,
+      "sha256": "0be86f17fefa030bf4bb899ece73dc9fbad156c9946cd0544d8818edd6b9761f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R5VerificationTest.cpp",
+      "size": 24681,
+      "sha256": "581521757617276d8908a7982d77400bf7b96065dc21aa16f15aaa8e688134e9",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R6VerificationTest.cpp",
+      "size": 15116,
+      "sha256": "da02d95bf45e7c098bf8ea09e17f4422a1a805a6ebdeeaaf456198897b78bc86",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R7LoadoutParityTest.cpp",
+      "size": 42516,
+      "sha256": "882e70c2e6d6e3999fd47feab241d3731b51f9a5fd7636f787b08056a35a7ca4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R7SettlementParityTest.cpp",
+      "size": 43091,
+      "sha256": "fdf5d8ce86bc6b6c2d688fbcc804fb5b2814a70854b2fd738cf39a5eecfabd76",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R8Batch1FoundationTest.cpp",
+      "size": 53107,
+      "sha256": "d59166a34f9651ac8ec726cc49374a603f5119028c99d4362acce5b8c862e88b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R8Batch2WindowAndLoadoutTest.cpp",
+      "size": 23217,
+      "sha256": "b94e0f3d011ab611ff68849f35b378ac4cdaf7e077d7a516d215042641da427a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R8SpecialAndParityTest.cpp",
+      "size": 46907,
+      "sha256": "dd440ee01b6967b5c3585b0ff6d854a1b11abb81a7f3347c39eeae98473e24f4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM5R9SettlementTest.cpp",
+      "size": 14454,
+      "sha256": "01e802cd8ac16cd616aef5498abe46875da180afa8f8ac10f2b584567f9f2a5c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6Batch7AuditTest.cpp",
+      "size": 49738,
+      "sha256": "e115790fb26b33092a2fa6fe3981d50e1fa5ea7f427002b30e09a57e6c36a898",
+      "untracked": true
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6PersistenceAndUnifiedTest.cpp",
+      "size": 55587,
+      "sha256": "d6ba539ddb752191b5b5efd47d2809ecf4c7b23cb66871971159ad9ec5f11923",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6PreCutoverBenchTest.cpp",
+      "size": 3845,
+      "sha256": "7f7bbd4c66d26bbeb524c100b5331aecc759b2794348ab865d8586388554d9f5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillM6ScaleAndFuzzTest.cpp",
+      "size": 24187,
+      "sha256": "95b29a3ba38044bf734b4512f3ce2554adb6f9657254e58413486b7f18e3d0d7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillPureV1TestFixture.h",
+      "size": 9624,
+      "sha256": "7dae9480828c3eb53d561ba33c1211f5071013a498042713477b1789a76c2f18",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS01CoreLoadsTest.cpp",
+      "size": 1715,
+      "sha256": "fd9787cb040d2fbc3a8faaa0b1e7cbb8052f1ef04a8c996ec7cddab94786d5fb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS02GameDataFixturesTest.cpp",
+      "size": 40056,
+      "sha256": "3d1f3b3a574909c6a4b189a7e0c02932b972cc9516bc905b1e44176de1365e5f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS03CardAndDeckModelsTest.cpp",
+      "size": 16634,
+      "sha256": "68b26d9484ba3ff88d7108dd46718a73887aaff767a228991dd3092c6776a9af",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS04GameDataLoaderTest.cpp",
+      "size": 28973,
+      "sha256": "98fe8c6d6bda11b2958333dd2c7e379da63d6e5def1abb0918302ea5509f4b5b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS05ProbabilityRngTest.cpp",
+      "size": 15112,
+      "sha256": "87d7dcd4d236ac2051ac1d93813f76f41709ea46251888b23ef5e428a17edfff",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS06CardsAndZonesTest.cpp",
+      "size": 23304,
+      "sha256": "838b19e9bcf16bd88d0a59e306d32fd6881675770ffd5e9de5c6fffc3069338d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS07ShuffleDealDrawDiscardTest.cpp",
+      "size": 15163,
+      "sha256": "6278bf8a6ea1e009c6f4e90f260dbc670642e0cb66e8c28fd860912875a5d487",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS08RecycleAndConservationTest.cpp",
+      "size": 16619,
+      "sha256": "94b7b9a1629269a3d775f0fab70d4bab40c75bc74c2dcc6dd4c8c2b9010ce696",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS09HeroAndBattleTest.cpp",
+      "size": 14295,
+      "sha256": "840ff1ee2cbdb5d9b62ae6a02eeb1953ba9381d053246b4c8a4cc689ef999d80",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS10TurnFlowTest.cpp",
+      "size": 14162,
+      "sha256": "5e6c38904ea2d4d5f1179bfb8c490cf27377e417e20780685822bea9e791bed2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS11EventAndOutcomeTest.cpp",
+      "size": 13836,
+      "sha256": "5f53c2ef46a6418f4d527ddbc3c95c8592adb256b19d37e55253c6d85a61d13a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS12StrikeAndDistanceTest.cpp",
+      "size": 9822,
+      "sha256": "e1e4985748930f9312ebc17cf9b5aa85d55defe48d1da0bf4ed26ffce237e903",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS13VitalityDamageAndDyingTest.cpp",
+      "size": 15233,
+      "sha256": "d6c58e69ddc636ec1e5354b105ab7c118dfc29e9d8027c0ef92ce407ab59bab8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS14ZoneTrickTest.cpp",
+      "size": 20304,
+      "sha256": "4fcad06b2d5e094de034fe5fbc8455c9c325ab63a3923f9f06d7ee6faea2928b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS15JudgmentEquipTest.cpp",
+      "size": 19768,
+      "sha256": "139bd99bb4c5c6c57aa8a219a4a4d2bd2dec6162baa684a7510bf9191a9a8416",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS16PermyriadTest.cpp",
+      "size": 8503,
+      "sha256": "40e226c857dccbb71a4a712845023c71b08daa79d30af067d09e474d214b666e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS17ProbPipelineTest.cpp",
+      "size": 9175,
+      "sha256": "3a066a4f40602b6a3c069dd04a11e6bffd7b2a449569a79ce756e00407a3e1a2",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS18FunnelBatchTest.cpp",
+      "size": 6423,
+      "sha256": "5e50232f76fc29e0f321d6e925d86b771c750bc3dfc5ac670e4826a4ab74c3e8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19AHardeningTest.cpp",
+      "size": 55483,
+      "sha256": "b5c430d964f6f043fa524afc5ebc4a3a5aafe84cca05c9b349b0f1eb37c45257",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19ARegressionTest.cpp",
+      "size": 39519,
+      "sha256": "da24274feb5323f886a9fca3a637f00dc5ea09f01146c4f5fb4add10d94bf78e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19AWhitelistDiagTest.cpp",
+      "size": 2573,
+      "sha256": "1a26f13402b6d984dba580fd25d2d7d890d65ef98c73d2406932ece90c6b9880",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19BDispatcherTest.cpp",
+      "size": 30258,
+      "sha256": "1fa5b13734042d9c55bcf44fc0f6a7396120603077af7a327894317f821d0fd7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19BFuzzSupport.h",
+      "size": 21315,
+      "sha256": "4d4e7e5f3ff70c4f901c6bd1ff70cd94a071cc195a346bb059b3822ba0a72f06",
+      "untracked": true
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19BFuzzTest.cpp",
+      "size": 37111,
+      "sha256": "5dd35be05a40741d68ca6e8a870d253ea2ed4ef17cbb947afd2ed9f02dab2674",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19BSkillAndPanelTest.cpp",
+      "size": 27670,
+      "sha256": "d1bed4968d3544d44829d95a1a86f2f5ebb6fe82fe8f44259794ee401724ec48",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS19SkillRegistryTest.cpp",
+      "size": 15132,
+      "sha256": "0c95c285f23dd722b4cbe857e334f202a2e7bc0d2cf4f9f19cdb6907196e0f6e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS20R2HardeningTest.cpp",
+      "size": 25484,
+      "sha256": "43bb095ff010840467840e245643516d321abe3dca2716747ad245fce5366669",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS20R3PostDamageTest.cpp",
+      "size": 28492,
+      "sha256": "1f9041deb3d85d505c0653420d08f2c0ab045b91052ae89cfe590556811475bd",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS20SkillActivationTest.cpp",
+      "size": 29571,
+      "sha256": "4d399dfe2fd17c18571accead64b1837e96654876cfd05e3a59555da33bf6ee1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS21AdvancedSkillsTest.cpp",
+      "size": 46160,
+      "sha256": "f94d86d15cf3833f372c973e84bbda65c12479723047fd53fd56339a39d8cca8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS21Fixture.h",
+      "size": 6218,
+      "sha256": "0a627f7477eb434c23e9cf0d282df8c99bfbf61ee8d5838b24b95739634becd7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS21ReviewRegressionTest.cpp",
+      "size": 29697,
+      "sha256": "3739361edb4907b688ab2ae5731e5303fcc0fcb7e075ebb0bdb8a5a41e7e51b6",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS22CoverageTest.cpp",
+      "size": 63082,
+      "sha256": "f780041bebb3bbe5fe2bf697a3c88db6d5b1a263de3feeef60b9a6800ff3e5af",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS23SealsTest.cpp",
+      "size": 23340,
+      "sha256": "1f59fd8e5f67e5619e5b1e32eb2487f7ff700650e12d3d3a70a9bafc22aa6256",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp",
+      "size": 35965,
+      "sha256": "8a5c1fc7738b0751753b9e84a680f225144057b00ab41764e7e42b6376faef79",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS25CrossSourceAndSwapTest.cpp",
+      "size": 35907,
+      "sha256": "3f12fcd14230b11a29acb211eddb5b894864313af7649c2d1ff2d54bf71a0c4c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS25SealRuntimeGatesTest.cpp",
+      "size": 40960,
+      "sha256": "6008f0bd5aa63d4017595e74d8340273f746ea699d546a03baece1614a2f94e4",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS26LoadoutValidationAndManifestTest.cpp",
+      "size": 18956,
+      "sha256": "d160d64229352e51a9c306a984f647d58553d43dc72c7de37dd849197dbf3895",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS26StorageAndRecoveryTest.cpp",
+      "size": 21434,
+      "sha256": "1b31dce44ddf764b9be53b0c52cf7adbf512340f92788caede7f40e4ff0e638c",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS26StorageEdgeAndFaultTest.cpp",
+      "size": 59106,
+      "sha256": "19c34d38096d7591cf74a3cf897f5f344dcfd7a2fc35eee8b4273ccf7e142a7e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS27EconomyAndSettlementTest.cpp",
+      "size": 32891,
+      "sha256": "be77174e4a5a02328067718bdb5df4a2b3f4a0be1734f9e43f7f2728597974c8",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS27ProgressionAndMigrationTest.cpp",
+      "size": 33621,
+      "sha256": "6c6bae45f925af11875bfdd52ec21e0a7ce57b436d44f93d6b93ad44c37ea2db",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS27TestFixture.h",
+      "size": 12134,
+      "sha256": "9c5b38814c656b700b144910d862854a41a3743ef160ccdeb248d505e0942ea9",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28AR2DeathOverlapTest.cpp",
+      "size": 20490,
+      "sha256": "576760014d89cea5cf54871da6d4d3c4320d49fea3c5fbd0c6e234d4957d60be",
+      "untracked": true
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp",
+      "size": 50415,
+      "sha256": "388b6a931c56e9029cfd683b4a4c71a892d9ccc8e405e5b113394c08b70779e9",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28AResumeAndJudgmentTest.cpp",
+      "size": 44197,
+      "sha256": "b9bea9e3ca47068452363fd7b16c1f45d9a5d6c3e0a21ff6f856f0688a4bccd7",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28AReviewR3Test.cpp",
+      "size": 34391,
+      "sha256": "f8e90079f7a3d80b560f39752f403b3fe7da4b1d16448f1031b772ba8a2c36e9",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BPaymentResponseTest.cpp",
+      "size": 30834,
+      "sha256": "6c8d21ece0daaa4b59a94a00c92f1b9e7af01b950df8313f2f39558d5d38ae63",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BReviewFixesTest.cpp",
+      "size": 26258,
+      "sha256": "39ed13689c0dece641cff284738aa66aa91a501f72d401a87c03027401e84689",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound2FixesTest.cpp",
+      "size": 24064,
+      "sha256": "a1c6a4bd316d342d1c5408ece11264999bf14e5a75838160833829c1a4cc515f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound3FixesTest.cpp",
+      "size": 17951,
+      "sha256": "209b36e69b4f6fe19b276fbc0907408815fcee4c4f03c3c48d4f1932823d6397",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound4FixesTest.cpp",
+      "size": 10818,
+      "sha256": "e820a05eb98f0df5bd1b88f03e4c200fcd3a361d4b686e98e835a3efbc44c49d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound5FixesTest.cpp",
+      "size": 9807,
+      "sha256": "edadf6cdbd7cdb183d41d84bcf3e776faad52ce9fa3ae793e82900df426608c5",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound6FixesTest.cpp",
+      "size": 16997,
+      "sha256": "74551a7fec6569d9028cbc7cb9de5b70a18ab5d1fa3c42d27158d8c622b7b17a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound7FixesTest.cpp",
+      "size": 14442,
+      "sha256": "c13d64b85de0806d8807f592ae5b17d5c7ebb4770e85229ef22f86874678f5e6",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28BRound8FixesTest.cpp",
+      "size": 9461,
+      "sha256": "318d377593c0e90079da04d573c8e942a8c7a71fa9ed2654346838f320ce5191",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C01CatalogTest.cpp",
+      "size": 16259,
+      "sha256": "e359a1387bbb4e900eb63cee9589f11659ca5bd0ad1709b72c0deed03247ad92",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C02EventModelTest.cpp",
+      "size": 16287,
+      "sha256": "9eeb42546e433191fb4af56aaa2ce38e0184c5068edeab0912e0b076c4b78319",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C03SourceRegistryTest.cpp",
+      "size": 33628,
+      "sha256": "a69c1e6602498649c40be7f179bc9fbb984c474bbc8035d5dc8e626ffa08f86a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C04WindowSchedulerTest.cpp",
+      "size": 30579,
+      "sha256": "b0191a1be4abf8c0c25f37b354e83ed3bb1d1f3fc2a7cceaa0b75fd19b27a252",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C05ControlledNestingA_Test.cpp",
+      "size": 30527,
+      "sha256": "790a656f19bbf447c0cee60a4c2b203f29432e7a5b07fb083280b84bae9cbd4b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C05ControlledNestingB_Test.cpp",
+      "size": 34587,
+      "sha256": "b7461b036812df89855d150c6869914e0ec2a0b9282dc96e09b584eeff4c2787",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C06CardMoveTest.cpp",
+      "size": 34904,
+      "sha256": "636ed9ae391700a42fd5ceeda4d5459af535656cae4612cd7256dded49076fa9",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C07TurnAndDrawTest.cpp",
+      "size": 26059,
+      "sha256": "b617d03f950f3bd0eb6cae4b5e032fe7d4b5d473ef9dae0e6b3877a5e4169b3d",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C08StrikeDefenseTest.cpp",
+      "size": 39530,
+      "sha256": "9d248dc65ab7cc8e89417bf9f8e0e6be4d10b27374f00df6720e050cca0c3425",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C09DamageDyingTest.cpp",
+      "size": 34510,
+      "sha256": "2efb66e948ddead9b067e04dfb8a605cd2b15ec8be587b4b68f7f605ad6fa43f",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C10JudgeNullifyTrickTest.cpp",
+      "size": 46684,
+      "sha256": "606b779764dffb916ad0b0d7f0365346f454d9808549042fd6286fae348e010e",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C11ProbabilityTest.cpp",
+      "size": 25933,
+      "sha256": "0c9b7a4efa2e5eb2bd4d207acd93b9b93b0b0600f6409e5f7053eba52cf1cba1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C12CatalogPayloadsTest.cpp",
+      "size": 16962,
+      "sha256": "73970330992ede443588789b396765fc0007984ce85449a43ee13c984b469c9b",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C12FullChainA_Test.cpp",
+      "size": 45073,
+      "sha256": "c05f4c1224da4a583f8704298acc2ccb09262d3e885974c68444399593112f2a",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28C12FullChainB_Test.cpp",
+      "size": 40376,
+      "sha256": "33f8c3047757022b5258931f4a4934a562b3cd62d50080c736971375b55695b1",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillS28MultiplayerCoreTest.cpp",
+      "size": 31868,
+      "sha256": "633fa1df738e004f028ecfa77f644e4ffbaf25c9968971dd61446fff2cbac3cb",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Private/HeroKillTestsModule.cpp",
+      "size": 441,
+      "sha256": "ada01c0b20ce3b8adc5493ad5c0b1a6f0444ddd75bb85c063ca9ff1ff3e6d8f6",
+      "untracked": false
+    },
+    {
+      "path": "Source/HeroKillTests/Public/HeroKillTestsModule.h",
+      "size": 677,
+      "sha256": "a9ddc913a3e8a0366aa23882233915eb9b0583716da1909789cb7c6e8d84870d",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/BuildEditor.bat",
+      "size": 653,
+      "sha256": "84cf1a71e1988d6cf9bc83dc4a13392a6da90060d25a1f840aff8f14a7aa3bfc",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/BuildPanel.html",
+      "size": 11857,
+      "sha256": "59cd28d3d9067b9aac61eea95b7a25ec443291a61a34bfd9cbebd9c73b40ca77",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/BuildPanelServer.py",
+      "size": 10481,
+      "sha256": "df8a50be6a93ae9bcbf2843b7603f833b7e657d23186a7c41df6a79e0d030f53",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/GitDiffCheck.bat",
+      "size": 668,
+      "sha256": "c0e3a7394f7eb9e6e4c70efc2e60331e365c1ae04d894c3d7eecd817107fb160",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/RunHeadlessTests.bat",
+      "size": 675,
+      "sha256": "23d49e7b19e02eb188fce366eb0878f314603e5bc2e68bbfa84b5178d88a9511",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/StaticGuard.bat",
+      "size": 679,
+      "sha256": "36824da20a8b72e44e099051b3b97c3e640eed0346d133847008ea7520c511c9",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/StaticGuard.py",
+      "size": 13302,
+      "sha256": "2f4dabfae5971d8d994342493a4ebcb2db684fe7cf11e8988ef80d13c9e8ecf4",
+      "untracked": false
+    },
+    {
+      "path": "Tools/Scripts/Ue5Tool.py",
+      "size": 18808,
+      "sha256": "4d3d469fe967c0b7ce62cc0a09206bfaade5dd4a051b9d187597c8ef09165e41",
+      "untracked": false
+    }
+  ]
+}

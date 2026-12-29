@@ -524,7 +524,7 @@ bool FHeroKillS28C05_27Test::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28C05_28Test, "HeroKill.S28C05.05_28.ManualWaitsVsContinuousInputTraceEquivalent", HeroKillS28C05BTests::Flags)
 bool FHeroKillS28C05_28Test::RunTest(const FString& Parameters)
 {
-	auto RunTrace = [](bool bExtraAdvanceDuringWait) -> FString
+	auto RunTrace = [this](bool bExtraAdvanceDuringWait) -> FString
 	{
 		FHKAtomicStartConfig Cfg = HeroKillS28C05BTests::MakeConfigWithDeck(4);
 		FHKAtomicSourceBehavior B1; B1.Registration.OwnerSeat = 0; B1.Registration.SkillId = TEXT("B1");
@@ -536,15 +536,31 @@ bool FHeroKillS28C05_28Test::RunTest(const FString& Parameters)
 		Cfg.SourceBehaviors = { B1, B2 };
 
 		FHKAtomicKernel K; FString Err;
-		K.TryStartWithTestPrivilege(Cfg, FHKTestPrivilegeToken::GrantForAutomation(), Err);
+		if (!TestTrue(TEXT("05.28 受控核开局成功"), K.TryStartWithTestPrivilege(Cfg, FHKTestPrivilegeToken::GrantForAutomation(), Err)))
+		{
+			AddError(Err);
+			return FString();
+		}
 		FHKFactParticipants P; P.ActorSeat = 0;
-		K.TestOnly_SubmitControlledRootFact(1, 0, P, Err);
+		if (!TestTrue(TEXT("05.28 受控根事实提交成功"), K.TestOnly_SubmitControlledRootFact(1, 0, P, Err)))
+		{
+			AddError(Err);
+			return FString();
+		}
+		int32 WaitCount = 0;
 		while (K.GetOpenRequest().bOpen)
 		{
+			++WaitCount;
 			if (bExtraAdvanceDuringWait) K.Advance();
 			const FHKDecisionRequest Req = K.GetOpenRequest();
-			K.SubmitDecision({ Req.BattleId, Req.RequestSeq, Req.ResponderSeat, Req.Kind, EHKAtomicFrameKind::None, true }, Err);
+			if (!TestTrue(FString::Printf(TEXT("05.28 第 %d 次等待应答提交成功"), WaitCount),
+				K.SubmitDecision({ Req.BattleId, Req.RequestSeq, Req.ResponderSeat, Req.Kind, EHKAtomicFrameKind::None, true }, Err)))
+			{
+				AddError(Err);
+				return FString();
+			}
 		}
+		TestEqual(TEXT("05.28 必须命中两次真实等待"), WaitCount, 2);
 		FString Trace;
 		for (const FHKTraceEntry& T : K.GetTraceLog()) Trace += T.ToCanonicalString() + TEXT("\n");
 		return Trace;

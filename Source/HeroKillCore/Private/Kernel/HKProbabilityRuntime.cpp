@@ -36,6 +36,18 @@ FString FHKProbabilityRuntime::MakeJudgmentKey(const FHKProbSourceSpec& Spec, co
 		*Spec.SkillId, Spec.HandlerIndex, *FormatUnitLabel(Spec.UnitKind), *Ctx.OpportunityKey, Ctx.UnitId);
 }
 
+FString FHKProbabilityRuntime::MakeStableLoadoutOpportunityKey(
+	uint64 WindowEventId,
+	uint64 SourceInstanceId,
+	uint32 SourceGeneration,
+	int32 HandlerIndex,
+	uint64 FactId)
+{
+	// 严禁耦合发动递增计数器：使用稳定窗口与候选锚点确保放弃、跳过、发动与恢复重投共享同一防重键。
+	return FString::Printf(TEXT("Loadout:%llu:%llu:%u:%d:%llu"),
+		WindowEventId, SourceInstanceId, SourceGeneration, HandlerIndex, FactId);
+}
+
 bool FHKProbabilityRuntime::CheckEligibility(const FHKProbSourceSpec& Spec, const FHKProbOpportunityContext& Ctx, FString& OutSkipReason)
 {
 	OutSkipReason.Reset();
@@ -47,6 +59,11 @@ bool FHKProbabilityRuntime::CheckEligibility(const FHKProbSourceSpec& Spec, cons
 	if (Ctx.bIsPreviewOnly)
 	{
 		OutSkipReason = TEXT("只读预览不进入自然判定");
+		return false;
+	}
+	if (Ctx.bConditionFailed)
+	{
+		OutSkipReason = TEXT("本次机会条件不满足，跳过判定");
 		return false;
 	}
 
@@ -398,6 +415,61 @@ bool FHKProbabilityRuntime::FinalizeDeferredEffect(const FString& JudgmentKey, b
 	FunnelKey.JudgmentUnit = Rec.UnitLabel;
 	FunnelKey.FinalThreshold = Rec.FinalThreshold;
 	Funnel.Record(FunnelKey, Rec.FunnelPath);
+	return true;
+}
+
+bool FHKProbabilityRuntime::RecordOpportunitySkipOrDecline(
+	const FHKProbSourceSpec& Spec,
+	const FHKProbOpportunityContext& Ctx,
+	bool bPlayerDeclined,
+	bool& bOutRecorded,
+	int32& OutFinalThreshold,
+	FString& OutSkipReason,
+	FString& OutError)
+{
+	bOutRecorded = false;
+	OutFinalThreshold = 0;
+	OutSkipReason.Reset();
+	OutError.Reset();
+
+	const FString JKey = MakeJudgmentKey(Spec, Ctx);
+	// 已有自然/强制判定记录或已登记跳过/放弃时幂等返回，绝不双计或覆盖既有发动记录。
+	if (RecordIndexByKey.Contains(JKey) || RecordedSkipOrDeclineKeys.Contains(JKey))
+	{
+		return true;
+	}
+
+	FHeroKillProbPipelineResult PipeRes;
+	if (!FHeroKillProbPipeline::TryEvaluate(Spec.BasePermyriad, Spec.Modifiers, PipeRes, OutError))
+	{
+		return false;
+	}
+	OutFinalThreshold = PipeRes.Final;
+
+	FHeroKillFunnelKey FunnelKey;
+	FunnelKey.SourceId = Spec.SkillId;
+	FunnelKey.Level = Spec.Level;
+	FunnelKey.JudgmentUnit = FormatUnitLabel(Spec.UnitKind);
+	FunnelKey.FinalThreshold = PipeRes.Final;
+
+	if (!CheckEligibility(Spec, Ctx, OutSkipReason))
+	{
+		// 预览、失效或无关印不进任何统计路径；条件跳过按判定键防重入账一次。
+		if (!Ctx.bIsPreviewOnly && Spec.bActive && !Spec.bDisabled && Spec.HookKind != EHKProbHookKind::None)
+		{
+			RecordedSkipOrDeclineKeys.Add(JKey);
+			Funnel.Record(FunnelKey, EHeroKillFunnelPath::ConditionSkipped);
+			bOutRecorded = true;
+		}
+		return true;
+	}
+
+	if (bPlayerDeclined || Ctx.bPlayerDeclined)
+	{
+		RecordedSkipOrDeclineKeys.Add(JKey);
+		Funnel.Record(FunnelKey, EHeroKillFunnelPath::PlayerDeclined);
+		bOutRecorded = true;
+	}
 	return true;
 }
 

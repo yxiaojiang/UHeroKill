@@ -1,0 +1,18 @@
+START=2026-12-29T16:51:27+08:00
+END=2026-12-29T16:51:28+08:00
+EXIT=0
+
+
+warning: in the working copy of 'CRDocs/IMPLEMENTATION.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'CRDocs/REVIEW.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillCore/Private/Kernel/HKProbabilityRuntime.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillCore/Public/Kernel/HKProbabilityRuntime.h', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillCore/Public/Kernel/HKWindowScheduler.h', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS19BFuzzTest.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS24SealLoadoutTest.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS25CrossSourceAndSwapTest.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS28ARegressionFixesTest.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS28AReviewR3Test.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS28BRound4FixesTest.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS28BRound5FixesTest.cpp', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Source/HeroKillTests/Private/HeroKillS28BRound7FixesTest.cpp', LF will be replaced by CRLF the next time Git touches it

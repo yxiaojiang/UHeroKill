@@ -1,8 +1,8 @@
 # Seals 模块上下文
 
-## 2026-12-26 M5 运行期迁移已验收
+## 2026-12-29 Step M6 切流终审通过
 
-[第 9 轮独立 L2 复评](../../CRDocs/archive/2026-12-26_StepM5_第7至9轮整改与单机口径独立复审通过审核/REVIEW.md) 已通过。正式席与手工绑定互斥，五窗覆盖确认前卸印、支付拒绝重试和恢复。117 锁级、118 来源锚点、122/126 嵌套预算、125 攻防四组合与死亡、127 转化杀距离与目标上限、129 截零及 D04 运行期已核销。M6 第 2 轮已核销跨层持久化。旧核保留在隔离副本。
+[M5 第 9 轮复评](../../CRDocs/archive/2026-12-26_StepM5_第7至9轮整改与单机口径独立复审通过审核/REVIEW.md) 与 [Step M6 第 4～6 轮终审](../../CRDocs/archive/2026-12-29_StepM6_第4至6轮整改切流与终审通过审核/REVIEW.md) 均已 **`APPROVED`**。旧核（含旧 `HeroKillSealLoadout.cpp` / `HeroKillSealBinding.cpp` / `HeroKillSealRuntime.cpp`）已随 M6 彻底拆除，主辅印装配、绑定与运行时求值现统一收口在 `Kernel/`（`HKLoadoutAssembly`、`HKLoadoutEvaluation`、`HKLoadoutFlow`、`HKSealLinkage`、`HKProbabilityRuntime`、`HKBattleFlowAuditRecords`）及纯值/校验底座 `HeroKillSealDefinition` / `HeroKillSingleHeroLoadout`。117 锁级、118 来源锚点、122/126 嵌套预算、124 前后段（含 `7A` 演示同名辅印）、125 攻防四组合与死亡、127 转化杀距离与目标上限、129 截零、`P02` 放弃/取消/`ConditionSkipped` 漏斗正式落库冷读及 D04 跨层持久化已全部核销。
 
 **009-R2-N2**　同实例跨入口共用额度，按发动、按成功和抽样前锁定分别对照。[两项 P2](../../CRDocs/DEFERRED.md) 未修复。03 待玩家和 AI 接入核目标映射，30F 验正式群攻独立辅印。10 待概率工具维护时核强制成功标记。出现正式影响立即重评。
 
@@ -34,8 +34,8 @@ Step 23（114/114）、Step 24（121/121）与 Step 25（130/130）均已通过 
 
 ## 相关入口
 
-- `HeroKillSingleHeroLoadout.*`：正式/演示双模式单将配装校验与跨作用域诊断。
-- `HeroKillSealLoadout.*`：候选配装、槽位原子提交、主印等级与来源锚点。
-- `HeroKillSealBinding.cpp`：技能 ID/标签/主槽绑定、作用域匹配、诊断与概率修正收集。
-- `HeroKillSealRuntime.cpp`：只读确定性生效定义求解（`(Priority 降序, SourceKey 升序, ModifierId 升序)`）与三类辅印修正汇总。
-- `HeroKillS24SealLoadoutTest.cpp` / `HeroKillS25CrossSourceAndSwapTest.cpp` / `HeroKillS25SealRuntimeGatesTest.cpp`：Step 24/25 回归夹具；Step 26 见 `HeroKillS26LoadoutValidationAndManifestTest.cpp`、`HeroKillS26StorageAndRecoveryTest.cpp` 和 `HeroKillS26StorageEdgeAndFaultTest.cpp`；Step 27 见 `HeroKillS27ProgressionAndMigrationTest.cpp` 与 `HeroKillS27EconomyAndSettlementTest.cpp`。
+- `HeroKillSingleHeroLoadout.*`：正式/演示双模式单将配装校验与跨作用域诊断（Data/Core/预览/AI 共用）。
+- `HKLoadoutAssembly.*` / `HKSealLinkage.*`：统一内核候选配装、槽位原子提交、主印等级、来源锚点与孤儿绑定诊断。
+- `HKLoadoutEvaluation.*` / `HKLoadoutFlow.*`：只读确定性生效定义求解（`(Priority 降序, SourceKey 升序, ModifierId 升序)`）、三类辅印修正汇总与多窗口运行时结算。
+- `HKProbabilityRuntime.*` / `HKBattleFlowAuditRecords.*`：七级概率漏斗、`P02` 放弃/取消/`ConditionSkipped` 记账与战绩落库对齐。
+- `HeroKillS24SealLoadoutTest.cpp` / `HeroKillS25CrossSourceAndSwapTest.cpp` / `HeroKillS25SealRuntimeGatesTest.cpp` / `HeroKillM6Batch7AuditTest.cpp`：Step 24/25 与 M6 回归夹具；Step 26 见 `HeroKillS26LoadoutValidationAndManifestTest.cpp`、`HeroKillS26StorageAndRecoveryTest.cpp` 和 `HeroKillS26StorageEdgeAndFaultTest.cpp`；Step 27 见 `HeroKillS27ProgressionAndMigrationTest.cpp` 与 `HeroKillS27EconomyAndSettlementTest.cpp`。

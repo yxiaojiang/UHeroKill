@@ -158,6 +158,9 @@ public:
 	bool IsSeatOptionalCancelled(int32 Seat) const { return CancelledOptionalSeats.Contains(Seat); }
 	bool IsOrderGroupResolved(const FString& GroupKey) const { return ResolvedOrderGroups.Contains(GroupKey); }
 	uint64 GetFactId() const { return FactId; }
+	const TMap<FHKOpportunityKey, EHKOpportunityStatus>& GetOpportunityStates() const { return OpportunityStates; }
+	const TSet<int32>& GetCancelledOptionalSeats() const { return CancelledOptionalSeats; }
+	const TSet<FString>& GetResolvedOrderGroups() const { return ResolvedOrderGroups; }
 
 private:
 	static FString MakeOrderGroupKey(const FHKCandidateEntry& Entry);

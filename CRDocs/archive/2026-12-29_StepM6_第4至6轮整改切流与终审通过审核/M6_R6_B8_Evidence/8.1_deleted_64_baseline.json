@@ -1,0 +1,450 @@
+[
+  {
+    "path": "Source/HeroKillCore/Private/Battle/HeroKillBattle.cpp",
+    "base_21ded6f_lf_sha256": "232b8aead3f09786b661ade47f4a43f3af63322442ba761b1a18cef889b68e64",
+    "iso_raw_sha256": "4ececb4002a5a273490bba284370c9fef518ce6a79383337328bd7172cc51649",
+    "iso_lf_sha256": "232b8aead3f09786b661ade47f4a43f3af63322442ba761b1a18cef889b68e64",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Battle/HeroKillBattleTestAccessor.cpp",
+    "base_21ded6f_lf_sha256": "0950a19c4e8bcd5eff979fa268c3a3e37416896829d29adcd8409156210fe994",
+    "iso_raw_sha256": "c94953575161c9d4b47974bb7b4bff71487e82d3048c8cd46ee76f20365fa8a9",
+    "iso_lf_sha256": "0950a19c4e8bcd5eff979fa268c3a3e37416896829d29adcd8409156210fe994",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Decks/HeroKillHandEmptyFacts.cpp",
+    "base_21ded6f_lf_sha256": "4017ec4af3008f73969c077037da00956cd4044096c40835fc68c2a7131a54a0",
+    "iso_raw_sha256": "cd656bf550823be91763f47a460600301830ecd01923dbaa1a14a7c90b14dea0",
+    "iso_lf_sha256": "4017ec4af3008f73969c077037da00956cd4044096c40835fc68c2a7131a54a0",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillCardPlayDispatcher.cpp",
+    "base_21ded6f_lf_sha256": "46a431b3c8ef78760c0d9ecbc854cc918c08385787bead33592abfff4701dd75",
+    "iso_raw_sha256": "64d01e58e42bbc36d841230dd00c5e58da1b7a5c541fcebd825ce9dcaedbf835",
+    "iso_lf_sha256": "46a431b3c8ef78760c0d9ecbc854cc918c08385787bead33592abfff4701dd75",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillDamagePlay.cpp",
+    "base_21ded6f_lf_sha256": "a2fb4bc98dce08769176905578483b4169500beb98d168bcb17f8f625d9495ff",
+    "iso_raw_sha256": "29d44044f8bd492f99c859d43540a11888aad907ee8dbe7e26a90f8c692cdcfc",
+    "iso_lf_sha256": "a2fb4bc98dce08769176905578483b4169500beb98d168bcb17f8f625d9495ff",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillDelayedPlay.cpp",
+    "base_21ded6f_lf_sha256": "56757073810b0cf08d63a58a973a2b3a4e3f84eae909d79e75970174d17cf8c1",
+    "iso_raw_sha256": "44f2046a21750a1abfcd8a0e7e71f6694dd34c9dda438ab93153f66a11f6120b",
+    "iso_lf_sha256": "56757073810b0cf08d63a58a973a2b3a4e3f84eae909d79e75970174d17cf8c1",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillDyingExclusive.cpp",
+    "base_21ded6f_lf_sha256": "5eac40b9313a8e659c258950bdf669ba3bbc05bd45a364ba6cd2ffff533af696",
+    "iso_raw_sha256": "add8e1da5ac3c201db4ef5e84557547ed92f1dd128fe0f7b8b34241c5471332d",
+    "iso_lf_sha256": "5eac40b9313a8e659c258950bdf669ba3bbc05bd45a364ba6cd2ffff533af696",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillEquipmentPlay.cpp",
+    "base_21ded6f_lf_sha256": "20f6f8290c98be983e710577c1a937a9276f2fcbe65dc5345aa82910b59d67d3",
+    "iso_raw_sha256": "fbf0531c7777dd8959c26d423e906154d309a130674c4384b0a2453e183662e1",
+    "iso_lf_sha256": "20f6f8290c98be983e710577c1a937a9276f2fcbe65dc5345aa82910b59d67d3",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillJudgment.cpp",
+    "base_21ded6f_lf_sha256": "3d6c95f97d6a8f574c747641d8a86c32e7522942a37e4f1b37ee86b13d769980",
+    "iso_raw_sha256": "7aad97bff258ecfb10ea82e85709cf92f5accb0430f815867205a9cc599ca161",
+    "iso_lf_sha256": "3d6c95f97d6a8f574c747641d8a86c32e7522942a37e4f1b37ee86b13d769980",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillStrikePlay.cpp",
+    "base_21ded6f_lf_sha256": "f96493cdb7c68e50dee58ea4a81c1a79158b2d31ff5ba53ab0987c6a0d4b6edc",
+    "iso_raw_sha256": "b01a07c2e6ec89a5eba6dcde2c2a9c87b0d077feb0e908c8e59d653f84a61540",
+    "iso_lf_sha256": "f96493cdb7c68e50dee58ea4a81c1a79158b2d31ff5ba53ab0987c6a0d4b6edc",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillTrickModes.cpp",
+    "base_21ded6f_lf_sha256": "024e6f8bb2c2451ff59ee49ec01e97371f644a8614c44bad2338a2f664e5be97",
+    "iso_raw_sha256": "4d6f2783df7e3e1bd143962599be603cc596a9a063c2c54a1794998a948f7cc0",
+    "iso_lf_sha256": "024e6f8bb2c2451ff59ee49ec01e97371f644a8614c44bad2338a2f664e5be97",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillTrickPlay.cpp",
+    "base_21ded6f_lf_sha256": "49cafdcdde4c2d48be198fbf3b503c539756178d2bf7b5ce5a8bc6e7db686f42",
+    "iso_raw_sha256": "2846b78223d334d8b905321e860df723dc9144ab3c062c421bd609a40f91d810",
+    "iso_lf_sha256": "49cafdcdde4c2d48be198fbf3b503c539756178d2bf7b5ce5a8bc6e7db686f42",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillVitality.cpp",
+    "base_21ded6f_lf_sha256": "ee5988a13e2fce5bcf37d067a01c6e115b9518b5ed0c868e2d2311536a889de9",
+    "iso_raw_sha256": "eb6da52311bfc1504eeefbd7ff043cb9c2143efcb0fcc0026b05bfc1352282d4",
+    "iso_lf_sha256": "ee5988a13e2fce5bcf37d067a01c6e115b9518b5ed0c868e2d2311536a889de9",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Effects/HeroKillZoneEffects.cpp",
+    "base_21ded6f_lf_sha256": "fac465f2f67203e0ebbbea26ea3531a98eb7f808a68ffad19c4057d1be4c6612",
+    "iso_raw_sha256": "a6789e14d10a51db26925756042cd63a4331723b4699923671bc06fee7ca3e1f",
+    "iso_lf_sha256": "fac465f2f67203e0ebbbea26ea3531a98eb7f808a68ffad19c4057d1be4c6612",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Events/HeroKillDecisionPrecheck.cpp",
+    "base_21ded6f_lf_sha256": "de832fca4a062f6489f3c1ab94a2f96fccdb0a2eeaa70964b5a598e211185a17",
+    "iso_raw_sha256": "bbe08416d002b426d7ea2bec406f31fe15ba7001e050ec36421e6824a9b51a74",
+    "iso_lf_sha256": "de832fca4a062f6489f3c1ab94a2f96fccdb0a2eeaa70964b5a598e211185a17",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Events/HeroKillEventResumeRouter.cpp",
+    "base_21ded6f_lf_sha256": "15c37399ee9e55b95471b0e8e3c1e142570f55f2e8f21c0fcb7e9d1c460f5031",
+    "iso_raw_sha256": "628db1c54320530abf43f43ee2e6d50e5e34ced46e14553248d07b71c0e0850c",
+    "iso_lf_sha256": "15c37399ee9e55b95471b0e8e3c1e142570f55f2e8f21c0fcb7e9d1c460f5031",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Events/HeroKillEventStack.cpp",
+    "base_21ded6f_lf_sha256": "79da813106b7dcb02d4bc4c21adfa00f4f8de3f3d9706c0fe4f50877968d7f06",
+    "iso_raw_sha256": "6c7fe759f2c4ff70b6613de2de28048fcdefd078c974c7987d7c73a0597ccb8a",
+    "iso_lf_sha256": "79da813106b7dcb02d4bc4c21adfa00f4f8de3f3d9706c0fe4f50877968d7f06",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Events/HeroKillObserverView.cpp",
+    "base_21ded6f_lf_sha256": "393c63bfc39f9a3985e25d7ccfb00b2b0908472085fa2d03c1a91aae7131a413",
+    "iso_raw_sha256": "89d06cdbfda3ae9ca58b0a7819da3369f748406952100277dcb33c19841f358e",
+    "iso_lf_sha256": "393c63bfc39f9a3985e25d7ccfb00b2b0908472085fa2d03c1a91aae7131a413",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Events/HeroKillPaymentPrecheck.cpp",
+    "base_21ded6f_lf_sha256": "6f4dd465c1f54c3e9b8997e256cd715c80097031b44f5d1b4423d08091afa6a5",
+    "iso_raw_sha256": "37981f6da6e03509dd8af1df70a7c08b8dd5f9757e9c3648b1b43e129173ae7a",
+    "iso_lf_sha256": "6f4dd465c1f54c3e9b8997e256cd715c80097031b44f5d1b4423d08091afa6a5",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Events/HeroKillUnifiedResponse.cpp",
+    "base_21ded6f_lf_sha256": "d14444d54ddda5b26964d1157e9b6ce68772ac7c5712f9cc3038c1b9f2e1efe2",
+    "iso_raw_sha256": "5e6edd6f5f51c927e44d67e935518fcf3fd9eda37ca9cfb4c4c60e12c8dbf367",
+    "iso_lf_sha256": "d14444d54ddda5b26964d1157e9b6ce68772ac7c5712f9cc3038c1b9f2e1efe2",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Seals/HeroKillSealBinding.cpp",
+    "base_21ded6f_lf_sha256": "85102b97c980faf5f7e22b3297a9cdf49b52583e1a2f1468af417bdf9a6b6f01",
+    "iso_raw_sha256": "124867afff5352cc710995a35cc174ddcb9480fb163091bdd572b16738376201",
+    "iso_lf_sha256": "85102b97c980faf5f7e22b3297a9cdf49b52583e1a2f1468af417bdf9a6b6f01",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Seals/HeroKillSealLoadout.cpp",
+    "base_21ded6f_lf_sha256": "009ac731a1fad592202ea3d9e70cc5eacbdd8da5b3c730fb9c504da37a8c44b2",
+    "iso_raw_sha256": "b92caa5e5de7a60ad54ad32e744ec57f72d6639f3147db7321283d8d7749fb79",
+    "iso_lf_sha256": "009ac731a1fad592202ea3d9e70cc5eacbdd8da5b3c730fb9c504da37a8c44b2",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Seals/HeroKillSealRuntime.cpp",
+    "base_21ded6f_lf_sha256": "6bf1c61df96bccb3e2ba4b2f051610cb71807e1436715bc1e77c7ac1485978a2",
+    "iso_raw_sha256": "12ee6301de66bf5e7019b05fa60d56b3d0ef760f8caf307a27ecc094a5607cb7",
+    "iso_lf_sha256": "6bf1c61df96bccb3e2ba4b2f051610cb71807e1436715bc1e77c7ac1485978a2",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillEffectiveSuit.cpp",
+    "base_21ded6f_lf_sha256": "7e9625c623531432d6fe53bda32778fae75952771894a8045018d767c1ba0903",
+    "iso_raw_sha256": "62d32840fb0d15f1e8ebfc81a163da42fd932a6518e4c02068fca8f116634d62",
+    "iso_lf_sha256": "7e9625c623531432d6fe53bda32778fae75952771894a8045018d767c1ba0903",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillAuras.cpp",
+    "base_21ded6f_lf_sha256": "2a958415e7c61ee38fa969161375c680ca8b6cf69422489e0e7f2f0b43efbc27",
+    "iso_raw_sha256": "54988d161c19e8f83814c95fa6f4ac262ecc04f37c46d9d4abe2b810ee5bd376",
+    "iso_lf_sha256": "2a958415e7c61ee38fa969161375c680ca8b6cf69422489e0e7f2f0b43efbc27",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillChain.cpp",
+    "base_21ded6f_lf_sha256": "9e8bb2da85aab5f99421bd0910f0170b4a8f99a2f8800436c4a78b1ee1bcf39d",
+    "iso_raw_sha256": "a8d2b1fa58041f6f87c60000c206630ea22320ecd8ee3f22f64f927be86f6598",
+    "iso_lf_sha256": "9e8bb2da85aab5f99421bd0910f0170b4a8f99a2f8800436c4a78b1ee1bcf39d",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillCombatHooks.cpp",
+    "base_21ded6f_lf_sha256": "a87151aa3caf0b3bc30d0027ecedfdaf572d26148bc6de210ec53063924667df",
+    "iso_raw_sha256": "c19bb860339f46ef370d1d07e3f81f24bfd7e7dd4bd7639635234b4193b122f5",
+    "iso_lf_sha256": "a87151aa3caf0b3bc30d0027ecedfdaf572d26148bc6de210ec53063924667df",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillDamageAndPhaseHooks.cpp",
+    "base_21ded6f_lf_sha256": "d36750eb85b283100ea1839c98c446a4adc6d26cd7cd9fde2cac87f06613b9f9",
+    "iso_raw_sha256": "0f0e55f15c4ae12fb93cdf40fff2f662fda415646cdafd70a4ca291db5ab17f5",
+    "iso_lf_sha256": "d36750eb85b283100ea1839c98c446a4adc6d26cd7cd9fde2cac87f06613b9f9",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillEffects.cpp",
+    "base_21ded6f_lf_sha256": "b4906008457b3a932e33537f31ee8f8e6d6b06b023033f4a003f993ac64552b7",
+    "iso_raw_sha256": "4b920bbfe85d6cca03107cfa7d92043b8acda6f2da197327261a8dd2fd5139e8",
+    "iso_lf_sha256": "b4906008457b3a932e33537f31ee8f8e6d6b06b023033f4a003f993ac64552b7",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillExecutor.cpp",
+    "base_21ded6f_lf_sha256": "10c9dac8ad500d7020026798bbd414bca6b7e123cd2436d16835f889a872aed4",
+    "iso_raw_sha256": "7cb0044738121df9800ed8320edca8f7a8a00199d8b10c5b4567c56fb8f01d01",
+    "iso_lf_sha256": "10c9dac8ad500d7020026798bbd414bca6b7e123cd2436d16835f889a872aed4",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillInteraction.cpp",
+    "base_21ded6f_lf_sha256": "0eab3a4da8c6f6c2c214bf24e4feb2566a26f6bc67e242fdf61ebf6843f1716c",
+    "iso_raw_sha256": "1b26795e057977a99033184530dbc0835a0105a2885f3418f1145a4338c5752b",
+    "iso_lf_sha256": "0eab3a4da8c6f6c2c214bf24e4feb2566a26f6bc67e242fdf61ebf6843f1716c",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillRecheckAndQueue.cpp",
+    "base_21ded6f_lf_sha256": "ea5c14a55bca9325d3b5390df6a7823f2950d563a5fdf9d90c508758f63b3ffa",
+    "iso_raw_sha256": "e71effc59394dbaaf34092d67491fe1e9462db2f4227af58f91adcfb640bae67",
+    "iso_lf_sha256": "ea5c14a55bca9325d3b5390df6a7823f2950d563a5fdf9d90c508758f63b3ffa",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillRegistry.cpp",
+    "base_21ded6f_lf_sha256": "5abe55d46373536adf59436443d50ce45ba32ed49fe385c3cee43d010d2b75dd",
+    "iso_raw_sha256": "46cfe08472f80dae80c76e55eb74b58899f61e02e15c91e400fb03b8419159cc",
+    "iso_lf_sha256": "5abe55d46373536adf59436443d50ce45ba32ed49fe385c3cee43d010d2b75dd",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillRegistryInternal.h",
+    "base_21ded6f_lf_sha256": "6622e5db2c0ce2ca3e3cfd0a0441168aa5421c328dac0c8581cf4902fd24c2f7",
+    "iso_raw_sha256": "8c4153a48f30ca3fbc8cb7658d9cb1617b898df591c251cd40904236a0872770",
+    "iso_lf_sha256": "6622e5db2c0ce2ca3e3cfd0a0441168aa5421c328dac0c8581cf4902fd24c2f7",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillSkillUsageAndDisable.cpp",
+    "base_21ded6f_lf_sha256": "eaa2a5922be5bdfcb7738b862d39983fe7a83868548d8c82952ffadde780455f",
+    "iso_raw_sha256": "5100ccc5d83cfbe65f7d7fcf2e75f1db45884ed20cab709cb19e5cbd2e72edd3",
+    "iso_lf_sha256": "eaa2a5922be5bdfcb7738b862d39983fe7a83868548d8c82952ffadde780455f",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Skills/HeroKillVirtualCardConvert.cpp",
+    "base_21ded6f_lf_sha256": "775eece3d6caa3027a632355c599b103e3f834ac10242034066994aaaaa49d01",
+    "iso_raw_sha256": "ace28cf38fcfed2c7329e3619c32134ce03d1713ce3c65b78bed310cc3593e2c",
+    "iso_lf_sha256": "775eece3d6caa3027a632355c599b103e3f834ac10242034066994aaaaa49d01",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Private/Turns/HeroKillTurnFlow.cpp",
+    "base_21ded6f_lf_sha256": "d90fcef3c1dd568a3e42e57517ff71421d5c09af36fd096caf0a9d7c1708d8e6",
+    "iso_raw_sha256": "f456586e75b7bbee715361e096b9ad934a71990069a12cdec3aeb69046b727c8",
+    "iso_lf_sha256": "d90fcef3c1dd568a3e42e57517ff71421d5c09af36fd096caf0a9d7c1708d8e6",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Battle/HeroKillBattle.h",
+    "base_21ded6f_lf_sha256": "71c076db2c923ba2035740acf889e258076feeab10dc893dc48dd3e46572458c",
+    "iso_raw_sha256": "23a909ea10eaf146507de5aa7db5a077c1180ada691753c03a485ee8588765a6",
+    "iso_lf_sha256": "71c076db2c923ba2035740acf889e258076feeab10dc893dc48dd3e46572458c",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Battle/HeroKillBattleTestAccessor.h",
+    "base_21ded6f_lf_sha256": "dba1ce58fec3bf471d28f3327abe7513f53a2232f2cfd76836694b74c2509c2a",
+    "iso_raw_sha256": "8cf0e0bd85472de1ead06abd4bf87da203b2417c18f112c6ce425c09bedefb18",
+    "iso_lf_sha256": "dba1ce58fec3bf471d28f3327abe7513f53a2232f2cfd76836694b74c2509c2a",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Decks/HeroKillHandEmptyFacts.h",
+    "base_21ded6f_lf_sha256": "76df9a8811813b0f4a647e4364cac918938be7f485931c5a1e02846a3d1f4a90",
+    "iso_raw_sha256": "5de1ad3ab8d3ec5aa38933d86e2d191c2346542c9b87ada07e8cc92741f8e86d",
+    "iso_lf_sha256": "76df9a8811813b0f4a647e4364cac918938be7f485931c5a1e02846a3d1f4a90",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillCardPlayDispatcher.h",
+    "base_21ded6f_lf_sha256": "875f63614e53031d815f31475d78c1615d6a091c9ff39fe289fb633f2a7fddb9",
+    "iso_raw_sha256": "e82819921a289493b9d1dafd0ec2c23b15ddb0e3cb20b5c273105bc9589f126f",
+    "iso_lf_sha256": "875f63614e53031d815f31475d78c1615d6a091c9ff39fe289fb633f2a7fddb9",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillDamagePlay.h",
+    "base_21ded6f_lf_sha256": "406cdd1ccbbd10009e63c5a047b5e2435bc07204547aebe4f8a0d977b1254d13",
+    "iso_raw_sha256": "275607f9bdc6d7a50fbce67a72ad1f5834d95d437892897ab7395277249cd4b5",
+    "iso_lf_sha256": "406cdd1ccbbd10009e63c5a047b5e2435bc07204547aebe4f8a0d977b1254d13",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillDelayedPlay.h",
+    "base_21ded6f_lf_sha256": "792149e8a50aba25cb38c6187f38f1d8bf89862de1be9e226828ee83b27dbcc0",
+    "iso_raw_sha256": "d9804717988cafd8333312e8675813a919a5832f6e6362810e93a21744637bff",
+    "iso_lf_sha256": "792149e8a50aba25cb38c6187f38f1d8bf89862de1be9e226828ee83b27dbcc0",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillDyingExclusive.h",
+    "base_21ded6f_lf_sha256": "b815fc1581388fd80eb17db32221b5ce6addbe99821e46c26e203765bda9d5e4",
+    "iso_raw_sha256": "ef77ae25b843601eacf042567dc1eb9bc270a457c3a414296a711d279cab50ba",
+    "iso_lf_sha256": "b815fc1581388fd80eb17db32221b5ce6addbe99821e46c26e203765bda9d5e4",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillEquipmentPlay.h",
+    "base_21ded6f_lf_sha256": "3a25237014eb92c49313bc4c7a04f889b37df69bc9c3e19fe98b73f4aba759b2",
+    "iso_raw_sha256": "70f520acd6007ffc479813067646341edde77fa2fe14817404ecd8554901d229",
+    "iso_lf_sha256": "3a25237014eb92c49313bc4c7a04f889b37df69bc9c3e19fe98b73f4aba759b2",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillJudgment.h",
+    "base_21ded6f_lf_sha256": "12dce93d3d11c5a3f4d7ee4485a98ce926245cb105967816dee2d5ae26ef201b",
+    "iso_raw_sha256": "69a5c1f3cebab1c2fdb2456c36cfb32ee8011572a2b57c86f8c2132fd3e9eb30",
+    "iso_lf_sha256": "12dce93d3d11c5a3f4d7ee4485a98ce926245cb105967816dee2d5ae26ef201b",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillStrikePlay.h",
+    "base_21ded6f_lf_sha256": "843b2e801d928d2d6002b500d050d3a0143e6a99781a4ff687a90a4750f48454",
+    "iso_raw_sha256": "e878ffa0ce38d6af9ed5b7eb27a11cd8ad4871ebcde728cb92321ecc21378b8e",
+    "iso_lf_sha256": "843b2e801d928d2d6002b500d050d3a0143e6a99781a4ff687a90a4750f48454",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillTrickPlay.h",
+    "base_21ded6f_lf_sha256": "22129efed22896c32909634e410ada4d724eedfd36c5ba34413a4e30177888ce",
+    "iso_raw_sha256": "99da712853b2eec9c92e47e5b6f0d8c227ffcd791249212ba3fb062f86fad137",
+    "iso_lf_sha256": "22129efed22896c32909634e410ada4d724eedfd36c5ba34413a4e30177888ce",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillVitality.h",
+    "base_21ded6f_lf_sha256": "e741f1b6a477829704d6564ede3217d566d5fc60bcdcb1e43e27c742c49ca0d7",
+    "iso_raw_sha256": "e6ef0a5b36c13a3d08594f6d5b08361e7cd012ce2c94cd08400c0a4af71ecf7f",
+    "iso_lf_sha256": "e741f1b6a477829704d6564ede3217d566d5fc60bcdcb1e43e27c742c49ca0d7",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Effects/HeroKillZoneEffects.h",
+    "base_21ded6f_lf_sha256": "d8d58e17c8d13827017b7d999504d05a0eb47c4b633bbd51e8508845596f4f52",
+    "iso_raw_sha256": "64ca055da5e4263c0f657f4e9aaef741a1456d5651421a2e58ebcce76713825c",
+    "iso_lf_sha256": "d8d58e17c8d13827017b7d999504d05a0eb47c4b633bbd51e8508845596f4f52",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Events/HeroKillEventTypes.h",
+    "base_21ded6f_lf_sha256": "5e2242b67284561f09a94adbd303713a5573d63bbb0b33aaa210b38cf7edff19",
+    "iso_raw_sha256": "c77c6a720a70ddee5989b9f267b8892beaffeeb1893d8dbf014aab79dafe5878",
+    "iso_lf_sha256": "5e2242b67284561f09a94adbd303713a5573d63bbb0b33aaa210b38cf7edff19",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Events/HeroKillObserverView.h",
+    "base_21ded6f_lf_sha256": "593edb8fb10197d634012c39e4609f9aed5d565bc4b93f7cdfebc0a71b6ebddb",
+    "iso_raw_sha256": "b2462edae6c706475f003a7b152fc80b854f5dce057cead60572b8e936d1c104",
+    "iso_lf_sha256": "593edb8fb10197d634012c39e4609f9aed5d565bc4b93f7cdfebc0a71b6ebddb",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Events/HeroKillPaymentPrecheck.h",
+    "base_21ded6f_lf_sha256": "6cc5eb7e3269baa74baee25c08ab9ebac6c0e7fd45ff2d623069fdb62c879853",
+    "iso_raw_sha256": "99189674da04c04ad6cd2a98476b8803456f21e54a2553d4c9a63db7d29e02ee",
+    "iso_lf_sha256": "6cc5eb7e3269baa74baee25c08ab9ebac6c0e7fd45ff2d623069fdb62c879853",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Events/HeroKillResumeTypes.h",
+    "base_21ded6f_lf_sha256": "7e70414da0633760f8afe7ca88e8025708553e3cbb381bb5992e042e054cc65a",
+    "iso_raw_sha256": "8dfc1d4fdf3e9d9c874e8cad4019c53dfc4da888b78048ddc7043e31faca2809",
+    "iso_lf_sha256": "7e70414da0633760f8afe7ca88e8025708553e3cbb381bb5992e042e054cc65a",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Events/HeroKillS28BTypes.h",
+    "base_21ded6f_lf_sha256": "0a04958bc8515f9308b4a76a0d593c519993fdf948839d5f75da002d74e58818",
+    "iso_raw_sha256": "142365738985726edea6068f39871ccd70d4183df5171529d3a82a0c46be15a4",
+    "iso_lf_sha256": "0a04958bc8515f9308b4a76a0d593c519993fdf948839d5f75da002d74e58818",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Events/HeroKillUnifiedResponse.h",
+    "base_21ded6f_lf_sha256": "203e5103d2405013d8d177f4c7c506acec387f7bbd1658b6dd4d4d0ace1a6ef8",
+    "iso_raw_sha256": "914bc8b57e0508f2f776f1e64383a0fada46b55ef072b9655063fe3c68a0a24f",
+    "iso_lf_sha256": "203e5103d2405013d8d177f4c7c506acec387f7bbd1658b6dd4d4d0ace1a6ef8",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillEffectiveSuit.h",
+    "base_21ded6f_lf_sha256": "a8348bc417d8531950b3a0314fa2421535d4f1239fa9d6fbea32a533946ce822",
+    "iso_raw_sha256": "ce5ad13b33cf91a890154c36c008aebb6d8bcdf0d36c3c121211c90badac6cb3",
+    "iso_lf_sha256": "a8348bc417d8531950b3a0314fa2421535d4f1239fa9d6fbea32a533946ce822",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillAuras.h",
+    "base_21ded6f_lf_sha256": "b50455469906a84f4d9474cca4d2167f189f1e5d4d9feb4050d2bef1c88f45d6",
+    "iso_raw_sha256": "db4b8c5c931ece2d5a01dd660e47c07f050fe0d1320deb1e8a810643e433a1d8",
+    "iso_lf_sha256": "b50455469906a84f4d9474cca4d2167f189f1e5d4d9feb4050d2bef1c88f45d6",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillChain.h",
+    "base_21ded6f_lf_sha256": "8266f614b6eda89e8f75452fb68e5812dbebdacc0a2e13d4c2c9566f1795637f",
+    "iso_raw_sha256": "52e88a30456670edba80272f601bd0b1ac2950e5a2620b94350a99285d890304",
+    "iso_lf_sha256": "8266f614b6eda89e8f75452fb68e5812dbebdacc0a2e13d4c2c9566f1795637f",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillEffects.h",
+    "base_21ded6f_lf_sha256": "2efa3eef339e1a2fc00d6f29748ed75c774ba780241f315eda8547f9dc504656",
+    "iso_raw_sha256": "8aaaa96496e88a9e49f40182bbffcfa8efe87107ad4b3a0903753684eff2bae2",
+    "iso_lf_sha256": "2efa3eef339e1a2fc00d6f29748ed75c774ba780241f315eda8547f9dc504656",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillExecutor.h",
+    "base_21ded6f_lf_sha256": "d2f97874435e101571ac4c99fdb6e5b7a80f5022f01dad92f4b54d48679ee9d0",
+    "iso_raw_sha256": "30eeb07875d6d669d256015aaa264d840b19397f7a48110f30e1e4b233523a2d",
+    "iso_lf_sha256": "d2f97874435e101571ac4c99fdb6e5b7a80f5022f01dad92f4b54d48679ee9d0",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillInteraction.h",
+    "base_21ded6f_lf_sha256": "a9f096f54c6b29dc53c172e724ced0a4daf03e97ede56f4a21915107381fb088",
+    "iso_raw_sha256": "e6a460f4fb229c98e3f8a668d869b48ee4ce419a3563be54b2d8450b4abf8c07",
+    "iso_lf_sha256": "a9f096f54c6b29dc53c172e724ced0a4daf03e97ede56f4a21915107381fb088",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillSkillRegistry.h",
+    "base_21ded6f_lf_sha256": "b190e80c2d97e2ec1b844a0cc2e57e63694706765fd9e5989c2e6ba0bd0fb986",
+    "iso_raw_sha256": "3a83418c965a5e48c38b792853fffb83da2f88e79689ca197981e698c082e3f8",
+    "iso_lf_sha256": "b190e80c2d97e2ec1b844a0cc2e57e63694706765fd9e5989c2e6ba0bd0fb986",
+    "preserved_in_iso": true
+  },
+  {
+    "path": "Source/HeroKillCore/Public/Skills/HeroKillVirtualCardConvert.h",
+    "base_21ded6f_lf_sha256": "de5ece9fff39053fa43b5d3983c13d43a8cc013ededaa5a3dc3c377fd13478c7",
+    "iso_raw_sha256": "d6b6e44b29dc3de77bdf9956792527e8cab378b26650a9e43daace5d08dbe39a",
+    "iso_lf_sha256": "de5ece9fff39053fa43b5d3983c13d43a8cc013ededaa5a3dc3c377fd13478c7",
+    "preserved_in_iso": true
+  }
+]

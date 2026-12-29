@@ -85,6 +85,14 @@ bool FHKBattleFlowKernel::RecycleSettlementCardsForEvent(uint64 OwnerEventId, in
 	const TArray<int32> StillOwned = Zones.GetSettlementCardsByEvent(OwnerEventId);
 	if (StillOwned.Num() == 0)
 	{
+		// 仅当本事件确曾有牌进入结算区（M18），收尾却已离区时记录跳过默认弃置，避免无底牌虚化产生噪声。
+		if (OwnerEventId > 0ULL && PublishedFacts.ContainsByPredicate([OwnerEventId](const FHKAtomicFactRecord& F)
+			{
+				return F.Moment == EHKAtomicMoment::M18 && F.ToZone == EHeroKillCardZone::Settlement && F.EventId == OwnerEventId;
+			}))
+		{
+			ExecutionLog.AddUnique(FString::Printf(TEXT("SettlementSkipDiscard:Event=%llu:底牌已离结算区，跳过默认弃置"), OwnerEventId));
+		}
 		return true;
 	}
 

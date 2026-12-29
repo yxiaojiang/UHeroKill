@@ -449,7 +449,9 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 	NextLoadoutRollForce = EHeroKillPermyriadForce::None;
 
 	FHKProbOpportunityContext Chance;
-	Chance.OpportunityKey = FString::Printf(TEXT("Loadout:%llu:%d"), WindowEventId, ++Ctx->LoadoutRollCount);
+	// 严禁耦合递增计数器：与 P02 放弃/取消路径共用同一稳定窗口与来源锚点键，确保防重一致。
+	Chance.OpportunityKey = FHKProbabilityRuntime::MakeStableLoadoutOpportunityKey(
+		WindowEventId, Locked.SourceInstanceId, Locked.SourceGeneration, 0, Ctx->LoadoutFact.FactId);
 	Chance.UnitId = Ctx->LoadoutFact.FactId;
 	Chance.bDeferEffectFinalize = true;
 	Chance.AttackerSeat = Locked.OwnerSeat;

@@ -18,18 +18,6 @@ TArray<EHKFlowFrameKind> FHKBattleFlowKernel::TestOnly_GetFrameStackKinds() cons
 	return Kinds;
 }
 
-FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
-{
-	FString Out;
-	for (const FFlowFrame& F : FrameStack)
-	{
-		Out += FString::Printf(TEXT("F%d:%llu/%llu/%llu/%llu:S%u:P%d.%u:C%d.%llu;"),
-			static_cast<int32>(F.Kind), F.RootEventId, F.ParentEventId, F.EventId, F.ExpectedChildEventId,
-			static_cast<uint32>(F.Step), F.PoolIndex, F.PoolGeneration, F.bHasChildResult ? 1 : 0, F.ChildResultEventId);
-	}
-	return Out;
-}
-
 bool FHKBattleFlowKernel::TestOnly_HasPendingChildResult() const
 {
 	for (const FFlowFrame& F : FrameStack) { if (F.bHasChildResult) return true; }

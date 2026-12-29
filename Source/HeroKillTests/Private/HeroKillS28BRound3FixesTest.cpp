@@ -197,6 +197,8 @@ bool FHeroKillS28BR3AcceptanceTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("席0流失1点体力"), K.TryLoseHp(0, 1, TEXT("S28BR3LoseHp"), Err));
 	TestEqual(TEXT("发布流失时刻 H11"), K.CountFactsByMoment(EHKAtomicMoment::H11), 1);
 	TestEqual(TEXT("支付与流失均不产伤害 H07"), K.CountFactsByMoment(EHKAtomicMoment::H07), 0);
+	TestEqual(TEXT("支付与流失均不进入伤后 H08"), K.CountFactsByMoment(EHKAtomicMoment::H08), 0);
+	TestEqual(TEXT("支付与流失均不进入伤后 H09"), K.CountFactsByMoment(EHKAtomicMoment::H09), 0);
 	FHKDamageInput Dmg; Dmg.SourceSeat = 0; Dmg.TargetSeat = 1; Dmg.BaseAmount = 1;
 	uint64 Ev = 0ULL;
 	TestTrue(TEXT("造成伤害产 H07"), K.TryBeginDamage(Dmg, Ev, Err));

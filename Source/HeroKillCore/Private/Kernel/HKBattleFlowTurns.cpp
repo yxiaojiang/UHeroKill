@@ -19,6 +19,7 @@ bool FHKBattleFlowKernel::BeginFreshRootScope(const FString& CommandStr, const T
 		Diagnostic.ChargedEvents.Add(CurrentRootEventId);
 		Diagnostic.ParentEvents.Add(0);
 	}
+	RecordControlMoment(EHKAtomicMoment::Q01, CurrentRootEventId, 0ULL, 0, static_cast<uint64>(Budget.MaxBudget), CommandStr);
 	return true;
 }
 

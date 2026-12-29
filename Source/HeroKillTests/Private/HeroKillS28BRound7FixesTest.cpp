@@ -73,9 +73,11 @@ bool FHeroKillS28BR7NullifyGuardAndActiveRecordTest::RunTest(const FString& Para
 	TestFalse(TEXT("无来源伪造 Convert 无懈拒绝"), K.SubmitDecision(ForgedConv, Err));
 	TestEqual(TEXT("无懈原号保留"), K.GetOpenRequest().RequestSeq, OrigSeq);
 	TestEqual(TEXT("拒绝零移牌"), K.GetZones().GetLastMoveSeq(), MovePre);
+	TestTrue(TEXT("拒绝后无懈仍在手"), K.GetZones().GetHandCards(1).Contains(H1[0]));
 	const int32 Hand1Pre = K.GetZones().GetHandCards(1).Num();
 	FHKFlowDecisionSubmission ValidNull = HKLoadoutParity::Reply(K, true); ValidNull.ChosenEntityCardId = H1[0];
 	TestTrue(TEXT("同号合法原生无懈成功并触发席1妙计"), K.SubmitDecision(ValidNull, Err) && HKLoadoutParity::DeclineAll(K, Err));
+	TestTrue(TEXT("原生无懈结清入弃堆"), K.GetZones().GetDiscardPile().Contains(H1[0]));
 	TestEqual(TEXT("响应席付1补1持平"), K.GetZones().GetHandCards(1).Num(), Hand1Pre);
 	// 验证响应席无懈未覆盖 0 号主动记录：0 号仍可仿用 CARD_DEMO_DRAW_TWO。
 	uint64 IId = 0ULL; uint32 IGen = 0U;

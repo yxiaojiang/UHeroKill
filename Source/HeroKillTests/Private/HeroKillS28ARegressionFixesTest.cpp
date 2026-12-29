@@ -1,7 +1,7 @@
 // 版权与工程归属：HeroKill
-// 职责：覆盖 Step 28A R1/R2 回归修复 4 项（父帧恢复/转移/标记/决斗、无懈环/判定锁/延时、死亡预算重叠 B76/B289、改判来源取消顺序与 B132）等价切流至 FHKBattleFlowKernel。
+// 职责：覆盖 Step 28A R1/R2 回归修复 3 项（父帧恢复/转移/标记/决斗、无懈环/判定锁/延时、改判来源取消顺序与 B132）等价切流至 FHKBattleFlowKernel（原 151 已按职责拆至 HeroKillS28AR2DeathOverlapTest.cpp）。
 // 依赖：AutomationTest、Kernel/HKBattleFlowKernel.h、HeroKillLoadoutParityFixture.h。
-// 生命周期边界：纯内存无头回归，4 项原名与有效断言全量保留。
+// 生命周期边界：纯内存无头回归，3 项原名与有效断言全量保留。
 
 #include "CoreMinimal.h"
 #include "HeroKillLoadoutParityFixture.h"
@@ -160,6 +160,51 @@ bool FHeroKillS28AR1To4RegressionTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("结清父决斗"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
 		TestEqual(TEXT("栈清空"), K.GetFrameStackDepth(), 0);
 		TestTrue(TEXT("决斗嵌套守恒"), K.GetZones().VerifyConservation(Err));
+
+		// 双杀决斗已发出 DuelOldSeq 后，第 1 杀离手（M05）触发嵌套反击杀；
+		// 结清后原父决斗重签 NewSeq > ChildSeq > DuelOldSeq，旧父号与子号重放均被拒。
+		{
+			FHKBattleFlowStartConfig PCfg = HeroKillS28ARegTests::MakeConfig(28115ULL, 2, true);
+			PCfg.OpeningCardsPerSeat = 4;
+			for (int32 i = 0; i < 12; ++i) PCfg.Deck.Entries[i].CardId = TEXT("CARD_STRIKE");
+			PCfg.Deck.Entries[0].CardId = TEXT("CARD_DUEL");
+			PCfg.SeatProfiles.FindOrAdd(0).bHasDuelDoubleSlash = true;
+			FHKFlowListenerSpec M05Cnt;
+			M05Cnt.Registration.OwnerSeat = 0; M05Cnt.Registration.SkillId = TEXT("SK_M05_CNT_DUEL");
+			M05Cnt.Registration.HandlerId = TEXT("EFF_CNT"); M05Cnt.Registration.ListenMoment = EHKAtomicMoment::M05;
+			M05Cnt.Registration.SubscriptionRelation = EHKSubscriptionRelation::Bystander;
+			M05Cnt.Registration.EffectTargetRule = EHKEffectTargetRule::FactActor;
+			M05Cnt.Registration.bMandatory = true; M05Cnt.Registration.LimitPerTurn = 1;
+			M05Cnt.Action = EHKFlowListenerAction::CounterStrikeBack;
+			PCfg.Listeners.Add(M05Cnt);
+			FHKBattleFlowKernel P;
+			if (!TestTrue(TEXT("父请求重签局开局"), P.TryStart(PCfg, Err))) return false;
+			FHKTrickActionInput PDuel; PDuel.ActorSeat = 0; PDuel.Kind = EHKTrickKind::Duel; PDuel.EffectiveCardId = TEXT("CARD_DUEL");
+			PDuel.BackingCardIds = { P.GetZones().GetHandCards(0)[0] }; PDuel.TargetSeats = { 1 }; PDuel.Amount = 1;
+			if (!TestTrue(TEXT("发起父请求重签决斗"), P.TryBeginTrick(PDuel, Ev, Err))) return false;
+			while (P.GetOpenFlowRequestKind() == EHKFlowRequestKind::NullifyRespond)
+			{
+				TestTrue(TEXT("跳过无懈"), P.SubmitDecision(HKLoadoutParity::Reply(P, false), Err));
+			}
+			TestEqual(TEXT("先开父决斗请求"), P.GetOpenFlowRequestKind(), EHKFlowRequestKind::DuelResponseSlash);
+			const uint64 DuelOldSeq = P.GetOpenRequest().RequestSeq;
+			auto FirstSlash = HKLoadoutParity::Reply(P, true); FirstSlash.ChosenEntityCardId = P.GetZones().GetHandCards(1)[0];
+			TestTrue(TEXT("交第 1 杀在 M05 触发嵌套反击"), P.SubmitDecision(FirstSlash, Err));
+			if (!TestEqual(TEXT("M05 触发内层嵌套反击防闪"), P.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeDodge)) return false;
+			const uint64 NestedChildSeq = P.GetOpenRequest().RequestSeq;
+			TestTrue(TEXT("子请求序号大于旧父号"), NestedChildSeq > DuelOldSeq);
+			TestTrue(TEXT("放弃嵌套反击扣 1 血"), P.SubmitDecision(HKLoadoutParity::Reply(P, false), Err));
+			TestEqual(TEXT("恢复父决斗继续补第 2 杀"), P.GetOpenFlowRequestKind(), EHKFlowRequestKind::DuelResponseSlash);
+			TestEqual(TEXT("恢复响应席仍为 1"), P.GetOpenRequest().ResponderSeat, 1);
+			TestTrue(TEXT("恢复父请求重签新号"), P.GetOpenRequest().RequestSeq > NestedChildSeq);
+			auto ReplayOld = HKLoadoutParity::Reply(P, false); ReplayOld.RequestSeq = DuelOldSeq;
+			TestFalse(TEXT("旧父决斗序号重放必拒"), P.SubmitDecision(ReplayOld, Err));
+			auto ReplayChild2 = HKLoadoutParity::Reply(P, false); ReplayChild2.RequestSeq = NestedChildSeq;
+			TestFalse(TEXT("子请求序号重放必拒"), P.SubmitDecision(ReplayChild2, Err));
+			TestTrue(TEXT("新序号提交结清父决斗"), P.SubmitDecision(HKLoadoutParity::Reply(P, false), Err));
+			TestEqual(TEXT("父决斗结清栈空"), P.GetFrameStackDepth(), 0);
+			TestTrue(TEXT("父决斗守恒"), P.GetZones().VerifyConservation(Err));
+		}
 
 		// 整笔转伤濒死救回后栈清空、可正常 TryEndPlay。
 		FHKBattleFlowStartConfig TCfg = HeroKillS28ARegTests::MakeConfig(28112ULL, 3, true);
@@ -447,191 +492,6 @@ bool FHeroKillS28AR5To7RegressionTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("OTHER 已进入弃牌堆"), K.GetZones().GetDiscardPile().Contains(OtherId));
 		TestEqual(TEXT("OTHER 黑桃命中令席 1 手牌加 1"), K.GetZones().GetHandCards(1).Num(), Hand1Before + 1);
 		TestTrue(TEXT("5A 多延时摸一守恒"), K.GetZones().VerifyConservation(Err));
-	}
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillS28AR2DeathBudgetOverlapTest, "HeroKill.S28A.ReviewR2.DeathBudgetOverlapB76B289", HeroKillS28ARegTests::Flags)
-bool FHeroKillS28AR2DeathBudgetOverlapTest::RunTest(const FString& Parameters)
-{
-	FString Err;
-	// 1. 原 B289 单杀死亡。
-	{
-		FHKBattleFlowStartConfig Cfg = HeroKillS28ARegTests::MakeConfig(2813ULL, 3, true);
-		Cfg.Seats[1].InitialHp = 1;
-		Cfg.SeatProfiles.FindOrAdd(0).bHasB289SingleTargetExempt = true;
-		FHKBattleFlowKernel K;
-		if (!TestTrue(TEXT("开局"), K.TryStart(Cfg, Err))) return false;
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
-		uint64 Ev = 0ULL;
-		TestTrue(TEXT("B289 绝击出杀"), K.TryBeginStrike(In, Ev, Err));
-		TestTrue(TEXT("放弃出闪与救治"), HKLoadoutParity::DeclineAll(K, Err));
-		TestFalse(TEXT("席1阵亡"), K.FindPlayer(1)->bAlive);
-		TestEqual(TEXT("单次死亡确认"), K.CountFactsByMoment(EHKAtomicMoment::L09), 1);
-		TestTrue(TEXT("实体守恒"), K.GetZones().VerifyConservation(Err));
-	}
-
-	// 2. 决斗内目标非终局阵亡 -> 决斗底牌弃置、栈空、不向死人重开请求。
-	{
-		FHKBattleFlowStartConfig Cfg = HeroKillS28ARegTests::MakeConfig(28131ULL, 3, true);
-		Cfg.Deck.Entries[0].CardId = TEXT("CARD_DUEL");
-		Cfg.Seats[1].InitialHp = 1;
-		FHKFlowListenerSpec Kill1;
-		Kill1.Registration.OwnerSeat = 2; Kill1.Registration.SkillId = TEXT("SK_KILL_IN_DUEL");
-		Kill1.Registration.HandlerId = TEXT("EFF_KILL"); Kill1.Registration.ListenMoment = EHKAtomicMoment::N08;
-		Kill1.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
-		Kill1.Registration.EffectTargetRule = EHKEffectTargetRule::FactResponder;
-		Kill1.Registration.bMandatory = true; Kill1.Registration.LimitPerTurn = 1;
-		Kill1.Action = EHKFlowListenerAction::DealSkillDamage; Kill1.IntParam = 1;
-		Cfg.Listeners.Add(Kill1);
-		FHKBattleFlowKernel K;
-		if (!TestTrue(TEXT("决斗死亡局开局"), K.TryStart(Cfg, Err))) return false;
-		const int32 DuelId = K.GetZones().GetHandCards(0)[0];
-		FHKTrickActionInput Duel; Duel.ActorSeat = 0; Duel.Kind = EHKTrickKind::Duel; Duel.EffectiveCardId = TEXT("CARD_DUEL");
-		Duel.BackingCardIds = { DuelId }; Duel.TargetSeats = { 1 }; Duel.Amount = 1;
-		uint64 Ev = 0ULL;
-		TestTrue(TEXT("发起决斗在 N08 致席 1 濒死"), K.TryBeginTrick(Duel, Ev, Err) && HKLoadoutParity::DeclineAll(K, Err));
-		TestFalse(TEXT("席 1 阵亡"), K.FindPlayer(1)->bAlive);
-		TestEqual(TEXT("非终局继续"), K.GetOutcome(), EHKBattleOutcome::InProgress);
-		TestFalse(TEXT("决斗绝不向死人重开请求"), K.HasOpenRequest());
-		TestEqual(TEXT("栈彻底清空"), K.GetFrameStackDepth(), 0);
-		TestTrue(TEXT("决斗底牌已弃置"), K.GetZones().GetDiscardPile().Contains(DuelId));
-		TestTrue(TEXT("决斗死亡局守恒"), K.GetZones().VerifyConservation(Err));
-	}
-
-	// 3. 紧预算下嵌套反击触发 BudgetExceeded，无残留 OpenRequest。
-	{
-		FHKBattleFlowStartConfig Cfg = HeroKillS28ARegTests::MakeConfig(28132ULL, 2, true);
-		Cfg.MaxRootBudget = 2;
-		FHKFlowListenerSpec Cnt;
-		Cnt.Registration.OwnerSeat = 1; Cnt.Registration.SkillId = TEXT("SK_BUDGET_CNT");
-		Cnt.Registration.HandlerId = TEXT("EFF_CNT"); Cnt.Registration.ListenMoment = EHKAtomicMoment::A03;
-		Cnt.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
-		Cnt.Registration.EffectTargetRule = EHKEffectTargetRule::FactActor;
-		Cnt.Registration.bMandatory = true;
-		Cnt.Action = EHKFlowListenerAction::CounterStrikeBack;
-		Cfg.Listeners.Add(Cnt);
-		FHKBattleFlowKernel K;
-		if (!TestTrue(TEXT("紧预算开局"), K.TryStart(Cfg, Err))) return false;
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { K.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
-		uint64 Ev = 0ULL;
-		TestFalse(TEXT("嵌套反击触发预算超限"), K.TryBeginStrike(In, Ev, Err));
-		TestEqual(TEXT("对局封口 Faulted"), K.GetOutcome(), EHKBattleOutcome::Faulted);
-		TestEqual(TEXT("诊断码为 BudgetExceeded"), K.GetDiagnostic().Code, EHKFaultCode::BudgetExceeded);
-		TestFalse(TEXT("超限无残留请求"), K.HasOpenRequest());
-	}
-
-	// 4. 重叠两刀（门神接管形成 {1,1}）：单底牌不提前弃置，两刀各自独立转移链均可 1->3。
-	{
-		FHKBattleFlowStartConfig Cfg = HeroKillS28ARegTests::MakeConfig(28133ULL, 4, true);
-		Cfg.SeatProfiles.FindOrAdd(0).MaxStrikeTargets = 2;
-		Cfg.SeatProfiles.FindOrAdd(0).bStrikeIgnoreDistance = true;
-		Cfg.SeatProfiles.FindOrAdd(1).bHasMenShenTakeover = true;
-		Cfg.SeatProfiles.FindOrAdd(1).MenShenProtectedSeat = 2;
-		Cfg.SeatProfiles.FindOrAdd(1).MenShenBoundBySeat = 1;
-		Cfg.SeatProfiles.FindOrAdd(1).bHasChenYuTransfer = true;
-		Cfg.SeatProfiles.FindOrAdd(1).bChenYuRequiresCard = false;
-		Cfg.SeatProfiles.FindOrAdd(1).bHasArmorDodgeJudge = true;
-		Cfg.SeatProfiles.FindOrAdd(3).bHasChenYuTransfer = true;
-		Cfg.SeatProfiles.FindOrAdd(3).bChenYuRequiresCard = false;
-		FHKCardEquipRuleInfo Wep; Wep.bIsEquipment = true; Wep.Slot = EHeroKillEquipmentSlot::Weapon; Wep.AttackRange = 3;
-		Cfg.EquipRulesByCardId.Add(TEXT("CARD_WEAPON"), Wep);
-		// 将席 1 攻击距离用武器满足：4 席环 1->3 距离 2，给席 1 装射程 3 武器。
-		Cfg.Deck.Entries[1].CardId = TEXT("CARD_WEAPON");
-		FHKBattleFlowKernel M;
-		if (!TestTrue(TEXT("重叠两刀局 M 开局"), M.TryStart(Cfg, Err))) return false;
-		const int32 Wep1 = M.GetZones().GetHandCards(1)[0];
-		TestTrue(TEXT("席 1 装武器"), M.TestOnly_MoveCardDirect(Wep1, FHeroKillCardLocation::MakeEquipment(1, EHeroKillEquipmentSlot::Weapon), Err));
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.TargetSeats = { 1, 2 };
-		In.BackingCardIds = { M.GetZones().GetHandCards(0)[0] };
-		const int32 StrikeM = In.BackingCardIds[0];
-		const int32 DiscBefore = M.GetZones().GetDiscardPile().Num();
-		uint64 Ev = 0ULL;
-		if (!TestTrue(TEXT("发起重叠两刀 {1,2} -> {1,1}"), M.TryBeginStrike(In, Ev, Err))) return false;
-		// 第 1 刀：席 1 转移 1 -> 3，席 3 拒回传 3 -> 1 后放弃承伤。
-		TestEqual(TEXT("第 1 刀进入席 1 转移"), M.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeTargetTransfer);
-		auto T1 = HKLoadoutParity::Reply(M, true); T1.ChosenTargetSeat = 3;
-		TestTrue(TEXT("第 1 刀转移 1 -> 3"), M.SubmitDecision(T1, Err));
-		auto Back1 = HKLoadoutParity::Reply(M, true); Back1.ChosenTargetSeat = 1;
-		TestFalse(TEXT("第 1 刀禁止回传 3 -> 1"), M.SubmitDecision(Back1, Err));
-		TestTrue(TEXT("席 3 放弃继续转移"), M.SubmitDecision(HKLoadoutParity::Reply(M, false), Err));
-		TestTrue(TEXT("第 1 刀席 3 放弃受 1 伤"), M.SubmitDecision(HKLoadoutParity::Reply(M, false), Err));
-		TestEqual(TEXT("第 1 刀后席 3 为 3 血"), M.FindPlayer(3)->CurrentHp, 3);
-		TestFalse(TEXT("第 1 刀后底牌未提前弃置"), M.GetZones().GetDiscardPile().Contains(StrikeM));
-		// 第 2 刀：门神接管后仍在席 1，允许独立转移链再次 1 -> 3。
-		TestEqual(TEXT("第 2 刀自动开启席 1 转移"), M.GetOpenFlowRequestKind(), EHKFlowRequestKind::StrikeTargetTransfer);
-		TestEqual(TEXT("第 2 刀应答席为 1"), M.GetOpenRequest().ResponderSeat, 1);
-		auto T2 = HKLoadoutParity::Reply(M, true); T2.ChosenTargetSeat = 3;
-		TestTrue(TEXT("第 2 刀独立转移链允许再次 1 -> 3"), M.SubmitDecision(T2, Err));
-		TestTrue(TEXT("席 3 放弃转移并受第 2 伤"), M.SubmitDecision(HKLoadoutParity::Reply(M, false), Err)
-			&& M.SubmitDecision(HKLoadoutParity::Reply(M, false), Err));
-		TestEqual(TEXT("第 2 刀后席 3 为 2 血"), M.FindPlayer(3)->CurrentHp, 2);
-		TestEqual(TEXT("单张底牌仅弃置一次"), M.GetZones().GetDiscardPile().Num(), DiscBefore + 1);
-		TestTrue(TEXT("底牌入弃堆"), M.GetZones().GetDiscardPile().Contains(StrikeM));
-		TestEqual(TEXT("两刀后栈清空"), M.GetFrameStackDepth(), 0);
-	}
-
-	// 5. B76 非终局中止第 2 刀 / B289 单目标非终局豁免续结 / 真人终局优先于 B289。
-	{
-		FHKBattleFlowStartConfig Cfg = HeroKillS28ARegTests::MakeConfig(28134ULL, 3, true);
-		Cfg.Seats[0].bIsHuman = false;
-		Cfg.Seats[0].InitialHp = 1;
-		Cfg.Seats[2].Faction = EHeroKillBattleFaction::Ally;
-		Cfg.Seats[2].bIsHuman = true;
-		Cfg.SeatProfiles.FindOrAdd(0).MaxStrikeTargets = 2;
-		Cfg.SeatProfiles.FindOrAdd(0).bStrikeIgnoreDistance = true;
-		Cfg.SeatProfiles.FindOrAdd(1).bHasMenShenTakeover = true;
-		Cfg.SeatProfiles.FindOrAdd(1).MenShenProtectedSeat = 2;
-		Cfg.SeatProfiles.FindOrAdd(1).MenShenBoundBySeat = 1;
-		FHKFlowListenerSpec Cnt;
-		Cnt.Registration.OwnerSeat = 1; Cnt.Registration.SkillId = TEXT("SK_CNT_B76");
-		Cnt.Registration.HandlerId = TEXT("EFF_CNT"); Cnt.Registration.ListenMoment = EHKAtomicMoment::H09;
-		Cnt.Registration.SubscriptionRelation = EHKSubscriptionRelation::FinalDamaged;
-		Cnt.Registration.EffectTargetRule = EHKEffectTargetRule::FactOriginalSource;
-		Cnt.Registration.bMandatory = true; Cnt.Registration.LimitPerTurn = 1;
-		Cnt.Action = EHKFlowListenerAction::CounterStrikeBack;
-		Cfg.Listeners.Add(Cnt);
-		FHKBattleFlowKernel B;
-		if (!TestTrue(TEXT("B76 重叠两刀开局"), B.TryStart(Cfg, Err))) return false;
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { B.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1, 2 };
-		uint64 Ev = 0ULL;
-		TestTrue(TEXT("发起重叠两刀触发首刀反击致死"), B.TryBeginStrike(In, Ev, Err) && HKLoadoutParity::DeclineAll(B, Err));
-		TestFalse(TEXT("非真人发起者 0 阵亡"), B.FindPlayer(0)->bAlive);
-		TestEqual(TEXT("非终局继续"), B.GetOutcome(), EHKBattleOutcome::InProgress);
-		TestEqual(TEXT("B76 中止第 2 刀，席 1 仅受首刀 1 伤剩 3"), B.FindPlayer(1)->CurrentHp, 3);
-		TestEqual(TEXT("B76 后栈清空"), B.GetFrameStackDepth(), 0);
-		TestTrue(TEXT("B76 守恒"), B.GetZones().VerifyConservation(Err));
-	}
-	for (int32 Mode = 0; Mode < 3; ++Mode)
-	{
-		// Mode 0: 无 B289 单目标（A03 反击死非真人 0 -> 跳过命中）；Mode 1: B289 单目标豁免（非终局仍命中）；Mode 2: B289 + 真人阵亡（终局优先中断）。
-		const bool bB289 = Mode != 0;
-		const bool bHumanDie = Mode == 2;
-		FHKBattleFlowStartConfig Cfg = HeroKillS28ARegTests::MakeConfig(28135ULL + Mode, 3, true);
-		Cfg.Seats[0].bIsHuman = bHumanDie;
-		Cfg.Seats[0].InitialHp = 1;
-		Cfg.Seats[2].Faction = EHeroKillBattleFaction::Ally;
-		Cfg.Seats[2].bIsHuman = !bHumanDie;
-		Cfg.SeatProfiles.FindOrAdd(0).bHasB289SingleTargetExempt = bB289;
-		FHKFlowListenerSpec CntA03;
-		CntA03.Registration.OwnerSeat = 1; CntA03.Registration.SkillId = TEXT("SK_CNT_A03");
-		CntA03.Registration.HandlerId = TEXT("EFF_CNT"); CntA03.Registration.ListenMoment = EHKAtomicMoment::A03;
-		CntA03.Registration.SubscriptionRelation = EHKSubscriptionRelation::Affected;
-		CntA03.Registration.EffectTargetRule = EHKEffectTargetRule::FactActor;
-		CntA03.Registration.bMandatory = true; CntA03.Registration.LimitPerTurn = 1;
-		CntA03.Action = EHKFlowListenerAction::CounterStrikeBack;
-		Cfg.Listeners.Add(CntA03);
-		FHKBattleFlowKernel B;
-		if (!TestTrue(TEXT("B289 三态开局"), B.TryStart(Cfg, Err))) return false;
-		FHKStrikeActionInput In; In.AttackerSeat = 0; In.BackingCardIds = { B.GetZones().GetHandCards(0)[0] }; In.TargetSeats = { 1 };
-		In.bB289SingleTargetExempt = bB289;
-		uint64 Ev = 0ULL;
-		TestTrue(TEXT("发起单目标杀触发 A03 反击致死"), B.TryBeginStrike(In, Ev, Err) && HKLoadoutParity::DeclineAll(B, Err));
-		TestFalse(TEXT("发起者 0 阵亡"), B.FindPlayer(0)->bAlive);
-		TestEqual(TEXT("终局判定"), B.GetOutcome(), bHumanDie ? EHKBattleOutcome::EnemyWin : EHKBattleOutcome::InProgress);
-		TestEqual(TEXT("席 1 最终血量符合 B76/B289/终局优先级"), B.FindPlayer(1)->CurrentHp, Mode == 1 ? 3 : 4);
-		TestEqual(TEXT("栈清空"), B.GetFrameStackDepth(), 0);
-		TestTrue(TEXT("B289 三态守恒"), B.GetZones().VerifyConservation(Err));
 	}
 	return true;
 }

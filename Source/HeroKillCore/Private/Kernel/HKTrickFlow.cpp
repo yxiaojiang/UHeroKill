@@ -498,6 +498,24 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			return false;
 		}
 	}
+	if (Input.Kind == EHKTrickKind::NormalDiscardOrSteal)
+	{
+		// 写前拦截目标手牌、装备、判定三区均为空的无效过拆/顺牵，避免空选牌白费锦囊与触发无意义无懈窗。
+		bool bHasAnySelectable = false;
+		for (int32 T : PreResolvedTargets)
+		{
+			if (Zones.GetHandCards(T).Num() + Zones.GetAllEquipmentCards(T).Num() + Zones.GetJudgmentCards(T).Num() > 0)
+			{
+				bHasAnySelectable = true;
+				break;
+			}
+		}
+		if (!bHasAnySelectable)
+		{
+			OutError = TEXT("目标手牌区、装备区与判定区均为空，无法选牌");
+			return false;
+		}
+	}
 
 	// 写前构造逻辑牌批次并预演（含零底牌 C03 逻辑用牌与完整监听窗预算校验）。
 	const uint64 PreviewTrickEv = NextEventId;

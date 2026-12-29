@@ -182,6 +182,8 @@ void FHKBattleFlowKernel::SealFault(EHKFaultCode Code, const FString& LastSource
 		Diagnostic.FrameKind = Top.Kind;
 		Diagnostic.FrameStep = Top.Step;
 	}
+	if (OpenRequest.bOpen) RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("AbortedFault"));
+	RecordControlMoment(EHKAtomicMoment::Q05, CurrentRootEventId, Diagnostic.ParentEventId, static_cast<int32>(Diagnostic.FrameKind), static_cast<uint64>(Budget.UsedCount), FString::Printf(TEXT("Fault=%d:%s"), static_cast<int32>(Code), *LastSource));
 	OpenRequest.Reset();
 	OpenFlowRequestKind = EHKFlowRequestKind::None;
 	ClearAllPendingContinuations();
@@ -229,6 +231,7 @@ bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId,
 		Diagnostic.ChargedEvents.Add(EvId);
 		Diagnostic.ParentEvents.Add(ParentEventId);
 	}
+	if (FrameStack.Num() > 0) RecordControlMoment(EHKAtomicMoment::Q02, EvId, ParentEventId, static_cast<int32>(Kind), static_cast<uint64>(FrameStack.Last().Step), TEXT("PushChild"));
 	FrameStack.Add(F);
 	OutEventId = EvId;
 	return true;
@@ -263,6 +266,7 @@ void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, 
 void FHKBattleFlowKernel::AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome)
 {
 	Outcome = NewOutcome;
+	if (OpenRequest.bOpen) RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("AbortedTerminal"));
 	OpenRequest.Reset();
 	OpenFlowRequestKind = EHKFlowRequestKind::None;
 	ClearAllPendingContinuations();
@@ -332,6 +336,7 @@ void FHKBattleFlowKernel::OpenFlowRequest(
 	OpenRequest.PromptKey = PromptKey;
 	OpenRequest.Options = MoveTemp(Options);
 	OpenFlowRequestKind = FlowKind;
+	RecordRequestMoment(EHKAtomicMoment::S10, SourceEventId, OpenRequest.RequestSeq, ResponderSeat, FlowKind, PromptKey);
 }
 
 int32 FHKBattleFlowKernel::GetSeatOffsetOrder(int32 StartSeat, int32 Offset) const
@@ -442,6 +447,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 				[this](EHKStepOutcome DoneOutcome) -> EHKStepOutcome
 				{
 					const FFlowFrame Finished = FrameStack.Pop();
+					if (Finished.ParentEventId > 0ULL || FrameStack.Num() > 0) RecordControlMoment(EHKAtomicMoment::Q03, Finished.EventId, Finished.ParentEventId, static_cast<int32>(Finished.Kind), static_cast<uint64>(Finished.Step), DoneOutcome == EHKStepOutcome::Completed ? TEXT("Completed") : (DoneOutcome == EHKStepOutcome::Aborted ? TEXT("Aborted") : TEXT("Skipped")));
 					TOptional<FHKSpecialInteractionInput> Special;
 					if (Finished.Kind == EHKFlowFrameKind::SpecialInteraction && Finished.ParentEventId == 0)
 					{
@@ -673,6 +679,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 	if (!OpenRequest.bOpen && FrameStack.Num() == 0 && TurnResumeStep == EFlowTurnResumeStep::None && !HasPendingRootContinuation())
 	{
 		bInTurnLifecycleRoot = false;
+		RecordControlMoment(EHKAtomicMoment::Q04, CurrentRootEventId, 0ULL, 0, static_cast<uint64>(Budget.UsedCount), TEXT("RootCompleted"));
 	}
 	FinishInterruptedTurnIfIdle();
 	return OpenRequest.bOpen ? EHKStepOutcome::WaitingInput : EHKStepOutcome::Completed;
@@ -716,6 +723,9 @@ bool FHKBattleFlowKernel::SubmitDecision(const FHKFlowDecisionSubmission& Submis
 	{
 		return false;
 	}
+	const uint64 PreSeq = OpenRequest.RequestSeq, PreEv = OpenRequest.SourceEventId;
+	const int32 PreSeat = OpenRequest.ResponderSeat;
+	const EHKFlowRequestKind PreKind = OpenFlowRequestKind;
 	bool bHandled = false;
 	switch (TopKind)
 	{
@@ -744,6 +754,7 @@ bool FHKBattleFlowKernel::SubmitDecision(const FHKFlowDecisionSubmission& Submis
 		return false;
 	}
 	// 仅在载荷校验通过并成功受理后追加诊断输入，杜绝非法提交污染诊断序列。
+	if (!OpenRequest.bOpen || OpenRequest.RequestSeq != PreSeq) RecordRequestMoment(EHKAtomicMoment::S11, PreEv, PreSeq, PreSeat, PreKind, Submission.bAccept ? TEXT("Accept") : (Submission.bCancelPayment ? TEXT("Cancel") : TEXT("Decline")));
 	AppendDiagnosticInput(FString::Printf(TEXT("Decision(Seq=%llu,Seat=%d,Kind=%d,Accept=%d,Card=%d)"),
 		Submission.RequestSeq, Submission.ResponderSeat, static_cast<int32>(Submission.Kind),
 		Submission.bAccept ? 1 : 0, Submission.ChosenEntityCardId));

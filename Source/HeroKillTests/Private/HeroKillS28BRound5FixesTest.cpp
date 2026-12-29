@@ -97,37 +97,61 @@ bool FHeroKillS28BR5ImitateRecordTest::RunTest(const FString& Parameters)
 		const auto Before = Live.GetZones().GetLastMoveSeq();
 		const uint64 ShuffleBefore = Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle);
 		const uint64 SkillRngBefore = Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill);
+		const uint64 AiRngBefore = Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI);
 		TestFalse(Card + TEXT(" 后禁止回溯仿用"), Live.TryBeginTrick(Imitate, Ev, Err));
 		TestTrue(TEXT("最近主动记录校验"), Err.Contains(TEXT("最近结清")));
 		TestEqual(TEXT("不支付新底牌"), Live.GetZones().GetLastMoveSeq(), Before);
+		TestEqual(TEXT("拒绝后零扣次"), Live.GetRegistry().FindInstance(Source.SourceInstanceId)->UsedThisTurn, 0);
 		TestEqual(TEXT("拒绝后洗牌随机流不变"), Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Shuffle), ShuffleBefore);
 		TestEqual(TEXT("拒绝后技能随机流不变"), Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::Skill), SkillRngBefore);
+		TestEqual(TEXT("拒绝后 AI 随机流不变"), Live.GetRng().GetStreamConsumedDraws(EHeroKillRngStream::AI), AiRngBefore);
 		TestTrue(TEXT("无遗留请求"), !Live.HasOpenRequest() && Live.GetZones().VerifyConservation(Err));
 	}
-	// 原锦囊被无懈抵消结清后，仍允许同回合仿用该最近主动锦囊。
+	// 原锦囊被无懈抵消结清后（抵消前妙计已触发），仍允许同回合仿用；转化锦囊不触发妙计。
 	{
 		auto NullCfg = Cfg;
+		FHKFlowListenerSpec Mj;
+		Mj.Registration.OwnerSeat = 0; Mj.Registration.SkillId = TEXT("SK_R5_MJ0");
+		Mj.Registration.HandlerId = TEXT("EFF_DRAW"); Mj.Registration.ListenMoment = EHKAtomicMoment::C03;
+		Mj.Registration.SubscriptionRelation = EHKSubscriptionRelation::Actor; Mj.Registration.bMandatory = true;
+		Mj.Action = EHKFlowListenerAction::DrawOnTrickUse; Mj.IntParam = 1;
+		NullCfg.Listeners.Add(Mj);
 		FHKSourceRegistrationSpec Copy;
 		Copy.OwnerSeat = 0; Copy.SkillId = TEXT("SK_R5_COPY"); Copy.HandlerId = TEXT("AUTH_COPY");
 		Copy.Channel = EHKSourceChannel::Active; Copy.bAllowVirtualConvert = true;
 		Copy.AllowedAuthRoles = { EHKCardRole::Trick }; Copy.AllowedEffectiveCardIds = { TEXT("CARD_DEMO_DRAW_TWO") };
 		Copy.AllowedAuthPurposes = { EHKSourceAuthPurpose::ImitateTrick };
-		NullCfg.AuthSources.Add(Copy);
+		FHKSourceRegistrationSpec Conv = Copy;
+		Conv.SkillId = TEXT("SK_R5_CONV"); Conv.AllowedAuthPurposes = { EHKSourceAuthPurpose::TrickUse };
+		NullCfg.AuthSources = { Copy, Conv };
 		FHKBattleFlowKernel N;
 		if (!TestTrue(TEXT("抵消后仿用局开局"), N.TryStart(NullCfg, Err))) return false;
 		const auto H0 = N.GetZones().GetHandCards(0);
 		const auto H1 = N.GetZones().GetHandCards(1);
+		const int32 Hand0Init = H0.Num();
 		BadAmt.BackingCardIds = { H0[0] };
 		TestTrue(TEXT("打出原生无中生有"), N.TryBeginTrick(BadAmt, Ev, Err));
+		TestEqual(TEXT("抵消询问前即触发妙计(付1补1持平)"), N.GetZones().GetHandCards(0).Num(), Hand0Init);
 		if (N.GetOpenRequest().ResponderSeat == 0) TestTrue(TEXT("席0让过无懈"), N.SubmitDecision(HKLoadoutParity::Reply(N, false), Err));
 		auto NullSub = HKLoadoutParity::Reply(N, true); NullSub.ChosenEntityCardId = H1[0];
 		TestTrue(TEXT("席1无懈抵消原锦囊"), N.SubmitDecision(NullSub, Err) && HKLoadoutParity::DeclineAll(N, Err));
-		const auto& Src = N.GetRegistry().GetAllInstances()[0];
+		uint64 CopyId = 0ULL, ConvId = 0ULL; uint32 CopyGen = 0U, ConvGen = 0U;
+		for (const auto& I : N.GetRegistry().GetAllInstances())
+		{
+			if (I.Spec.SkillId == TEXT("SK_R5_COPY")) { CopyId = I.SourceInstanceId; CopyGen = I.SourceGeneration; }
+			if (I.Spec.SkillId == TEXT("SK_R5_CONV")) { ConvId = I.SourceInstanceId; ConvGen = I.SourceGeneration; }
+		}
 		auto Imit = BadAmt; Imit.BackingCardIds = { H0[1] };
-		Imit.SourceKey = Copy.SkillId; Imit.SourceInstanceId = Src.SourceInstanceId; Imit.SourceGeneration = Src.SourceGeneration;
+		Imit.SourceKey = Copy.SkillId; Imit.SourceInstanceId = CopyId; Imit.SourceGeneration = CopyGen;
 		const int32 HandBefore = N.GetZones().GetHandCards(0).Num();
 		TestTrue(TEXT("原锦囊被抵消后仍可仿用"), N.TryBeginTrick(Imit, Ev, Err) && HKLoadoutParity::DeclineAll(N, Err));
-		TestEqual(TEXT("仿用按原参数摸 2"), N.GetZones().GetHandCards(0).Num(), HandBefore - 1 + 2);
+		TestEqual(TEXT("仿用触发妙计并按原参数摸2(付1+妙计1+本体2)"), N.GetZones().GetHandCards(0).Num(), HandBefore - 1 + 1 + 2);
+		const int32 HandBeforeConv = N.GetZones().GetHandCards(0).Num();
+		auto ConvIn = BadAmt; ConvIn.BackingCardIds = { N.GetZones().GetHandCards(0)[0] };
+		ConvIn.SourceKey = Conv.SkillId; ConvIn.SourceInstanceId = ConvId; ConvIn.SourceGeneration = ConvGen;
+		TestTrue(TEXT("转化锦囊发起"), N.TryBeginTrick(ConvIn, Ev, Err));
+		TestEqual(TEXT("转化锦囊询问前不触发妙计(付1补0)"), N.GetZones().GetHandCards(0).Num(), HandBeforeConv - 1);
+		TestTrue(TEXT("转化锦囊结清"), HKLoadoutParity::DeclineAll(N, Err));
 		TestTrue(TEXT("抵消后仿用守恒"), N.GetZones().VerifyConservation(Err));
 	}
 	TestTrue(TEXT("守恒"), K.GetZones().VerifyConservation(Err));
