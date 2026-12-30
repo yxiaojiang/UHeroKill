@@ -11,7 +11,7 @@ bool FHKBattleFlowKernel::BeginFreshRootScope(const FString& CommandStr, const T
 	StrikeIntent.Reset();
 	ActiveSkillIntent.Reset();
 	CurrentRootEventId = NextEventId++;
-	bInTurnLifecycleRoot = bMarkTurnLifecycle;
+	RootCont.bInTurnLifecycleRoot = bMarkTurnLifecycle;
 	ResetDiagnosticAndCommand(CommandStr, Inputs);
 	if (bChargeInitialRootBudget)
 	{
@@ -128,18 +128,18 @@ void FHKBattleFlowKernel::CleanupDeadSeatFromRound(int32 DeadSeat)
 
 void FHKBattleFlowKernel::PumpTurnLifecycle()
 {
-	if (Outcome != EHKBattleOutcome::InProgress || OpenRequest.bOpen || FrameStack.Num() > 0)
+	if (Outcome != EHKBattleOutcome::InProgress || RequestState.OpenRequest.bOpen || FrameStack.Num() > 0)
 	{
 		return;
 	}
-	if (bCurrentTurnInterruptedByDeath)
+	if (RootCont.bCurrentTurnInterruptedByDeath)
 	{
-		TurnResumeStep = EFlowTurnResumeStep::None;
+		CleanupInterruptedTurnState();
 		FinishInterruptedTurnIfIdle();
 		return;
 	}
-	const EFlowTurnResumeStep Step = TurnResumeStep;
-	TurnResumeStep = EFlowTurnResumeStep::None;
+	const EFlowTurnResumeStep Step = RootCont.TurnResumeStep;
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::None;
 
 	FString IgnErr;
 	auto EmitPhaseFact = [&](EHKAtomicMoment Moment, EHKUnitKind UnitKind, uint64 UnitIndex, int32 Seat, int32 Amt, const FString& Tag, bool bPushWin) -> bool
@@ -154,7 +154,7 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 	{
 	case EFlowTurnResumeStep::Phase_AfterT05:
 	{
-		TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT06;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT06;
 		EmitPhaseFact(EHKAtomicMoment::T06, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("PhaseEnd"), true);
 		break;
 	}
@@ -163,13 +163,13 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 	{
 		if (CurrentPhase == EHeroKillTurnPhase::End)
 		{
-			TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT08;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT08;
 			EmitPhaseFact(EHKAtomicMoment::T08, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber), TurnOwnerSeat, 0, TEXT("BeforeTurnEnd"), true);
 		}
 		else
 		{
-			CurrentPhase = PendingPhaseTarget;
-			TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT03;
+			CurrentPhase = RootCont.PendingPhaseTarget;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT03;
 			EmitPhaseFact(EHKAtomicMoment::T03, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("BeforePhaseEnter"), true);
 		}
 		break;
@@ -184,13 +184,13 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 			// T07 监听可能挂起，恢复时直接进入下一阶段或回合收尾。
 			if (CurrentPhase != EHeroKillTurnPhase::End)
 			{
-				PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
+				RootCont.PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
 			}
-			TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT07;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT07;
 			EmitPhaseFact(EHKAtomicMoment::T07, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), FString::Join(Reasons, TEXT("|")), true);
 			break;
 		}
-		TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT04;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT04;
 		EmitPhaseFact(EHKAtomicMoment::T04, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("PhaseStart"), true);
 		break;
 	}
@@ -209,9 +209,9 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 		{
 			if (IsSeatAlive(TurnOwnerSeat))
 			{
-				bPendingDrawReplaced = false;
-				PendingDrawModifierDelta = 0;
-				TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD01;
+				RootCont.bPendingDrawReplaced = false;
+				RootCont.PendingDrawModifierDelta = 0;
+				RootCont.TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD01;
 				EmitPhaseFact(EHKAtomicMoment::D01, EHKUnitKind::PerPhase, static_cast<uint64>(TurnNumber), TurnOwnerSeat, BaseDrawPerTurn, TEXT("AskDrawReplace"), true);
 			}
 		}
@@ -228,64 +228,94 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 	}
 	case EFlowTurnResumeStep::Draw_AfterD01:
 	{
-		if (bPendingDrawReplaced)
+		if (RootCont.bPendingDrawReplaced)
 		{
 			EmitPhaseFact(EHKAtomicMoment::D02, EHKUnitKind::PerPhase, static_cast<uint64>(TurnNumber), TurnOwnerSeat, 0, TEXT("DrawReplaced"), true);
 		}
 		else
 		{
-			TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD03;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD03;
 			EmitPhaseFact(EHKAtomicMoment::D03, EHKUnitKind::PerPhase, static_cast<uint64>(TurnNumber), TurnOwnerSeat, BaseDrawPerTurn, TEXT("ModifyNormalDraw"), true);
 		}
 		break;
 	}
 	case EFlowTurnResumeStep::Draw_AfterD03:
 	{
-		const int32 FinalDraw = FMath::Max(0, BaseDrawPerTurn + PendingDrawModifierDelta);
-		if (FinalDraw > 0 && IsSeatAlive(TurnOwnerSeat))
-		{
-			TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD04;
-			EmitPhaseFact(EHKAtomicMoment::D04, EHKUnitKind::PerPhase, static_cast<uint64>(TurnNumber), TurnOwnerSeat, FinalDraw, TEXT("BeforeDrawWrite"), true);
-		}
-		break;
-	}
-	case EFlowTurnResumeStep::Draw_AfterD04:
-	{
-		const int32 FinalDraw = FMath::Max(0, BaseDrawPerTurn + PendingDrawModifierDelta);
+		const int32 FinalDraw = FMath::Max(0, BaseDrawPerTurn + RootCont.PendingDrawModifierDelta);
 		if (FinalDraw > 0 && IsSeatAlive(TurnOwnerSeat))
 		{
 			FHKDrawWriteInput DIn;
-			DIn.BattleId = BattleId;
-			DIn.RootEventId = CurrentRootEventId;
 			DIn.ParentEventId = 0ULL;
-			DIn.EventId = NextEventId++;
-			DIn.BusinessBatchId = NextBatchId++;
-			DIn.CommitSeq = NextCommitSeq++;
 			DIn.ActorSeat = TurnOwnerSeat;
 			DIn.BeneficiarySeat = TurnOwnerSeat;
 			DIn.TurnOwnerSeat = TurnOwnerSeat;
 			DIn.RequestedCount = FinalDraw;
 			DIn.Reason = EHKCardMoveReason::NormalDraw;
 			DIn.ReasonTag = TEXT("TurnNormalDraw");
-			FHKCardMoveWriteResult Res;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD04;
 			FString DrawErr;
-			if (!CommitDrawCards(MoveTemp(DIn), true, Res, DrawErr))
+			if (!BeginSuspendableDraw(RootCont.PendingDraw, MoveTemp(DIn), true, 0ULL, EHKFlowFrameKind::None, INDEX_NONE, 0U, DrawErr, true))
 			{
-				if (Outcome == EHKBattleOutcome::Faulted)
+				if (Outcome == EHKBattleOutcome::InProgress)
 				{
-					return;
+					RootCont.PendingDraw.Reset();
+					RootCont.TurnResumeStep = EFlowTurnResumeStep::None;
 				}
+				return;
 			}
-			else if (Res.DrawnEntityIds.Num() > 0)
+			if (Outcome != EHKBattleOutcome::InProgress)
+			{
+				return;
+			}
+			if (FrameStack.Num() == 0 && RootCont.PendingDraw.bHasReceipt)
+			{
+				if (RootCont.PendingDraw.Receipt.DrawnEntityIds.Num() > 0)
+				{
+					bAnyProgressThisRound = true;
+				}
+				RootCont.PendingDraw.Reset();
+				RootCont.TurnResumeStep = EFlowTurnResumeStep::None;
+			}
+		}
+		break;
+	}
+	case EFlowTurnResumeStep::Draw_AfterD04:
+	{
+		FString DrawErr;
+		if (RootCont.PendingDraw.bActive)
+		{
+			if (!ContinueSuspendableDraw(RootCont.PendingDraw, true, DrawErr))
+			{
+				if (Outcome == EHKBattleOutcome::InProgress)
+				{
+					RootCont.PendingDraw.Reset();
+					RootCont.TurnResumeStep = EFlowTurnResumeStep::None;
+				}
+				return;
+			}
+			if (Outcome != EHKBattleOutcome::InProgress)
+			{
+				return;
+			}
+			if (FrameStack.Num() > 0)
+			{
+				RootCont.TurnResumeStep = EFlowTurnResumeStep::Draw_AfterD04;
+				return;
+			}
+		}
+		if (RootCont.PendingDraw.bHasReceipt)
+		{
+			if (RootCont.PendingDraw.Receipt.DrawnEntityIds.Num() > 0)
 			{
 				bAnyProgressThisRound = true;
 			}
+			RootCont.PendingDraw.Reset();
 		}
 		break;
 	}
 	case EFlowTurnResumeStep::Turn_AfterT08:
 	{
-		TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT09;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT09;
 		EmitPhaseFact(EHKAtomicMoment::T09, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber), TurnOwnerSeat, 0, TEXT("TurnEnd"), true);
 		break;
 	}
@@ -299,9 +329,9 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 				const FHKFlowTurnStatus Removed = ActiveTurnStatuses[i];
 				ActiveTurnStatuses.RemoveAt(i);
 				EmitPhaseFact(EHKAtomicMoment::S05, EHKUnitKind::PerOpportunity, static_cast<uint64>(i + 1), Removed.OwnerSeat, 0, Removed.StatusId, true);
-				if (OpenRequest.bOpen || FrameStack.Num() > 0 || Outcome != EHKBattleOutcome::InProgress)
+				if (RequestState.OpenRequest.bOpen || FrameStack.Num() > 0 || Outcome != EHKBattleOutcome::InProgress)
 				{
-					TurnResumeStep = Step;
+					RootCont.TurnResumeStep = Step;
 					return;
 				}
 			}
@@ -321,7 +351,7 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 			Registry.TryRemoveDisableToken(SourceId, TEXT("JudgeCancelTurnLock"), bRestored, UnlockErr);
 		}
 		Registry.ResetTurnQuotas();
-		TurnResumeStep = EFlowTurnResumeStep::Turn_AfterS09;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterS09;
 		EmitPhaseFact(EHKAtomicMoment::S09, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber), TurnOwnerSeat, 0, TEXT("ResetTurnQuota"), true);
 		break;
 	}
@@ -357,28 +387,28 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 				PendingSeatsThisRound.Add(s);
 			}
 		}
-		PendingRoundStartSeat = IsSeatAlive(FirstActiveSeat) ? FirstActiveSeat : INDEX_NONE;
-		if (PendingRoundStartSeat == INDEX_NONE)
+		RootCont.PendingRoundStartSeat = IsSeatAlive(FirstActiveSeat) ? FirstActiveSeat : INDEX_NONE;
+		if (RootCont.PendingRoundStartSeat == INDEX_NONE)
 		{
 			for (int32 Off = 1; Off <= SeatCount; ++Off)
 			{
 				const int32 Cand = GetSeatOffsetOrder(FirstActiveSeat, Off);
-				if (IsSeatAlive(Cand)) { PendingRoundStartSeat = Cand; break; }
+				if (IsSeatAlive(Cand)) { RootCont.PendingRoundStartSeat = Cand; break; }
 			}
 		}
-		TurnResumeStep = EFlowTurnResumeStep::Round_AfterG05;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Round_AfterG05;
 		EmitPhaseFact(EHKAtomicMoment::G05, EHKUnitKind::PerRound, static_cast<uint64>(RoundNumber),
-			PendingRoundStartSeat != INDEX_NONE ? PendingRoundStartSeat : TurnOwnerSeat, RoundNumber, TEXT("RoundStart"), true);
+			RootCont.PendingRoundStartSeat != INDEX_NONE ? RootCont.PendingRoundStartSeat : TurnOwnerSeat, RoundNumber, TEXT("RoundStart"), true);
 		break;
 	}
 	case EFlowTurnResumeStep::Round_AfterG05:
 	{
-		if (PendingRoundStartSeat != INDEX_NONE)
+		if (RootCont.PendingRoundStartSeat != INDEX_NONE)
 		{
-			TurnOwnerSeat = PendingRoundStartSeat;
-			PendingRoundStartSeat = INDEX_NONE;
+			TurnOwnerSeat = RootCont.PendingRoundStartSeat;
+			RootCont.PendingRoundStartSeat = INDEX_NONE;
 			CurrentPhase = EHeroKillTurnPhase::Start;
-			TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT01;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT01;
 			EmitPhaseFact(EHKAtomicMoment::T01, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber + 1), TurnOwnerSeat, 0, TEXT("TurnArrive"), true);
 		}
 		break;
@@ -401,9 +431,9 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 				const FHKFlowTurnStatus Removed = ActiveTurnStatuses[i];
 				ActiveTurnStatuses.RemoveAt(i);
 				EmitPhaseFact(EHKAtomicMoment::S05, EHKUnitKind::PerOpportunity, static_cast<uint64>(i + 1), Removed.OwnerSeat, 0, Removed.StatusId, true);
-				if (OpenRequest.bOpen || FrameStack.Num() > 0 || Outcome != EHKBattleOutcome::InProgress)
+				if (RequestState.OpenRequest.bOpen || FrameStack.Num() > 0 || Outcome != EHKBattleOutcome::InProgress)
 				{
-					TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT01;
+					RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT01;
 					return;
 				}
 			}
@@ -411,13 +441,13 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 		if (ScheduledSkipFullTurns.Remove(TurnOwnerSeat) > 0)
 		{
 			ExecutionLog.Add(FString::Printf(TEXT("TurnSkippedFull:Seat=%d"), TurnOwnerSeat));
-			TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT10;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT10;
 			EmitPhaseFact(EHKAtomicMoment::T10, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber + 1), TurnOwnerSeat, 0, TEXT("SkipFullTurn"), true);
 		}
 		else
 		{
 			++TurnNumber;
-			TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT02;
+			RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT02;
 			EmitPhaseFact(EHKAtomicMoment::T02, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber), TurnOwnerSeat, TurnNumber, TEXT("TurnStart"), true);
 		}
 		break;
@@ -430,7 +460,7 @@ void FHKBattleFlowKernel::PumpTurnLifecycle()
 	case EFlowTurnResumeStep::Turn_AfterT02:
 	{
 		CurrentPhase = EHeroKillTurnPhase::Start;
-		TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT03;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT03;
 		EmitPhaseFact(EHKAtomicMoment::T03, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), TurnOwnerSeat, static_cast<int32>(CurrentPhase), TEXT("BeforePhaseEnter"), true);
 		break;
 	}
@@ -478,9 +508,9 @@ bool FHKBattleFlowKernel::TryAdvancePhase(FString& OutError)
 	}
 	if (CurrentPhase != EHeroKillTurnPhase::End)
 	{
-		PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
+		RootCont.PendingPhaseTarget = static_cast<EHeroKillTurnPhase>(static_cast<uint8>(CurrentPhase) + 1U);
 	}
-	TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
 	FHKFactParticipants P;
 	P.ActorSeat = TurnOwnerSeat;
 	P.AffectedSeat = TurnOwnerSeat;
@@ -553,8 +583,8 @@ bool FHKBattleFlowKernel::TryEndPlay(int32 Seat, FString& OutError)
 		return false;
 	}
 	ExpireSpecialInteractionOpportunities();
-	PendingPhaseTarget = EHeroKillTurnPhase::Discard;
-	TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
+	RootCont.PendingPhaseTarget = EHeroKillTurnPhase::Discard;
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
 	FHKFactParticipants P;
 	P.ActorSeat = Seat;
 	P.AffectedSeat = Seat;
@@ -641,8 +671,8 @@ bool FHKBattleFlowKernel::TryDiscardForTurn(int32 Seat, const TArray<int32>& Ent
 		return false;
 	}
 	bAnyProgressThisRound = true;
-	PendingPhaseTarget = EHeroKillTurnPhase::End;
-	TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
+	RootCont.PendingPhaseTarget = EHeroKillTurnPhase::End;
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::Phase_AfterT05;
 	const EHKStepOutcome Adv = Advance();
 	if (Adv == EHKStepOutcome::Faulted)
 	{
@@ -652,21 +682,33 @@ bool FHKBattleFlowKernel::TryDiscardForTurn(int32 Seat, const TArray<int32>& Ent
 	return true;
 }
 
+void FHKBattleFlowKernel::CleanupInterruptedTurnState()
+{
+	// 死亡中断且无在途栈帧时统一清回合续点、未结摸牌请求与未用预算预留，防 Advance 空转。
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::None;
+	RootCont.PendingDraw.Reset();
+	if (FrameStack.Num() == 0 && Budget.ReservedCount > 0)
+	{
+		ReleaseReservedBudgetSlots(Budget.ReservedCount);
+	}
+}
+
 void FHKBattleFlowKernel::FinishInterruptedTurnIfIdle()
 {
-	if (!bCurrentTurnInterruptedByDeath || Outcome != EHKBattleOutcome::InProgress || FrameStack.Num() > 0 || OpenRequest.bOpen || TurnResumeStep != EFlowTurnResumeStep::None)
+	if (!RootCont.bCurrentTurnInterruptedByDeath || Outcome != EHKBattleOutcome::InProgress || FrameStack.Num() > 0 || RequestState.OpenRequest.bOpen || RootCont.TurnResumeStep != EFlowTurnResumeStep::None)
 	{
 		return;
 	}
 	// B132：回合归属者非终局死亡后，待在途帧结清立即发布 T11 并按显式续点清理状态/额度后轮转。
-	bCurrentTurnInterruptedByDeath = false;
+	RootCont.bCurrentTurnInterruptedByDeath = false;
+	CleanupInterruptedTurnState();
 	ExecutionLog.Add(FString::Printf(TEXT("B132TurnOwnerDeathCleanup:Seat=%d"), TurnOwnerSeat));
 	FHKFactParticipants P;
 	P.ActorSeat = TurnOwnerSeat;
 	P.AffectedSeat = TurnOwnerSeat;
 	FString IgnErr;
 	PublishSingleFact(EHKAtomicMoment::T11, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber), P, 0, TEXT("TurnInterruptedByDeath"), 0ULL, 0ULL, 0ULL, false, false, IgnErr);
-	TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT11;
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT11;
 	Advance();
 }
 
@@ -680,7 +722,8 @@ void FHKBattleFlowKernel::RotateToNextAliveTurnOwner()
 	}
 	ScheduledSkipPhases.Remove(TurnOwnerSeat);
 	StrikesUsedThisTurn = 0;
-	bCurrentTurnInterruptedByDeath = false;
+	RootCont.bCurrentTurnInterruptedByDeath = false;
+	RootCont.PendingDraw.Reset();
 	PendingSeatsThisRound.Remove(TurnOwnerSeat);
 	// 同步剔除本轮内任何已死亡的非归属席，避免轮末计数迟滞。
 	for (int32 s = 0; s < SeatCount; ++s)
@@ -699,7 +742,7 @@ void FHKBattleFlowKernel::RotateToNextAliveTurnOwner()
 	if (PendingSeatsThisRound.Num() == 0)
 	{
 		++CompletedRounds;
-		TurnResumeStep = EFlowTurnResumeStep::Round_AfterG06;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Round_AfterG06;
 		FHKFactParticipants P;
 		P.ActorSeat = TurnOwnerSeat;
 		P.AffectedSeat = TurnOwnerSeat;
@@ -721,13 +764,13 @@ void FHKBattleFlowKernel::RotateToNextAliveTurnOwner()
 	if (NextSeat == INDEX_NONE)
 	{
 		++CompletedRounds;
-		TurnResumeStep = EFlowTurnResumeStep::Round_AfterG06;
+		RootCont.TurnResumeStep = EFlowTurnResumeStep::Round_AfterG06;
 		return;
 	}
 
 	TurnOwnerSeat = NextSeat;
 	CurrentPhase = EHeroKillTurnPhase::Start;
-	TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT01;
+	RootCont.TurnResumeStep = EFlowTurnResumeStep::Turn_AfterT01;
 	FHKFactParticipants P;
 	P.ActorSeat = TurnOwnerSeat;
 	P.AffectedSeat = TurnOwnerSeat;

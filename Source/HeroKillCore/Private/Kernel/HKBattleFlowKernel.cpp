@@ -6,36 +6,9 @@
 #include "Kernel/HKBattleFlowKernel.h"
 #include "HKFrameAdvance.h"
 
-namespace HKBattleFlowInternal
-{
-	static EHKRequestKind MapToBaseRequestKind(EHKFlowRequestKind FlowKind)
-	{
-		switch (FlowKind)
-		{
-		case EHKFlowRequestKind::DamagePreventConfirm:
-			return EHKRequestKind::BeforeReplaceConfirm;
-		case EHKFlowRequestKind::SequentialDiscardSelect:
-		case EHKFlowRequestKind::HarvestPickCard:
-		case EHKFlowRequestKind::PindianSubmitCard:
-		case EHKFlowRequestKind::DirectAssignSelect:
-		case EHKFlowRequestKind::LoadoutEffectTargetSelect:
-			return EHKRequestKind::SelectTargetCard;
-		case EHKFlowRequestKind::DyingRescue:
-		case EHKFlowRequestKind::DyingFarewell:
-			return EHKRequestKind::DyingRescue;
-		case EHKFlowRequestKind::WindowSkillOrder:
-			return EHKRequestKind::SkillOrderChoice;
-		case EHKFlowRequestKind::None:
-			return EHKRequestKind::None;
-		default:
-			return EHKRequestKind::SkillConfirm;
-		}
-	}
-}
-
 bool FHKBattleFlowKernel::IsExternalMutationBlocked(FString& OutError) const
 {
-	if (OpenRequest.bOpen || FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation())
+	if (RequestState.OpenRequest.bOpen || FrameStack.Num() > 0 || RootCont.TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation())
 	{
 		OutError = TEXT("当前存在挂起的开放请求、未结清事件帧或续点，禁止插入外部操作");
 		return true;
@@ -129,31 +102,7 @@ bool FHKBattleFlowKernel::HasAnyListenerForAnyMoment(const TArray<EHKAtomicMomen
 
 void FHKBattleFlowKernel::ClearAllPendingContinuations()
 {
-	TurnResumeStep = EFlowTurnResumeStep::None;
-	bInTurnLifecycleRoot = false;
-	bCurrentTurnInterruptedByDeath = false;
-	bPendingDrawReplaced = false;
-	PendingDrawModifierDelta = 0;
-	PendingPhaseTarget = EHeroKillTurnPhase::Start;
-	PendingRoundStartSeat = INDEX_NONE;
-	bPendingActiveSkillStart = false;
-	PendingActiveSource = 0;
-	bPendingActiveSkillDraw = false;
-	PendingActiveSkillActor = INDEX_NONE;
-	PendingActiveSkillTarget = INDEX_NONE;
-	PendingActiveSkillDrawCount = 0;
-	PendingActiveSkillId.Reset();
-	PendingActiveSkillAppendedCursor = PendingActiveSkillSnap.OrderedAppendedEffectIds.Num();
-	PeachResumeStep = EFlowPeachResumeStep::None;
-	PendingPeachActorSeat = INDEX_NONE;
-	PendingPeachHealAmount = 0;
-	PendingPeachUseEventId = 0ULL;
-	PendingPeachReasonTag.Reset();
-	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
-	PendingJudgmentDrawActorSeat = INDEX_NONE;
-	PendingJudgmentDrawCount = 0;
-	PendingJudgmentDrawUseEventId = 0ULL;
-	PendingJudgmentDrawReasonTag.Reset();
+	RootCont.Reset();
 }
 
 void FHKBattleFlowKernel::SealFault(EHKFaultCode Code, const FString& LastSource, const FString& Reason)
@@ -182,16 +131,17 @@ void FHKBattleFlowKernel::SealFault(EHKFaultCode Code, const FString& LastSource
 		Diagnostic.FrameKind = Top.Kind;
 		Diagnostic.FrameStep = Top.Step;
 	}
-	if (OpenRequest.bOpen) RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("AbortedFault"));
+	if (RequestState.OpenRequest.bOpen) RecordRequestMoment(EHKAtomicMoment::S11, RequestState.OpenRequest.SourceEventId, RequestState.OpenRequest.RequestSeq, RequestState.OpenRequest.ResponderSeat, RequestState.OpenFlowRequestKind, TEXT("AbortedFault"));
 	RecordControlMoment(EHKAtomicMoment::Q05, CurrentRootEventId, Diagnostic.ParentEventId, static_cast<int32>(Diagnostic.FrameKind), static_cast<uint64>(Budget.UsedCount), FString::Printf(TEXT("Fault=%d:%s"), static_cast<int32>(Code), *LastSource));
-	OpenRequest.Reset();
-	OpenFlowRequestKind = EHKFlowRequestKind::None;
+	RequestState.OpenRequest.Reset();
+	RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 	ClearAllPendingContinuations();
 	for (int32 i = FrameStack.Num() - 1; i >= 0; --i)
 	{
 		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex, FrameStack[i].PoolGeneration);
 	}
 	FrameStack.Reset();
+	Budget.ReservedCount = 0;
 }
 
 bool FHKBattleFlowKernel::PushFrame(EHKFlowFrameKind Kind, uint64 ParentEventId, int32 PoolIdx, uint32 PoolGen, bool bChargeBudget, uint64& OutEventId, FString& OutError, bool bUseReservedSlot, bool bUseCurrentRootAsEventId)
@@ -241,24 +191,35 @@ void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, 
 {
 	switch (Kind)
 	{
-	case EHKFlowFrameKind::StrikeAttack: StrikePool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::StrikeAttack: Pools.Strike.Release(PoolIdx, PoolGen); break;
 	case EHKFlowFrameKind::DamageApply:
-	case EHKFlowFrameKind::VitalityLoseHp: DamagePool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::DyingRescue: DyingPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::DeathFinalize: DeathPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::JudgmentFourStep: JudgmentPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::DelayedSettle: DelayedPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::TrickResolve: TrickPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::NullifyChain: NullifyPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::SequentialDiscard: SeqDiscardPool.Release(PoolIdx, PoolGen); break;
-	case EHKFlowFrameKind::PostEventWindow:
-		if (FWindowContext* Window = WindowPool.Find(PoolIdx, PoolGen))
+	case EHKFlowFrameKind::VitalityLoseHp: Pools.Damage.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DyingRescue: Pools.Dying.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DeathFinalize: Pools.Death.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::JudgmentFourStep: Pools.Judgment.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::DelayedSettle: Pools.Delayed.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::TrickResolve:
+		if (FTrickContext* TC = Pools.Trick.Find(PoolIdx, PoolGen))
 		{
+			if (TC->bHasReservedDeferredC03)
+			{
+				TC->bHasReservedDeferredC03 = false;
+				ReleaseReservedBudgetSlots(1);
+			}
+		}
+		Pools.Trick.Release(PoolIdx, PoolGen);
+		break;
+	case EHKFlowFrameKind::NullifyChain: Pools.Nullify.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::SequentialDiscard: Pools.SeqDiscard.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::PostEventWindow:
+		if (FWindowContext* Window = Pools.Window.Find(PoolIdx, PoolGen))
+		{
+			ReleasePendingDrawQuotaIfReserved(*Window);
 			FinishLoadoutEffects(*Window);
 		}
-		WindowPool.Release(PoolIdx, PoolGen);
+		Pools.Window.Release(PoolIdx, PoolGen);
 		break;
-	case EHKFlowFrameKind::SpecialInteraction: SpecialInterPool.Release(PoolIdx, PoolGen); break;
+	case EHKFlowFrameKind::SpecialInteraction: Pools.SpecialInter.Release(PoolIdx, PoolGen); break;
 	default: break;
 	}
 }
@@ -266,9 +227,9 @@ void FHKBattleFlowKernel::ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, 
 void FHKBattleFlowKernel::AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome)
 {
 	Outcome = NewOutcome;
-	if (OpenRequest.bOpen) RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("AbortedTerminal"));
-	OpenRequest.Reset();
-	OpenFlowRequestKind = EHKFlowRequestKind::None;
+	if (RequestState.OpenRequest.bOpen) RecordRequestMoment(EHKAtomicMoment::S11, RequestState.OpenRequest.SourceEventId, RequestState.OpenRequest.RequestSeq, RequestState.OpenRequest.ResponderSeat, RequestState.OpenFlowRequestKind, TEXT("AbortedTerminal"));
+	RequestState.OpenRequest.Reset();
+	RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 	ClearAllPendingContinuations();
 	// 终局 AbortClean 严禁派生任何新玩法事件或移牌，仅逆序释放内部池槽与栈帧。
 	for (int32 i = FrameStack.Num() - 1; i >= 0; --i)
@@ -277,7 +238,7 @@ void FHKBattleFlowKernel::AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome)
 		ReleasePoolSlot(FrameStack[i].Kind, FrameStack[i].PoolIndex, FrameStack[i].PoolGeneration);
 	}
 	FrameStack.Reset();
-	ActiveHarvestPool.Reset();
+	Budget.ReservedCount = 0;
 }
 
 bool FHKBattleFlowKernel::CheckAndTriggerImmediateTerminal()
@@ -316,29 +277,6 @@ bool FHKBattleFlowKernel::CheckAndTriggerImmediateTerminal()
 	return true;
 }
 
-void FHKBattleFlowKernel::OpenFlowRequest(
-	uint64 SourceEventId,
-	int32 ResponderSeat,
-	EHKFlowRequestKind FlowKind,
-	bool bCanDecline,
-	const FString& PromptKey,
-	TArray<FHKRequestOption> Options)
-{
-	OpenRequest.Reset();
-	OpenRequest.bOpen = true;
-	OpenRequest.BattleId = BattleId;
-	// 涉暗手牌窗口使用独立私密序号流，防止后续公开请求序号暴露此前私密询问次数（B4 零泄密）。
-	OpenRequest.RequestSeq = IsSecretHandRequestKind(FlowKind) ? NextPrivateRequestSeq++ : NextRequestSeq++;
-	OpenRequest.ResponderSeat = ResponderSeat;
-	OpenRequest.SourceEventId = SourceEventId;
-	OpenRequest.Kind = HKBattleFlowInternal::MapToBaseRequestKind(FlowKind);
-	OpenRequest.bCanDecline = bCanDecline;
-	OpenRequest.PromptKey = PromptKey;
-	OpenRequest.Options = MoveTemp(Options);
-	OpenFlowRequestKind = FlowKind;
-	RecordRequestMoment(EHKAtomicMoment::S10, SourceEventId, OpenRequest.RequestSeq, ResponderSeat, FlowKind, PromptKey);
-}
-
 int32 FHKBattleFlowKernel::GetSeatOffsetOrder(int32 StartSeat, int32 Offset) const
 {
 	if (SeatCount <= 0)
@@ -374,14 +312,14 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		return EHKStepOutcome::Terminal;
 	}
 	if (bResumingAction) return EHKStepOutcome::Progressed;
-	if (OpenRequest.bOpen)
+	if (RequestState.OpenRequest.bOpen)
 	{
 		return EHKStepOutcome::WaitingInput;
 	}
 
 	int32 OuterGuard = 0;
-	while (Outcome == EHKBattleOutcome::InProgress && !OpenRequest.bOpen
-		&& (FrameStack.Num() > 0 || TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation()))
+	while (Outcome == EHKBattleOutcome::InProgress && !RequestState.OpenRequest.bOpen
+		&& (FrameStack.Num() > 0 || RootCont.TurnResumeStep != EFlowTurnResumeStep::None || HasPendingRootContinuation()))
 	{
 		if (++OuterGuard > 4096)
 		{
@@ -398,7 +336,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 			const EHKStepOutcome StackOut = HKFrameAdvance::RunWithProgress(
 				bStarted,
 				Outcome,
-				OpenRequest,
+				RequestState.OpenRequest,
 				FrameStack,
 				[this]() -> uint64 { return ComputeTopFrameProgressFingerprint(); },
 				[this]() -> EHKStepOutcome
@@ -451,13 +389,13 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 					TOptional<FHKSpecialInteractionInput> Special;
 					if (Finished.Kind == EHKFlowFrameKind::SpecialInteraction && Finished.ParentEventId == 0)
 					{
-						const auto* Interaction = SpecialInterPool.Find(Finished.PoolIndex, Finished.PoolGeneration);
+						const auto* Interaction = Pools.SpecialInter.Find(Finished.PoolIndex, Finished.PoolGeneration);
 						if (Interaction) Special = Interaction->Input;
 					}
 					TFunction<bool(FHKBattleFlowKernel&, FString&)> Resume;
 					if (Finished.Kind == EHKFlowFrameKind::PostEventWindow)
 					{
-						auto* Window = WindowPool.Find(Finished.PoolIndex, Finished.PoolGeneration);
+						auto* Window = Pools.Window.Find(Finished.PoolIndex, Finished.PoolGeneration);
 						if (Window) Resume = MoveTemp(Window->ResumeAfterWindow);
 					}
 					ReleasePoolSlot(Finished.Kind, Finished.PoolIndex, Finished.PoolGeneration);
@@ -518,80 +456,105 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 			{
 				return EHKStepOutcome::Terminal;
 			}
-			if (StackOut == EHKStepOutcome::WaitingInput || OpenRequest.bOpen)
+			if (StackOut == EHKStepOutcome::WaitingInput || RequestState.OpenRequest.bOpen)
 			{
 				return EHKStepOutcome::WaitingInput;
 			}
 			continue;
 		}
 
-		// 主动技能费用移牌子树结清后，再执行主动技能本体摸牌（严格遵守 B74 先子树后本体）。
-		if (bPendingActiveSkillStart)
+		// 非回合正常摸的根级摸牌续点（普通主动技与根级追加摸牌）先于 S08 与后续追加消费回执。
+		if (RootCont.PendingDraw.bActive && RootCont.TurnResumeStep != EFlowTurnResumeStep::Draw_AfterD04)
 		{
-			bPendingActiveSkillStart = false;
-			FString Error;
-			if (!PublishSkillMoment(EHKAtomicMoment::S07, PendingActiveSkillActor, PendingActiveSkillTarget,
-				PendingActiveSource, PendingActiveSkillId, CurrentRootEventId, 1, Error)) return EHKStepOutcome::Faulted;
+			FString DrawErr;
+			if (!ContinueSuspendableDraw(RootCont.PendingDraw, false, DrawErr))
+			{
+				if (Outcome == EHKBattleOutcome::InProgress)
+				{
+					RootCont.PendingDraw.Reset();
+				}
+				return Outcome == EHKBattleOutcome::Faulted ? EHKStepOutcome::Faulted : EHKStepOutcome::Completed;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (FrameStack.Num() > 0 || RequestState.OpenRequest.bOpen) continue;
+		}
+		if (RootCont.PendingDraw.bHasReceipt && RootCont.TurnResumeStep != EFlowTurnResumeStep::Draw_AfterD04)
+		{
+			RootCont.PendingDraw.Reset();
 			continue;
 		}
-		if (bPendingActiveSkillDraw)
+
+		// 主动技能费用移牌子树结清后，再执行主动技能本体摸牌（严格遵守 B74 先子树后本体）。
+		if (RootCont.bPendingActiveSkillStart)
 		{
-			bPendingActiveSkillDraw = false;
-			const int32 ActSeat = PendingActiveSkillActor;
-			const int32 TgtSeat = PendingActiveSkillTarget;
-			const int32 DrawCnt = PendingActiveSkillDrawCount;
-			const FString SkId = PendingActiveSkillId;
+			RootCont.bPendingActiveSkillStart = false;
+			FString Error;
+			if (!PublishSkillMoment(EHKAtomicMoment::S07, RootCont.PendingActiveSkillActor, RootCont.PendingActiveSkillTarget,
+				RootCont.PendingActiveSource, RootCont.PendingActiveSkillId, CurrentRootEventId, 1, Error)) return EHKStepOutcome::Faulted;
+			continue;
+		}
+		if (RootCont.bPendingActiveSkillDraw)
+		{
+			RootCont.bPendingActiveSkillDraw = false;
+			const int32 ActSeat = RootCont.PendingActiveSkillActor;
+			const int32 TgtSeat = RootCont.PendingActiveSkillTarget;
+			const int32 DrawCnt = RootCont.PendingActiveSkillDrawCount;
+			const FString SkId = RootCont.PendingActiveSkillId;
 			if (IsSeatAlive(ActSeat) && IsSeatAlive(TgtSeat) && DrawCnt > 0)
 			{
 				FHKDrawWriteInput DIn;
-				DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = CurrentRootEventId; DIn.EventId = NextEventId++;
-				DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
+				DIn.ParentEventId = CurrentRootEventId;
 				DIn.ActorSeat = ActSeat; DIn.BeneficiarySeat = TgtSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
 				DIn.RequestedCount = DrawCnt; DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = SkId;
-				FHKCardMoveWriteResult Res; FString Err;
-				if (!CommitDrawCards(MoveTemp(DIn), true, Res, Err))
+				FString Err;
+				if (!BeginSuspendableDraw(RootCont.PendingDraw, MoveTemp(DIn), true, CurrentRootEventId, EHKFlowFrameKind::None, INDEX_NONE, 0U, Err, false))
 				{
+					if (Outcome == EHKBattleOutcome::InProgress) RootCont.PendingDraw.Reset();
 					return EHKStepOutcome::Faulted;
 				}
+				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+				if (FrameStack.Num() == 0 && RootCont.PendingDraw.bHasReceipt) RootCont.PendingDraw.Reset();
 			}
 			continue;
 		}
-		if (PendingActiveSkillAppendedCursor < PendingActiveSkillSnap.OrderedAppendedEffectIds.Num())
+		if (RootCont.PendingActiveSkillAppendedCursor < RootCont.PendingActiveSkillSnap.OrderedAppendedEffectIds.Num())
 		{
 			bool bAppPushed = false;
 			FString StopReason;
 			ExecuteNextAppendedSubEffectInBattle(
-				PendingActiveSkillSnap, PendingActiveSkillAppendedCursor,
-				PendingActiveSkillActor, PendingActiveSkillTarget, CurrentRootEventId, bAppPushed, StopReason);
+				RootCont.PendingActiveSkillSnap, RootCont.PendingActiveSkillAppendedCursor,
+				RootCont.PendingActiveSkillActor, RootCont.PendingActiveSkillTarget, CurrentRootEventId, bAppPushed, StopReason);
 			if (Outcome == EHKBattleOutcome::Faulted)
 			{
 				return EHKStepOutcome::Faulted;
 			}
-			if (bAppPushed || PendingActiveSkillAppendedCursor < PendingActiveSkillSnap.OrderedAppendedEffectIds.Num())
+			if (bAppPushed || RootCont.PendingActiveSkillAppendedCursor < RootCont.PendingActiveSkillSnap.OrderedAppendedEffectIds.Num())
 			{
 				continue;
 			}
 		}
 
-		if (PendingActiveSource != 0)
+		if (RootCont.PendingActiveSource != 0)
 		{
-			const uint64 Source = PendingActiveSource;
-			PendingActiveSource = 0;
+			const uint64 Source = RootCont.PendingActiveSource;
+			RootCont.PendingActiveSource = 0;
 			FString Error;
-			if (!PublishSkillMoment(EHKAtomicMoment::S08, PendingActiveSkillActor, PendingActiveSkillTarget,
-				Source, PendingActiveSkillId, CurrentRootEventId, IsSeatAlive(PendingActiveSkillTarget), Error)) return EHKStepOutcome::Faulted;
+			if (!PublishSkillMoment(EHKAtomicMoment::S08, RootCont.PendingActiveSkillActor, RootCont.PendingActiveSkillTarget,
+				Source, RootCont.PendingActiveSkillId, CurrentRootEventId, IsSeatAlive(RootCont.PendingActiveSkillTarget), Error)) return EHKStepOutcome::Faulted;
 			continue;
 		}
 		// 主动实体药同根续点：先等支付子树结清再回复体力，再等回复子树结清后统一回收底牌。
-		if (PeachResumeStep != EFlowPeachResumeStep::None)
+		if (RootCont.PeachResumeStep != EFlowPeachResumeStep::None)
 		{
-			if (PeachResumeStep == EFlowPeachResumeStep::AfterPayment)
+			if (RootCont.PeachResumeStep == EFlowPeachResumeStep::AfterPayment)
 			{
-				PeachResumeStep = EFlowPeachResumeStep::AfterRecover;
-				if (IsSeatAlive(PendingPeachActorSeat) && Players[PendingPeachActorSeat].CurrentHp < Players[PendingPeachActorSeat].MaxHp)
+				RootCont.PeachResumeStep = EFlowPeachResumeStep::AfterRecover;
+				if (IsSeatAlive(RootCont.PendingPeachActorSeat) && Players[RootCont.PendingPeachActorSeat].CurrentHp < Players[RootCont.PendingPeachActorSeat].MaxHp)
 				{
 					int32 ActualRec = 0; FString RecErr;
-					if (!ExecuteRecoverHpInCurrentRoot(PendingPeachActorSeat, PendingPeachHealAmount, PendingPeachReasonTag, PendingPeachUseEventId, ActualRec, RecErr))
+					if (!ExecuteRecoverHpInCurrentRoot(RootCont.PendingPeachActorSeat, RootCont.PendingPeachHealAmount, RootCont.PendingPeachReasonTag, RootCont.PendingPeachUseEventId, ActualRec, RecErr))
 					{
 						if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PeachRecoverResume"), RecErr);
 						return EHKStepOutcome::Faulted;
@@ -599,11 +562,11 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 				}
 				continue;
 			}
-			if (PeachResumeStep == EFlowPeachResumeStep::AfterRecover)
+			if (RootCont.PeachResumeStep == EFlowPeachResumeStep::AfterRecover)
 			{
-				PeachResumeStep = EFlowPeachResumeStep::None;
+				RootCont.PeachResumeStep = EFlowPeachResumeStep::None;
 				FString CleanErr;
-				if (!RecycleSettlementCardsForEvent(PendingPeachUseEventId, PendingPeachActorSeat, CleanErr, true))
+				if (!RecycleSettlementCardsForEvent(RootCont.PendingPeachUseEventId, RootCont.PendingPeachActorSeat, CleanErr, true))
 				{
 					if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PeachRecycleResume"), CleanErr);
 					return EHKStepOutcome::Faulted;
@@ -613,22 +576,22 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		}
 
 		// 主动判定摸牌同根续点：先等支付子树结清再启动四步判定，判定与摸牌子树结清后统一回收底牌。
-		if (JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None)
+		if (RootCont.JudgmentDrawResumeStep != EFlowJudgmentDrawResumeStep::None)
 		{
-			if (JudgmentDrawResumeStep == EFlowJudgmentDrawResumeStep::AfterPayment)
+			if (RootCont.JudgmentDrawResumeStep == EFlowJudgmentDrawResumeStep::AfterPayment)
 			{
-				JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::AfterJudgment;
-				if (IsSeatAlive(PendingJudgmentDrawActorSeat))
+				RootCont.JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::AfterJudgment;
+				if (IsSeatAlive(RootCont.PendingJudgmentDrawActorSeat))
 				{
 					FHKJudgmentInput JIn;
-					JIn.JudgeSeat = PendingJudgmentDrawActorSeat;
-					JIn.ReasonTag = PendingJudgmentDrawReasonTag;
+					JIn.JudgeSeat = RootCont.PendingJudgmentDrawActorSeat;
+					JIn.ReasonTag = RootCont.PendingJudgmentDrawReasonTag;
 					JIn.RequiredColor = EHeroKillCardColor::Red;
 					JIn.bAllowBeforeCancel = false;
 					JIn.bAllowModify = true;
 					JIn.bAllowTakeFinalCard = false;
-					JIn.DrawOnMatchCount = PendingJudgmentDrawCount;
-					JIn.ParentEventId = PendingJudgmentDrawUseEventId;
+					JIn.DrawOnMatchCount = RootCont.PendingJudgmentDrawCount;
+					JIn.ParentEventId = RootCont.PendingJudgmentDrawUseEventId;
 					uint64 JudgeEv = 0ULL; FString JErr;
 					if (!BeginJudgmentInternal(JIn, true, JudgeEv, JErr))
 					{
@@ -638,11 +601,11 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 				}
 				continue;
 			}
-			if (JudgmentDrawResumeStep == EFlowJudgmentDrawResumeStep::AfterJudgment)
+			if (RootCont.JudgmentDrawResumeStep == EFlowJudgmentDrawResumeStep::AfterJudgment)
 			{
-				JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
+				RootCont.JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
 				FString CleanErr;
-				if (!RecycleSettlementCardsForEvent(PendingJudgmentDrawUseEventId, PendingJudgmentDrawActorSeat, CleanErr, true))
+				if (!RecycleSettlementCardsForEvent(RootCont.PendingJudgmentDrawUseEventId, RootCont.PendingJudgmentDrawActorSeat, CleanErr, true))
 				{
 					if (Outcome != EHKBattleOutcome::Faulted) SealFault(EHKFaultCode::InternalWriteFailure, TEXT("JudgmentDrawRecycleResume"), CleanErr);
 					return EHKStepOutcome::Faulted;
@@ -661,7 +624,7 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 		{
 			return EHKStepOutcome::Terminal;
 		}
-		if (OpenRequest.bOpen)
+		if (RequestState.OpenRequest.bOpen)
 		{
 			return EHKStepOutcome::WaitingInput;
 		}
@@ -673,115 +636,14 @@ EHKStepOutcome FHKBattleFlowKernel::Advance()
 	}
 	if (Outcome != EHKBattleOutcome::InProgress)
 	{
-		bInTurnLifecycleRoot = false;
+		RootCont.bInTurnLifecycleRoot = false;
 		return EHKStepOutcome::Terminal;
 	}
-	if (!OpenRequest.bOpen && FrameStack.Num() == 0 && TurnResumeStep == EFlowTurnResumeStep::None && !HasPendingRootContinuation())
+	if (!RequestState.OpenRequest.bOpen && FrameStack.Num() == 0 && RootCont.TurnResumeStep == EFlowTurnResumeStep::None && !HasPendingRootContinuation())
 	{
-		bInTurnLifecycleRoot = false;
+		RootCont.bInTurnLifecycleRoot = false;
 		RecordControlMoment(EHKAtomicMoment::Q04, CurrentRootEventId, 0ULL, 0, static_cast<uint64>(Budget.UsedCount), TEXT("RootCompleted"));
 	}
 	FinishInterruptedTurnIfIdle();
-	return OpenRequest.bOpen ? EHKStepOutcome::WaitingInput : EHKStepOutcome::Completed;
-}
-
-bool FHKBattleFlowKernel::SubmitDecision(const FHKFlowDecisionSubmission& Submission, FString& OutError)
-{
-	if (!bStarted || Outcome != EHKBattleOutcome::InProgress || !OpenRequest.bOpen)
-	{
-		OutError = TEXT("当前不存在可应答的开放请求");
-		return false;
-	}
-	if (Submission.BattleId != BattleId
-		|| Submission.RequestSeq != OpenRequest.RequestSeq
-		|| Submission.ResponderSeat != OpenRequest.ResponderSeat
-		|| Submission.Kind != OpenFlowRequestKind)
-	{
-		OutError = TEXT("请求身份五元组或种类不匹配，零副作用拒绝并保留原请求");
-		return false;
-	}
-	if (!Submission.bAccept && !OpenRequest.bCanDecline)
-	{
-		OutError = TEXT("当前请求不允许放弃或取消");
-		return false;
-	}
-	if (FrameStack.Num() == 0 || FrameStack.Last().EventId != OpenRequest.SourceEventId)
-	{
-		OutError = TEXT("请求所属帧不在栈顶，禁止跨帧越级提交");
-		return false;
-	}
-	const int32 TopIdx = FrameStack.Num() - 1;
-	const EHKFlowFrameKind TopKind = FrameStack[TopIdx].Kind;
-	bool bAllowExplicitJudgeSource = false;
-	if (Submission.Kind == EHKFlowRequestKind::JudgeModifyCard && TopKind == EHKFlowFrameKind::JudgmentFourStep)
-	{
-		const FJudgmentContext* JCtx = JudgmentPool.Find(FrameStack[TopIdx].PoolIndex, FrameStack[TopIdx].PoolGeneration);
-		bAllowExplicitJudgeSource = JCtx != nullptr && JCtx->WaitingModifyCandidate.SourceInstanceId != 0ULL;
-	}
-	// 统一决策提交策略门禁：按请求种类集中拦截矛盾标志、跨请求特化声明与多余来源字段。
-	if (!ValidateDecisionSubmissionPolicy(Submission, OutError, bAllowExplicitJudgeSource))
-	{
-		return false;
-	}
-	const uint64 PreSeq = OpenRequest.RequestSeq, PreEv = OpenRequest.SourceEventId;
-	const int32 PreSeat = OpenRequest.ResponderSeat;
-	const EHKFlowRequestKind PreKind = OpenFlowRequestKind;
-	bool bHandled = false;
-	switch (TopKind)
-	{
-	case EHKFlowFrameKind::StrikeAttack:       bHandled = HandleStrikeDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::DamageApply:        bHandled = HandleDamageDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::DyingRescue:        bHandled = HandleDyingDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::JudgmentFourStep:   bHandled = HandleJudgmentDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::TrickResolve:       bHandled = HandleTrickDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::NullifyChain:       bHandled = HandleNullifyDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::SequentialDiscard:  bHandled = HandleSeqDiscardDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::PostEventWindow:    bHandled = HandleWindowDecision(TopIdx, Submission, OutError); break;
-	case EHKFlowFrameKind::SpecialInteraction: bHandled = HandleSpecialInterDecision(TopIdx, Submission, OutError); break;
-	default:
-		OutError = TEXT("当前栈顶帧不支持决策提交");
-		return false;
-	}
-	if (!bHandled)
-	{
-		// 若合法载荷在提交期内因预算超限导致故障封口，仍须记录该触发操作以保证诊断输入序列完整。
-		if (Outcome == EHKBattleOutcome::Faulted)
-		{
-			AppendDiagnosticInput(FString::Printf(TEXT("Decision(Seq=%llu,Seat=%d,Kind=%d,Accept=%d,Card=%d)"),
-				Submission.RequestSeq, Submission.ResponderSeat, static_cast<int32>(Submission.Kind),
-				Submission.bAccept ? 1 : 0, Submission.ChosenEntityCardId));
-		}
-		return false;
-	}
-	// 仅在载荷校验通过并成功受理后追加诊断输入，杜绝非法提交污染诊断序列。
-	if (!OpenRequest.bOpen || OpenRequest.RequestSeq != PreSeq) RecordRequestMoment(EHKAtomicMoment::S11, PreEv, PreSeq, PreSeat, PreKind, Submission.bAccept ? TEXT("Accept") : (Submission.bCancelPayment ? TEXT("Cancel") : TEXT("Decline")));
-	AppendDiagnosticInput(FString::Printf(TEXT("Decision(Seq=%llu,Seat=%d,Kind=%d,Accept=%d,Card=%d)"),
-		Submission.RequestSeq, Submission.ResponderSeat, static_cast<int32>(Submission.Kind),
-		Submission.bAccept ? 1 : 0, Submission.ChosenEntityCardId));
-	if (!Submission.bAccept && (Submission.Kind == EHKFlowRequestKind::StrikeDodge
-		|| Submission.Kind == EHKFlowRequestKind::NullifyRespond || Submission.Kind == EHKFlowRequestKind::DuelResponseSlash
-		|| Submission.Kind == EHKFlowRequestKind::GroupTrickRespond))
-	{
-		FHKFactParticipants P;
-		P.ResponderSeat = P.ActorSeat = P.AffectedSeat = Submission.ResponderSeat;
-		const auto& Frame = FrameStack[TopIdx];
-		if (!PublishSingleFact(EHKAtomicMoment::C14, EHKUnitKind::PerOpportunity, Submission.RequestSeq, P, 0,
-			TEXT("ResponseDeclined"), Frame.ParentEventId, Frame.EventId, 0, true, true, OutError)) return false;
-	}
-#if WITH_DEV_AUTOMATION_TESTS
-	if (bTestFailAfterDecisionCommit)
-	{
-		bTestFailAfterDecisionCommit = false;
-		OutError = TEXT("测试注入：决策应答已提交但后续续体推进失败");
-		SealFault(EHKFaultCode::InternalWriteFailure, TEXT("SubmitDecisionContinuation"), OutError);
-		return false;
-	}
-#endif
-	const EHKStepOutcome AdvOut = Advance();
-	if (AdvOut == EHKStepOutcome::Faulted)
-	{
-		OutError = Diagnostic.Reason;
-		return false;
-	}
-	return true;
+	return RequestState.OpenRequest.bOpen ? EHKStepOutcome::WaitingInput : EHKStepOutcome::Completed;
 }

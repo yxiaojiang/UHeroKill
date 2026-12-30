@@ -21,7 +21,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FNullifyContext* Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+	FNullifyContext* Ctx = Pools.Nullify.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepNullifyFrame"), TEXT("无懈帧池槽已失效或世代不匹配"));
@@ -42,15 +42,18 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 		Ctx->PendingRecycleNullifyEventId = 0ULL;
 		Ctx->PendingRecycleNullifySeat = INDEX_NONE;
 		FString RecycleErr;
-		if (!RecycleSettlementCardsForEvent(RecycleEv, RecycleSeat, RecycleErr, false))
+		if (!RecycleSettlementCardsForEvent(RecycleEv, RecycleSeat, RecycleErr, true))
 		{
-			SealFault(EHKFaultCode::InternalWriteFailure, TEXT("NullifyRecycle"), RecycleErr);
+			if (Outcome != EHKBattleOutcome::Faulted)
+			{
+				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("NullifyRecycle"), RecycleErr);
+			}
 			return EHKStepOutcome::Faulted;
 		}
 		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Nullify.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -108,7 +111,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 				if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(C->CardId)))
 				{
 					FHKRequestOption Opt;
-					Opt.OpaqueToken = NextPrivateOpaqueToken++;
+					Opt.OpaqueToken = RequestState.NextPrivateOpaqueToken++;
 					Opt.bPublicCard = false;
 					Opt.PublicEntityCardId = CId;
 					Opt.PublicLabel = C->CardId;
@@ -133,9 +136,9 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	}
 
 	// 整圈无新增反制：按奇偶层数回传原目标项（奇数=失效，偶数=有效）。
-	bLastNullifyNegated = ((Ctx->LayerCount % 2) == 1);
-	FrameStack[FrameIdx].ChildNumericValue = bLastNullifyNegated ? 1 : 0;
-	ExecutionLog.Add(FString::Printf(TEXT("NullifyResolved:Layers=%d:Negated=%d"), Ctx->LayerCount, bLastNullifyNegated ? 1 : 0));
+	LastSummary.bLastNullifyNegated = ((Ctx->LayerCount % 2) == 1);
+	FrameStack[FrameIdx].ChildNumericValue = LastSummary.bLastNullifyNegated ? 1 : 0;
+	ExecutionLog.Add(FString::Printf(TEXT("NullifyResolved:Layers=%d:Negated=%d"), Ctx->LayerCount, LastSummary.bLastNullifyNegated ? 1 : 0));
 	return EHKStepOutcome::Completed;
 }
 
@@ -145,13 +148,13 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FNullifyContext* Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+	FNullifyContext* Ctx = Pools.Nullify.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("无懈帧池槽已失效"); return false; }
 
 	if (!Sub.bAccept)
 	{
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		Ctx->DeclinedCurrentLayer.Add(Sub.ResponderSeat);
 		return true;
@@ -221,9 +224,9 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 		return false;
 	}
 	ConsumeSourceAuthorization(MatchedNullifyAuthId);
-	OpenRequest.Reset();
-	OpenFlowRequestKind = EHKFlowRequestKind::None;
-	Ctx = NullifyPool.Find(PoolIdx, PoolGen);
+	RequestState.OpenRequest.Reset();
+	RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
+	Ctx = Pools.Nullify.Find(PoolIdx, PoolGen);
 	if (!Ctx) return false;
 	Ctx->bWaitingDecision = false;
 	Ctx->LastResponder = Sub.ResponderSeat;

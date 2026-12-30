@@ -420,4 +420,177 @@ bool FHeroKillS20OptionalProbTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroKillHK012RestartCleanupTest, "HeroKill.S20.HK012.RestartCleanupFromCostAndDrawWait", HeroKillS20ActTests::Flags)
+bool FHeroKillHK012RestartCleanupTest::RunTest(const FString& Parameters)
+{
+	auto MakeWaitCfg = [](uint64 Id) -> FHKBattleFlowStartConfig
+	{
+		FHKBattleFlowStartConfig Cfg = HeroKillS20ActTests::MakeConfig(Id, true);
+		FHKActiveSkillSpec Act;
+		Act.OwnerSeat = 0; Act.SkillId = TEXT("SK_S20_ACT"); Act.CostDiscardCount = 1; Act.DrawCount = 2; Act.LimitPerTurn = 1;
+		Cfg.ActiveSkills.Add(Act);
+
+		FHKFlowListenerSpec CostProbe;
+		CostProbe.Registration.Category = EHKSourceCategory::Innate; CostProbe.Registration.OwnerSeat = 0;
+		CostProbe.Registration.SkillId = TEXT("SK_012_COST_WAIT"); CostProbe.Registration.HandlerId = TEXT("EFF_PROBE");
+		CostProbe.Registration.ListenMoment = EHKAtomicMoment::M02;
+		CostProbe.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
+		CostProbe.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+		CostProbe.Registration.bMandatory = false; CostProbe.bAskConfirm = true;
+		CostProbe.Action = EHKFlowListenerAction::DrawCards; CostProbe.IntParam = 0;
+		Cfg.Listeners.Add(CostProbe);
+
+		FHKFlowListenerSpec DrawProbe = CostProbe;
+		DrawProbe.Registration.SkillId = TEXT("SK_012_DRAW_WAIT");
+		DrawProbe.Registration.ListenMoment = EHKAtomicMoment::D05;
+		Cfg.Listeners.Add(DrawProbe);
+		return Cfg;
+	};
+
+	auto MakeFreshCfg = [](uint64 Id) -> FHKBattleFlowStartConfig
+	{
+		FHKBattleFlowStartConfig Cfg = HeroKillS20ActTests::MakeConfig(Id, false);
+		FHKFlowListenerSpec StartProbe;
+		StartProbe.Registration.Category = EHKSourceCategory::Innate; StartProbe.Registration.OwnerSeat = 0;
+		StartProbe.Registration.SkillId = TEXT("SK_012_FRESH_ASK"); StartProbe.Registration.HandlerId = TEXT("EFF_PROBE");
+		StartProbe.Registration.ListenMoment = EHKAtomicMoment::T03;
+		StartProbe.Registration.SubscriptionRelation = EHKSubscriptionRelation::AnySeat;
+		StartProbe.Registration.EffectTargetRule = EHKEffectTargetRule::Self;
+		StartProbe.Registration.bMandatory = false; StartProbe.bAskConfirm = true;
+		StartProbe.Action = EHKFlowListenerAction::DrawCards; StartProbe.IntParam = 0;
+		Cfg.Listeners.Add(StartProbe);
+		return Cfg;
+	};
+
+	auto MakeInvalidCfg = []() -> FHKBattleFlowStartConfig
+	{
+		FHKBattleFlowStartConfig Bad = HeroKillS20ActTests::MakeConfig(9999ULL, false);
+		Bad.Seats.SetNum(1);
+		return Bad;
+	};
+
+	auto VerifyMatchFresh = [&](const TCHAR* Label, FHKBattleFlowKernel& Reused, const FHKBattleFlowStartConfig& FreshCfg)
+	{
+		FHKBattleFlowKernel Ref;
+		FString E1, E2;
+		if (!TestTrue(*FString::Printf(TEXT("%s_参考新实例开局"), Label), Ref.TryStart(FreshCfg, E1))) return false;
+		TestFalse(*FString::Printf(TEXT("%s_重开后无残留续点"), Label), Reused.TestOnly_HasPendingContinuations());
+		TestEqual(*FString::Printf(TEXT("%s_开局阶段一致"), Label), static_cast<int32>(Reused.GetPhase()), static_cast<int32>(Ref.GetPhase()));
+		TestEqual(*FString::Printf(TEXT("%s_开局事实数一致"), Label), Reused.GetPublishedFacts().Num(), Ref.GetPublishedFacts().Num());
+		TestEqual(*FString::Printf(TEXT("%s_开局审计数一致"), Label), Reused.GetAuditRecords().Num(), Ref.GetAuditRecords().Num());
+		TestEqual(*FString::Printf(TEXT("%s_开局预算已用一致"), Label), Reused.GetBudget().UsedCount, Ref.GetBudget().UsedCount);
+		TestEqual(*FString::Printf(TEXT("%s_开局预算预留一致"), Label), Reused.GetBudget().ReservedCount, Ref.GetBudget().ReservedCount);
+
+		const bool bAdvReused = Reused.TryAdvancePhase(E1);
+		const bool bAdvRef = Ref.TryAdvancePhase(E2);
+		TestTrue(*FString::Printf(TEXT("%s_首推进未被旧续点阻断"), Label), bAdvReused && bAdvRef);
+		TestEqual(*FString::Printf(TEXT("%s_首推进挂起态一致"), Label), Reused.HasOpenRequest(), Ref.HasOpenRequest());
+		if (Reused.HasOpenRequest() && Ref.HasOpenRequest())
+		{
+			const bool bSubReused = Reused.SubmitDecision(HKLoadoutParity::Reply(Reused, false), E1);
+			const bool bSubRef = Ref.SubmitDecision(HKLoadoutParity::Reply(Ref, false), E2);
+			TestTrue(*FString::Printf(TEXT("%s_新局首应答未被旧故障开关封口"), Label), bSubReused && bSubRef);
+		}
+		TestEqual(*FString::Printf(TEXT("%s_结果状态一致"), Label), static_cast<int32>(Reused.GetOutcome()), static_cast<int32>(Ref.GetOutcome()));
+		TestEqual(*FString::Printf(TEXT("%s_洗牌随机流一致"), Label), Reused.GetRng().GetShuffleStream().GetRawDrawsConsumed(), Ref.GetRng().GetShuffleStream().GetRawDrawsConsumed());
+		TestEqual(*FString::Printf(TEXT("%s_技能随机流一致"), Label), Reused.GetRng().GetSkillStream().GetRawDrawsConsumed(), Ref.GetRng().GetSkillStream().GetRawDrawsConsumed());
+		TestEqual(*FString::Printf(TEXT("%s_AI随机流一致"), Label), Reused.GetRng().GetAiStream().GetRawDrawsConsumed(), Ref.GetRng().GetAiStream().GetRawDrawsConsumed());
+		TestEqual(*FString::Printf(TEXT("%s_预算已用一致"), Label), Reused.GetBudget().UsedCount, Ref.GetBudget().UsedCount);
+		TestEqual(*FString::Printf(TEXT("%s_预算预留一致"), Label), Reused.GetBudget().ReservedCount, Ref.GetBudget().ReservedCount);
+		TestEqual(*FString::Printf(TEXT("%s_事实数一致"), Label), Reused.GetPublishedFacts().Num(), Ref.GetPublishedFacts().Num());
+		TestEqual(*FString::Printf(TEXT("%s_审计数一致"), Label), Reused.GetAuditRecords().Num(), Ref.GetAuditRecords().Num());
+		TestEqual(*FString::Printf(TEXT("%s_席0手牌一致"), Label), Reused.GetZones().GetHandCards(0), Ref.GetZones().GetHandCards(0));
+		TestEqual(*FString::Printf(TEXT("%s_席1手牌一致"), Label), Reused.GetZones().GetHandCards(1), Ref.GetZones().GetHandCards(1));
+		TestEqual(*FString::Printf(TEXT("%s_牌堆一致"), Label), Reused.GetZones().GetDrawPile(), Ref.GetZones().GetDrawPile());
+		TestEqual(*FString::Printf(TEXT("%s_弃牌堆一致"), Label), Reused.GetZones().GetDiscardPile(), Ref.GetZones().GetDiscardPile());
+		return true;
+	};
+
+	const FHKBattleFlowStartConfig BadCfg = MakeInvalidCfg();
+	const FHKBattleFlowStartConfig FreshCfg = MakeFreshCfg(20129ULL);
+	FString Err;
+
+	// 用例 A：主动技费用等待（S07 尚欠）触发非法重开（零副作用且原号可继续）
+	{
+		FHKBattleFlowKernel K;
+		if (!TestTrue(TEXT("费用等待局开局"), K.TryStart(MakeWaitCfg(20121ULL), Err))) return false;
+		const int32 CostCard = K.GetZones().GetHandCards(0)[0];
+		if (!TestTrue(TEXT("费用等待挂起"), K.TryActivateActiveSkill(0, TEXT("SK_S20_ACT"), { CostCard }, 0, Err) && K.HasOpenRequest())) return false;
+		TestEqual(TEXT("费用等待时 S07 尚欠"), K.CountFactsByMoment(EHKAtomicMoment::S07), 0);
+		const uint64 SavedBattleId = K.GetBattleId();
+		const uint64 SavedReqSeq = K.GetOpenRequest().RequestSeq;
+		const int32 SavedFacts = K.GetPublishedFacts().Num();
+		const int32 SavedAudits = K.GetAuditRecords().Num();
+		const auto SavedIds = K.TestOnly_GetNextIds();
+		const auto SavedHand = K.GetZones().GetHandCards(0);
+		const FHKFlowDecisionSubmission SavedReply = HKLoadoutParity::Reply(K, false);
+
+		TestFalse(TEXT("费用等待期间非法重开拒绝"), K.TryStart(BadCfg, Err));
+		TestEqual(TEXT("非法重开保留旧局ID"), K.GetBattleId(), SavedBattleId);
+		TestEqual(TEXT("非法重开保留原请求号"), K.GetOpenRequest().RequestSeq, SavedReqSeq);
+		TestEqual(TEXT("非法重开事实零变动"), K.GetPublishedFacts().Num(), SavedFacts);
+		TestEqual(TEXT("非法重开审计零变动"), K.GetAuditRecords().Num(), SavedAudits);
+		TestEqual(TEXT("非法重开编号零变动"), K.TestOnly_GetNextIds(), SavedIds);
+		TestEqual(TEXT("非法重开手牌零变动"), K.GetZones().GetHandCards(0), SavedHand);
+		TestTrue(TEXT("非法重开后续点仍在"), K.TestOnly_HasPendingContinuations());
+		TestTrue(TEXT("非法重开后原号继续提交费用监听"), K.SubmitDecision(SavedReply, Err));
+		TestTrue(TEXT("随后挂起至摸后监听并可完成"), K.HasOpenRequest() && K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err));
+		TestTrue(TEXT("完整结清 S07=1 S08=1"), K.CountFactsByMoment(EHKAtomicMoment::S07) == 1 && K.CountFactsByMoment(EHKAtomicMoment::S08) == 1);
+	}
+
+	// 用例 B：主动技费用等待（S07 尚欠）触发合法重开（拒旧问、清故障开关、与全新实例一致）
+	{
+		FHKBattleFlowKernel K;
+		if (!TestTrue(TEXT("费用等待合法重开前开局"), K.TryStart(MakeWaitCfg(20122ULL), Err))) return false;
+		const int32 CostCard = K.GetZones().GetHandCards(0)[0];
+		if (!TestTrue(TEXT("费用等待挂起B"), K.TryActivateActiveSkill(0, TEXT("SK_S20_ACT"), { CostCard }, 0, Err) && K.HasOpenRequest())) return false;
+		const FHKFlowDecisionSubmission OldReply = HKLoadoutParity::Reply(K, false);
+		K.TestOnly_SetFailAfterDecisionCommit(true);
+		if (!TestTrue(TEXT("费用等待合法重开成功"), K.TryStart(FreshCfg, Err))) return false;
+		TestFalse(TEXT("重开后旧请求被拒绝"), K.SubmitDecision(OldReply, Err));
+		if (!VerifyMatchFresh(TEXT("费用等待合法重开"), K, FreshCfg)) return false;
+	}
+
+	// 用例 C：主动技摸后等待（S07 已发、S08 尚欠）触发非法重开（零副作用且原号可继续）
+	{
+		FHKBattleFlowKernel K;
+		if (!TestTrue(TEXT("摸后等待局开局"), K.TryStart(MakeWaitCfg(20123ULL), Err))) return false;
+		const int32 CostCard = K.GetZones().GetHandCards(0)[0];
+		if (!TestTrue(TEXT("进入费用等待C"), K.TryActivateActiveSkill(0, TEXT("SK_S20_ACT"), { CostCard }, 0, Err) && K.HasOpenRequest())) return false;
+		if (!TestTrue(TEXT("跳过费用等待进入摸后等待C"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err) && K.HasOpenRequest())) return false;
+		TestTrue(TEXT("摸后等待时 S07 已发且 S08 尚欠"), K.CountFactsByMoment(EHKAtomicMoment::S07) == 1 && K.CountFactsByMoment(EHKAtomicMoment::S08) == 0);
+		const uint64 SavedBattleId = K.GetBattleId();
+		const uint64 SavedReqSeq = K.GetOpenRequest().RequestSeq;
+		const int32 SavedFacts = K.GetPublishedFacts().Num();
+		const int32 SavedAudits = K.GetAuditRecords().Num();
+		const auto SavedIds = K.TestOnly_GetNextIds();
+		const FHKFlowDecisionSubmission SavedReply = HKLoadoutParity::Reply(K, false);
+
+		TestFalse(TEXT("摸后等待期间非法重开拒绝"), K.TryStart(BadCfg, Err));
+		TestEqual(TEXT("摸后非法重开保留旧局ID"), K.GetBattleId(), SavedBattleId);
+		TestEqual(TEXT("摸后非法重开保留原请求号"), K.GetOpenRequest().RequestSeq, SavedReqSeq);
+		TestEqual(TEXT("摸后非法重开事实零变动"), K.GetPublishedFacts().Num(), SavedFacts);
+		TestEqual(TEXT("摸后非法重开审计零变动"), K.GetAuditRecords().Num(), SavedAudits);
+		TestEqual(TEXT("摸后非法重开编号零变动"), K.TestOnly_GetNextIds(), SavedIds);
+		TestTrue(TEXT("摸后非法重开后原号可继续完成"), K.SubmitDecision(SavedReply, Err) && !K.HasOpenRequest());
+		TestEqual(TEXT("摸后继续完成后 S08=1"), K.CountFactsByMoment(EHKAtomicMoment::S08), 1);
+	}
+
+	// 用例 D：主动技摸后等待（S07 已发、S08 尚欠）触发合法重开（拒旧问、清故障开关、与全新实例一致）
+	{
+		FHKBattleFlowKernel K;
+		if (!TestTrue(TEXT("摸后等待合法重开前开局"), K.TryStart(MakeWaitCfg(20124ULL), Err))) return false;
+		const int32 CostCard = K.GetZones().GetHandCards(0)[0];
+		if (!TestTrue(TEXT("进入费用等待D"), K.TryActivateActiveSkill(0, TEXT("SK_S20_ACT"), { CostCard }, 0, Err) && K.HasOpenRequest())) return false;
+		if (!TestTrue(TEXT("进入摸后等待D"), K.SubmitDecision(HKLoadoutParity::Reply(K, false), Err) && K.HasOpenRequest())) return false;
+		const FHKFlowDecisionSubmission OldReply = HKLoadoutParity::Reply(K, false);
+		K.TestOnly_SetFailAfterDecisionCommit(true);
+		if (!TestTrue(TEXT("摸后等待合法重开成功"), K.TryStart(FreshCfg, Err))) return false;
+		TestFalse(TEXT("摸后重开后旧请求被拒绝"), K.SubmitDecision(OldReply, Err));
+		if (!VerifyMatchFresh(TEXT("摸后等待合法重开"), K, FreshCfg)) return false;
+	}
+
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -28,7 +28,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDamageContext* Ctx = DamagePool.Find(PoolIdx, PoolGen);
+	FDamageContext* Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepDamageFrame"), TEXT("伤害帧池槽已失效或世代不匹配"));
@@ -95,7 +95,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 		}
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		Ctx = DamagePool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 		return Ctx ? EHKStepOutcome::Progressed : EHKStepOutcome::Faulted;
 	};
 	if (!Ctx->bCreatedPublished && !Ctx->bPrevented && Ctx->FinalAmount > 0)
@@ -284,7 +284,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 
 			int32 DIdx = INDEX_NONE;
 			uint32 DGen = 0U;
-			FDyingContext& Dying = DyingPool.Acquire(DIdx, DGen);
+			FDyingContext& Dying = Pools.Dying.Acquire(DIdx, DGen);
 			Dying.DyingSeat = DyingSeatVal;
 			Dying.OriginalSourceSeat = OrigSrcVal;
 			Dying.bExplicitSourceless = bSourcelessVal;
@@ -317,7 +317,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDamageFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx = DamagePool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -353,7 +353,7 @@ bool FHKBattleFlowKernel::ApplyPendingDamageDelta(const FHKAtomicFactRecord& Fac
 		{
 			continue;
 		}
-		FDamageContext* Damage = DamagePool.Find(Frame.PoolIndex, Frame.PoolGeneration);
+		FDamageContext* Damage = Pools.Damage.Find(Frame.PoolIndex, Frame.PoolGeneration);
 		if (!Damage || Damage->DamageId != Fact.DamageId || Damage->bHpCommitted)
 		{
 			return false;
@@ -372,7 +372,7 @@ bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDeci
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDamageContext* Ctx = DamagePool.Find(PoolIdx, PoolGen);
+	FDamageContext* Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("伤害帧池槽已失效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::DamageRevengeChoice)
@@ -400,8 +400,8 @@ bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDeci
 				FHeroKillCardMoveItem It; It.EntityCardId = CId; It.FromLocation = C->Location; It.ToLocation = FHeroKillCardLocation::MakeDiscardPile();
 				DiscIn.BatchRequest.Items.Add(It);
 			}
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			Ctx->bWaitingRevengeChoice = false;
 			Ctx->bPrevented = true;
@@ -411,8 +411,8 @@ bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDeci
 		}
 		if (Sub.ChosenActionKey == TEXT("TakeDamage"))
 		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			Ctx->bWaitingRevengeChoice = false;
 			return true;
@@ -454,8 +454,8 @@ bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDeci
 			ExecutionLog.Add(FString::Printf(TEXT("DamageTransferred:DmgId=%llu:NewTgt=%d:Depth=%d"),
 				Ctx->DamageId, NewSeat, Ctx->TransferChainSeats.Num()));
 
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			if (PayCard != nullptr)
 			{
@@ -473,7 +473,7 @@ bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDeci
 				}
 			}
 			if (Outcome != EHKBattleOutcome::InProgress) return true;
-			Ctx = DamagePool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 			if (!Ctx) return false;
 			FHKFactParticipants Transfer;
 			Transfer.ActorSeat = Previous;
@@ -486,8 +486,8 @@ bool FHKBattleFlowKernel::HandleDamageDecision(int32 FrameIdx, const FHKFlowDeci
 				FrameEventId, Ctx->DamageId, true, true, OutError)) return false;
 			return true;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		return true;
 	}

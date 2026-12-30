@@ -1,21 +1,23 @@
 # SessionBrief — HeroKill
 
-2026-12-29 · **Step M6 第 6 轮（第 1～8 批全量等价终验与同版切流拆旧）已获独立 L2 终审 `APPROVED` 并完成归档收口，`CRDocs` 已重置为 `IDLE`，当前活跃焦点正式切换为 `Step 29A`（等待用户指令启动）**。当前分支 `codex/architecture-eval`，已验收总进度为 **85 个验收点中的 39 已完成、46 待执行**（剩余为 `HK-CORE-005` 39 个正式牌/印/英雄子步 `29A～32K` + `Step 33～39` 共 7 步）。原生 C++ 战斗内核重建（`Step M0～M6` 与 `HK-CORE-008`）已全部闭环，`FHKBattleFlowKernel` 现为全工程唯一生产战斗核心，64 个旧战斗文件及隔离专用探针已彻底移除。
+2026-12-30 · **`HK-CORE-012` 第 1 轮已通过步骤 0 + 第 1 步（`1A/1B`，`509/509`）+ 第 2 步（`2A/2B` 全量 A 项，`518/518`）+ 第 3 步切片 `3A`（全量 B 项，`524/524`）+ 切片 `3B`（全量 C 项，`528/528`）；当前活跃任务切换为切片 `3C`（D 项：逐席私密选项派生令牌，删 `NextPrivateOpaqueToken`，含 `012-R3-N4` 越界报错通道与三席双局差分）**。`Step 29A` 维持暂缓；分支 `codex/architecture-eval`，已验收总进度维持 **85 个正式验收点中 39 已完成、46 待执行**。
 
-## 本步终审成果与证据基线
+## 当前已闭环进展与 3C 焦点
 
-- **完整归档**：[Step M6 第 4～6 轮终审归档](../CRDocs/archive/2026-12-29_StepM6_第4至6轮整改切流与终审通过审核/INDEX.md)（含 `M6_R6_B8_Evidence` 全部切流日志与哈希清单），活动区 [STATUS.md](../CRDocs/STATUS.md) 已置 `IDLE`。`M6-R1-01 / 02 / 03 / 04 / 06` 全部核销为 `RESOLVED`（`05` 与 `M2-D04` 维持 `RESOLVED`）；2026-12-26 首次主树拆旧的历史时序缺证事实如实独立保留于归档，不作追认。
-- **全量核销与复验**：174 原名全部闭合（47 正文一致 + 46 原等价 + 5 批准变化 + 76/76 逐例补证及用户批准七项兼容方案 `1A～7A`）；原例 `69` 恢复 PCG 流号 199 驱动与 12 类业务帧全层只读快照，隔离双核 Pair 逐种子对账零未解释差异；`HKAtomicCatalog.cpp` 全部 164 项对齐 58 个真实生产符号，`P02` 放弃/取消/`ConditionSkipped` 漏斗及正式 `SettleAndRecordBattleOutcome` 冷读、`S10/S11`、`Q01～05`、重开隔离（`B7-R1-01`）与 `06.02/05.28/07.10` 同局闭环全部闭合。
-- **同版门禁指标**：冻结候选 297 份文件汇总 SHA-256 `16794eb4...`；`8.3` 拆旧前隔离先验 `516/516` 全绿，`8.4` 同副本拆 67 文件后双树 297 文件 100% 字节一致，`8.5` 及独立 L2 复跑主树与隔离副本均 **`508/508` 全绿**（483 基线 0 缺失 + 25 项增量，含 `S19B.Fuzz`、10 万次移牌守恒、3500bp 10 万次 5σ 命中 `35153`、`M6.Bench`、`KP08` 与热路径零 `UObject`）；`StaticGuard` `286` 文件 `ERROR 0 / WARN 0 / INFO 13`，`Kernel/` 全 77 文件严格 `< 800` 行。
+- **已通过（全部不可回退，前序轮次均已归档）**：
+  - 第 1 步（`1A/1B`，`509/509`）：职责拆分 + `TryStart` 重开清理（[归档](../CRDocs/archive/2026-12-30_HK-CORE-012_第1步职责拆分与重开清理审核/INDEX.md)）。
+  - 第 2 步 `2A/2B`（A 项，`514/514` → `518/518`）：全量 11 处摸牌入口接可挂起 `D04` 与回执消费、`M11→M12→M06→D05`、两段式舍身与两类暂存无普通 `D05`、闭合 4 处同步断点与 `012-R3-N1`（[2B 归档](../CRDocs/archive/2026-12-30_HK-CORE-012_切片2B其余入口与舍身验收/INDEX.md)）。
+  - 第 3 步 `3A`（B 项，`524/524`）：`ClaimSettlementBaseCard` 走真实获得子树、`M09` 有效异席原主、5+3 `false` 分支留证与 6 处收口、雷爆死亡回收与无懈传雷守卫（[3A 复审归档](../CRDocs/archive/2026-12-30_HK-CORE-012_切片3A复审通过/INDEX.md)）。
+  - 第 3 步 `3B`（C 项，`528/528`，`Run_20261230_193112_78c27c`）：五谷池帧栈化（删全局 `ActiveHarvestPool`，`GetActiveHarvestPool()` 读栈顶五谷帧）、群攻写前联合预留与冻结 `C03/C07/C08` 延迟窗（预演同源 `CollectFilteredCandidatesForFact`）、非群攻 `M07/M13→C03` 顺序与锁后变更不重掷（[REVIEW.md](../CRDocs/REVIEW.md)）。
+- **当前切片 3C 必做范围（`HK-CORE-012` D 项 + `012-R3-N4`）**：`OpenFlowRequest` 仅对 `NullifyRespond`/`DirectAssignSelect` 按 `(uint64(RequestSeq) << 16) | (OptionIdx + 1)` 派生 `OpaqueToken`，彻底删除 `NextPrivateOpaqueToken` 及初始化；保留 `NextPrivateRequestSeq` 与公共盲选映射；请求号 ≤ 48 位、选项 ≤ 65535 项越界报错禁截断；保留实体授权与旧局/旧号/旧盲选令牌拒绝；三席双局差分（席 1 普通暗牌与未公开无懈互换）。
+- **后续未开始**：切片 `3D`（E 项 164 项真实归属与 `C06` 边界）→ 第 4 步同版五项门禁终审 → 解冻 `Step 29A`。
 
-## 未关闭风险、边界与关键约束
+## 当前 `Kernel/` 关键行数与避坑提醒
 
-1. **头文件余量极薄（首要架构警戒）**：`Source/HeroKillCore/Public/Kernel/HKBattleFlowKernel.h` 当前已达 **798 行**（距 `< 800` 硬红线仅余 2 行），`HKStrikeResolve.cpp`（790）、`HKBattleFlowKernel.cpp`（787）同样偏紧。进入 `Step 29A～32K` 若需新增内核公开入口或字段，**严禁向 `HKBattleFlowKernel.h` 直接追加**，须优先独立子模块/组合单元或先迁出声明。
-2. **未验证边界与活动延期**：当前通过仅限本机 Windows UE 5.4.3 无头内核及隔离 SQLite；正式桌面 UI、AI 整局、106 张正式牌 / 11 辅印 / 39 英雄内容与独立 Shipping 打包尚未验收。[延期清单](../CRDocs/DEFERRED.md) 维持登记 `M5-R1-03`（30F 复核群攻印目标作用域）、`M5-R8-10`（概率测试工具维护时核强制标记）及 Step 39 的 `M2-D05`（Shipping 剔除测试注入）。
-3. **开发与审核基准**：继续遵循 [HK-CORE-010 单机口径](../PlanDocs/HK-CORE-010/PROPOSAL.md)、[Rules 第九条](Rules.md#L68)与 [HK-CORE-005 执行契约](../PlanDocs/HK-CORE-005/GUIDE.md)；保留 `demo_*` 演示夹具与 508 项既有回归零回退，严禁越步实施或擅写 `APPROVED`。
+1. **行数红线（全 81 文件严格 `< 800`，`StaticGuard.py` 口径）**：最长 `HKKernelWritePoints.cpp` **781**、`HKBattleFlowTurns.cpp` **780**、`HKSpecialInteractionFlow.cpp` **772**、`HKStrikeResolve.cpp` **771**、`HKTurnPhaseKernel.cpp` **768**、`HKTrickFlow.cpp` **693**、`HKBattleFlowKernel.cpp` **650**、`HKBattleFlowKernel.h` **742**、`HKBattleFlowWindows.cpp` **639**。
+2. **3C 硬约束**：① `CRDocs` 活动区已归档 `3A 复审`（留 `3B 复审`、`3B 初审` 2 轮），3C 送审可写为第 3 轮；② 遵守规则第 9 条先抓修前失败报告再改生产代码；③ 禁止静默截断或留空请求，不新增私密令牌鉴权。
+3. **口径与延期边界**：严守 [010 单机口径](../PlanDocs/HK-CORE-010/PROPOSAL.md)、[Rules 第 9 条](Rules.md#L68)、[Plan.md 八条铁律](Plan.md) 与 [延期清单](../CRDocs/DEFERRED.md)（`M5-R1-03`、`M5-R8-10`、`M2-D05`）。
 
-## 下一步计划与模块索引
+## 快速索引
 
-- **下一步（待用户指令启动）**：执行 **`Step 29A｜锁定正式牌表与逐牌验收底账`**（详细任务单见 [29A.md](../PlanDocs/HK-CORE-005/Steps/29A.md)，单步验收 `HeroKill.S29A.*` 13 行，Review Tier `L2`）。目标是在已终审的 M6 统一内核基线上分清现存实现、缺失行为与验收证据，落盘 106 张正式实体牌表（`♠26/♣26/♥27/♦27`：基本 53 + 锦囊 36 + 装备 17）及逐牌追溯底账，使其可独立装载验证，同时保持全部 `demo_*` 演示夹具与 508 项既有无头回归零回退。
-- **后续大路线**：`29A～29L`（106 张正式牌、12 种锦囊、17 件装备与逐项签收）→ `30A～30F`（11 种独立辅印与 55 档总验）→ `31A～32K`（39 名正式英雄、60 技能与 110 商品商店）→ `Step 33～39`（双档战术 AI、桌面六页界面、实机联调与离线独立发布包）。
-- **快速索引**：[详细计划](Plan.md) · [计划归档](Plan-archive.md) · [稳定契约](ProjectMemory.md) · [模块索引](contexts/00-index.md) · [内核上下文](contexts/atomic-moments.md) · [宝具上下文](contexts/seals.md) · [审查状态](../CRDocs/STATUS.md) · [历史审核索引](../CRDocs/archive/INDEX.md)。
+- [详细计划与防跑偏清单](Plan.md) · [计划归档](Plan-archive.md) · [稳定契约](ProjectMemory.md) · [审查状态](../CRDocs/STATUS.md) · [审核记录](../CRDocs/REVIEW.md) · [执行记录](../CRDocs/IMPLEMENTATION.md) · [已采纳决定](../PlanDocs/DECISIONS.md#hk-core-012) · [第 3 轮定稿](../PlanDocs/HK-CORE-012/PROPOSAL.md) · [独立终审](../PlanDocs/HK-CORE-012/REVIEW.md)。

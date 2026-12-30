@@ -8,7 +8,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 TArray<uint64> FHKBattleFlowKernel::TestOnly_GetNextIds() const
 {
-	return {NextEventId, NextFactId, NextBatchId, NextCommitSeq, NextRequestSeq, NextDamageId, NextTargetItemId, NextOpaqueToken};
+	return {NextEventId, NextFactId, NextBatchId, NextCommitSeq, RequestState.NextRequestSeq, NextDamageId, NextTargetItemId, RequestState.NextOpaqueToken};
 }
 
 TArray<EHKFlowFrameKind> FHKBattleFlowKernel::TestOnly_GetFrameStackKinds() const
@@ -26,7 +26,7 @@ bool FHKBattleFlowKernel::TestOnly_HasPendingChildResult() const
 
 bool FHKBattleFlowKernel::TestOnly_HasPendingContinuations() const
 {
-	return HasPendingRootContinuation() || TurnResumeStep != EFlowTurnResumeStep::None;
+	return HasPendingRootContinuation() || RootCont.TurnResumeStep != EFlowTurnResumeStep::None;
 }
 
 void FHKBattleFlowKernel::TestOnly_SetFailAfterDecisionCommit(bool bEnable)
@@ -106,12 +106,12 @@ bool FHKBattleFlowKernel::TestOnly_GetDiscardProgress(uint64& OutTargetItemId, i
 	{
 		if (Frame.Kind == EHKFlowFrameKind::StrikeAttack)
 		{
-			Attack = StrikePool.Find(Frame.PoolIndex, Frame.PoolGeneration);
+			Attack = Pools.Strike.Find(Frame.PoolIndex, Frame.PoolGeneration);
 			Discard = nullptr;
 		}
 		else if (Frame.Kind == EHKFlowFrameKind::SequentialDiscard)
 		{
-			Discard = SeqDiscardPool.Find(Frame.PoolIndex, Frame.PoolGeneration);
+			Discard = Pools.SeqDiscard.Find(Frame.PoolIndex, Frame.PoolGeneration);
 		}
 	}
 	if (!Attack || !Discard || !Attack->Targets.IsValidIndex(Attack->CurrentTargetIdx)) return false;
@@ -295,7 +295,7 @@ bool FHKBattleFlowKernel::TestOnly_PushFaultProbeFrame(bool bEmptyWaitingInput, 
 	}
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	WindowPool.Acquire(PoolIdx, PoolGen);
+	Pools.Window.Acquire(PoolIdx, PoolGen);
 	uint64 EvId = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::PostEventWindow, 0ULL, PoolIdx, PoolGen, true, EvId, OutError, false, true))
 	{
@@ -309,18 +309,18 @@ bool FHKBattleFlowKernel::TestOnly_IsPoolSlotValid(EHKFlowFrameKind Kind, int32 
 {
 	switch (Kind)
 	{
-	case EHKFlowFrameKind::StrikeAttack: return StrikePool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::StrikeAttack: return Pools.Strike.Find(PoolIdx, Generation) != nullptr;
 	case EHKFlowFrameKind::DamageApply:
-	case EHKFlowFrameKind::VitalityLoseHp: return DamagePool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::DyingRescue: return DyingPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::DeathFinalize: return DeathPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::JudgmentFourStep: return JudgmentPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::DelayedSettle: return DelayedPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::TrickResolve: return TrickPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::NullifyChain: return NullifyPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::SequentialDiscard: return SeqDiscardPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::PostEventWindow: return WindowPool.Find(PoolIdx, Generation) != nullptr;
-	case EHKFlowFrameKind::SpecialInteraction: return SpecialInterPool.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::VitalityLoseHp: return Pools.Damage.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DyingRescue: return Pools.Dying.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DeathFinalize: return Pools.Death.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::JudgmentFourStep: return Pools.Judgment.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::DelayedSettle: return Pools.Delayed.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::TrickResolve: return Pools.Trick.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::NullifyChain: return Pools.Nullify.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::SequentialDiscard: return Pools.SeqDiscard.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::PostEventWindow: return Pools.Window.Find(PoolIdx, Generation) != nullptr;
+	case EHKFlowFrameKind::SpecialInteraction: return Pools.SpecialInter.Find(PoolIdx, Generation) != nullptr;
 	default: return false;
 	}
 }

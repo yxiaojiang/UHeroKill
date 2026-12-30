@@ -31,7 +31,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FStrikeContext* Ctx = StrikePool.Find(PoolIdx, PoolGen);
+	FStrikeContext* Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepStrikeFrame"), TEXT("攻击帧池槽已失效或世代不匹配"));
@@ -72,51 +72,31 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 		else if (Ctx->ActiveDamageEventId != 0ULL && ChildEv == Ctx->ActiveDamageEventId)
 		{
 			Ctx->ActiveDamageEventId = 0ULL;
-			if (Ctx->ConfirmedSealSnapshot.OrderedAppendedEffectIds.Num() > 0)
-			{
-				const FHKSealEffectiveSnapshot SnapCopy = Ctx->ConfirmedSealSnapshot;
-				const int32 AttSeatVal = Ctx->Input.AttackerSeat;
-				const int32 TgtSeatVal = Ctx->Targets[Ctx->CurrentTargetIdx].CurrentTargetSeat;
-				bool bAppPushed = false;
-				FString StopReason;
-				ExecuteNextAppendedSubEffectInBattle(SnapCopy, Ctx->AppendedEffectCursor, AttSeatVal, TgtSeatVal, FrameEventId, bAppPushed, StopReason);
-				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
-				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-				if (bAppPushed || HasPushedChildAbove(FrameIdx, FrameEventId))
-				{
-					return EHKStepOutcome::PushedChild;
-				}
-				Ctx = StrikePool.Find(PoolIdx, PoolGen);
-				if (!Ctx) return EHKStepOutcome::Faulted;
-			}
-			Ctx->FinishTarget(EHKStrikeTargetOutcome::HitDamaged);
-		}
-		else if (Ctx->AppendedEffectCursor > 0
-			&& Ctx->AppendedEffectCursor < Ctx->ConfirmedSealSnapshot.OrderedAppendedEffectIds.Num()
-			&& Ctx->Targets.IsValidIndex(Ctx->CurrentTargetIdx))
-		{
-			const FHKSealEffectiveSnapshot SnapCopy = Ctx->ConfirmedSealSnapshot;
-			const int32 AttSeatVal = Ctx->Input.AttackerSeat;
-			const int32 TgtSeatVal = Ctx->Targets[Ctx->CurrentTargetIdx].CurrentTargetSeat;
 			bool bAppPushed = false;
-			FString StopReason;
-			ExecuteNextAppendedSubEffectInBattle(SnapCopy, Ctx->AppendedEffectCursor, AttSeatVal, TgtSeatVal, FrameEventId, bAppPushed, StopReason);
-			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
-			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
-			if (bAppPushed || HasPushedChildAbove(FrameIdx, FrameEventId))
+			bool bAppDone = false;
+			if (!HandleStrikeAppendedSubEffectStep(FrameIdx, PoolIdx, PoolGen, FrameEventId, true, bAppPushed, bAppDone))
 			{
-				return EHKStepOutcome::PushedChild;
+				return Outcome == EHKBattleOutcome::Faulted ? EHKStepOutcome::Faulted : EHKStepOutcome::Terminal;
 			}
-			Ctx = StrikePool.Find(PoolIdx, PoolGen);
+			if (bAppPushed) return EHKStepOutcome::PushedChild;
+			Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
-			Ctx->FinishTarget(EHKStrikeTargetOutcome::HitDamaged);
+			if (bAppDone) Ctx->FinishTarget(EHKStrikeTargetOutcome::HitDamaged);
 		}
-		else if (Ctx->AppendedEffectCursor > 0
-			&& Ctx->AppendedEffectCursor >= Ctx->ConfirmedSealSnapshot.OrderedAppendedEffectIds.Num()
+		else if ((Ctx->PendingDraw.bActive || Ctx->PendingDraw.bHasReceipt || Ctx->AppendedEffectCursor > 0)
 			&& Ctx->Targets.IsValidIndex(Ctx->CurrentTargetIdx)
 			&& Ctx->Targets[Ctx->CurrentTargetIdx].Outcome == EHKStrikeTargetOutcome::Pending)
 		{
-			Ctx->FinishTarget(EHKStrikeTargetOutcome::HitDamaged);
+			bool bAppPushed = false;
+			bool bAppDone = false;
+			if (!HandleStrikeAppendedSubEffectStep(FrameIdx, PoolIdx, PoolGen, FrameEventId, false, bAppPushed, bAppDone))
+			{
+				return Outcome == EHKBattleOutcome::Faulted ? EHKStepOutcome::Faulted : EHKStepOutcome::Terminal;
+			}
+			if (bAppPushed) return EHKStepOutcome::PushedChild;
+			Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+			if (bAppDone) Ctx->FinishTarget(EHKStrikeTargetOutcome::HitDamaged);
 		}
 	}
 	if (!Ctx->bA02Dispatched && Ctx->A02Cursor < Ctx->Targets.Num())
@@ -389,7 +369,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepStrikeFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::Faulted;
 		}
-		Ctx = StrikePool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 		Ctx->ActiveDamageEventId = DmgEvId;
 
@@ -434,7 +414,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FStrikeContext* Ctx = StrikePool.Find(PoolIdx, PoolGen);
+	FStrikeContext* Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 	if (!Ctx || !Ctx->Targets.IsValidIndex(Ctx->CurrentTargetIdx)) { OutError = TEXT("攻击帧池槽或目标索引无效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::StrikeTargetTransfer)
@@ -512,7 +492,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 				{
 					return false;
 				}
-				Ctx = StrikePool.Find(PoolIdx, PoolGen);
+				Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 				if (!Ctx) return false;
 			}
 
@@ -527,8 +507,8 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 
 			ExecutionLog.Add(FString::Printf(TEXT("StrikeTargetTransferred:Item=%llu:NewTarget=%d"), LiveItem.TargetItemId, NewTarget));
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		return true;
 	}
@@ -538,8 +518,8 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 		FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 		if (!Sub.bAccept)
 		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			Item.bDodgeFailed = true;
 			Item.RequiredDodgeCount = Item.ProvidedDodgeCount;
@@ -565,8 +545,8 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 				return false;
 			}
 			const int32 JudgeSeatVal = Item.CurrentTargetSeat;
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 
 			FHKJudgmentInput JIn;
@@ -579,7 +559,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			{
 				return false;
 			}
-			Ctx = StrikePool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 			if (!Ctx) return false;
 			Ctx->bWaitingArmorJudge = true;
 			Ctx->ActiveArmorJudgeEventId = JudgeEv;
@@ -643,9 +623,9 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			return false;
 		}
 		ConsumeSourceAuthorization(MatchedDodgeAuthId);
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
-		Ctx = StrikePool.Find(PoolIdx, PoolGen);
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
+		Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
 		if (!Ctx) return false;
 		Ctx->bWaitingDecision = false;
 		++Ctx->Targets[Ctx->CurrentTargetIdx].ProvidedDodgeCount;
@@ -657,14 +637,14 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 	{
 		if (!Sub.bAccept)
 		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			return true;
 		}
 		if (Sub.ChosenActionKey == TEXT("FollowupSlash") && Ctx->Input.bAllowFollowupOnFullDodge)
 		{
-			const uint64 FollowupOppSeq = OpenRequest.RequestSeq;
+			const uint64 FollowupOppSeq = RequestState.OpenRequest.RequestSeq;
 			FHKStrikeActionInput FollowIn;
 			FollowIn.AttackerSeat = Ctx->Input.AttackerSeat;
 			FollowIn.UsageKind = EHKStrikeUsageKind::FollowupSlash;
@@ -705,10 +685,10 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 				FollowIn.SourceGeneration = Sub.ChosenSourceGeneration;
 			}
 
-			const FHKDecisionRequest SavedReq = OpenRequest;
-			const EHKFlowRequestKind SavedFlowKind = OpenFlowRequestKind;
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			const FHKDecisionRequest SavedReq = RequestState.OpenRequest;
+			const EHKFlowRequestKind SavedFlowKind = RequestState.OpenFlowRequestKind;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 
 			uint64 NewEv = 0ULL;
@@ -716,16 +696,16 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 			{
 				if (Outcome == EHKBattleOutcome::InProgress)
 				{
-					OpenRequest = SavedReq;
-					OpenFlowRequestKind = SavedFlowKind;
-					if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+					RequestState.OpenRequest = SavedReq;
+					RequestState.OpenFlowRequestKind = SavedFlowKind;
+					if (FStrikeContext* RefCtx = Pools.Strike.Find(PoolIdx, PoolGen))
 					{
 						RefCtx->bWaitingDecision = true;
 					}
 				}
 				return false;
 			}
-				if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+				if (FStrikeContext* RefCtx = Pools.Strike.Find(PoolIdx, PoolGen))
 			{
 				RefCtx->Targets[RefCtx->CurrentTargetIdx].bFullDodgeLocked = true;
 			}
@@ -738,8 +718,8 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 				OutError = TEXT("闪避后强行命中禁止携带转化标志、实体牌或多余来源字段，保留原请求");
 				return false;
 			}
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			FHKStrikeTargetItem& Item = Ctx->Targets[Ctx->CurrentTargetIdx];
 			Item.bSnapshotForceHit = true;
@@ -754,8 +734,8 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 
 	if (Sub.Kind == EHKFlowRequestKind::DamagePreventConfirm)
 	{
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		if (!Sub.bAccept)
 		{
@@ -769,7 +749,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 
 		int32 SDIdx = INDEX_NONE;
 		uint32 SDGen = 0U;
-		FSeqDiscardContext& SD = SeqDiscardPool.Acquire(SDIdx, SDGen);
+		FSeqDiscardContext& SD = Pools.SeqDiscard.Acquire(SDIdx, SDGen);
 		SD.ActorSeat = AttSeatVal;
 		SD.TargetSeat = TgtSeatVal;
 		SD.MaxCount = MaxDiscVal;
@@ -778,7 +758,7 @@ bool FHKBattleFlowKernel::HandleStrikeDecision(int32 FrameIdx, const FHKFlowDeci
 		{
 			return false;
 		}
-		if (FStrikeContext* RefCtx = StrikePool.Find(PoolIdx, PoolGen))
+		if (FStrikeContext* RefCtx = Pools.Strike.Find(PoolIdx, PoolGen))
 		{
 			RefCtx->ActivePreventDiscardEventId = SDEv;
 		}

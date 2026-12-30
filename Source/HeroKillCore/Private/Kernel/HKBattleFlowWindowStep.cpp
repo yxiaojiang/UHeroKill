@@ -11,7 +11,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FWindowContext* Ctx = WindowPool.Find(PoolIdx, PoolGen);
+	FWindowContext* Ctx = Pools.Window.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepWindowFrame"), TEXT("监听窗帧池槽已失效或世代不匹配"));
@@ -24,6 +24,37 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 	if (Ctx->bWaitingConfirm || Ctx->bWaitingOrder || Ctx->bWaitingLoadoutEffectTarget)
 	{
 		return EHKStepOutcome::WaitingInput;
+	}
+	// 监听摸牌与配装摸牌的 D04 恢复及回执消费必须排在 RunLoadoutEffects 与发布 S08 之前，防止提前结清技能。
+	if (Ctx->PendingDraw.bActive)
+	{
+		FString DrawErr;
+		if (!ContinueSuspendableDraw(Ctx->PendingDraw, false, DrawErr))
+		{
+			if (Outcome == EHKBattleOutcome::InProgress)
+			{
+				if (FWindowContext* FailWin = Pools.Window.Find(PoolIdx, PoolGen))
+				{
+					ReleasePendingDrawQuotaIfReserved(*FailWin);
+					FailWin->bPendingDrawIsLoadout = false;
+					FailWin->bPendingDrawCountOnSuccessOnly = false;
+					FailWin->PendingDrawListenerCand = FHKCandidateEntry();
+					FailWin->PendingDraw.Reset();
+				}
+			}
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = Pools.Window.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+	if (Ctx->PendingDraw.bHasReceipt)
+	{
+		FinalizeWindowPendingDraw(PoolIdx, PoolGen);
+		Ctx = Pools.Window.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 	if (Ctx->bPendingActiveLoadout && Ctx->SettlingSkill.IsEmpty() && Ctx->LockedLoadout.IsSet())
 	{
@@ -48,8 +79,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		}
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		if (OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
-		Ctx = WindowPool.Find(PoolIdx, PoolGen);
+		if (RequestState.OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
+		Ctx = Pools.Window.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 	// B74：技能选牌费用移牌子树结清后，复用统一锚点与额度重验函数核验来源在位/封锁/额度，再执行本体效果。
@@ -79,8 +110,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 			}
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			if (OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
-			Ctx = WindowPool.Find(PoolIdx, PoolGen);
+			if (RequestState.OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
+			Ctx = Pools.Window.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 	}
@@ -162,7 +193,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 			Ctx->TokenToInstanceId.Reset();
 			for (const FHKCandidateEntry& C : TieGroup)
 			{
-				const uint64 Tok = NextOpaqueToken++;
+				const uint64 Tok = RequestState.NextOpaqueToken++;
 				Ctx->TokenToInstanceId.Add(Tok, C.SourceInstanceId);
 				FHKRequestOption Opt;
 				Opt.OpaqueToken = Tok;
@@ -209,8 +240,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepWindowFrame(int32 FrameIdx)
 		}
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		if (OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
-		Ctx = WindowPool.Find(PoolIdx, PoolGen);
+		if (RequestState.OpenRequest.bOpen) return EHKStepOutcome::WaitingInput;
+		Ctx = Pools.Window.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 	return EHKStepOutcome::Completed;
@@ -222,7 +253,7 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FWindowContext* Ctx = WindowPool.Find(PoolIdx, PoolGen);
+	FWindowContext* Ctx = Pools.Window.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("监听窗帧池槽已失效"); return false; }
 
 	if (Ctx->bWaitingLoadoutEffectTarget)
@@ -234,11 +265,11 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		}
 		const int32 TargetSeat = Sub.ChosenTargetSeat;
 		const FString TargetKey = FString::Printf(TEXT("Seat:%d"), TargetSeat);
-		const bool bOffered = OpenRequest.Options.ContainsByPredicate([&TargetKey](const FHKRequestOption& Option)
+		const bool bOffered = RequestState.OpenRequest.Options.ContainsByPredicate([&TargetKey](const FHKRequestOption& Option)
 		{
 			return Option.OptionKey == TargetKey;
 		});
-		const bool bAnyAliveOffered = OpenRequest.Options.ContainsByPredicate([this](const FHKRequestOption& Option)
+		const bool bAnyAliveOffered = RequestState.OpenRequest.Options.ContainsByPredicate([this](const FHKRequestOption& Option)
 		{
 			int32 SeatVal = INDEX_NONE;
 			return Option.OptionKey.StartsWith(TEXT("Seat:"))
@@ -248,10 +279,10 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		if (bOffered && !IsSeatAlive(TargetSeat) && !bAnyAliveOffered)
 		{
 			// 全部原候选目标均已失效，结束本次效果，保留已提交的支付、抽样和计次。
-			ExecutionLog.Add(FString::Printf(TEXT("LoadoutTargetLost:Skill=%s:Seat=%d"), *OpenRequest.PromptKey, TargetSeat));
-			RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("Invalidated"));
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			ExecutionLog.Add(FString::Printf(TEXT("LoadoutTargetLost:Skill=%s:Seat=%d"), *RequestState.OpenRequest.PromptKey, TargetSeat));
+			RecordRequestMoment(EHKAtomicMoment::S11, RequestState.OpenRequest.SourceEventId, RequestState.OpenRequest.RequestSeq, RequestState.OpenRequest.ResponderSeat, RequestState.OpenFlowRequestKind, TEXT("Invalidated"));
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingLoadoutEffectTarget = false;
 			FinishLoadoutEffects(*Ctx);
 			return true;
@@ -268,8 +299,8 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		{
 			Item.EffectSeat = TargetSeat;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingLoadoutEffectTarget = false;
 		if (!RunLoadoutEffects(FrameEventId) || Outcome == EHKBattleOutcome::Faulted)
 		{
@@ -325,8 +356,8 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		{
 			return false;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingOrder = false;
 		return true;
 	}
@@ -339,8 +370,8 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			{
 				RecordLoadoutConfirmOutcome(Cand, Ctx->Projections[Ctx->ProjIdx], FrameEventId, true, Sub.bCancelPayment);
 			}
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingConfirm = false;
 			if (Sub.bCancelPayment)
 			{
@@ -360,9 +391,9 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 		{
 			RecordLoadoutConfirmOutcome(Cand, FactCopy, FrameEventId, false, false);
 			LogIsolatedCandidate(Cand, FactCopy, InvalidReason.IsEmpty() ? FString(TEXT("来源已不在位")) : InvalidReason);
-			RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("Invalidated"));
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RecordRequestMoment(EHKAtomicMoment::S11, RequestState.OpenRequest.SourceEventId, RequestState.OpenRequest.RequestSeq, RequestState.OpenRequest.ResponderSeat, RequestState.OpenFlowRequestKind, TEXT("Invalidated"));
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingConfirm = false;
 			Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Invalidated);
 			return true;
@@ -389,9 +420,9 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			{
 				RecordLoadoutConfirmOutcome(Cand, FactCopy, FrameEventId, false, false);
 				LogIsolatedListener(*Inst, FactCopy, SkipReason);
-				RecordRequestMoment(EHKAtomicMoment::S11, OpenRequest.SourceEventId, OpenRequest.RequestSeq, OpenRequest.ResponderSeat, OpenFlowRequestKind, TEXT("Invalidated"));
-				OpenRequest.Reset();
-				OpenFlowRequestKind = EHKFlowRequestKind::None;
+				RecordRequestMoment(EHKAtomicMoment::S11, RequestState.OpenRequest.SourceEventId, RequestState.OpenRequest.RequestSeq, RequestState.OpenRequest.ResponderSeat, RequestState.OpenFlowRequestKind, TEXT("Invalidated"));
+				RequestState.OpenRequest.Reset();
+				RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 				Ctx->bWaitingConfirm = false;
 				Ctx->Scheduler.SetOpportunityStatus(Cand.OpportunityKey, EHKOpportunityStatus::Invalidated);
 				return true;
@@ -466,7 +497,7 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			}
 			if (Outcome == EHKBattleOutcome::Faulted) return false;
 			if (Outcome != EHKBattleOutcome::InProgress) return true;
-			Ctx = WindowPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Window.Find(PoolIdx, PoolGen);
 			if (!Ctx) return false;
 		}
 		else if (Sub.ChosenEntityCardId != FHeroKillEntityCard::InvalidEntityCardId || Sub.ChosenEntityCardIds.Num() > 0)
@@ -474,8 +505,8 @@ bool FHKBattleFlowKernel::HandleWindowDecision(int32 FrameIdx, const FHKFlowDeci
 			OutError = TEXT("当前监听发动无需选牌费用，禁止附加费用牌，保留原请求");
 			return false;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingConfirm = false;
 		if (bLoadoutSkill)
 		{

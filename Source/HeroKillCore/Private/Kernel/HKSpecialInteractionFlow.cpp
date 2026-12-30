@@ -59,7 +59,7 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 	{
 		return false;
 	}
-	if (OpenRequest.bOpen)
+	if (RequestState.OpenRequest.bOpen)
 	{
 		OutError = TEXT("存在未结清开放请求，禁止并发发起特殊交互");
 		return false;
@@ -180,7 +180,7 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 	}
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FSpecialInterContext& Ctx = SpecialInterPool.Acquire(PoolIdx, PoolGen);
+	FSpecialInterContext& Ctx = Pools.SpecialInter.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.GongxinHeldCardId = FixedGongxinCardId;
 	Ctx.DirectAssignRequestedCount = RequestedAssignCount;
@@ -191,11 +191,11 @@ bool FHKBattleFlowKernel::BeginSpecialInteractionInternal(const FHKSpecialIntera
 	}
 	if (Input.Kind == EHKSpecialInteractionKind::Pindian)
 	{
-		LastRevealedPindianCardIds.Reset();
+		LastSummary.LastRevealedPindianCardIds.Reset();
 	}
 	else if (Input.Kind == EHKSpecialInteractionKind::Gongxin)
 	{
-		LastRevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
+		LastSummary.LastRevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	}
 	ConsumeSourceAuthorization(MatchedAuthId);
 	OutRootEventId = EvId;
@@ -221,7 +221,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FSpecialInterContext* Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+	FSpecialInterContext* Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepSpecialInterFrame"), TEXT("特殊交互帧池槽已失效或世代不匹配"));
@@ -324,7 +324,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 		if (FrameStack[FrameIdx].Step == 1U)
@@ -335,10 +335,10 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (ACard) ACard->Rank.TryGetValue(ARank);
 			if (TCard) TCard->Rank.TryGetValue(TRank);
 			Ctx->bRevealed = true;
-			LastRevealedPindianCardIds = { Ctx->ActorSealedCardId, Ctx->TargetSealedCardId };
-			LastPindianWinnerSeat = (ARank > TRank) ? Ctx->Input.ActorSeat : ((TRank > ARank) ? Ctx->Input.TargetSeat : INDEX_NONE);
+			LastSummary.LastRevealedPindianCardIds = { Ctx->ActorSealedCardId, Ctx->TargetSealedCardId };
+			LastSummary.LastPindianWinnerSeat = (ARank > TRank) ? Ctx->Input.ActorSeat : ((TRank > ARank) ? Ctx->Input.TargetSeat : INDEX_NONE);
 			ExecutionLog.Add(FString::Printf(TEXT("PindianRevealed:ActorCard=%d:TargetCard=%d:ActorRank=%d:TargetRank=%d:Winner=%d"),
-				Ctx->ActorSealedCardId, Ctx->TargetSealedCardId, ARank, TRank, LastPindianWinnerSeat));
+				Ctx->ActorSealedCardId, Ctx->TargetSealedCardId, ARank, TRank, LastSummary.LastPindianWinnerSeat));
 
 			// S13：共同揭示并给出结果，开启后置窗以支持挂起或取走结算区拼点牌。
 			FHKFactParticipants P13;
@@ -346,24 +346,31 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			P13.AffectedSeat = Ctx->Input.TargetSeat;
 			FString Err;
 			FrameStack[FrameIdx].Step = 2U;
-			if (!PublishSingleFact(EHKAtomicMoment::S13, EHKUnitKind::PerOpportunity, 0ULL, P13, LastPindianWinnerSeat, TEXT("PindianJointReveal"), FrameParentId, FrameEventId, 0ULL, true, true, Err))
+			if (!PublishSingleFact(EHKAtomicMoment::S13, EHKUnitKind::PerOpportunity, 0ULL, P13, LastSummary.LastPindianWinnerSeat, TEXT("PindianJointReveal"), FrameParentId, FrameEventId, 0ULL, true, true, Err))
 			{
 				return EHKStepOutcome::Faulted;
 			}
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 		if (FrameStack[FrameIdx].Step == 2U)
 		{
+			FrameStack[FrameIdx].Step = 3U;
 			FString RecycleErr;
-			if (!RecycleSettlementCardsForEvent(FrameEventId, Ctx->Input.ActorSeat, RecycleErr, false))
+			if (!RecycleSettlementCardsForEvent(FrameEventId, Ctx->Input.ActorSeat, RecycleErr, true))
 			{
-				SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PindianSettlementRecycle"), RecycleErr);
+				if (Outcome != EHKBattleOutcome::Faulted)
+				{
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("PindianSettlementRecycle"), RecycleErr);
+				}
 				return EHKStepOutcome::Faulted;
 			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
 		}
 		return EHKStepOutcome::Completed;
 	}
@@ -400,7 +407,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 
@@ -459,7 +466,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 
@@ -469,7 +476,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			const FHeroKillEntityCard* C = Zones.FindEntityCard(Ctx->GongxinHeldCardId);
 			const EHeroKillCardSuit EffSuit = C ? ResolveEffectiveSuitForSeat(C->Suit, Ctx->Input.ActorSeat) : EHeroKillCardSuit::None;
 			Ctx->bGongxinRevealed = true;
-			LastRevealedGongxinCardId = Ctx->GongxinHeldCardId;
+			LastSummary.LastRevealedGongxinCardId = Ctx->GongxinHeldCardId;
 			Ctx->bGongxinGuessMatched = (C != nullptr && EffSuit == Ctx->GongxinGuessedSuit);
 			ExecutionLog.Add(FString::Printf(TEXT("GongxinRevealed:Card=%d:EffectiveSuit=%d:GuessedSuit=%d:Matched=%d"),
 				Ctx->GongxinHeldCardId, static_cast<int32>(EffSuit), static_cast<int32>(Ctx->GongxinGuessedSuit), Ctx->bGongxinGuessMatched ? 1 : 0));
@@ -490,7 +497,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 
@@ -520,7 +527,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-				Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+				Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 				if (!Ctx) return EHKStepOutcome::Faulted;
 			}
 		}
@@ -583,24 +590,11 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 
 	if (Ctx->Input.Kind == EHKSpecialInteractionKind::DirectAssignDraw)
 	{
-		// Step 0：按 DrawCount 直接摸入私密暂存区（不中转发动者手牌，不产假 M07，支持跨弃牌堆回收）。
-		if (FrameStack[FrameIdx].Step == 0U)
+		// D04 等待或暂存后窗恢复：未交回执前绝不视作双空，先续跑同一摸牌请求再填入 PendingDrawnIds。
+		if (Ctx->PendingDraw.bActive)
 		{
-			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
-			const int32 ReqCount = Ctx->DirectAssignRequestedCount;
-			FHKDrawWriteInput DIn;
-			DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = FrameEventId; DIn.EventId = NextEventId++;
-			DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
-			DIn.ActorSeat = ActorSeatVal; DIn.BeneficiarySeat = ActorSeatVal; DIn.TurnOwnerSeat = TurnOwnerSeat;
-			DIn.RequestedCount = ReqCount;
-			DIn.Reason = EHKCardMoveReason::DirectAssignDraw;
-			DIn.DestinationKind = EHKDrawDestinationKind::SettlementPrivateAssign;
-			DIn.SettlementEventId = FrameEventId;
-			DIn.ReasonTag = TEXT("DirectAssignPrivateDraw");
-			FHKCardMoveWriteResult Res;
 			FString DrawErr;
-			FrameStack[FrameIdx].Step = 1U;
-			if (!CommitDrawCards(MoveTemp(DIn), true, Res, DrawErr))
+			if (!ContinueSuspendableDraw(Ctx->PendingDraw, false, DrawErr))
 			{
 				if (Outcome != EHKBattleOutcome::Faulted)
 				{
@@ -608,13 +602,54 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 				}
 				return EHKStepOutcome::Faulted;
 			}
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
-			if (!Ctx) return EHKStepOutcome::Faulted;
-			Ctx->PendingDrawnIds = Res.DrawnEntityIds;
-			Ctx->bDirectAssignDrawn = true;
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+		}
+		if (Ctx->PendingDraw.bHasReceipt)
+		{
+			Ctx->PendingDrawnIds = Ctx->PendingDraw.Receipt.DrawnEntityIds;
+			Ctx->bDirectAssignDrawn = true;
+			Ctx->PendingDraw.Reset();
+		}
+
+		// Step 0：发待分配 D04 并摸入私密暂存区（不中转发动者手牌，不发 D05/M11/M12，支持跨弃牌堆回收）。
+		if (FrameStack[FrameIdx].Step == 0U)
+		{
+			const int32 ActorSeatVal = Ctx->Input.ActorSeat;
+			const int32 ReqCount = Ctx->DirectAssignRequestedCount;
+			FHKDrawWriteInput DIn;
+			DIn.ParentEventId = FrameEventId;
+			DIn.ActorSeat = ActorSeatVal; DIn.BeneficiarySeat = ActorSeatVal; DIn.TurnOwnerSeat = TurnOwnerSeat;
+			DIn.RequestedCount = ReqCount;
+			DIn.Reason = EHKCardMoveReason::DirectAssignDraw;
+			DIn.DestinationKind = EHKDrawDestinationKind::SettlementPrivateAssign;
+			DIn.SettlementEventId = FrameEventId;
+			DIn.ReasonTag = TEXT("DirectAssignPrivateDraw");
+			FString DrawErr;
+			FrameStack[FrameIdx].Step = 1U;
+			if (!BeginSuspendableDraw(Ctx->PendingDraw, MoveTemp(DIn), true, FrameEventId, EHKFlowFrameKind::SpecialInteraction, PoolIdx, PoolGen, DrawErr, false))
+			{
+				if (Outcome != EHKBattleOutcome::Faulted)
+				{
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("DirectAssignPrivateDraw"), DrawErr);
+				}
+				return EHKStepOutcome::Faulted;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
+			if (Ctx->PendingDraw.bActive) return EHKStepOutcome::PushedChild;
+			if (Ctx->PendingDraw.bHasReceipt)
+			{
+				Ctx->PendingDrawnIds = Ctx->PendingDraw.Receipt.DrawnEntityIds;
+				Ctx->bDirectAssignDrawn = true;
+				Ctx->PendingDraw.Reset();
+			}
 		}
 
 		// Step 1：双堆耗尽 0 张不故障、不挂起、不发 S16/S17；实得 K>=1 张时发布唯一 S16。
@@ -638,7 +673,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 
@@ -652,7 +687,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 				for (int32 CardId : Ctx->PendingDrawnIds)
 				{
 					FHKRequestOption Opt;
-					Opt.OpaqueToken = NextPrivateOpaqueToken++;
+					Opt.OpaqueToken = RequestState.NextPrivateOpaqueToken++;
 					Opt.PublicLabel = TEXT("PrivateAssignCard");
 					Opt.Zone = EHeroKillCardZone::Settlement;
 					Opt.bPublicCard = false;
@@ -707,7 +742,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 

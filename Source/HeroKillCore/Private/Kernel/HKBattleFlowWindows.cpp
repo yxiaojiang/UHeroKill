@@ -187,7 +187,7 @@ void FHKBattleFlowKernel::CollectFilteredCandidatesForFact(
 			if (FrameStack.ContainsByPredicate([&](const auto& Frame)
 			{
 				if (Frame.Kind != EHKFlowFrameKind::PostEventWindow) return false;
-				const auto* Window = WindowPool.Find(Frame.PoolIndex, Frame.PoolGeneration);
+				const auto* Window = Pools.Window.Find(Frame.PoolIndex, Frame.PoolGeneration);
 				return Window && !Window->SettlingSkill.IsEmpty() && Window->SkillSourceId == Cand.SourceInstanceId;
 			})) continue;
 		}
@@ -274,9 +274,10 @@ bool FHKBattleFlowKernel::HasAnyExecutableListenerForProjections(const TArray<FH
 	return false;
 }
 
-bool FHKBattleFlowKernel::PreviewCardMoveNeedsWindow(const FHKCardMoveWriteInput& Input, bool bPushWindow, bool& bOutNeedsWindow, FString& OutError) const
+bool FHKBattleFlowKernel::PreviewCardMoveNeedsWindow(const FHKCardMoveWriteInput& Input, bool bPushWindow, bool& bOutNeedsWindow, FString& OutError, bool* bOutDeferredUseNeedsWin) const
 {
 	bOutNeedsWindow = false;
+	if (bOutDeferredUseNeedsWin) *bOutDeferredUseNeedsWin = false;
 	FHeroKillCardZoneManager PreviewZones = Zones;
 	FHKSourceRegistry PreviewRegistry = Registry;
 	TMap<int32, uint64> PreviewEquip = EquipEntityToSourceId;
@@ -291,7 +292,42 @@ bool FHKBattleFlowKernel::PreviewCardMoveNeedsWindow(const FHKCardMoveWriteInput
 	}
 	if (bPushWindow)
 	{
-		bOutNeedsWindow = HasAnyExecutableListenerForProjections(PreviewRes.Projections);
+		if (bOutDeferredUseNeedsWin)
+		{
+			TArray<FHKAtomicFactRecord> ImmediateFacts;
+			TArray<FHKAtomicFactRecord> DeferredUseFacts;
+			for (const FHKAtomicFactRecord& F : PreviewRes.Projections)
+			{
+				// 群攻拆窗：C03 及其配对转化/仿用事实 C07/C08 延后至 N05 锁威力后统一投递。
+				if (F.Moment == EHKAtomicMoment::C03 || F.Moment == EHKAtomicMoment::C07 || F.Moment == EHKAtomicMoment::C08)
+				{
+					DeferredUseFacts.Add(F);
+				}
+				else
+				{
+					ImmediateFacts.Add(F);
+				}
+			}
+			bOutNeedsWindow = HasAnyExecutableListenerForProjections(ImmediateFacts);
+			// 延迟 C03/C07/C08 与 CommitCardMove 冻结及 HKDamageResolve 共享 CollectFilteredCandidatesForFact 同源判定，
+			// 防止带选牌费用瞬态缺牌的可选监听在写前漏预留延后格并在写后触发 BudgetExceeded 故障封口。
+			bool bHasDeferredCand = false;
+			TArray<FHKCandidateEntry> DeferredPreviewCands;
+			for (const FHKAtomicFactRecord& DF : DeferredUseFacts)
+			{
+				CollectFilteredCandidatesForFact(DF, DeferredPreviewCands);
+				if (DeferredPreviewCands.Num() > 0)
+				{
+					bHasDeferredCand = true;
+					break;
+				}
+			}
+			*bOutDeferredUseNeedsWin = bHasDeferredCand;
+		}
+		else
+		{
+			bOutNeedsWindow = HasAnyExecutableListenerForProjections(PreviewRes.Projections);
+		}
 		for (const auto& Item : Input.BatchRequest.Items)
 		{
 			if (Item.ToLocation.Zone != EHeroKillCardZone::Equipment) continue;
@@ -447,7 +483,7 @@ bool FHKBattleFlowKernel::PublishAndPushWindow(
 
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FWindowContext& Ctx = WindowPool.Acquire(PoolIdx, PoolGen);
+	FWindowContext& Ctx = Pools.Window.Acquire(PoolIdx, PoolGen);
 	Ctx.Projections = Projections;
 	if (FrozenCandidates && FrozenCandidates->Num() == Projections.Num())
 	{
@@ -472,7 +508,8 @@ bool FHKBattleFlowKernel::PublishSingleFact(
 	bool bChargeBudget,
 	FString& OutError,
 	bool bUseReservedSlot,
-	uint64 ExplicitWindowParentEventId)
+	uint64 ExplicitWindowParentEventId,
+	uint64 ExplicitBusinessBatchId)
 {
 	FHKAtomicFactRecord Draft;
 	Draft.BattleId = BattleId;
@@ -482,6 +519,7 @@ bool FHKBattleFlowKernel::PublishSingleFact(
 	Draft.CommitSeq = NextCommitSeq++;
 	Draft.FactId = NextFactId++;
 	Draft.DamageId = ExplicitDamageId;
+	Draft.BusinessBatchId = ExplicitBusinessBatchId;
 	Draft.Moment = Moment;
 	Draft.UnitKind = UnitKind;
 	Draft.UnitIndex = UnitIndex;
@@ -503,6 +541,7 @@ bool FHKBattleFlowKernel::PublishSingleFact(
 	FHKAtomicFactRecord Frozen;
 	if (!FHKAtomicFactBuilder::TryBuildBusinessFact(Draft, Frozen, OutError))
 	{
+		if (bUseReservedSlot) ReleaseReservedBudgetSlots(1);
 		return false;
 	}
 	if (!bPushWindow)
@@ -533,7 +572,7 @@ bool FHKBattleFlowKernel::PublishActionPreflight(EHKAtomicMoment Moment, int32 A
 	// 费用窗预留由根主动技持有，恢复时会按当前牌区重新计算。
 	if (Moment == EHKAtomicMoment::S06 && Depth == 0) ReleaseReservedBudgetSlots(Budget.ReservedCount);
 	auto& Top = FrameStack.Last();
-	auto* Window = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration);
+	auto* Window = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration);
 	Window->ResumeAfterWindow = [Action = MoveTemp(Resume)](FHKBattleFlowKernel& Battle, FString& Reason)
 	{
 		TGuardValue<bool> Guard(Battle.bResumingAction, true);
@@ -569,7 +608,7 @@ EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, in
 		return EHKStepOutcome::WaitingInput;
 	}
 	auto& Top = FrameStack.Last();
-	auto* Window = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration);
+	auto* Window = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration);
 	Window->ResumeAfterWindow = [SourceEventId, Seat, Kind, Key, Options = MoveTemp(Options)](FHKBattleFlowKernel& Battle, FString& Reason) mutable
 	{
 		const auto& Parent = Battle.FrameStack.Last();
@@ -577,9 +616,9 @@ EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, in
 		const auto Generation = Parent.PoolGeneration;
 		if (!Battle.IsSeatAlive(Seat))
 		{
-			if (Kind == EHKFlowRequestKind::StrikeDodge) Battle.StrikePool.Find(Slot, Generation)->bWaitingDecision = false;
-			else if (Kind == EHKFlowRequestKind::NullifyRespond) Battle.NullifyPool.Find(Slot, Generation)->bWaitingDecision = false;
-			else Battle.TrickPool.Find(Slot, Generation)->bWaitingDecision = false;
+			if (Kind == EHKFlowRequestKind::StrikeDodge) Battle.Pools.Strike.Find(Slot, Generation)->bWaitingDecision = false;
+			else if (Kind == EHKFlowRequestKind::NullifyRespond) Battle.Pools.Nullify.Find(Slot, Generation)->bWaitingDecision = false;
+			else Battle.Pools.Trick.Find(Slot, Generation)->bWaitingDecision = false;
 			return true;
 		}
 		if (Kind == EHKFlowRequestKind::NullifyRespond)
@@ -588,7 +627,7 @@ EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, in
 			Options.RemoveAll([&](const auto& Option){return !Hand.Contains(Option.PublicEntityCardId);});
 			if (Hand.IsEmpty() && !Battle.HasAnyNullifyAuthSource(Seat))
 			{
-				Battle.NullifyPool.Find(Slot, Generation)->bWaitingDecision = false;
+				Battle.Pools.Nullify.Find(Slot, Generation)->bWaitingDecision = false;
 				return true;
 			}
 		}

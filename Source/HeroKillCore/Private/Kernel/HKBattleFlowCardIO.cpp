@@ -119,10 +119,12 @@ bool FHKBattleFlowKernel::RecycleSettlementCardsForEvent(uint64 OwnerEventId, in
 	return CommitCardMove(MoveTemp(MoveIn), bPushWindow, Res, OutError);
 }
 
-bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError, bool bUsePreReservedSlot)
+bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError, bool bUsePreReservedSlot, TArray<FHKAtomicFactRecord>* OutDeferredUseFacts, TArray<TArray<FHKCandidateEntry>>* OutDeferredUseCandidates)
 {
 	bool bNeedReserve = false;
-	if (!PreviewCardMoveNeedsWindow(Input, bPushWindow, bNeedReserve, OutError))
+	bool bDeferredPreviewIgnored = false;
+	const bool bSplitDeferredUse = bPushWindow && OutDeferredUseFacts != nullptr && OutDeferredUseCandidates != nullptr;
+	if (!PreviewCardMoveNeedsWindow(Input, bPushWindow, bNeedReserve, OutError, bSplitDeferredUse ? &bDeferredPreviewIgnored : nullptr))
 	{
 		return false;
 	}
@@ -175,19 +177,42 @@ bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPush
 	}
 	if (Input.bActiveCardUse && Input.ActorSeat == TurnOwnerSeat)
 	{
-		LastSettledGroupCard.Reset();
+		LastSummary.LastSettledGroupCard.Reset();
 	}
 	if (bPushWindow)
 	{
 		const int32 Depth = FrameStack.Num();
-		if (!PublishAndPushWindow(OutResult.Projections, Input.EventId, true, OutError, bHasReservedSlot)) return false;
+		const TArray<FHKAtomicFactRecord>* WindowFactsPtr = &OutResult.Projections;
+		TArray<FHKAtomicFactRecord> ImmediateFacts;
+		if (bSplitDeferredUse)
+		{
+			OutDeferredUseFacts->Reset();
+			OutDeferredUseCandidates->Reset();
+			for (const FHKAtomicFactRecord& Fact : OutResult.Projections)
+			{
+				// 提交时冻结群攻 C03/C07/C08 及其候选（含空集），暂不写入 PublishedFacts/DispatchedFactIndices。
+				if (Fact.Moment == EHKAtomicMoment::C03 || Fact.Moment == EHKAtomicMoment::C07 || Fact.Moment == EHKAtomicMoment::C08)
+				{
+					TArray<FHKCandidateEntry> FrozenCands;
+					CollectFilteredCandidatesForFact(Fact, FrozenCands);
+					OutDeferredUseFacts->Add(Fact);
+					OutDeferredUseCandidates->Add(MoveTemp(FrozenCands));
+				}
+				else
+				{
+					ImmediateFacts.Add(Fact);
+				}
+			}
+			WindowFactsPtr = &ImmediateFacts;
+		}
+		if (!PublishAndPushWindow(*WindowFactsPtr, Input.EventId, true, OutError, bHasReservedSlot)) return false;
 		// 响应底牌应在支付子树结清后按本次响应号回收。期间可能已被监听取走。
 		if (Input.Reason != EHKCardMoveReason::RespondCard || !Input.LogicalCard.IsSet()
 			|| Zones.GetSettlementCardsByEvent(Input.EventId).IsEmpty()) return true;
 		if (FrameStack.Num() == Depth)
 			return RecycleSettlementCardsForEvent(Input.EventId, Input.ActorSeat, OutError, true);
 		const auto& Top = FrameStack.Last();
-		auto* Window = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration);
+		auto* Window = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration);
 		if (!Window || Top.Kind != EHKFlowFrameKind::PostEventWindow || Window->ResumeAfterWindow)
 		{
 			SealFault(EHKFaultCode::InvalidFrameState, TEXT("ResponseSettlement"), TEXT("响应结算续点冲突"));
@@ -206,7 +231,7 @@ bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPush
 	return true;
 }
 
-bool FHKBattleFlowKernel::CommitDrawCards(FHKDrawWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError)
+bool FHKBattleFlowKernel::CommitDrawCards(FHKDrawWriteInput Input, bool bPushWindow, FHKCardMoveWriteResult& OutResult, FString& OutError, uint64 ExplicitWindowParentEventId)
 {
 	bool bNeedReserve = false;
 	if (!PreviewDrawNeedsWindow(Input, bPushWindow, bNeedReserve, OutError))
@@ -239,11 +264,334 @@ bool FHKBattleFlowKernel::CommitDrawCards(FHKDrawWriteInput Input, bool bPushWin
 	}
 	if (bPushWindow)
 	{
-		return PublishAndPushWindow(OutResult.Projections, Input.EventId, true, OutError, bNeedReserve);
+		const uint64 WinParentEv = ExplicitWindowParentEventId > 0ULL ? ExplicitWindowParentEventId : Input.EventId;
+		return PublishAndPushWindow(OutResult.Projections, WinParentEv, true, OutError, bNeedReserve);
 	}
 	for (const FHKAtomicFactRecord& P : OutResult.Projections)
 	{
 		PublishedFacts.Add(P);
+	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::BeginSuspendableDraw(
+	FHKPendingDrawRequest& Slot,
+	FHKDrawWriteInput Input,
+	bool bPushWindow,
+	uint64 OwnerFrameEventId,
+	EHKFlowFrameKind OwnerKind,
+	int32 OwnerPoolIdx,
+	uint32 OwnerPoolGen,
+	FString& OutError,
+	bool bReadNormalDeltaOnResume)
+{
+	if (Outcome != EHKBattleOutcome::InProgress)
+	{
+		OutError = TEXT("对局已结束或故障，无法发起摸牌请求");
+		return false;
+	}
+	if (Input.RequestedCount <= 0)
+	{
+		Slot.Reset();
+		Slot.Phase = EHKDrawRequestPhase::Aborted;
+		Slot.Receipt.Outcome = EHKDrawRequestPhase::Aborted;
+		Slot.bHasReceipt = true;
+		return true;
+	}
+	const int32 TargetSeat = (Input.DestinationKind == EHKDrawDestinationKind::DirectAssignHand)
+		? Input.BeneficiarySeat
+		: Input.ActorSeat;
+	if (!IsSeatAlive(TargetSeat))
+	{
+		Slot.Reset();
+		Slot.Phase = EHKDrawRequestPhase::Aborted;
+		Slot.Receipt.Outcome = EHKDrawRequestPhase::Aborted;
+		Slot.bHasReceipt = true;
+		return true;
+	}
+
+	Input.BattleId = BattleId;
+	Input.RootEventId = CurrentRootEventId;
+	if (Input.EventId == 0ULL) Input.EventId = NextEventId++;
+	if (Input.BusinessBatchId == 0ULL) Input.BusinessBatchId = NextBatchId++;
+	// CommitSeq 仅在真实提交阶段分配，避免 D04 取消或中止空耗提交号。
+	Input.CommitSeq = 0ULL;
+
+	const bool bPendingPrivateAssign = (Input.DestinationKind == EHKDrawDestinationKind::SettlementPrivateAssign);
+	FHKFactParticipants P;
+	P.ActorSeat = Input.ActorSeat;
+	// 舍身私密暂存阶段尚未决定受益席，D04 须标记待分配而不把行动席记成已获得者。
+	P.AffectedSeat = bPendingPrivateAssign ? INDEX_NONE : TargetSeat;
+	P.TurnOwnerSeat = TurnOwnerSeat;
+
+	// 按待发 D04 事实精确判定是否存在可执行监听，避免已耗尽或不匹配监听在临界预算下误触超限。
+	FHKAtomicFactRecord D04Draft;
+	D04Draft.BattleId = BattleId;
+	D04Draft.RootEventId = CurrentRootEventId > 0ULL ? CurrentRootEventId : Input.EventId;
+	D04Draft.ParentEventId = Input.ParentEventId;
+	D04Draft.EventId = Input.EventId;
+	D04Draft.CommitSeq = NextCommitSeq;
+	D04Draft.FactId = NextFactId;
+	D04Draft.BusinessBatchId = Input.BusinessBatchId;
+	D04Draft.Moment = EHKAtomicMoment::D04;
+	D04Draft.UnitKind = EHKUnitKind::PerBatch;
+	D04Draft.UnitIndex = Input.BusinessBatchId;
+	D04Draft.Participants = P;
+	D04Draft.Amount = Input.RequestedCount;
+	D04Draft.ReasonTag = Input.ReasonTag;
+	FHKAtomicFactRecord D04Frozen;
+	if (!FHKAtomicFactBuilder::TryBuildBusinessFact(D04Draft, D04Frozen, OutError))
+	{
+		return false;
+	}
+	const bool bNeedD04Win = HasAnyExecutableListenerForProjections({ D04Frozen });
+	if (bNeedD04Win && !TryReserveBudgetSlots(1, TEXT("DrawBeforeD04Window"), OutError))
+	{
+		return false;
+	}
+
+	Slot.Reset();
+	Slot.bActive = true;
+	Slot.Phase = EHKDrawRequestPhase::WaitingD04;
+	Slot.bPushPostWindow = bPushWindow;
+	Slot.BattleId = BattleId;
+	Slot.OwnerFrameEventId = OwnerFrameEventId;
+	Slot.OwnerFrameKind = OwnerKind;
+	Slot.OwnerFramePoolIdx = OwnerPoolIdx;
+	Slot.OwnerFramePoolGen = OwnerPoolGen;
+	Slot.Input = Input;
+
+	const int32 PreDepth = FrameStack.Num();
+	if (!PublishSingleFact(
+		EHKAtomicMoment::D04,
+		EHKUnitKind::PerBatch,
+		Input.BusinessBatchId,
+		P,
+		Input.RequestedCount,
+		Input.ReasonTag,
+		Input.ParentEventId,
+		Input.EventId,
+		0ULL,
+		true,
+		true,
+		OutError,
+		bNeedD04Win,
+		OwnerFrameEventId,
+		Input.BusinessBatchId))
+	{
+		if (Outcome == EHKBattleOutcome::InProgress) Slot.Reset();
+		return false;
+	}
+	if (Outcome != EHKBattleOutcome::InProgress)
+	{
+		return Outcome != EHKBattleOutcome::Faulted;
+	}
+	if (FrameStack.Num() > PreDepth)
+	{
+		return true;
+	}
+	// 无可执行的 D04 监听窗时，立即在同一调用中进入实摸阶段，避免多余外层循环。
+	return ContinueSuspendableDraw(Slot, bReadNormalDeltaOnResume, OutError);
+}
+
+bool FHKBattleFlowKernel::ContinueSuspendableDraw(
+	FHKPendingDrawRequest& Slot,
+	bool bReadNormalDeltaOnResume,
+	FString& OutError)
+{
+	if (!Slot.bActive)
+	{
+		return Outcome != EHKBattleOutcome::Faulted;
+	}
+	if (Outcome != EHKBattleOutcome::InProgress)
+	{
+		return Outcome != EHKBattleOutcome::Faulted;
+	}
+	if (Slot.BattleId != BattleId)
+	{
+		Slot.Reset();
+		return true;
+	}
+	if (Slot.Phase == EHKDrawRequestPhase::WaitingPostWin)
+	{
+		Slot.Phase = EHKDrawRequestPhase::Completed;
+		Slot.Receipt.Outcome = EHKDrawRequestPhase::Completed;
+		Slot.bActive = false;
+		Slot.bHasReceipt = true;
+		return true;
+	}
+	if (Slot.Phase != EHKDrawRequestPhase::WaitingD04)
+	{
+		return true;
+	}
+
+	// 先拷贝全部值状态与宿主世代身份，避免实摸触发 SealFault 或池扩容后解引用悬垂 Slot。
+	FHKDrawWriteInput LocalIn = Slot.Input;
+	const bool bPushWin = Slot.bPushPostWindow;
+	const uint64 OwnerFrameEventId = Slot.OwnerFrameEventId;
+	const EHKFlowFrameKind OwnerKind = Slot.OwnerFrameKind;
+	const int32 OwnerIdx = Slot.OwnerFramePoolIdx;
+	const uint32 OwnerGen = Slot.OwnerFramePoolGen;
+	if (bReadNormalDeltaOnResume)
+	{
+		LocalIn.RequestedCount = FMath::Max(0, BaseDrawPerTurn + RootCont.PendingDrawModifierDelta);
+	}
+	const int32 TargetSeat = (LocalIn.DestinationKind == EHKDrawDestinationKind::DirectAssignHand)
+		? LocalIn.BeneficiarySeat
+		: LocalIn.ActorSeat;
+	if (LocalIn.RequestedCount <= 0 || !IsSeatAlive(TargetSeat))
+	{
+		Slot.bActive = false;
+		Slot.Phase = EHKDrawRequestPhase::Aborted;
+		Slot.Receipt = FHKDrawReceipt();
+		Slot.Receipt.BusinessBatchId = LocalIn.BusinessBatchId;
+		Slot.Receipt.EventId = LocalIn.EventId;
+		Slot.Receipt.Outcome = EHKDrawRequestPhase::Aborted;
+		Slot.bHasReceipt = true;
+		return true;
+	}
+
+	auto ResolveLiveSlot = [this, &Slot, OwnerKind, OwnerIdx, OwnerGen]() -> FHKPendingDrawRequest*
+	{
+		switch (OwnerKind)
+		{
+		case EHKFlowFrameKind::TrickResolve:
+			if (FTrickContext* C = Pools.Trick.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		case EHKFlowFrameKind::PostEventWindow:
+			if (FWindowContext* C = Pools.Window.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		case EHKFlowFrameKind::DamageApply:
+			if (FDamageContext* C = Pools.Damage.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		case EHKFlowFrameKind::JudgmentFourStep:
+			if (FJudgmentContext* C = Pools.Judgment.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		case EHKFlowFrameKind::DelayedSettle:
+			if (FDelayedSettleContext* C = Pools.Delayed.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		case EHKFlowFrameKind::SpecialInteraction:
+			if (FSpecialInterContext* C = Pools.SpecialInter.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		case EHKFlowFrameKind::StrikeAttack:
+			if (FStrikeContext* C = Pools.Strike.Find(OwnerIdx, OwnerGen)) return &C->PendingDraw;
+			return nullptr;
+		default:
+			return &Slot;
+		}
+	};
+
+	LocalIn.CommitSeq = NextCommitSeq++;
+	const int32 PreDepth = FrameStack.Num();
+	FHKCardMoveWriteResult Res;
+	const bool bOk = CommitDrawCards(LocalIn, bPushWin, Res, OutError, OwnerFrameEventId);
+	if (!bOk)
+	{
+		// 故障封口会释放全部帧槽，此处绝不再写入可能已释放的 Slot。
+		if (Outcome == EHKBattleOutcome::Faulted)
+		{
+			return false;
+		}
+		FHKPendingDrawRequest* FailSlot = ResolveLiveSlot();
+		if (!FailSlot)
+		{
+			SealFault(EHKFaultCode::InvalidFrameState, TEXT("ContinueSuspendableDraw"), TEXT("摸牌失败收口时宿主帧池槽已失效"));
+			return false;
+		}
+		FailSlot->bActive = false;
+		FailSlot->Phase = EHKDrawRequestPhase::Aborted;
+		FailSlot->Receipt = FHKDrawReceipt();
+		FailSlot->Receipt.BusinessBatchId = LocalIn.BusinessBatchId;
+		FailSlot->Receipt.EventId = LocalIn.EventId;
+		FailSlot->Receipt.Outcome = EHKDrawRequestPhase::Aborted;
+		FailSlot->bHasReceipt = true;
+		return false;
+	}
+	if (Outcome != EHKBattleOutcome::InProgress)
+	{
+		return Outcome != EHKBattleOutcome::Faulted;
+	}
+
+	FHKPendingDrawRequest* LiveSlot = ResolveLiveSlot();
+	if (!LiveSlot)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ContinueSuspendableDraw"), TEXT("摸牌恢复时宿主帧池槽已失效"));
+		return false;
+	}
+
+	LiveSlot->Receipt = FHKDrawReceipt();
+	LiveSlot->Receipt.BusinessBatchId = LocalIn.BusinessBatchId;
+	LiveSlot->Receipt.EventId = LocalIn.EventId;
+	LiveSlot->Receipt.Outcome = EHKDrawRequestPhase::Completed;
+	LiveSlot->Receipt.bRecycled = Res.bRecycled;
+	LiveSlot->Receipt.bDrawPileExhausted = Res.bDrawPileExhausted;
+	LiveSlot->Receipt.DrawnEntityIds = Res.DrawnEntityIds;
+	LiveSlot->Receipt.Availability = Res.DrawAvailability;
+
+	if (FrameStack.Num() > PreDepth)
+	{
+		LiveSlot->Phase = EHKDrawRequestPhase::WaitingPostWin;
+		LiveSlot->bActive = true;
+		LiveSlot->bHasReceipt = false;
+	}
+	else
+	{
+		LiveSlot->Phase = EHKDrawRequestPhase::Completed;
+		LiveSlot->bActive = false;
+		LiveSlot->bHasReceipt = true;
+	}
+	return true;
+}
+
+void FHKBattleFlowKernel::ReleasePendingDrawQuotaIfReserved(FWindowContext& Window)
+{
+	if (!Window.bPendingDrawQuotaReserved)
+	{
+		return;
+	}
+	const uint64 SrcId = Window.PendingDrawListenerCand.SourceInstanceId;
+	if (int32* Pending = PendingOnSuccessQuotaReservations.Find(SrcId))
+	{
+		*Pending -= 1;
+		if (*Pending <= 0)
+		{
+			PendingOnSuccessQuotaReservations.Remove(SrcId);
+		}
+	}
+	Window.bPendingDrawQuotaReserved = false;
+}
+
+bool FHKBattleFlowKernel::FinalizeWindowPendingDraw(int32 PoolIdx, uint32 PoolGen)
+{
+	FWindowContext* Live = Pools.Window.Find(PoolIdx, PoolGen);
+	if (!Live || !Live->PendingDraw.bHasReceipt)
+	{
+		return true;
+	}
+	const bool bDrawnAny = (Live->PendingDraw.Receipt.Outcome == EHKDrawRequestPhase::Completed
+		&& Live->PendingDraw.Receipt.DrawnEntityIds.Num() > 0);
+	const bool bIsLoadout = Live->bPendingDrawIsLoadout;
+	const bool bCountOnSuccess = Live->bPendingDrawCountOnSuccessOnly;
+	const FHKCandidateEntry CandCopy = Live->PendingDrawListenerCand;
+
+	ReleasePendingDrawQuotaIfReserved(*Live);
+	Live->bPendingDrawIsLoadout = false;
+	Live->bPendingDrawCountOnSuccessOnly = false;
+	Live->PendingDrawListenerCand = FHKCandidateEntry();
+	Live->PendingDraw.Reset();
+
+	if (bIsLoadout)
+	{
+		// 配装摸牌零张不覆盖此前成功，也不制造成功。
+		Live->bLoadoutApplied |= bDrawnAny;
+		return true;
+	}
+	Live->bSkillApplied = bDrawnAny;
+	if (bCountOnSuccess && bDrawnAny)
+	{
+		FString IgnErr;
+		const bool bAllowHistSnap = CandCopy.bHistoricalDeathException || CandCopy.bHistoricalLeaveException;
+		TryConsumeSourceQuotaUnified(CandCopy.SourceInstanceId, CandCopy.SourceGeneration, IgnErr, nullptr, INDEX_NONE, bAllowHistSnap);
 	}
 	return true;
 }
@@ -254,7 +602,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSeqDiscardFrame(int32 FrameIdx)
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FSeqDiscardContext* Ctx = SeqDiscardPool.Find(PoolIdx, PoolGen);
+	FSeqDiscardContext* Ctx = Pools.SeqDiscard.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepSeqDiscardFrame"), TEXT("选牌弃置帧池槽已失效或世代不匹配"));
@@ -279,7 +627,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSeqDiscardFrame(int32 FrameIdx)
 	Ctx->TokenToEntityId.Reset();
 	for (int32 CardId : Zones.GetHandCards(Ctx->TargetSeat))
 	{
-		const uint64 Tok = NextOpaqueToken++;
+		const uint64 Tok = RequestState.NextOpaqueToken++;
 		Ctx->TokenToEntityId.Add(Tok, CardId);
 		FHKRequestOption Opt;
 		Opt.OpaqueToken = Tok;
@@ -290,7 +638,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSeqDiscardFrame(int32 FrameIdx)
 	}
 	for (int32 CardId : Zones.GetAllEquipmentCards(Ctx->TargetSeat))
 	{
-		const uint64 Tok = NextOpaqueToken++;
+		const uint64 Tok = RequestState.NextOpaqueToken++;
 		Ctx->TokenToEntityId.Add(Tok, CardId);
 		FHKRequestOption Opt;
 		Opt.OpaqueToken = Tok;
@@ -302,7 +650,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSeqDiscardFrame(int32 FrameIdx)
 	}
 	for (int32 CardId : Zones.GetJudgmentCards(Ctx->TargetSeat))
 	{
-		const uint64 Tok = NextOpaqueToken++;
+		const uint64 Tok = RequestState.NextOpaqueToken++;
 		Ctx->TokenToEntityId.Add(Tok, CardId);
 		FHKRequestOption Opt;
 		Opt.OpaqueToken = Tok;
@@ -329,7 +677,7 @@ bool FHKBattleFlowKernel::HandleSeqDiscardDecision(int32 FrameIdx, const FHKFlow
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FSeqDiscardContext* Ctx = SeqDiscardPool.Find(PoolIdx, PoolGen);
+	FSeqDiscardContext* Ctx = Pools.SeqDiscard.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("选牌弃置帧池槽已失效"); return false; }
 
 	if (Sub.ChosenToken == 0ULL)
@@ -350,7 +698,7 @@ bool FHKBattleFlowKernel::HandleSeqDiscardDecision(int32 FrameIdx, const FHKFlow
 		return false;
 	}
 	TOptional<EHeroKillCardZone> ExpectedZone;
-	for (const FHKRequestOption& Opt : OpenRequest.Options)
+	for (const FHKRequestOption& Opt : RequestState.OpenRequest.Options)
 	{
 		if (Opt.OpaqueToken == Sub.ChosenToken)
 		{
@@ -366,8 +714,8 @@ bool FHKBattleFlowKernel::HandleSeqDiscardDecision(int32 FrameIdx, const FHKFlow
 		return false;
 	}
 
-	OpenRequest.Reset();
-	OpenFlowRequestKind = EHKFlowRequestKind::None;
+	RequestState.OpenRequest.Reset();
+	RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 	Ctx->bWaitingDecision = false;
 	++Ctx->CompletedCount;
 	const int32 ActorSeatVal = Ctx->ActorSeat;

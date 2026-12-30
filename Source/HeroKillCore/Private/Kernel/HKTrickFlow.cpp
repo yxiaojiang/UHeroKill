@@ -88,7 +88,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	{
 		return false;
 	}
-	if (OpenRequest.bOpen)
+	if (RequestState.OpenRequest.bOpen)
 	{
 		OutError = TEXT("存在未结清开放请求，禁止并发发起新锦囊");
 		return false;
@@ -143,8 +143,8 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	const auto* Claimed = Registry.FindInstance(Input.SourceInstanceId);
 	const bool bImitation = Claimed && Claimed->Spec.AllowedAuthPurposes.Contains(EHKSourceAuthPurpose::ImitateTrick);
 	if (bImitation && (bInternalCall || (!bIsOtherAllGroup && Input.Kind != EHKTrickKind::NormalDraw) || Input.BackingCardIds.Num() != 1
-		|| LastGroupTurn != TurnNumber || LastGroupActor != Input.ActorSeat
-		|| LastSettledGroupCard.IsEmpty() || LastSettledGroupCard != Input.EffectiveCardId))
+		|| LastSummary.LastGroupTurn != TurnNumber || LastSummary.LastGroupActor != Input.ActorSeat
+		|| LastSummary.LastSettledGroupCard.IsEmpty() || LastSummary.LastSettledGroupCard != Input.EffectiveCardId))
 	{
 		OutError = TEXT("仿用须以一张新底牌使用本人本回合最近结清的群攻或摸牌锦囊");
 		return false;
@@ -549,8 +549,10 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		It.ToLocation = FHeroKillCardLocation::MakeSettlement(PreviewTrickEv);
 		PreviewMoveIn.BatchRequest.Items.Add(It);
 	}
+	const bool bIsGroupAttack = (Input.Kind == EHKTrickKind::GroupSavage || Input.Kind == EHKTrickKind::GroupArrows);
 	bool bMoveNeedsWin = false;
-	if (!PreviewCardMoveNeedsWindow(PreviewMoveIn, true, bMoveNeedsWin, OutError))
+	bool bDeferredC03NeedsWin = false;
+	if (!PreviewCardMoveNeedsWindow(PreviewMoveIn, true, bMoveNeedsWin, OutError, bIsGroupAttack ? &bDeferredC03NeedsWin : nullptr))
 	{
 		return false;
 	}
@@ -589,7 +591,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		return true;
 	}
 
-	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0);
+	const int32 NeededSlots = 1 + (bMoveNeedsWin ? 1 : 0) + (bDeferredC03NeedsWin ? 1 : 0);
 	if (!TryReserveBudgetSlots(NeededSlots, TEXT("TrickBeginPreReserve"), OutError))
 	{
 		return false;
@@ -597,7 +599,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FTrickContext& Ctx = TrickPool.Acquire(PoolIdx, PoolGen);
+	FTrickContext& Ctx = Pools.Trick.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.Input.AllowedNullifyCardIds = EffAllowedNullify;
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
@@ -605,6 +607,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
 	// 原生、转化、零底牌的可否无懈均由规则能力推导，绝不由外部输入自报覆盖。
 	Ctx.bDerivedCanBeNullified = bCanNullify;
+	Ctx.bHasReservedDeferredC03 = bDeferredC03NeedsWin;
 	Ctx.ResolvedTargets = MoveTemp(PreResolvedTargets);
 	Ctx.TargetDrawCounts = MoveTemp(TargetDrawCounts);
 	Ctx.RewrittenTargets = MoveTemp(RewrittenTargets);
@@ -619,6 +622,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	uint64 TrickEv = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::TrickResolve, ParentEv, PoolIdx, PoolGen, true, TrickEv, OutError, true, bIsNewRoot))
 	{
+		// PushFrame 失败路径的 ReleasePoolSlot(TrickResolve) 已释放 bHasReservedDeferredC03，此处仅释必要移牌窗格防双释放。
 		if (bMoveNeedsWin) ReleaseReservedBudgetSlots(1);
 		return false;
 	}
@@ -651,56 +655,27 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 	}
 	FHKCardMoveWriteResult MoveRes;
-	if (!CommitCardMove(MoveTemp(PreviewMoveIn), true, MoveRes, OutError, bMoveNeedsWin))
+	TArray<FHKAtomicFactRecord> DeferredUseFacts;
+	TArray<TArray<FHKCandidateEntry>> DeferredUseCands;
+	if (!CommitCardMove(MoveTemp(PreviewMoveIn), true, MoveRes, OutError, bMoveNeedsWin,
+		bIsGroupAttack ? &DeferredUseFacts : nullptr, bIsGroupAttack ? &DeferredUseCands : nullptr))
 	{
+		if (FTrickContext* FailCtx = Pools.Trick.Find(PoolIdx, PoolGen))
+		{
+			if (FailCtx->bHasReservedDeferredC03)
+			{
+				FailCtx->bHasReservedDeferredC03 = false;
+				ReleaseReservedBudgetSlots(1);
+			}
+		}
 		return false;
 	}
-
-	if (Input.Kind == EHKTrickKind::Harvest)
+	if (bIsGroupAttack)
 	{
-		FTrickContext* TC = TrickPool.Find(PoolIdx, PoolGen);
-		if (TC && TC->ResolvedTargets.Num() > 0)
+		if (FTrickContext* TC = Pools.Trick.Find(PoolIdx, PoolGen))
 		{
-			FHKDrawWriteInput DrawIn;
-			DrawIn.BattleId = BattleId;
-			DrawIn.RootEventId = CurrentRootEventId;
-			DrawIn.ParentEventId = TrickEv;
-			DrawIn.EventId = NextEventId++;
-			DrawIn.BusinessBatchId = NextBatchId++;
-			DrawIn.CommitSeq = NextCommitSeq++;
-			DrawIn.ActorSeat = Input.ActorSeat;
-			DrawIn.BeneficiarySeat = INDEX_NONE;
-			DrawIn.TurnOwnerSeat = TurnOwnerSeat;
-			DrawIn.RequestedCount = TC->ResolvedTargets.Num();
-			DrawIn.Reason = EHKCardMoveReason::HarvestReveal;
-			DrawIn.DestinationKind = EHKDrawDestinationKind::SettlementPublicPool;
-			DrawIn.SettlementEventId = TrickEv;
-			DrawIn.ReasonTag = TEXT("HarvestPoolReveal");
-			FHKCardMoveWriteResult DrawRes;
-			if (!CommitDrawCards(MoveTemp(DrawIn), false, DrawRes, OutError))
-			{
-				return false;
-			}
-			TC = TrickPool.Find(PoolIdx, PoolGen);
-			if (!TC) return false;
-			TC->HarvestPoolCardIds = DrawRes.DrawnEntityIds;
-			ActiveHarvestPool = TC->HarvestPoolCardIds;
-
-			for (int32 S : TC->ResolvedTargets)
-			{
-				if (GetProfile(S).bHasHarvestPriority && !TC->HarvestOrderSeats.Contains(S))
-				{
-					TC->HarvestOrderSeats.Add(S);
-				}
-			}
-			for (int32 S : TC->ResolvedTargets)
-			{
-				if (!TC->HarvestOrderSeats.Contains(S))
-				{
-					TC->HarvestOrderSeats.Add(S);
-				}
-			}
-			TC->ResolvedTargets = TC->HarvestOrderSeats;
+			TC->DeferredUseCardProjections = MoveTemp(DeferredUseFacts);
+			TC->DeferredUseCardCandidates = MoveTemp(DeferredUseCands);
 		}
 	}
 

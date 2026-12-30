@@ -240,7 +240,7 @@ bool FHKBattleFlowKernel::IsConvertSourceAuthorizedForRole(
 		default: return false;
 		}
 	}
-	const uint64 OppSeq = (ExplicitOpportunitySeq != 0ULL) ? ExplicitOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL);
+	const uint64 OppSeq = (ExplicitOpportunitySeq != 0ULL) ? ExplicitOpportunitySeq : (RequestState.OpenRequest.bOpen ? RequestState.OpenRequest.RequestSeq : 0ULL);
 	return ValidateSourceAuthorization(Seat, SourceKey, SourceInstanceId, SourceGeneration, ResolvedPurpose, RequiredRole, EffectiveCardId, false, OppSeq, OutMatchedInstanceId, true, ScopeSeat);
 }
 

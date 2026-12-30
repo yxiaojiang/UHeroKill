@@ -247,7 +247,7 @@ bool FHKBattleFlowKernel::EvaluateLoadoutSkill(const FHKSourceInstance& Inst, in
 	{
 		for (const FFlowFrame& Frame : FrameStack)
 		{
-			const FWindowContext* Window = Frame.Kind == EHKFlowFrameKind::PostEventWindow ? WindowPool.Find(Frame.PoolIndex, Frame.PoolGeneration) : nullptr;
+			const FWindowContext* Window = Frame.Kind == EHKFlowFrameKind::PostEventWindow ? Pools.Window.Find(Frame.PoolIndex, Frame.PoolGeneration) : nullptr;
 			if (Window && Window->RunningLoadoutSourceId == Inst.SourceInstanceId)
 			{
 				OutReason = FString::Printf(TEXT("技能 %s 正在结算，禁止重入"), *Def.SkillId);
@@ -314,7 +314,7 @@ bool FHKBattleFlowKernel::EvaluateLoadoutTrigger(const FHKSourceInstance& Inst, 
 	{
 		for (const FFlowFrame& Frame : FrameStack)
 		{
-			const FWindowContext* Window = Frame.Kind == EHKFlowFrameKind::PostEventWindow ? WindowPool.Find(Frame.PoolIndex, Frame.PoolGeneration) : nullptr;
+			const FWindowContext* Window = Frame.Kind == EHKFlowFrameKind::PostEventWindow ? Pools.Window.Find(Frame.PoolIndex, Frame.PoolGeneration) : nullptr;
 			if (Window && Window->RunningLoadoutSourceId == Inst.SourceInstanceId)
 			{
 				OutReason = FString::Printf(TEXT("技能 %s 正在结算，禁止重入"), *Def.SkillId);
@@ -376,7 +376,7 @@ bool FHKBattleFlowKernel::ValidateLoadoutConvert(const FHKSourceInstance& Inst, 
 bool FHKBattleFlowKernel::BeginLoadoutTrigger(const FHKCandidateEntry& Cand, const FHKAtomicFactRecord& Fact, uint64 WindowEventId)
 {
 	FWindowContext* Ctx = FrameStack.Num() > 0 && FrameStack.Last().EventId == WindowEventId
-		? WindowPool.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration) : nullptr;
+		? Pools.Window.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration) : nullptr;
 	const FHKSourceInstance* Inst = Registry.FindInstance(Cand.SourceInstanceId);
 	if (!Ctx || !Inst)
 	{
@@ -402,7 +402,7 @@ bool FHKBattleFlowKernel::BeginLoadoutTrigger(const FHKCandidateEntry& Cand, con
 bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 {
 	FWindowContext* Ctx = FrameStack.Num() > 0 && FrameStack.Last().EventId == WindowEventId
-		? WindowPool.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration) : nullptr;
+		? Pools.Window.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration) : nullptr;
 	if (!Ctx || !Ctx->LockedLoadout.IsSet())
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("ExecuteLockedLoadoutSkill"), TEXT("缺少已锁定的配装技能定义"));
@@ -537,7 +537,7 @@ bool FHKBattleFlowKernel::ExecuteLockedLoadoutSkill(uint64 WindowEventId)
 				continue;
 			}
 			FHKRequestOption Opt;
-			Opt.OpaqueToken = NextOpaqueToken++;
+			Opt.OpaqueToken = RequestState.NextOpaqueToken++;
 			Opt.OptionKey = FString::Printf(TEXT("Seat:%d"), CandidateSeat);
 			Opt.PublicLabel = Opt.OptionKey;
 			TargetOptions.Add(MoveTemp(Opt));
@@ -585,7 +585,7 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 	}
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	while (FWindowContext* Ctx = WindowPool.Find(PoolIdx, PoolGen))
+	while (FWindowContext* Ctx = Pools.Window.Find(PoolIdx, PoolGen))
 	{
 		const auto* Next = Ctx->LoadoutQueue.IsValidIndex(Ctx->LoadoutCursor) ? &Ctx->LoadoutQueue[Ctx->LoadoutCursor] : nullptr;
 		// B289 只允许自减后的这一项在非终局继续，不能放行其他持有者已死亡的效果。
@@ -668,12 +668,7 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 			if (Count > 0)
 			{
 				FHKDrawWriteInput Draw;
-				Draw.BattleId = BattleId;
-				Draw.RootEventId = CurrentRootEventId;
 				Draw.ParentEventId = WindowEventId;
-				Draw.EventId = NextEventId++;
-				Draw.BusinessBatchId = NextBatchId++;
-				Draw.CommitSeq = NextCommitSeq++;
 				Draw.ActorSeat = Item.OwnerSeat;
 				Draw.BeneficiarySeat = Item.EffectSeat;
 				if (Item.EffectSeat != Item.OwnerSeat)
@@ -684,8 +679,32 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 				Draw.RequestedCount = Count;
 				Draw.Reason = EHKCardMoveReason::ExtraDraw;
 				Draw.ReasonTag = Item.SkillId;
-				FHKCardMoveWriteResult Result;
-				bExecuted = CommitDrawCards(MoveTemp(Draw), true, Result, Error);
+				Ctx->bPendingDrawIsLoadout = true;
+				const bool bOk = BeginSuspendableDraw(Ctx->PendingDraw, MoveTemp(Draw), true, WindowEventId, EHKFlowFrameKind::PostEventWindow, PoolIdx, PoolGen, Error, false);
+				if (Outcome == EHKBattleOutcome::Faulted) return false;
+				if (!bOk)
+				{
+					if (FWindowContext* FailWin = Pools.Window.Find(PoolIdx, PoolGen))
+					{
+						FailWin->bPendingDrawIsLoadout = false;
+						FailWin->PendingDraw.Reset();
+					}
+					SealFault(EHKFaultCode::InternalWriteFailure, TEXT("LoadoutDraw"), Error);
+					return false;
+				}
+				if (Outcome != EHKBattleOutcome::InProgress) return true;
+				if (HasPushedChildAbove(FrameIdx, WindowEventId)) return true;
+				FWindowContext* Current = Pools.Window.Find(PoolIdx, PoolGen);
+				if (!Current) return false;
+				if (Current->PendingDraw.bActive) return true;
+				bExecuted = (Current->PendingDraw.Receipt.Outcome == EHKDrawRequestPhase::Completed
+					&& Current->PendingDraw.Receipt.DrawnEntityIds.Num() > 0);
+				Current->bPendingDrawIsLoadout = false;
+				Current->PendingDraw.Reset();
+			}
+			else
+			{
+				bExecuted = false;
 			}
 		}
 		else if (Item.Effect.HandlerId == TEXT("EFF_HEAL_HP"))
@@ -728,7 +747,7 @@ bool FHKBattleFlowKernel::RunLoadoutEffects(uint64 WindowEventId)
 			SealFault(EHKFaultCode::InternalWriteFailure, TEXT("LoadoutEffect"), Error);
 			return false;
 		}
-		if (FWindowContext* Current = WindowPool.Find(PoolIdx, PoolGen))
+		if (FWindowContext* Current = Pools.Window.Find(PoolIdx, PoolGen))
 		{
 			Current->bLoadoutApplied |= bExecuted;
 		}

@@ -10,7 +10,7 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 	if (!FrameStack.IsValidIndex(FrameIdx)) { OutError = TEXT("特殊交互帧索引无效"); return false; }
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FSpecialInterContext* Ctx = SpecialInterPool.Find(PoolIdx, PoolGen);
+	FSpecialInterContext* Ctx = Pools.SpecialInter.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("特殊交互帧池槽已失效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::PindianSubmitCard)
@@ -21,8 +21,8 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 			OutError = TEXT("拼点封存牌不在应答席手牌中");
 			return false;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		if (Sub.ResponderSeat == Ctx->Input.ActorSeat)
 		{
@@ -44,8 +44,8 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 			OutError = TEXT("攻心猜花色必须选择合法花色，保留原请求");
 			return false;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		Ctx->GongxinGuessedSuit = Sub.ChosenSuit;
 		Ctx->bGongxinGuessed = true;
@@ -88,8 +88,8 @@ bool FHKBattleFlowKernel::HandleSpecialInterDecision(int32 FrameIdx, const FHKFl
 		}
 		Ctx->ChosenAssignTargets = MoveTemp(Targets);
 		Ctx->bDirectAssignChosen = true;
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		return true;
 	}

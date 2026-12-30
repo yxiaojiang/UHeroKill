@@ -9,7 +9,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	const int32 FrameIdx = FrameStack.Num() - 1;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	auto* Window = WindowPool.Find(PoolIdx, PoolGen);
+	auto* Window = Pools.Window.Find(PoolIdx, PoolGen);
 	if (Window->SettlingSkill.IsEmpty())
 	{
 		Window->SettlingSkill = Cand.SkillId;
@@ -21,7 +21,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			Cand.SourceInstanceId, Cand.SkillId, WindowEventId, 1, Error)) return false;
 		if (HasPushedChildAbove(FrameIdx, WindowEventId))
 		{
-			Window = WindowPool.Find(PoolIdx, PoolGen);
+			Window = Pools.Window.Find(PoolIdx, PoolGen);
 			Window->PendingCostCand = Cand;
 			Window->bPendingExecuteAfterCost = true;
 			return true;
@@ -90,12 +90,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 		if (Count > 0)
 		{
 			FHKDrawWriteInput DrawIn;
-			DrawIn.BattleId = BattleId;
-			DrawIn.RootEventId = CurrentRootEventId;
 			DrawIn.ParentEventId = WindowEventId;
-			DrawIn.EventId = NextEventId++;
-			DrawIn.BusinessBatchId = NextBatchId++;
-			DrawIn.CommitSeq = NextCommitSeq++;
 			DrawIn.ActorSeat = Cand.OwnerSeat;
 			DrawIn.BeneficiarySeat = TargetSeat;
 			if (TargetSeat != Cand.OwnerSeat)
@@ -106,8 +101,40 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			DrawIn.RequestedCount = Count;
 			DrawIn.Reason = EHKCardMoveReason::ExtraDraw;
 			DrawIn.ReasonTag = Spec.Tag.IsEmpty() ? Cand.SkillId : Spec.Tag;
-			FHKCardMoveWriteResult Res;
-			bActionSucceeded = CommitDrawCards(MoveTemp(DrawIn), true, Res, IgnoredErr) && Res.DrawnEntityIds.Num() > 0;
+			Window = Pools.Window.Find(PoolIdx, PoolGen);
+			if (!Window) return false;
+			Window->bPendingDrawIsLoadout = false;
+			Window->PendingDrawListenerCand = Cand;
+			Window->bPendingDrawCountOnSuccessOnly = Spec.bCountOnSuccessOnly;
+			Window->bPendingDrawQuotaReserved = Spec.bCountOnSuccessOnly;
+			if (Spec.bCountOnSuccessOnly)
+			{
+				// 成功计次在发起 D04 前先逻辑预占，实得扣一次、零张或中止释放，防同来源最后额度嵌套竞争。
+				PendingOnSuccessQuotaReservations.FindOrAdd(Cand.SourceInstanceId) += 1;
+			}
+			const bool bOk = BeginSuspendableDraw(Window->PendingDraw, MoveTemp(DrawIn), true, WindowEventId, EHKFlowFrameKind::PostEventWindow, PoolIdx, PoolGen, IgnoredErr, false);
+			if (!bOk)
+			{
+				if (Outcome == EHKBattleOutcome::InProgress)
+				{
+					if (FWindowContext* FailWin = Pools.Window.Find(PoolIdx, PoolGen))
+					{
+						ReleasePendingDrawQuotaIfReserved(*FailWin);
+						FailWin->bPendingDrawCountOnSuccessOnly = false;
+						FailWin->PendingDrawListenerCand = FHKCandidateEntry();
+						FailWin->PendingDraw.Reset();
+					}
+				}
+				return false;
+			}
+			if (Outcome == EHKBattleOutcome::Faulted) return false;
+			if (Outcome != EHKBattleOutcome::InProgress) return true;
+			if (HasPushedChildAbove(FrameIdx, WindowEventId)) return true;
+			Window = Pools.Window.Find(PoolIdx, PoolGen);
+			if (!Window) return false;
+			if (Window->PendingDraw.bActive) return true;
+			FinalizeWindowPendingDraw(PoolIdx, PoolGen);
+			return true;
 		}
 	}
 	else if (Spec.Action == EHKFlowListenerAction::JudgmentDraw)
@@ -188,9 +215,9 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	else if (Spec.Action == EHKFlowListenerAction::ReplaceNormalDraw)
 	{
 		bActionSucceeded = false;
-		if (!bPendingDrawReplaced)
+		if (!RootCont.bPendingDrawReplaced)
 		{
-			bPendingDrawReplaced = true;
+			RootCont.bPendingDrawReplaced = true;
 			bActionSucceeded = true;
 			ExecutionLog.Add(FString::Printf(TEXT("NormalDrawReplaced:Seat=%d:Skill=%s"), Cand.OwnerSeat, *Cand.SkillId));
 		}
@@ -202,7 +229,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 	else if (Spec.Action == EHKFlowListenerAction::ModifyNormalDrawDelta)
 	{
-		PendingDrawModifierDelta += Spec.IntParam;
+		RootCont.PendingDrawModifierDelta += Spec.IntParam;
 		bActionSucceeded = true;
 		ExecutionLog.Add(FString::Printf(TEXT("NormalDrawModified:Seat=%d:Delta=%d"), Cand.OwnerSeat, Spec.IntParam));
 	}
@@ -223,7 +250,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 				bActionSucceeded = true;
 				if (FrameStack.Num() > 0 && FrameStack.Last().Kind == EHKFlowFrameKind::DamageApply)
 				{
-					if (FDamageContext* DC = DamagePool.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration))
+					if (FDamageContext* DC = Pools.Damage.Find(FrameStack.Last().PoolIndex, FrameStack.Last().PoolGeneration))
 					{
 						DC->bWaitingRevengeJudge = true;
 						DC->RevengeActorSeat = Cand.OwnerSeat;
@@ -258,7 +285,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 			Item.ToLocation = FHeroKillCardLocation::MakeHand(TargetSeat);
 			MoveIn.BatchRequest.Items.Add(Item);
 			FHKCardMoveWriteResult Res;
-			bActionSucceeded = CommitCardMove(MoveTemp(MoveIn), false, Res, IgnoredErr);
+			bActionSucceeded = CommitCardMove(MoveTemp(MoveIn), true, Res, IgnoredErr);
 		}
 	}
 	else if (Spec.Action == EHKFlowListenerAction::InheritDiscardedCards)
@@ -307,7 +334,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 		TIn.Kind = Spec.NestedTrickKind;
 		TIn.EffectiveCardId = Spec.NestedEffectiveCardId.IsEmpty() ? TEXT("CARD_DEMO_DRAW_TWO") : Spec.NestedEffectiveCardId;
 		TIn.SourceKey = Cand.SkillId;
-		TIn.TargetSeats = { TargetSeat };
+		TIn.TargetSeats = (Spec.NestedTrickKind == EHKTrickKind::Harvest) ? TArray<int32>{} : TArray<int32>{ TargetSeat };
 		TIn.Amount = FMath::Max(1, Spec.IntParam);
 		uint64 TrickEv = 0ULL;
 		bActionSucceeded = BeginTrickInternal(TIn, true, TrickEv, IgnoredErr);
@@ -366,7 +393,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	{
 		return false;
 	}
-	if (auto* Live = WindowPool.Find(PoolIdx, PoolGen)) Live->bSkillApplied = bActionSucceeded;
+	if (auto* Live = Pools.Window.Find(PoolIdx, PoolGen)) Live->bSkillApplied = bActionSucceeded;
 	if (Spec.bCountOnSuccessOnly && bActionSucceeded)
 	{
 		TryConsumeSourceQuotaUnified(Cand.SourceInstanceId, Cand.SourceGeneration, IgnoredErr, nullptr, INDEX_NONE, bAllowHistSnap);

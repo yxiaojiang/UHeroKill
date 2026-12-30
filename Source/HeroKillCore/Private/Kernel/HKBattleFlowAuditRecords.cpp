@@ -98,11 +98,11 @@ void FHKBattleFlowKernel::RecordRequestMoment(
 	}
 	if (Moment == EHKAtomicMoment::S11)
 	{
-		if (LastClosedRequestSeq == RequestSeq)
+		if (RequestState.LastClosedRequestSeq == RequestSeq)
 		{
 			return;
 		}
-		LastClosedRequestSeq = RequestSeq;
+		RequestState.LastClosedRequestSeq = RequestSeq;
 	}
 	FHKFactParticipants P;
 	P.ActorSeat = ResponderSeat;

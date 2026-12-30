@@ -27,7 +27,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDyingContext* Ctx = DyingPool.Find(PoolIdx, PoolGen);
+	FDyingContext* Ctx = Pools.Dying.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepDyingFrame"), TEXT("濒死帧池槽已失效或世代不匹配"));
@@ -64,7 +64,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		}
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		Ctx = DyingPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Dying.Find(PoolIdx, PoolGen);
 		return Ctx ? EHKStepOutcome::Progressed : EHKStepOutcome::Faulted;
 	};
 
@@ -90,7 +90,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 			}
 			else if (Actual > 0 || HasPushedChildAbove(FrameIdx, FrameEventId))
 			{
-				if (FDyingContext* Refreshed = DyingPool.Find(PoolIdx, PoolGen))
+				if (FDyingContext* Refreshed = Pools.Dying.Find(PoolIdx, PoolGen))
 				{
 					if (Actual > 0) Refreshed->bAnyRecoverThisRound = true;
 					Refreshed->LastHealer = Rescuer;
@@ -104,7 +104,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 			{
 				return EHKStepOutcome::PushedChild;
 			}
-			Ctx = DyingPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Dying.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 	}
@@ -172,7 +172,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		Ctx = DyingPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Dying.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 		if (Players[Ctx->DyingSeat].CurrentHp > 0)
 		{
@@ -267,7 +267,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDyingFrame(int32 FrameIdx)
 	const int32 KillerSeatVal = Ctx->bExplicitSourceless ? INDEX_NONE : Ctx->OriginalSourceSeat;
 	int32 DIdx = INDEX_NONE;
 	uint32 DGen = 0U;
-	FDeathContext& DCtx = DeathPool.Acquire(DIdx, DGen);
+	FDeathContext& DCtx = Pools.Death.Acquire(DIdx, DGen);
 	DCtx.DyingSeat = DyingSeatVal;
 	DCtx.KillerSeat = KillerSeatVal;
 	uint64 DeathEv = 0ULL;
@@ -285,13 +285,13 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 	const uint64 FrameEventId = FrameStack[FrameIdx].EventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDyingContext* Ctx = DyingPool.Find(PoolIdx, PoolGen);
+	FDyingContext* Ctx = Pools.Dying.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("濒死帧池槽已失效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::DyingFarewell)
 	{
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		if (Sub.bAccept)
 		{
@@ -305,8 +305,8 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 	{
 		if (!Sub.bAccept)
 		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			Ctx->DeclinedThisRound.Add(Sub.ResponderSeat);
 			return true;
@@ -327,8 +327,8 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 				OutError = TEXT("鸩杀必须支付手牌中的原生实体药，非药牌拒绝并保留原请求");
 				return false;
 			}
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			Ctx->bPoisonKilled = true;
 
@@ -409,7 +409,7 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 			{
 				return false;
 			}
-			Ctx = DyingPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Dying.Find(PoolIdx, PoolGen);
 			if (!Ctx) return false;
 		}
 		else
@@ -419,7 +419,7 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 			{
 				if (!ValidateSourceAuthorization(
 					Sub.ResponderSeat, Sub.ChosenActionKey, Sub.ChosenSourceInstanceId, Sub.ChosenSourceGeneration,
-					EHKSourceAuthPurpose::DyingRescue, EHKCardRole::Peach, TEXT("CARD_PEACH"), true, OpenRequest.RequestSeq, &MatchedRescueAuthId))
+					EHKSourceAuthPurpose::DyingRescue, EHKCardRole::Peach, TEXT("CARD_PEACH"), true, RequestState.OpenRequest.RequestSeq, &MatchedRescueAuthId))
 				{
 					OutError = TEXT("零底牌救援来源未通过授权校验，保留原请求");
 					return false;
@@ -449,8 +449,8 @@ bool FHKBattleFlowKernel::HandleDyingDecision(int32 FrameIdx, const FHKFlowDecis
 		}
 		ConsumeSourceAuthorization(MatchedRescueAuthId);
 
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		Ctx->bPendingRecoverAfterPay = true;
 		Ctx->PendingRecoverRescuerSeat = Sub.ResponderSeat;
@@ -469,7 +469,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FDeathContext* Ctx = DeathPool.Find(PoolIdx, PoolGen);
+	FDeathContext* Ctx = Pools.Death.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepDeathFrame"), TEXT("死亡帧池槽已失效或世代不匹配"));
@@ -506,7 +506,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 		}
 		if (Ctx->DyingSeat == TurnOwnerSeat)
 		{
-			bCurrentTurnInterruptedByDeath = true;
+			RootCont.bCurrentTurnInterruptedByDeath = true;
 		}
 		// 非终局：先标记该席来源离世以生成与 L09 同提交序号的死亡专属快照，再派发 L09 监听窗（仅死亡专属来源豁免存活过滤，普通第三方仍须存活）。
 		Registry.MarkOwnerDead(Ctx->DyingSeat, NextCommitSeq);
@@ -521,7 +521,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx = DeathPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Death.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -537,7 +537,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 			TEXT("BeforeDeathClear"), FrameParentId, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		Ctx = DeathPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Death.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -586,7 +586,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepDeathFrame(int32 FrameIdx)
 					{
 						return EHKStepOutcome::PushedChild;
 					}
-					Ctx = DeathPool.Find(PoolIdx, PoolGen);
+					Ctx = Pools.Death.Find(PoolIdx, PoolGen);
 					if (!Ctx) return EHKStepOutcome::Faulted;
 				}
 			}

@@ -111,7 +111,7 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 	bool& bOutPushedChild)
 {
 	bOutPushedChild = false;
-	FDamageContext* Ctx = DamagePool.Find(PoolIdx, PoolGen);
+	FDamageContext* Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 	if (!Ctx || Ctx->bPostDamageProbEvaluated)
 	{
 		return true;
@@ -130,6 +130,44 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 			const bool bTargetValid = (Tgt == INDEX_NONE) || IsSeatAlive(Tgt);
 			FString FinErr;
 			ProbRuntime.FinalizeDeferredEffect(Keys[i], bTargetValid, FinErr);
+		}
+	}
+
+	auto FinalizeNow = [&](const FHKProbJudgmentRecord& R, bool bApplied)
+	{
+		if (R.bNatural && R.bSuccess && !R.bEffectFinalized)
+		{
+			FString FinErr;
+			ProbRuntime.FinalizeDeferredEffect(R.JudgmentKey, bApplied, FinErr);
+		}
+	};
+
+	// 杀之贪 D04 等待或后窗恢复：须依据真实实得张数结清 P04，不能只验发动席存活。
+	if (Ctx->PendingDraw.bActive)
+	{
+		FString DrawErr;
+		if (!ContinueSuspendableDraw(Ctx->PendingDraw, false, DrawErr))
+		{
+			return false;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return false;
+		if (Outcome != EHKBattleOutcome::InProgress) return true;
+		if (HasPushedChildAbove(FrameIdx, DamageEventId)) { bOutPushedChild = true; return true; }
+		Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
+		if (!Ctx) return false;
+	}
+	if (Ctx->PendingDraw.bHasReceipt)
+	{
+		const bool bDrawnAny = (Ctx->PendingDraw.Receipt.Outcome == EHKDrawRequestPhase::Completed
+			&& Ctx->PendingDraw.Receipt.DrawnEntityIds.Num() > 0);
+		const FHKProbJudgmentRecord GreedRec = Ctx->PendingDrawGreedRecord;
+		const bool bGreedValid = Ctx->bPendingDrawGreedValid;
+		Ctx->bPendingDrawGreedValid = false;
+		Ctx->PendingDrawGreedRecord = FHKProbJudgmentRecord();
+		Ctx->PendingDraw.Reset();
+		if (bGreedValid)
+		{
+			FinalizeNow(GreedRec, bDrawnAny);
 		}
 	}
 
@@ -159,15 +197,6 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 		return P;
 	};
 
-	auto FinalizeNow = [&](const FHKProbJudgmentRecord& R, bool bApplied)
-	{
-		if (R.bNatural && R.bSuccess && !R.bEffectFinalized)
-		{
-			FString FinErr;
-			ProbRuntime.FinalizeDeferredEffect(R.JudgmentKey, bApplied, FinErr);
-		}
-	};
-
 	auto QueueOrFinalizeMove = [&](const FHKProbJudgmentRecord& R, int32 TargetSeat, bool bOk, bool bPushed, int32 LocalPoolIdx, uint32 LocalPoolGen)
 	{
 		if (!R.bNatural || !R.bSuccess || R.bEffectFinalized)
@@ -176,7 +205,7 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 		}
 		if (bPushed)
 		{
-			if (FDamageContext* Ref = DamagePool.Find(LocalPoolIdx, LocalPoolGen))
+			if (FDamageContext* Ref = Pools.Damage.Find(LocalPoolIdx, LocalPoolGen))
 			{
 				Ref->PendingDeferredProbKeys.Add(R.JudgmentKey);
 				Ref->PendingDeferredProbTargets.Add(TargetSeat);
@@ -293,16 +322,40 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 			{
 				if (SrcSeat == INDEX_NONE || !IsSeatAlive(SrcSeat)) { FinalizeNow(Item.Record, false); continue; }
 				FHKDrawWriteInput DIn;
-				DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = DamageEventId; DIn.EventId = NextEventId++;
-				DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
+				DIn.ParentEventId = DamageEventId;
 				DIn.ActorSeat = SrcSeat; DIn.BeneficiarySeat = SrcSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
 				DIn.RequestedCount = 1; DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = Item.SkillId;
-				FHKCardMoveWriteResult Res; FString DrawErr;
-				const bool bDrawOk = CommitDrawCards(MoveTemp(DIn), true, Res, DrawErr) && Res.DrawnEntityIds.Num() > 0;
-				const bool bPushed = HasPushedChildAbove(FrameIdx, DamageEventId);
+				Ctx->PendingDrawGreedRecord = Item.Record;
+				Ctx->bPendingDrawGreedValid = true;
+				FString DrawErr;
+				const bool bOk = BeginSuspendableDraw(Ctx->PendingDraw, MoveTemp(DIn), true, DamageEventId, EHKFlowFrameKind::DamageApply, PoolIdx, PoolGen, DrawErr, false);
+				if (!bOk)
+				{
+					if (Outcome == EHKBattleOutcome::InProgress)
+					{
+						if (FDamageContext* FailCtx = Pools.Damage.Find(PoolIdx, PoolGen))
+						{
+							FailCtx->bPendingDrawGreedValid = false;
+							FailCtx->PendingDrawGreedRecord = FHKProbJudgmentRecord();
+							FailCtx->PendingDraw.Reset();
+						}
+						FinalizeNow(Item.Record, false);
+					}
+					return Outcome != EHKBattleOutcome::Faulted;
+				}
 				if (Outcome == EHKBattleOutcome::Faulted) return false;
-				QueueOrFinalizeMove(Item.Record, SrcSeat, bDrawOk, bPushed, PoolIdx, PoolGen);
-				if (bPushed || Outcome != EHKBattleOutcome::InProgress) { bOutPushedChild = bPushed; return true; }
+				if (Outcome != EHKBattleOutcome::InProgress) { bOutPushedChild = false; return true; }
+				if (HasPushedChildAbove(FrameIdx, DamageEventId)) { bOutPushedChild = true; return true; }
+				Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
+				if (!Ctx) return false;
+				if (Ctx->PendingDraw.bActive) { bOutPushedChild = true; return true; }
+				const bool bDrawnAny = (Ctx->PendingDraw.bHasReceipt
+					&& Ctx->PendingDraw.Receipt.Outcome == EHKDrawRequestPhase::Completed
+					&& Ctx->PendingDraw.Receipt.DrawnEntityIds.Num() > 0);
+				Ctx->bPendingDrawGreedValid = false;
+				Ctx->PendingDrawGreedRecord = FHKProbJudgmentRecord();
+				Ctx->PendingDraw.Reset();
+				FinalizeNow(Item.Record, bDrawnAny);
 			}
 			else if (Item.HookKind == EHKProbHookKind::Leech)
 			{
@@ -348,7 +401,7 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 				if (!IsSeatAlive(DefSeat) || SrcSeat == INDEX_NONE || !IsSeatAlive(SrcSeat)) { FinalizeNow(Item.Record, false); continue; }
 				if (Item.Record.bNatural && !Item.Record.bEffectFinalized)
 				{
-					if (FDamageContext* Ref = DamagePool.Find(PoolIdx, PoolGen))
+					if (FDamageContext* Ref = Pools.Damage.Find(PoolIdx, PoolGen))
 					{
 						Ref->PendingDeferredProbKeys.Add(Item.Record.JudgmentKey);
 						Ref->PendingDeferredProbTargets.Add(INDEX_NONE);
@@ -363,7 +416,7 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 					bOutPushedChild = true;
 					return true;
 				}
-				if (FDamageContext* Ref = DamagePool.Find(PoolIdx, PoolGen))
+				if (FDamageContext* Ref = Pools.Damage.Find(PoolIdx, PoolGen))
 				{
 					Ref->PendingDeferredProbKeys.Reset();
 					Ref->PendingDeferredProbTargets.Reset();
@@ -380,7 +433,7 @@ bool FHKBattleFlowKernel::EvaluateCombatPostDamageProb(
 					return Outcome != EHKBattleOutcome::Faulted;
 				}
 			}
-			Ctx = DamagePool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Damage.Find(PoolIdx, PoolGen);
 		}
 		if (!Ctx) return true;
 		AdvanceStage();
@@ -444,14 +497,17 @@ bool FHKBattleFlowKernel::ExecuteNextAppendedSubEffectInBattle(
 	int32 TargetSeat,
 	uint64 ParentEventId,
 	bool& bOutPushedChild,
-	FString& OutStopReason)
+	FString& OutStopReason,
+	EHKFlowFrameKind OwnerKind,
+	int32 OwnerPoolIdx,
+	uint32 OwnerPoolGen)
 {
 	bOutPushedChild = false;
 	OutStopReason.Reset();
 	if (InOutCursor == 0)
 	{
-		LastAppendedEffectsExecuted.Reset();
-		LastAppendedEffectsStopReason.Reset();
+		LastSummary.LastAppendedEffectsExecuted.Reset();
+		LastSummary.LastAppendedEffectsStopReason.Reset();
 	}
 
 	while (InOutCursor < Snap.OrderedAppendedEffectIds.Num())
@@ -459,14 +515,14 @@ bool FHKBattleFlowKernel::ExecuteNextAppendedSubEffectInBattle(
 		if (TargetSeat != INDEX_NONE && !IsSeatAlive(TargetSeat))
 		{
 			OutStopReason = TEXT("目标已阵亡，中止剩余追加子效果");
-			LastAppendedEffectsStopReason = OutStopReason;
+			LastSummary.LastAppendedEffectsStopReason = OutStopReason;
 			InOutCursor = Snap.OrderedAppendedEffectIds.Num();
 			return false;
 		}
 		if (!IsSeatAlive(ActorSeat))
 		{
 			OutStopReason = TEXT("发动者已阵亡，中止剩余追加子效果");
-			LastAppendedEffectsStopReason = OutStopReason;
+			LastSummary.LastAppendedEffectsStopReason = OutStopReason;
 			InOutCursor = Snap.OrderedAppendedEffectIds.Num();
 			return false;
 		}
@@ -474,37 +530,47 @@ bool FHKBattleFlowKernel::ExecuteNextAppendedSubEffectInBattle(
 		if (Budget.UsedCount + Budget.ReservedCount + 1 > Budget.MaxBudget)
 		{
 			OutStopReason = TEXT("事件预算耗尽，中止剩余追加子效果");
-			LastAppendedEffectsStopReason = OutStopReason;
+			LastSummary.LastAppendedEffectsStopReason = OutStopReason;
 			InOutCursor = Snap.OrderedAppendedEffectIds.Num();
 			return false;
 		}
 		if (!TryReserveAndConsumeBudget(1, TEXT("AppendedSubEffect"), BudgetErr))
 		{
 			OutStopReason = TEXT("事件预算耗尽，中止剩余追加子效果");
-			LastAppendedEffectsStopReason = OutStopReason;
+			LastSummary.LastAppendedEffectsStopReason = OutStopReason;
 			InOutCursor = Snap.OrderedAppendedEffectIds.Num();
 			return false;
 		}
 
 		const FString EffectId = Snap.OrderedAppendedEffectIds[InOutCursor++];
-		LastAppendedEffectsExecuted.Add(EffectId);
+		LastSummary.LastAppendedEffectsExecuted.Add(EffectId);
 		ExecutionLog.Add(FString::Printf(TEXT("AppendedSubEffect:%s:Actor=%d:Target=%d"), *EffectId, ActorSeat, TargetSeat));
 
 		if (EffectId == TEXT("APPEND_DRAW_1") || EffectId == TEXT("APPEND_DRAW"))
 		{
+			FHKPendingDrawRequest* DrawSlot = &RootCont.PendingDraw;
+			if (OwnerKind == EHKFlowFrameKind::StrikeAttack)
+			{
+				FStrikeContext* SCtx = Pools.Strike.Find(OwnerPoolIdx, OwnerPoolGen);
+				if (!SCtx)
+				{
+					SealFault(EHKFaultCode::InvalidFrameState, TEXT("AppendedDraw"), TEXT("追加摸牌时攻击帧池槽已失效"));
+					return false;
+				}
+				DrawSlot = &SCtx->PendingDraw;
+			}
 			FHKDrawWriteInput DIn;
-			DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = ParentEventId; DIn.EventId = NextEventId++;
-			DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
+			DIn.ParentEventId = ParentEventId;
 			DIn.ActorSeat = ActorSeat; DIn.BeneficiarySeat = ActorSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
 			DIn.RequestedCount = 1; DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = EffectId;
-			FHKCardMoveWriteResult Res; FString Err;
+			FString Err;
 			const int32 DepthBefore = FrameStack.Num();
-			if (!CommitDrawCards(MoveTemp(DIn), true, Res, Err) || Outcome == EHKBattleOutcome::Faulted)
+			if (!BeginSuspendableDraw(*DrawSlot, MoveTemp(DIn), true, ParentEventId, OwnerKind, OwnerPoolIdx, OwnerPoolGen, Err, false) || Outcome == EHKBattleOutcome::Faulted)
 			{
 				if (Outcome == EHKBattleOutcome::Faulted)
 				{
 					OutStopReason = Diagnostic.Reason;
-					LastAppendedEffectsStopReason = OutStopReason;
+					LastSummary.LastAppendedEffectsStopReason = OutStopReason;
 					InOutCursor = Snap.OrderedAppendedEffectIds.Num();
 				}
 				return false;
@@ -513,6 +579,21 @@ bool FHKBattleFlowKernel::ExecuteNextAppendedSubEffectInBattle(
 			{
 				bOutPushedChild = true;
 				return true;
+			}
+			FHKPendingDrawRequest* LiveSlot = &RootCont.PendingDraw;
+			if (OwnerKind == EHKFlowFrameKind::StrikeAttack)
+			{
+				FStrikeContext* SCtx = Pools.Strike.Find(OwnerPoolIdx, OwnerPoolGen);
+				LiveSlot = SCtx ? &SCtx->PendingDraw : nullptr;
+			}
+			if (LiveSlot && LiveSlot->bActive)
+			{
+				bOutPushedChild = true;
+				return true;
+			}
+			if (LiveSlot && LiveSlot->bHasReceipt)
+			{
+				LiveSlot->Reset();
 			}
 		}
 		else if (EffectId == TEXT("APPEND_DAMAGE_1") || EffectId == TEXT("APPEND_DAMAGE"))
@@ -541,7 +622,7 @@ bool FHKBattleFlowKernel::ExecuteNextAppendedSubEffectInBattle(
 				if (TotalTargetCards > 0)
 				{
 					int32 SDIdx = INDEX_NONE; uint32 SDGen = 0U;
-					FSeqDiscardContext& SD = SeqDiscardPool.Acquire(SDIdx, SDGen);
+					FSeqDiscardContext& SD = Pools.SeqDiscard.Acquire(SDIdx, SDGen);
 					SD.ActorSeat = ActorSeat; SD.TargetSeat = TargetSeat; SD.MaxCount = 1; SD.bStealToActor = false;
 					uint64 SDEv = 0ULL; FString Err;
 					if (PushFrame(EHKFlowFrameKind::SequentialDiscard, ParentEventId, SDIdx, SDGen, true, SDEv, Err))
@@ -567,5 +648,65 @@ bool FHKBattleFlowKernel::ExecuteNextAppendedSubEffectInBattle(
 			}
 		}
 	}
+	return true;
+}
+
+bool FHKBattleFlowKernel::HandleStrikeAppendedSubEffectStep(
+	int32 FrameIdx,
+	int32 PoolIdx,
+	uint32 PoolGen,
+	uint64 FrameEventId,
+	bool bStartOrContinue,
+	bool& bOutPushedChild,
+	bool& bOutFinishedTarget)
+{
+	bOutPushedChild = false;
+	bOutFinishedTarget = false;
+	FStrikeContext* Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
+	if (!Ctx)
+	{
+		SealFault(EHKFaultCode::InvalidFrameState, TEXT("HandleStrikeAppendedSubEffectStep"), TEXT("攻击帧池槽已失效"));
+		return false;
+	}
+	if (Ctx->PendingDraw.bActive)
+	{
+		FString DrawErr;
+		if (!ContinueSuspendableDraw(Ctx->PendingDraw, false, DrawErr))
+		{
+			return false;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return false;
+		if (Outcome != EHKBattleOutcome::InProgress) return true;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId))
+		{
+			bOutPushedChild = true;
+			return true;
+		}
+		Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
+		if (!Ctx) return false;
+	}
+	if (Ctx->PendingDraw.bHasReceipt)
+	{
+		Ctx->PendingDraw.Reset();
+	}
+	const int32 TotalCount = Ctx->ConfirmedSealSnapshot.OrderedAppendedEffectIds.Num();
+	if ((bStartOrContinue && TotalCount > 0) || Ctx->AppendedEffectCursor < TotalCount)
+	{
+		const FHKSealEffectiveSnapshot SnapCopy = Ctx->ConfirmedSealSnapshot;
+		const int32 AttSeatVal = Ctx->Input.AttackerSeat;
+		const int32 TgtSeatVal = Ctx->Targets[Ctx->CurrentTargetIdx].CurrentTargetSeat;
+		FString StopReason;
+		ExecuteNextAppendedSubEffectInBattle(SnapCopy, Ctx->AppendedEffectCursor, AttSeatVal, TgtSeatVal, FrameEventId, bOutPushedChild, StopReason, EHKFlowFrameKind::StrikeAttack, PoolIdx, PoolGen);
+		if (Outcome == EHKBattleOutcome::Faulted) return false;
+		if (Outcome != EHKBattleOutcome::InProgress) return true;
+		if (bOutPushedChild || HasPushedChildAbove(FrameIdx, FrameEventId))
+		{
+			bOutPushedChild = true;
+			return true;
+		}
+		Ctx = Pools.Strike.Find(PoolIdx, PoolGen);
+		if (!Ctx) return false;
+	}
+	bOutFinishedTarget = true;
 	return true;
 }

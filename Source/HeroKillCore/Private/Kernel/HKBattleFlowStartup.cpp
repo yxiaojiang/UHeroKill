@@ -330,6 +330,8 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	if (!CollectEquipmentDefinitions(Config, LocalEquipmentRules, LocalEquipmentListeners, OutError)) return false;
 
 	// 所有校验均通过后再一次性提交至内核成员，保证失败零副作用。
+	// 新局初始化与故障中断区分：复用 ClearAllPendingContinuations 清空全部跨挂起续点，并保留作用域守卫保护的恢复位。
+	ClearAllPendingContinuations();
 	bStarted = true;
 	BattleId = Config.BattleId;
 	BattleSeed = Config.BattleSeed;
@@ -346,19 +348,13 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	StrikeIntent.Reset();
 	ActiveSkillIntent.Reset();
 #if WITH_DEV_AUTOMATION_TESTS
+	bTestFailAfterDecisionCommit = false;
 	bTestFailBeforeDelayedDraw = false;
 #endif
 	LastVirtualCard.Reset();
-	LastSettledGroupCard.Reset();
+	LastSummary.Reset();
 	StrikesUsedThisTurn = 0;
-	bCurrentTurnInterruptedByDeath = false;
-	bInTurnLifecycleRoot = false;
 	bAnyProgressThisRound = false;
-	bPendingDrawReplaced = false;
-	PendingDrawModifierDelta = 0;
-	TurnResumeStep = EFlowTurnResumeStep::None;
-	PendingPhaseTarget = EHeroKillTurnPhase::Start;
-	PendingRoundStartSeat = INDEX_NONE;
 	ActiveTurnStatuses.Reset();
 	ScheduledSkipPhases.Reset();
 	ScheduledSkipFullTurns.Reset();
@@ -373,19 +369,10 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	NextFactId = LocalNextFactId;
 	NextBatchId = 2ULL;
 	NextCommitSeq = LocalCommitSeq;
-	NextRequestSeq = 1ULL;
-	NextPrivateRequestSeq = 1000001ULL;
 	NextDamageId = 1ULL;
 	NextTargetItemId = 1ULL;
-	NextOpaqueToken = 9001ULL;
-	NextPrivateOpaqueToken = 10000001ULL;
 	CurrentRootEventId = 0ULL;
-	LastAttackEventId = 0ULL;
-	LastJudgmentOutcome = EHKJudgmentOutcome::Unmatched;
-	LastPindianWinnerSeat = INDEX_NONE;
-	LastRevealedPindianCardIds.Reset();
-	LastRevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
-	bLastNullifyNegated = false;
+	RequestState.ResetForNewBattle();
 
 	Zones = MoveTemp(LocalZones);
 	Rng = MoveTemp(LocalRng);
@@ -395,21 +382,6 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	CardEffectParamsByCardId = ResolveCardParameters(Config);
 	ActiveSkillsByKey = MoveTemp(LocalActiveSkills);
 	ActiveSkillSourceIdsByKey = MoveTemp(LocalActiveSkillSourceIds);
-	bPendingActiveSkillDraw = false;
-	PendingActiveSkillActor = INDEX_NONE;
-	PendingActiveSkillTarget = INDEX_NONE;
-	PendingActiveSkillDrawCount = 0;
-	PendingActiveSkillId.Reset();
-	PeachResumeStep = EFlowPeachResumeStep::None;
-	PendingPeachActorSeat = INDEX_NONE;
-	PendingPeachHealAmount = 0;
-	PendingPeachUseEventId = 0ULL;
-	PendingPeachReasonTag.Reset();
-	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::None;
-	PendingJudgmentDrawActorSeat = INDEX_NONE;
-	PendingJudgmentDrawCount = 0;
-	PendingJudgmentDrawUseEventId = 0ULL;
-	PendingJudgmentDrawReasonTag.Reset();
 	SeatProfiles = Config.SeatProfiles;
 	ListenersBySourceId = MoveTemp(LocalListeners);
 	EquipListenersByCardId = MoveTemp(LocalEquipmentListeners);
@@ -421,35 +393,17 @@ bool FHKBattleFlowKernel::TryStart(const FHKBattleFlowStartConfig& Config, FStri
 	NextLoadoutRollForce = EHeroKillPermyriadForce::None;
 	PendingOnSuccessQuotaReservations.Reset();
 	RegisteredProbSources = MoveTemp(LocalProbSources);
-	LastAppendedEffectsExecuted.Reset();
-	LastAppendedEffectsStopReason.Reset();
-	PendingActiveSkillSnap = FHKSealEffectiveSnapshot();
-	PendingActiveSkillAppendedCursor = 0;
 	SpecialDependencies = Config.SpecialDependencies;
 	SpecialDepOrderBySkillId = MoveTemp(LocalDepOrders);
 	EquipEntityToSourceId.Reset();
 	DelayedBindings.Reset();
 	SpecialDeathTransferTargetBySeat.Reset();
 	GlobalOpportunityStates.Reset();
-	ActiveHarvestPool.Reset();
 
 	FrameStack.Reset();
-	StrikePool.Reset();
-	DamagePool.Reset();
-	DyingPool.Reset();
-	DeathPool.Reset();
-	JudgmentPool.Reset();
-	DelayedPool.Reset();
-	TrickPool.Reset();
-	NullifyPool.Reset();
-	SeqDiscardPool.Reset();
-	WindowPool.Reset();
-	SpecialInterPool.Reset();
+	Pools.ResetAll();
 
-	OpenRequest.Reset();
-	OpenFlowRequestKind = EHKFlowRequestKind::None;
 	LastCompletedRootEventId = 0ULL;
-	LastClosedRequestSeq = 0ULL;
 	Budget = FHKBudgetState();
 	Budget.MaxBudget = FMath::Max(1, Config.MaxRootBudget);
 	Diagnostic = FHKFlowDiagnostic();

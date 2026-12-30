@@ -69,7 +69,7 @@ bool FHKBattleFlowKernel::BeginJudgmentInternal(const FHKJudgmentInput& Input, b
 
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FJudgmentContext& Ctx = JudgmentPool.Acquire(PoolIdx, PoolGen);
+	FJudgmentContext& Ctx = Pools.Judgment.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	uint64 JudgeEv = 0ULL;
 	if (!PushFrame(EHKFlowFrameKind::JudgmentFourStep, ParentEv, PoolIdx, PoolGen, true, JudgeEv, OutError, false, bIsNewRoot))
@@ -166,11 +166,11 @@ bool FHKBattleFlowKernel::TryPlayJudgmentDrawCard(int32 ActorSeat, int32 EntityC
 		return false;
 	}
 	// B74：通过同根续点驱动支付子树、四步判定与摸牌子树，恢复结清后统一完成用牌实体唯一去向回收。
-	JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::AfterPayment;
-	PendingJudgmentDrawActorSeat = ActorSeat;
-	PendingJudgmentDrawCount = DrawCnt;
-	PendingJudgmentDrawUseEventId = UseEvId;
-	PendingJudgmentDrawReasonTag = ReasonTag;
+	RootCont.JudgmentDrawResumeStep = EFlowJudgmentDrawResumeStep::AfterPayment;
+	RootCont.PendingJudgmentDrawActorSeat = ActorSeat;
+	RootCont.PendingJudgmentDrawCount = DrawCnt;
+	RootCont.PendingJudgmentDrawUseEventId = UseEvId;
+	RootCont.PendingJudgmentDrawReasonTag = ReasonTag;
 	OutRootEventId = CurrentRootEventId;
 	const EHKStepOutcome Adv = Advance();
 	if (Adv == EHKStepOutcome::Faulted)
@@ -188,7 +188,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FJudgmentContext* Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+	FJudgmentContext* Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 	if (!Ctx)
 	{
 		SealFault(EHKFaultCode::InvalidFrameState, TEXT("StepJudgmentFrame"), TEXT("判定帧池槽已失效或世代不匹配"));
@@ -205,6 +205,23 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		{
 			Ctx->bWaitingDiscardSubtree = false;
 		}
+	}
+	if (Ctx->PendingDraw.bActive)
+	{
+		FString DrawErr;
+		if (!ContinueSuspendableDraw(Ctx->PendingDraw, false, DrawErr))
+		{
+			return EHKStepOutcome::Faulted;
+		}
+		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
+		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+	}
+	if (Ctx->PendingDraw.bHasReceipt)
+	{
+		Ctx->PendingDraw.Reset();
 	}
 	// 翻牌移牌子树结清后，顺次派发 J04 翻牌监听窗（绝不与移牌子窗重叠压栈）。
 	if (Ctx->bPendingJ04AfterFlip)
@@ -240,7 +257,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -277,7 +294,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -381,7 +398,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			{
 				return EHKStepOutcome::PushedChild;
 			}
-			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 		if (Zones.GetDrawPile().Num() == 0)
@@ -483,7 +500,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		{
 			return EHKStepOutcome::PushedChild;
 		}
-		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 		Ctx->bPendingJ04AfterFlip = false;
 		Ctx->bHasReservedJ04 = false;
@@ -499,7 +516,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 	}
@@ -574,7 +591,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 					Ctx->WaitingResponderSeat = Cand.Seat;
 					Ctx->WaitingModifyCandidate = Cand;
 					FHKRequestOption InfoOpt;
-					InfoOpt.OpaqueToken = NextOpaqueToken++;
+					InfoOpt.OpaqueToken = RequestState.NextOpaqueToken++;
 					InfoOpt.bPublicCard = true;
 					InfoOpt.PublicEntityCardId = Ctx->FlippedEntityCardId;
 					InfoOpt.PublicLabel = Cand.SourceInstanceId != 0ULL
@@ -642,7 +659,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 		if (!Ctx) return EHKStepOutcome::Faulted;
 	}
 
@@ -674,7 +691,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 				if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 				if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 				if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-				Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+				Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 				if (!Ctx) return EHKStepOutcome::Faulted;
 			}
 		}
@@ -689,7 +706,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
-			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 	}
@@ -697,18 +714,21 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 	{
 		FrameStack[FrameIdx].Step = 7U;
 		FHKDrawWriteInput DIn;
-		DIn.BattleId = BattleId; DIn.RootEventId = CurrentRootEventId; DIn.ParentEventId = FrameEventId; DIn.EventId = NextEventId++;
-		DIn.BusinessBatchId = NextBatchId++; DIn.CommitSeq = NextCommitSeq++;
+		DIn.ParentEventId = FrameEventId;
 		DIn.ActorSeat = Ctx->Input.JudgeSeat; DIn.BeneficiarySeat = Ctx->Input.JudgeSeat; DIn.TurnOwnerSeat = TurnOwnerSeat;
 		DIn.RequestedCount = Ctx->Input.DrawOnMatchCount; DIn.Reason = EHKCardMoveReason::ExtraDraw; DIn.ReasonTag = Ctx->Input.ReasonTag;
-		FHKCardMoveWriteResult DRes; FString DErr;
-		if (!CommitDrawCards(MoveTemp(DIn), true, DRes, DErr))
+		FString DErr;
+		if (!BeginSuspendableDraw(Ctx->PendingDraw, MoveTemp(DIn), true, FrameEventId, EHKFlowFrameKind::JudgmentFourStep, PoolIdx, PoolGen, DErr, false))
 		{
 			return EHKStepOutcome::Faulted;
 		}
 		if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
 		if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 		if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
+		if (!Ctx) return EHKStepOutcome::Faulted;
+		if (Ctx->PendingDraw.bActive) return EHKStepOutcome::PushedChild;
+		if (Ctx->PendingDraw.bHasReceipt) Ctx->PendingDraw.Reset();
 	}
 	if (!Ctx->FinalOutcome.IsSet())
 	{
@@ -716,7 +736,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 		return EHKStepOutcome::Faulted;
 	}
 	// 子窗共用回执字段，只有本帧退出时才能交付最终结果。
-	LastJudgmentOutcome = Ctx->FinalOutcome.GetValue();
-	FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(LastJudgmentOutcome);
+	LastSummary.LastJudgmentOutcome = Ctx->FinalOutcome.GetValue();
+	FrameStack[FrameIdx].ChildNumericValue = static_cast<int32>(LastSummary.LastJudgmentOutcome);
 	return EHKStepOutcome::Completed;
 }

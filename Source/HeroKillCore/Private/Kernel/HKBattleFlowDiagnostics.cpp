@@ -60,6 +60,12 @@ EHeroKillCardSuit FHKBattleFlowKernel::QueryEffectiveSuit(int32 HolderSeat, cons
 	return ResolveEffectiveSuitForSeat(Card.Suit, HolderSeat);
 }
 
+bool FHKBattleFlowKernel::IsPhaseScheduledToSkip(int32 Seat, EHeroKillTurnPhase Phase) const
+{
+	const TMap<EHeroKillTurnPhase, TArray<FString>>* SeatMap = ScheduledSkipPhases.Find(Seat);
+	return SeatMap != nullptr && SeatMap->Contains(Phase);
+}
+
 void FHKBattleFlowKernel::ResetDiagnosticAndCommand(const FString& CommandStr, const TArray<FString>& Inputs)
 {
 	StrikeIntent.Reset();
@@ -82,37 +88,10 @@ void FHKBattleFlowKernel::AppendDiagnosticInput(const FString& StepInput)
 	Diagnostic.InputSequence.Add(StepInput);
 }
 
-int32 FHKBattleFlowKernel::GetActiveContextSlotCount() const
-{
-	return StrikePool.GetActiveCount() + DamagePool.GetActiveCount() + DyingPool.GetActiveCount()
-		+ DeathPool.GetActiveCount() + JudgmentPool.GetActiveCount() + DelayedPool.GetActiveCount()
-		+ TrickPool.GetActiveCount() + NullifyPool.GetActiveCount() + SeqDiscardPool.GetActiveCount()
-		+ WindowPool.GetActiveCount() + SpecialInterPool.GetActiveCount();
-}
-
-int32 FHKBattleFlowKernel::GetPoolSlotCapacityTotal() const
-{
-	return StrikePool.GetSlotCapacity() + DamagePool.GetSlotCapacity() + DyingPool.GetSlotCapacity()
-		+ DeathPool.GetSlotCapacity() + JudgmentPool.GetSlotCapacity() + DelayedPool.GetSlotCapacity()
-		+ TrickPool.GetSlotCapacity() + NullifyPool.GetSlotCapacity() + SeqDiscardPool.GetSlotCapacity()
-		+ WindowPool.GetSlotCapacity() + SpecialInterPool.GetSlotCapacity();
-}
-
-int32 FHKBattleFlowKernel::GetPeakActiveContextSlotCount() const
-{
-	return StrikePool.GetPeakActiveCount() + DamagePool.GetPeakActiveCount() + DyingPool.GetPeakActiveCount()
-		+ DeathPool.GetPeakActiveCount() + JudgmentPool.GetPeakActiveCount() + DelayedPool.GetPeakActiveCount()
-		+ TrickPool.GetPeakActiveCount() + NullifyPool.GetPeakActiveCount() + SeqDiscardPool.GetPeakActiveCount()
-		+ WindowPool.GetPeakActiveCount() + SpecialInterPool.GetPeakActiveCount();
-}
-
-SIZE_T FHKBattleFlowKernel::GetPoolAllocatedBytes() const
-{
-	return StrikePool.GetAllocatedBytes() + DamagePool.GetAllocatedBytes() + DyingPool.GetAllocatedBytes()
-		+ DeathPool.GetAllocatedBytes() + JudgmentPool.GetAllocatedBytes() + DelayedPool.GetAllocatedBytes()
-		+ TrickPool.GetAllocatedBytes() + NullifyPool.GetAllocatedBytes() + SeqDiscardPool.GetAllocatedBytes()
-		+ WindowPool.GetAllocatedBytes() + SpecialInterPool.GetAllocatedBytes();
-}
+int32 FHKBattleFlowKernel::GetActiveContextSlotCount() const { return Pools.GetActiveSlotCount(); }
+int32 FHKBattleFlowKernel::GetPoolSlotCapacityTotal() const { return Pools.GetCapacityTotal(); }
+int32 FHKBattleFlowKernel::GetPeakActiveContextSlotCount() const { return Pools.GetPeakActiveCount(); }
+SIZE_T FHKBattleFlowKernel::GetPoolAllocatedBytes() const { return Pools.GetAllocatedBytes(); }
 
 uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 {
@@ -125,7 +104,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 	Mix(static_cast<uint64>(FrameStack.Num()));
 	Mix(NextEventId);
 	Mix(NextFactId);
-	Mix(NextRequestSeq);
+	Mix(RequestState.NextRequestSeq);
 	Mix(static_cast<uint64>(PublishedFacts.Num()));
 	Mix(static_cast<uint64>(ExecutionLog.Num()));
 	if (FrameStack.IsEmpty())
@@ -141,7 +120,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 	switch (Top.Kind)
 	{
 	case EHKFlowFrameKind::StrikeAttack:
-		if (const FStrikeContext* C = StrikePool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FStrikeContext* C = Pools.Strike.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CurrentTargetIdx)); Mix(static_cast<uint64>(C->A02Cursor));
 			Mix((C->bA02Dispatched ? 1ULL : 0ULL) | (C->bWaitingDecision ? 16ULL : 0ULL) | (C->bWaitingArmorJudge ? 32ULL : 0ULL));
@@ -155,7 +134,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::DamageApply:
-		if (const FDamageContext* C = DamagePool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FDamageContext* C = Pools.Damage.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CurrentTargetSeat + 2));
 			Mix(static_cast<uint64>(C->PostDamageProbStage));
@@ -169,7 +148,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::DyingRescue:
-		if (const FDyingContext* C = DyingPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FDyingContext* C = Pools.Dying.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->RescueRound)); Mix(static_cast<uint64>(C->CursorOffset));
 			Mix(C->LastAskedOffset);
@@ -180,7 +159,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::JudgmentFourStep:
-		if (const FJudgmentContext* C = JudgmentPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FJudgmentContext* C = Pools.Judgment.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CancelCursorOffset)); Mix(static_cast<uint64>(C->ModifyCursorOffset));
 			Mix(static_cast<uint64>(C->FlippedEntityCardId + 2));
@@ -188,7 +167,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::DelayedSettle:
-		if (const FDelayedSettleContext* C = DelayedPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FDelayedSettleContext* C = Pools.Delayed.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->ProcessedEntityIds.Num())); Mix(static_cast<uint64>(C->CurrentBinding.EntityCardId + 2));
 			Mix(C->ItemEventId);
@@ -196,7 +175,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::TrickResolve:
-		if (const FTrickContext* C = TrickPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FTrickContext* C = Pools.Trick.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CurrentTargetIdx)); Mix(static_cast<uint64>(C->DuelTurnSeat + 2));
 			Mix(static_cast<uint64>(C->DuelProvidedSlash));
@@ -206,19 +185,19 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::NullifyChain:
-		if (const FNullifyContext* C = NullifyPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FNullifyContext* C = Pools.Nullify.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->LayerCount)); Mix(static_cast<uint64>(C->CursorOffset));
 		}
 		break;
 	case EHKFlowFrameKind::SequentialDiscard:
-		if (const FSeqDiscardContext* C = SeqDiscardPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FSeqDiscardContext* C = Pools.SeqDiscard.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->CompletedCount));
 		}
 		break;
 	case EHKFlowFrameKind::PostEventWindow:
-		if (const FWindowContext* C = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FWindowContext* C = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix(static_cast<uint64>(C->ProjIdx));
 			Mix((C->bSchedulerInit ? 1ULL : 0ULL) | (C->bPendingExecuteAfterCost ? 2ULL : 0ULL) | (C->bPendingActiveLoadout ? 4ULL : 0ULL));
@@ -226,7 +205,7 @@ uint64 FHKBattleFlowKernel::ComputeTopFrameProgressFingerprint() const
 		}
 		break;
 	case EHKFlowFrameKind::SpecialInteraction:
-		if (const FSpecialInterContext* C = SpecialInterPool.Find(Top.PoolIndex, Top.PoolGeneration))
+		if (const FSpecialInterContext* C = Pools.SpecialInter.Find(Top.PoolIndex, Top.PoolGeneration))
 		{
 			Mix((C->bActorSubmitted ? 1ULL : 0ULL)
 				| (C->bTargetSubmitted ? 2ULL : 0ULL)
@@ -249,22 +228,22 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	FHKObserverView View;
 	View.ViewerSeat = ViewerSeat;
 	View.Outcome = Outcome;
-	View.bHasOpenRequest = OpenRequest.bOpen;
+	View.bHasOpenRequest = RequestState.OpenRequest.bOpen;
 
 	// B4 零泄密保护：涉及暗手牌持有的响应窗（无懈/借刀出杀/暗拼点/攻心/舍身），对非应答旁观者脱敏隐藏应答席、种类与序号。
-	const bool bIsSecretHandWindow = OpenRequest.bOpen && (
-		OpenFlowRequestKind == EHKFlowRequestKind::NullifyRespond
-		|| OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield
-		|| OpenFlowRequestKind == EHKFlowRequestKind::PindianSubmitCard
-		|| OpenFlowRequestKind == EHKFlowRequestKind::GongxinGuessSuit
-		|| OpenFlowRequestKind == EHKFlowRequestKind::DirectAssignSelect);
-	const bool bCanSeeRequestIdentity = !bIsSecretHandWindow || (OpenRequest.ResponderSeat == ViewerSeat);
+	const bool bIsSecretHandWindow = RequestState.OpenRequest.bOpen && (
+		RequestState.OpenFlowRequestKind == EHKFlowRequestKind::NullifyRespond
+		|| RequestState.OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield
+		|| RequestState.OpenFlowRequestKind == EHKFlowRequestKind::PindianSubmitCard
+		|| RequestState.OpenFlowRequestKind == EHKFlowRequestKind::GongxinGuessSuit
+		|| RequestState.OpenFlowRequestKind == EHKFlowRequestKind::DirectAssignSelect);
+	const bool bCanSeeRequestIdentity = !bIsSecretHandWindow || (RequestState.OpenRequest.ResponderSeat == ViewerSeat);
 
 	if (bCanSeeRequestIdentity)
 	{
-		View.OpenRequestResponderSeat = OpenRequest.ResponderSeat;
-		View.OpenRequestKind = OpenRequest.Kind;
-		View.OpenRequestSeq = OpenRequest.RequestSeq;
+		View.OpenRequestResponderSeat = RequestState.OpenRequest.ResponderSeat;
+		View.OpenRequestKind = RequestState.OpenRequest.Kind;
+		View.OpenRequestSeq = RequestState.OpenRequest.RequestSeq;
 	}
 	else
 	{
@@ -272,9 +251,9 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 		View.OpenRequestKind = EHKRequestKind::None;
 		View.OpenRequestSeq = 0ULL;
 	}
-	if (OpenRequest.bOpen && OpenRequest.ResponderSeat == ViewerSeat)
+	if (RequestState.OpenRequest.bOpen && RequestState.OpenRequest.ResponderSeat == ViewerSeat)
 	{
-		View.VisibleRequest = OpenRequest;
+		View.VisibleRequest = RequestState.OpenRequest;
 	}
 	View.HandCountsBySeat.SetNum(SeatCount);
 	View.PublicEquipIdsBySeat.SetNum(SeatCount);
@@ -289,9 +268,9 @@ FHKObserverView FHKBattleFlowKernel::BuildObserverView(int32 ViewerSeat) const
 	{
 		View.ViewerHandEntityIds = Zones.GetHandCards(ViewerSeat);
 	}
-	View.RevealedPindianCardIds = LastRevealedPindianCardIds;
-	View.RevealedGongxinCardId = LastRevealedGongxinCardId;
-	View.PublicHarvestPoolCardIds = ActiveHarvestPool;
+	View.RevealedPindianCardIds = LastSummary.LastRevealedPindianCardIds;
+	View.RevealedGongxinCardId = LastSummary.LastRevealedGongxinCardId;
+	View.PublicHarvestPoolCardIds = GetActiveHarvestPool();
 	// 公开脱敏战报：过滤任何含内部暗牌标识或未揭示私密请求的日志。
 	for (const FString& Line : ExecutionLog)
 	{
@@ -378,7 +357,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 		switch (F.Kind)
 		{
 		case EHKFlowFrameKind::StrikeAttack:
-			if (const FStrikeContext* C = StrikePool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FStrikeContext* C = Pools.Strike.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("ti=%d/%d,a02=%d,te=%d,app=%d,dslot=%d,ls=%d,lc=%d,emp=%d,f=%d%d%d%d%d%d%d%d,ev=(%llu,%llu,%llu),"),
 					C->CurrentTargetIdx, C->Targets.Num(), C->A02Cursor, C->TargetEndCursor, C->AppendedEffectCursor,
@@ -403,7 +382,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			break;
 		case EHKFlowFrameKind::DamageApply:
 		case EHKFlowFrameKind::VitalityLoseHp:
-			if (const FDamageContext* C = DamagePool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FDamageContext* C = Pools.Damage.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("did=%llu,tgt=%d,amt=%d,loss=%d,chk=%d,ps=%d,pc=%d/%d,def=%d,f=%d%d%d%d%d%d%d%d%d%d%d%d%d%d,rv=(%d,%d,%llu),"),
 					C->DamageId, C->CurrentTargetSeat, C->FinalAmount, C->ActualHpLoss, C->CheckedTargetCount,
@@ -419,7 +398,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::DyingRescue:
-			if (const FDyingContext* C = DyingPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FDyingContext* C = Pools.Dying.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("d=%d,src=%d,sl=%d,rnd=%d,cur=%d,la=%d,lh=%d,lr=%d,w=%d/%d,pp=(%d,%d,%d),dec=%d,f=%d%d%d%d%d%d%d%d%d"),
 					C->DyingSeat, C->OriginalSourceSeat, C->bExplicitSourceless ? 1 : 0, C->RescueRound,
@@ -434,14 +413,14 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::DeathFinalize:
-			if (const FDeathContext* C = DeathPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FDeathContext* C = Pools.Death.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("d=%d,k=%d,cf=%d"), C->DyingSeat, C->KillerSeat, C->bConfirmed ? 1 : 0);
 			}
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::JudgmentFourStep:
-			if (const FJudgmentContext* C = JudgmentPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FJudgmentContext* C = Pools.Judgment.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("flip=%d,bf=%d,bm=%d,cc=%d,mc=%d,ms=%d,mcb=%d/%d,mid=%d,wm=(%d,%llu.%u),w=%d/%d/%d,j04=%d,j06=(%d,%d,%d),fin=%d,f=%d%d%d%d%d"),
 					C->FlippedEntityCardId, C->BeforeFlipCursor, C->BeforeModifyCursor, C->CancelCursorOffset, C->ModifyCursorOffset,
@@ -456,7 +435,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::DelayedSettle:
-			if (const FDelayedSettleContext* C = DelayedPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FDelayedSettleContext* C = Pools.Delayed.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("own=%d,cur=%d,iev=%llu,f=%d%d%d%d%d,"),
 					C->OwnerSeat, C->CurrentBinding.EntityCardId, C->ItemEventId,
@@ -467,7 +446,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::TrickResolve:
-			if (const FTrickContext* C = TrickPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FTrickContext* C = Pools.Trick.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("cid=%s,ti=%d/%d,neg=%d,w=%d%d%d,duel=(%d/%d,%d/%d,%d/%d),col=(%d,%d,%d,%d%d),harv=(%d/%d,%d,%d,%d%d),cur=(%d,%d,%d,%d,%d,%d),cl=%d,gp=%d,"),
 					*C->ResolvedEffectiveCardId, C->CurrentTargetIdx, C->ResolvedTargets.Num(), C->bCurrentTargetNegated ? 1 : 0,
@@ -483,7 +462,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::NullifyChain:
-			if (const FNullifyContext* C = NullifyPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FNullifyContext* C = Pools.Nullify.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("orig=%d,tgt=%d,cid=%s,lyr=%d/%d,cur=%d,pr=%d,lr=%d,w=%d/%d,cl=%d,rec=%llu/%d,dec=%d"),
 					C->OriginActorSeat, C->TargetSeat, *C->TargetCardId, C->LayerCount, C->PublishedLayer,
@@ -494,7 +473,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::SequentialDiscard:
-			if (const FSeqDiscardContext* C = SeqDiscardPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FSeqDiscardContext* C = Pools.SeqDiscard.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("act=%d,tgt=%d,cnt=%d/%d,st=%d,w=%d,tok=%d"),
 					C->ActorSeat, C->TargetSeat, C->CompletedCount, C->MaxCount,
@@ -503,7 +482,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::PostEventWindow:
-			if (const FWindowContext* C = WindowPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FWindowContext* C = Pools.Window.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("proj=%d/%d,si=%d,w=%d%d%d%d%d,lc=%d/%d,la=%d,lr=%d,rs=%llu,ss=%llu/%d,wc=%llu,pc=%llu,q="),
 					C->ProjIdx, C->Projections.Num(), C->bSchedulerInit ? 1 : 0,
@@ -528,7 +507,7 @@ FString FHKBattleFlowKernel::TestOnly_GetFrameStackSnapshot() const
 			else { Out += TEXT("INVALID_SLOT"); }
 			break;
 		case EHKFlowFrameKind::SpecialInteraction:
-			if (const FSpecialInterContext* C = SpecialInterPool.Find(F.PoolIndex, F.PoolGeneration))
+			if (const FSpecialInterContext* C = Pools.SpecialInter.Find(F.PoolIndex, F.PoolGeneration))
 			{
 				Out += FString::Printf(TEXT("pin=(%d/%d,%d%d%d,%d),gx=(%d,%d,%d%d%d%d),da=(%d,%d%d,%d/%d),w=%d/%d"),
 					C->ActorSealedCardId, C->TargetSealedCardId,
@@ -553,7 +532,7 @@ bool FHKBattleFlowKernel::TestOnly_PushDeathFinalizeForTerminalProbe(int32 Dying
 {
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress) { OutError = TEXT("对局未处于进行中"); return false; }
 	int32 DIdx = INDEX_NONE; uint32 DGen = 0U;
-	FDeathContext& DCtx = DeathPool.Acquire(DIdx, DGen);
+	FDeathContext& DCtx = Pools.Death.Acquire(DIdx, DGen);
 	DCtx.DyingSeat = DyingSeat; DCtx.KillerSeat = KillerSeat;
 	uint64 Ev = 0ULL;
 	return PushFrame(EHKFlowFrameKind::DeathFinalize, CurrentRootEventId, DIdx, DGen, true, Ev, OutError);
@@ -563,7 +542,7 @@ bool FHKBattleFlowKernel::TestOnly_PushLoseHpForTerminalProbe(int32 TargetSeat, 
 {
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress) { OutError = TEXT("对局未处于进行中"); return false; }
 	int32 LIdx = INDEX_NONE; uint32 LGen = 0U;
-	FDamageContext& LCtx = DamagePool.Acquire(LIdx, LGen);
+	FDamageContext& LCtx = Pools.Damage.Acquire(LIdx, LGen);
 	LCtx.CurrentTargetSeat = TargetSeat;
 	uint64 Ev = 0ULL;
 	return PushFrame(EHKFlowFrameKind::VitalityLoseHp, CurrentRootEventId, LIdx, LGen, true, Ev, OutError);
@@ -573,7 +552,7 @@ bool FHKBattleFlowKernel::TestOnly_PushDelayedSettleForTerminalProbe(int32 Owner
 {
 	if (!bStarted || Outcome != EHKBattleOutcome::InProgress) { OutError = TEXT("对局未处于进行中"); return false; }
 	int32 DIdx = INDEX_NONE; uint32 DGen = 0U;
-	FDelayedSettleContext& DCtx = DelayedPool.Acquire(DIdx, DGen);
+	FDelayedSettleContext& DCtx = Pools.Delayed.Acquire(DIdx, DGen);
 	DCtx.OwnerSeat = OwnerSeat;
 	uint64 Ev = 0ULL;
 	return PushFrame(EHKFlowFrameKind::DelayedSettle, CurrentRootEventId, DIdx, DGen, true, Ev, OutError);

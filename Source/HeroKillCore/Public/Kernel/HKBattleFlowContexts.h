@@ -7,6 +7,49 @@
 
 #include "CoreMinimal.h"
 #include "Kernel/HKBattleFlowTypes.h"
+#include "Kernel/HKFramePool.h"
+
+/** 可挂起摸牌请求的阶段与五态结果（不新增第 13 种业务帧）。 */
+enum class EHKDrawRequestPhase : uint8
+{
+	None = 0,
+	WaitingD04,
+	WaitingPostWin,
+	Completed,
+	Aborted,
+	Faulted
+};
+
+/** 单次摸牌请求回执：仅值数据，跨挂起安全，父方一次消费后清空。 */
+struct FHKDrawReceipt
+{
+	uint64 BusinessBatchId = 0ULL;
+	uint64 EventId = 0ULL;
+	EHKDrawRequestPhase Outcome = EHKDrawRequestPhase::None;
+	bool bRecycled = false;
+	bool bDrawPileExhausted = false;
+	TArray<int32> DrawnEntityIds;
+	EHeroKillDrawAvailability Availability = EHeroKillDrawAvailability::Exact;
+};
+
+/** 发起帧或根续点持有的独立摸牌值状态（子树退出后按世代重取，严禁悬垂引用）。 */
+struct FHKPendingDrawRequest
+{
+	bool bActive = false;
+	EHKDrawRequestPhase Phase = EHKDrawRequestPhase::None;
+	bool bPushPostWindow = true;
+	bool bHasReceipt = false;
+	uint64 BattleId = 0ULL;
+	uint64 OwnerFrameEventId = 0ULL;
+	EHKFlowFrameKind OwnerFrameKind = EHKFlowFrameKind::None;
+	int32 OwnerFramePoolIdx = INDEX_NONE;
+	uint32 OwnerFramePoolGen = 0U;
+	FHKDrawWriteInput Input;
+	FHKDrawReceipt Receipt;
+
+	void Reset() { *this = FHKPendingDrawRequest(); }
+	SIZE_T GetInnerAllocatedBytes() const { return Receipt.DrawnEntityIds.GetAllocatedSize(); }
+};
 
 /** 攻击杀帧上下文：维护目标列表、转移链路、防御快照、防具判定与追加子效果游标。 */
 struct FHKStrikeContext
@@ -35,6 +78,7 @@ struct FHKStrikeContext
 	int32 AppendedEffectCursor = 0;
 	bool bEmpowerProbEvaluated = false;
 	int32 CachedEmpowerBonus = 0;
+	FHKPendingDrawRequest PendingDraw;
 
 	void FinishTarget(EHKStrikeTargetOutcome Result)
 	{
@@ -43,9 +87,10 @@ struct FHKStrikeContext
 		LastSpecifiedSeat = INDEX_NONE;
 		LastChangedSeat = INDEX_NONE;
 		AppendedEffectCursor = 0;
+		PendingDraw.Reset();
 	}
 
-	SIZE_T GetInnerAllocatedBytes() const { return Targets.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const { return Targets.GetAllocatedSize() + PendingDraw.GetInnerAllocatedBytes(); }
 };
 
 /** 伤害结算帧上下文：维护防伤、增伤、转移链、实际扣血、濒死与伤后概率分阶段游标。 */
@@ -96,11 +141,15 @@ struct FHKDamageContext
 	TArray<FPostDamageStageItem> PostDamageStageItems;
 	TArray<FString> PendingDeferredProbKeys;
 	TArray<int32> PendingDeferredProbTargets;
+	FHKPendingDrawRequest PendingDraw;
+	FHKProbJudgmentRecord PendingDrawGreedRecord;
+	bool bPendingDrawGreedValid = false;
 
 	SIZE_T GetInnerAllocatedBytes() const
 	{
 		SIZE_T Bytes = TransferChainSeats.GetAllocatedSize() + LockedPostDamageProjections.GetAllocatedSize() + FrozenPostDamageCandidatesByProj.GetAllocatedSize()
-			+ PostDamageStageItems.GetAllocatedSize() + PendingDeferredProbKeys.GetAllocatedSize() + PendingDeferredProbTargets.GetAllocatedSize();
+			+ PostDamageStageItems.GetAllocatedSize() + PendingDeferredProbKeys.GetAllocatedSize() + PendingDeferredProbTargets.GetAllocatedSize()
+			+ PendingDraw.GetInnerAllocatedBytes();
 		for (const TArray<FHKCandidateEntry>& List : FrozenPostDamageCandidatesByProj) { Bytes += List.GetAllocatedSize(); }
 		return Bytes;
 	}
@@ -185,8 +234,9 @@ struct FHKJudgmentContext
 	int32 PendingJ06ActorSeat = INDEX_NONE;
 	int32 PendingJ06NewCardId = FHeroKillEntityCard::InvalidEntityCardId;
 	bool bHasReservedJ06 = false;
+	FHKPendingDrawRequest PendingDraw;
 
-	SIZE_T GetInnerAllocatedBytes() const { return ModifiedSeats.GetAllocatedSize() + ModifyCandidates.GetAllocatedSize() + ModifiedSourceIds.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const { return ModifiedSeats.GetAllocatedSize() + ModifyCandidates.GetAllocatedSize() + ModifiedSourceIds.GetAllocatedSize() + PendingDraw.GetInnerAllocatedBytes(); }
 };
 
 /** 延时锦囊结算帧上下文：维护后放先判已处理列表、无懈、判定与雷伤挂起态。 */
@@ -202,8 +252,12 @@ struct FHKDelayedSettleContext
 	bool bWaitingNullify = false;
 	bool bWaitingJudge = false;
 	bool bWaitingThunderDamage = false;
+	bool bPendingThunderDamage = false;
+	bool bPendingDelayedPostDiscard = false;
+	EHKJudgmentOutcome PendingDelayedJudgeOutcome = EHKJudgmentOutcome::CancelledBeforeFlip;
+	FHKPendingDrawRequest PendingDraw;
 
-	SIZE_T GetInnerAllocatedBytes() const { return ProcessedEntityIds.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const { return ProcessedEntityIds.GetAllocatedSize() + PendingDraw.GetInnerAllocatedBytes(); }
 };
 
 /** 锦囊结算帧上下文：承载普通、群攻、决斗、借刀、五谷与休养的逐目标推进状态。 */
@@ -245,13 +299,25 @@ struct FHKTrickContext
 	int32 DuelRound = 0;
 	int32 PublishedDuelRound = 0;
 	int32 HarvestPickCursor = 0;
+	bool bHarvestPoolDrawn = false;
 	bool bHarvestRevealed = false;
 	bool bHarvestClosed = false;
 	bool bCollateralAsked = false;
 	bool bCollateralClosed = false;
 	bool bGroupPowerPublished = false;
+	bool bDeferredUseDispatched = false;
+	bool bHasReservedDeferredC03 = false;
+	TArray<FHKAtomicFactRecord> DeferredUseCardProjections;
+	TArray<TArray<FHKCandidateEntry>> DeferredUseCardCandidates;
+	FHKPendingDrawRequest PendingDraw;
 
-	SIZE_T GetInnerAllocatedBytes() const { return ResolvedTargets.GetAllocatedSize() + TargetDrawCounts.GetAllocatedSize() + RewrittenTargets.GetAllocatedSize() + HarvestOrderSeats.GetAllocatedSize() + HarvestPoolCardIds.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const
+	{
+		SIZE_T DeferredBytes = DeferredUseCardProjections.GetAllocatedSize() + DeferredUseCardCandidates.GetAllocatedSize();
+		for (const auto& List : DeferredUseCardCandidates) DeferredBytes += List.GetAllocatedSize();
+		return ResolvedTargets.GetAllocatedSize() + TargetDrawCounts.GetAllocatedSize() + RewrittenTargets.GetAllocatedSize()
+			+ HarvestOrderSeats.GetAllocatedSize() + HarvestPoolCardIds.GetAllocatedSize() + DeferredBytes + PendingDraw.GetInnerAllocatedBytes();
+	}
 };
 
 /** 多层无懈反制链帧上下文：维护当前反制层数、询问游标与本层放弃席位集。 */
@@ -330,10 +396,15 @@ struct FHKWindowContext
 	bool bLoadoutApplied = false;
 	int32 LoadoutRollCount = 0;                 // 本窗已判定次数，使同一事实的多次机会各有独立判定键
 	uint64 RunningLoadoutSourceId = 0ULL;       // 正在结算效果的来源，用于禁止重入
+	FHKPendingDrawRequest PendingDraw;
+	bool bPendingDrawIsLoadout = false;
+	FHKCandidateEntry PendingDrawListenerCand;
+	bool bPendingDrawCountOnSuccessOnly = false;
+	bool bPendingDrawQuotaReserved = false;
 
 	SIZE_T GetInnerAllocatedBytes() const
 	{
-		SIZE_T Bytes = SettlingSkill.GetAllocatedSize() + PendingLoadoutJudgment.GetAllocatedSize() + Projections.GetAllocatedSize() + FrozenCandidatesByProj.GetAllocatedSize() + TokenToInstanceId.GetAllocatedSize() + LoadoutQueue.GetAllocatedSize();
+		SIZE_T Bytes = SettlingSkill.GetAllocatedSize() + PendingLoadoutJudgment.GetAllocatedSize() + Projections.GetAllocatedSize() + FrozenCandidatesByProj.GetAllocatedSize() + TokenToInstanceId.GetAllocatedSize() + LoadoutQueue.GetAllocatedSize() + PendingDraw.GetInnerAllocatedBytes();
 		for (const TArray<FHKCandidateEntry>& List : FrozenCandidatesByProj) { Bytes += List.GetAllocatedSize(); }
 		return Bytes;
 	}
@@ -365,8 +436,9 @@ struct FHKSpecialInterContext
 	bool bDirectAssignChosen = false;
 	TArray<int32> PendingDrawnIds;
 	TArray<int32> ChosenAssignTargets;
+	FHKPendingDrawRequest PendingDraw;
 
-	SIZE_T GetInnerAllocatedBytes() const { return PendingDrawnIds.GetAllocatedSize() + ChosenAssignTargets.GetAllocatedSize(); }
+	SIZE_T GetInnerAllocatedBytes() const { return PendingDrawnIds.GetAllocatedSize() + ChosenAssignTargets.GetAllocatedSize() + PendingDraw.GetInnerAllocatedBytes(); }
 };
 
 /** 回合阶段显式续点枚举（保证任一阶段/摸牌/轮末窗口挂起后均可无损按序恢复）。 */
@@ -427,4 +499,135 @@ struct FHKFlowFrame
 	bool bChildSucceeded = false;
 	bool bChildAborted = false;
 	int32 ChildNumericValue = 0;
+};
+
+/** 根续点值状态：归组主动技、实体药、判中补摸与回合生命周期的跨挂起续点，统一重置与待办判定。 */
+struct FHKRootContinuationState
+{
+	bool bCurrentTurnInterruptedByDeath = false;
+	bool bInTurnLifecycleRoot = false;
+	bool bPendingDrawReplaced = false;
+	int32 PendingDrawModifierDelta = 0;
+	EHKFlowTurnResumeStep TurnResumeStep = EHKFlowTurnResumeStep::None;
+	EHeroKillTurnPhase PendingPhaseTarget = EHeroKillTurnPhase::Start;
+	int32 PendingRoundStartSeat = INDEX_NONE;
+	bool bPendingActiveSkillStart = false;
+	uint64 PendingActiveSource = 0ULL;
+	bool bPendingActiveSkillDraw = false;
+	int32 PendingActiveSkillActor = INDEX_NONE;
+	int32 PendingActiveSkillTarget = INDEX_NONE;
+	int32 PendingActiveSkillDrawCount = 0;
+	FString PendingActiveSkillId;
+	FHKSealEffectiveSnapshot PendingActiveSkillSnap;
+	int32 PendingActiveSkillAppendedCursor = 0;
+	EHKFlowPeachResumeStep PeachResumeStep = EHKFlowPeachResumeStep::None;
+	int32 PendingPeachActorSeat = INDEX_NONE;
+	int32 PendingPeachHealAmount = 0;
+	uint64 PendingPeachUseEventId = 0ULL;
+	FString PendingPeachReasonTag;
+	EHKFlowJudgmentDrawResumeStep JudgmentDrawResumeStep = EHKFlowJudgmentDrawResumeStep::None;
+	int32 PendingJudgmentDrawActorSeat = INDEX_NONE;
+	int32 PendingJudgmentDrawCount = 0;
+	uint64 PendingJudgmentDrawUseEventId = 0ULL;
+	FString PendingJudgmentDrawReasonTag;
+	FHKPendingDrawRequest PendingDraw;
+
+	bool HasPendingActiveOrCardContinuation() const
+	{
+		return PendingDraw.bActive || PendingActiveSource != 0ULL || bPendingActiveSkillDraw
+			|| PendingActiveSkillAppendedCursor < PendingActiveSkillSnap.OrderedAppendedEffectIds.Num()
+			|| PeachResumeStep != EHKFlowPeachResumeStep::None
+			|| JudgmentDrawResumeStep != EHKFlowJudgmentDrawResumeStep::None;
+	}
+	bool HasAnyPending() const { return HasPendingActiveOrCardContinuation() || TurnResumeStep != EHKFlowTurnResumeStep::None; }
+
+	void Reset() { *this = FHKRootContinuationState(); }
+};
+
+/** 开放请求与序号生命周期状态：统一管理公开/私密请求号、盲选令牌流及当前唯一开放请求。 */
+struct FHKFlowRequestState
+{
+	uint64 NextRequestSeq = 1ULL;
+	uint64 NextPrivateRequestSeq = 1000001ULL;
+	uint64 NextOpaqueToken = 9001ULL;
+	uint64 NextPrivateOpaqueToken = 10000001ULL;
+	uint64 LastClosedRequestSeq = 0ULL;
+	FHKDecisionRequest OpenRequest;
+	EHKFlowRequestKind OpenFlowRequestKind = EHKFlowRequestKind::None;
+
+	void ResetOpen()
+	{
+		OpenRequest.Reset();
+		OpenFlowRequestKind = EHKFlowRequestKind::None;
+	}
+	void ResetForNewBattle() { *this = FHKFlowRequestState(); }
+};
+
+/** 最近一次根结算与交互只读摘要：供观察、仿用判断与回归断言查询，新局开局统一清空。 */
+struct FHKBattleLastSummary
+{
+	FString LastSettledGroupCard;
+	int32 LastGroupTurn = INDEX_NONE;
+	int32 LastGroupActor = INDEX_NONE;
+	uint64 LastAttackEventId = 0ULL;
+	EHKJudgmentOutcome LastJudgmentOutcome = EHKJudgmentOutcome::Unmatched;
+	int32 LastPindianWinnerSeat = INDEX_NONE;
+	TArray<int32> LastRevealedPindianCardIds;
+	int32 LastRevealedGongxinCardId = FHeroKillEntityCard::InvalidEntityCardId;
+	bool bLastNullifyNegated = false;
+	TArray<FString> LastAppendedEffectsExecuted;
+	FString LastAppendedEffectsStopReason;
+
+	void Reset() { *this = FHKBattleLastSummary(); }
+};
+
+/** 战斗内核 11 类业务帧上下文槽位池集合：统一重置与内存遥测口径。 */
+struct FHKBattleFramePools
+{
+	THKFrameContextPool<FHKStrikeContext> Strike;
+	THKFrameContextPool<FHKDamageContext> Damage;
+	THKFrameContextPool<FHKDyingContext> Dying;
+	THKFrameContextPool<FHKDeathContext> Death;
+	THKFrameContextPool<FHKJudgmentContext> Judgment;
+	THKFrameContextPool<FHKDelayedSettleContext> Delayed;
+	THKFrameContextPool<FHKTrickContext> Trick;
+	THKFrameContextPool<FHKNullifyContext> Nullify;
+	THKFrameContextPool<FHKSeqDiscardContext> SeqDiscard;
+	THKFrameContextPool<FHKWindowContext> Window;
+	THKFrameContextPool<FHKSpecialInterContext> SpecialInter;
+
+	void ResetAll()
+	{
+		Strike.Reset(); Damage.Reset(); Dying.Reset(); Death.Reset();
+		Judgment.Reset(); Delayed.Reset(); Trick.Reset(); Nullify.Reset();
+		SeqDiscard.Reset(); Window.Reset(); SpecialInter.Reset();
+	}
+
+	int32 GetActiveSlotCount() const
+	{
+		return Strike.GetActiveCount() + Damage.GetActiveCount() + Dying.GetActiveCount() + Death.GetActiveCount()
+			+ Judgment.GetActiveCount() + Delayed.GetActiveCount() + Trick.GetActiveCount() + Nullify.GetActiveCount()
+			+ SeqDiscard.GetActiveCount() + Window.GetActiveCount() + SpecialInter.GetActiveCount();
+	}
+
+	int32 GetCapacityTotal() const
+	{
+		return Strike.GetSlotCapacity() + Damage.GetSlotCapacity() + Dying.GetSlotCapacity() + Death.GetSlotCapacity()
+			+ Judgment.GetSlotCapacity() + Delayed.GetSlotCapacity() + Trick.GetSlotCapacity() + Nullify.GetSlotCapacity()
+			+ SeqDiscard.GetSlotCapacity() + Window.GetSlotCapacity() + SpecialInter.GetSlotCapacity();
+	}
+
+	int32 GetPeakActiveCount() const
+	{
+		return Strike.GetPeakActiveCount() + Damage.GetPeakActiveCount() + Dying.GetPeakActiveCount() + Death.GetPeakActiveCount()
+			+ Judgment.GetPeakActiveCount() + Delayed.GetPeakActiveCount() + Trick.GetPeakActiveCount() + Nullify.GetPeakActiveCount()
+			+ SeqDiscard.GetPeakActiveCount() + Window.GetPeakActiveCount() + SpecialInter.GetPeakActiveCount();
+	}
+
+	SIZE_T GetAllocatedBytes() const
+	{
+		return Strike.GetAllocatedBytes() + Damage.GetAllocatedBytes() + Dying.GetAllocatedBytes() + Death.GetAllocatedBytes()
+			+ Judgment.GetAllocatedBytes() + Delayed.GetAllocatedBytes() + Trick.GetAllocatedBytes() + Nullify.GetAllocatedBytes()
+			+ SeqDiscard.GetAllocatedBytes() + Window.GetAllocatedBytes() + SpecialInter.GetAllocatedBytes();
+	}
 };

@@ -12,7 +12,7 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDe
 	const uint64 FrameParentId = FrameStack[FrameIdx].ParentEventId;
 	const int32 PoolIdx = FrameStack[FrameIdx].PoolIndex;
 	const uint32 PoolGen = FrameStack[FrameIdx].PoolGeneration;
-	FJudgmentContext* Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+	FJudgmentContext* Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 	if (!Ctx) { OutError = TEXT("判定帧池槽已失效"); return false; }
 
 	if (Sub.Kind == EHKFlowRequestKind::JudgeBeforeCancel)
@@ -39,11 +39,11 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDe
 			{
 				return false;
 			}
-			Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+			Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 			if (!Ctx) return false;
 		}
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		if (Sub.bAccept)
 		{
@@ -57,8 +57,8 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDe
 	{
 		if (!Sub.bAccept)
 		{
-			OpenRequest.Reset();
-			OpenFlowRequestKind = EHKFlowRequestKind::None;
+			RequestState.OpenRequest.Reset();
+			RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 			Ctx->bWaitingDecision = false;
 			Ctx->WaitingModifyCandidate = FHKJudgeModifyCandidate();
 			return true;
@@ -151,11 +151,11 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDe
 			}
 			return false;
 		}
-		Ctx = JudgmentPool.Find(PoolIdx, PoolGen);
+		Ctx = Pools.Judgment.Find(PoolIdx, PoolGen);
 		if (!Ctx) return false;
 
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		Ctx->WaitingModifyCandidate = FHKJudgeModifyCandidate();
 		if (ActiveCand.SourceInstanceId != 0ULL)
@@ -184,8 +184,8 @@ bool FHKBattleFlowKernel::HandleJudgmentDecision(int32 FrameIdx, const FHKFlowDe
 
 	if (Sub.Kind == EHKFlowRequestKind::JudgeTakeCard)
 	{
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		Ctx->bWaitingDecision = false;
 		if (Sub.bAccept)
 		{

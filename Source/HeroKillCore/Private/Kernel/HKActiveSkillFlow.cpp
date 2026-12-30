@@ -413,15 +413,15 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 		}
 	}
 	const int32 LevelScaledDraw = bScaleByMainSealLevel ? (ResolvedSpec.DrawCount * FMath::Max(1, ActiveSnap.EffectiveLevel)) : ResolvedSpec.DrawCount;
-	PendingActiveSource = ResolvedSrcId;
-	bPendingActiveSkillStart = true;
-	bPendingActiveSkillDraw = true;
-	PendingActiveSkillActor = ActorSeat;
-	PendingActiveSkillTarget = TargetSeat;
-	PendingActiveSkillDrawCount = FMath::Max(0, LevelScaledDraw + ActiveSnap.TotalNumericDelta);
-	PendingActiveSkillId = SkillId;
-	PendingActiveSkillSnap = ActiveSnap;
-	PendingActiveSkillAppendedCursor = 0;
+	RootCont.PendingActiveSource = ResolvedSrcId;
+	RootCont.bPendingActiveSkillStart = true;
+	RootCont.bPendingActiveSkillDraw = true;
+	RootCont.PendingActiveSkillActor = ActorSeat;
+	RootCont.PendingActiveSkillTarget = TargetSeat;
+	RootCont.PendingActiveSkillDrawCount = FMath::Max(0, LevelScaledDraw + ActiveSnap.TotalNumericDelta);
+	RootCont.PendingActiveSkillId = SkillId;
+	RootCont.PendingActiveSkillSnap = ActiveSnap;
+	RootCont.PendingActiveSkillAppendedCursor = 0;
 	const EHKStepOutcome Adv = Advance();
 	if (Adv == EHKStepOutcome::Faulted)
 	{
@@ -506,7 +506,7 @@ bool FHKBattleFlowKernel::TryActivateLoadoutSkill(int32 ActorSeat, const FHKSour
 	// 技能本体用无事实的窗口帧承载，费用子树压在其上，结清后由该帧继续判定与效果队列。
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FWindowContext& Ctx = WindowPool.Acquire(PoolIdx, PoolGen);
+	FWindowContext& Ctx = Pools.Window.Acquire(PoolIdx, PoolGen);
 	Ctx.LockedLoadout = MoveTemp(Effective);
 	Ctx.bPendingActiveLoadout = true;
 	uint64 FrameEventId = 0ULL;

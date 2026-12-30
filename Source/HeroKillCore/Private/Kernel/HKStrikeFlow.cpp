@@ -117,7 +117,7 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	{
 		return false;
 	}
-	if (OpenRequest.bOpen && !bAllowCollateralOpenReq)
+	if (RequestState.OpenRequest.bOpen && !bAllowCollateralOpenReq)
 	{
 		OutError = TEXT("存在未结清开放请求，禁止并发发起新攻击");
 		return false;
@@ -222,7 +222,7 @@ bool FHKBattleFlowKernel::ValidateStrikePrecheck(
 	else if (Input.UsageKind == EHKStrikeUsageKind::FollowupSlash || Input.UsageKind == EHKStrikeUsageKind::FinishOffSlash) AuthPurpose = EHKSourceAuthPurpose::StrikeFollowup;
 
 	const uint64 CurrentOppSeq = bInternalCall
-		? ((TrustedOpportunitySeq != 0ULL) ? TrustedOpportunitySeq : (OpenRequest.bOpen ? OpenRequest.RequestSeq : 0ULL))
+		? ((TrustedOpportunitySeq != 0ULL) ? TrustedOpportunitySeq : (RequestState.OpenRequest.bOpen ? RequestState.OpenRequest.RequestSeq : 0ULL))
 		: 0ULL;
 
 	uint64 MatchedAuthSourceId = 0ULL;
@@ -378,7 +378,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 {
 	OutRootEventId = 0ULL;
 	const bool bAllowCollateralOpenReq = (PendingCollateral && bInternalCall && Input.UsageKind == EHKStrikeUsageKind::CollateralEmbed
-		&& OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield && PendingCollateral->bWaitingDecision);
+		&& RequestState.OpenFlowRequestKind == EHKFlowRequestKind::CollateralStrikeOrYield && PendingCollateral->bWaitingDecision);
 	FString StrikeDefKey;
 	uint64 MatchedAuthSourceId = 0ULL;
 	FHKSeatActionModifiers ActionMods;
@@ -480,9 +480,9 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	bool bDeferred = false;
 	if (PendingCollateral)
 	{
-		TrustedOpportunitySeq = OpenRequest.RequestSeq;
-		OpenRequest.Reset();
-		OpenFlowRequestKind = EHKFlowRequestKind::None;
+		TrustedOpportunitySeq = RequestState.OpenRequest.RequestSeq;
+		RequestState.OpenRequest.Reset();
+		RequestState.OpenFlowRequestKind = EHKFlowRequestKind::None;
 		PendingCollateral->bWaitingDecision = false;
 		PendingCollateral->bWaitingSubFrame = true;
 	}
@@ -513,7 +513,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	if (!TryReserveBudgetSlots(NeededSlots, TEXT("StrikeBeginPreReserve"), OutError)) return false;
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FStrikeContext& Ctx = StrikePool.Acquire(PoolIdx, PoolGen);
+	FStrikeContext& Ctx = Pools.Strike.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.Input.bIgnoreDistance = bEffIgnoreDistance;
 	TSet<int32> Paid(Input.BackingCardIds);
@@ -548,7 +548,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 	}
 	// 监听窗已经按发动或成功时点计次，内嵌攻击只消费其单次机会。
 	ConsumeSourceAuthorization(MatchedAuthSourceId, bSkipAuthQuotaCheck, Input.TargetSeats.Num() == 1 ? Input.TargetSeats[0] : INDEX_NONE);
-	LastAttackEventId = StrikeEvId;
+	LastSummary.LastAttackEventId = StrikeEvId;
 	OutRootEventId = StrikeEvId;
 	if (bIsNewRoot && !Input.SourceKey.IsEmpty())
 	{
@@ -568,7 +568,7 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		++StrikesUsedThisTurn;
 	}
 
-	if (FStrikeContext* LiveCtx = StrikePool.Find(PoolIdx, PoolGen))
+	if (FStrikeContext* LiveCtx = Pools.Strike.Find(PoolIdx, PoolGen))
 	{
 		LockStrikeTargetSnapshots(*LiveCtx);
 	}
@@ -662,5 +662,5 @@ void FHKBattleFlowKernel::EvaluateStrikeTargetDefenseMarks(FStrikeContext& Ctx, 
 		Item.bNegatedByColorShield = true;
 	}
 	// 接入统一概率运行期：执行精准（先）与红/黑杀盾（后）的真实概率判定与批内条件推进。
-	EvaluateCombatStrikeDefenseProb(Ctx, Item, LastAttackEventId);
+	EvaluateCombatStrikeDefenseProb(Ctx, Item, LastSummary.LastAttackEventId);
 }

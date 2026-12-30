@@ -40,7 +40,7 @@ bool FHKBattleFlowKernel::BeginDamageInternal(const FHKDamageInput& Input, bool 
 	{
 		return false;
 	}
-	if (OpenRequest.bOpen)
+	if (RequestState.OpenRequest.bOpen)
 	{
 		OutError = TEXT("存在未结清开放请求，禁止发起伤害绕过当前唯一续点");
 		return false;
@@ -69,7 +69,7 @@ bool FHKBattleFlowKernel::BeginDamageInternal(const FHKDamageInput& Input, bool 
 
 	int32 PoolIdx = INDEX_NONE;
 	uint32 PoolGen = 0U;
-	FDamageContext& Ctx = DamagePool.Acquire(PoolIdx, PoolGen);
+	FDamageContext& Ctx = Pools.Damage.Acquire(PoolIdx, PoolGen);
 	Ctx.DamageId = NextDamageId++;
 	Ctx.Input = Input;
 	Ctx.CurrentTargetSeat = Input.TargetSeat;
@@ -197,7 +197,7 @@ bool FHKBattleFlowKernel::LoseHpInternal(int32 TargetSeat, int32 Amount, const F
 	{
 		int32 DIdx = INDEX_NONE;
 		uint32 DGen = 0U;
-		FDyingContext& Dying = DyingPool.Acquire(DIdx, DGen);
+		FDyingContext& Dying = Pools.Dying.Acquire(DIdx, DGen);
 		Dying.DyingSeat = TargetSeat;
 		Dying.OriginalSourceSeat = INDEX_NONE;
 		Dying.bExplicitSourceless = true;
@@ -305,7 +305,7 @@ bool FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 
 	if (FrameStack.Num() > Depth)
 	{
 		const auto& Top = FrameStack.Last();
-		auto* Window = WindowPool.Find(Top.PoolIndex, Top.PoolGeneration);
+		auto* Window = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration);
 		Window->ResumeAfterWindow = [TargetSeat, Amount, ReasonTag, ParentEventId](FHKBattleFlowKernel& Battle, FString& Error)
 		{
 			int32 Actual = 0;
@@ -467,11 +467,11 @@ bool FHKBattleFlowKernel::TryPlayPeachCard(int32 ActorSeat, int32 EntityCardId, 
 		return false;
 	}
 	// B74：底牌支付移牌若推入子树（如末手 M07 空手确认窗），必须待子树完整结清后再回复体力与收尾。
-	PeachResumeStep = EFlowPeachResumeStep::AfterPayment;
-	PendingPeachActorSeat = ActorSeat;
-	PendingPeachHealAmount = HealAmt;
-	PendingPeachUseEventId = PeachUseEv;
-	PendingPeachReasonTag = ReasonTag;
+	RootCont.PeachResumeStep = EFlowPeachResumeStep::AfterPayment;
+	RootCont.PendingPeachActorSeat = ActorSeat;
+	RootCont.PendingPeachHealAmount = HealAmt;
+	RootCont.PendingPeachUseEventId = PeachUseEv;
+	RootCont.PendingPeachReasonTag = ReasonTag;
 	const EHKStepOutcome Adv = Advance();
 	if (Adv == EHKStepOutcome::Faulted)
 	{
