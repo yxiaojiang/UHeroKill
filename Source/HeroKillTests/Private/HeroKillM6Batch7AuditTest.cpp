@@ -131,10 +131,20 @@ bool FHeroKillM6B7CatalogAlignTest::RunTest(const FString& Parameters)
 		TEXT("ResumeTopFrame")
 	};
 
+	TSet<FString> SeenCodes;
+	TSet<EHKAtomicMoment> SeenMoments;
 	int32 FixtureCount = 0;
 	for (const FHKAtomicMomentDescriptor& Desc : All)
 	{
+		TestFalse(FString::Printf(TEXT("%s 编号唯一"), *Desc.Code), SeenCodes.Contains(Desc.Code));
+		SeenCodes.Add(Desc.Code);
+		TestFalse(FString::Printf(TEXT("%s 枚举唯一"), *Desc.Code), SeenMoments.Contains(Desc.Moment));
+		SeenMoments.Add(Desc.Moment);
 		TestFalse(FString::Printf(TEXT("%s 写点非空"), *Desc.Code), Desc.WritePointOwner.IsEmpty());
+		int32 Sep = INDEX_NONE;
+		TestTrue(FString::Printf(TEXT("%s 写点含完整 F 类名前缀与限定名: %s"), *Desc.Code, *Desc.WritePointOwner),
+			Desc.WritePointOwner.FindChar(TEXT(':'), Sep) && Desc.WritePointOwner.Mid(Sep, 2).Equals(TEXT("::"))
+			&& Desc.WritePointOwner.StartsWith(TEXT("F")) && Sep >= 2 && !Desc.WritePointOwner.Mid(Sep + 2).IsEmpty());
 		for (const TCHAR* Bad : ForbiddenTokens)
 		{
 			TestFalse(FString::Printf(TEXT("%s 禁止残留旧核/占位符 %s"), *Desc.Code, Bad),
@@ -147,6 +157,16 @@ bool FHeroKillM6B7CatalogAlignTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestEqual(TEXT("仅 L12 与 H16 两项测试夹具预留"), FixtureCount, 2);
+	TestEqual(TEXT("G03 归属 FHKCardMoveWritePoint::CommitOpeningDeal"), FHKAtomicCatalog::FindByCode(TEXT("G03"))->WritePointOwner, FString(TEXT("FHKCardMoveWritePoint::CommitOpeningDeal")));
+	TestEqual(TEXT("G06 归属 RotateToNextAliveTurnOwner"), FHKAtomicCatalog::FindByCode(TEXT("G06"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::RotateToNextAliveTurnOwner")));
+	TestEqual(TEXT("T05 代表归属 TryAdvancePhase"), FHKAtomicCatalog::FindByCode(TEXT("T05"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::TryAdvancePhase")));
+	TestEqual(TEXT("T13 归属 PumpTurnLifecycle"), FHKAtomicCatalog::FindByCode(TEXT("T13"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::PumpTurnLifecycle")));
+	TestEqual(TEXT("D04 归属 BeginSuspendableDraw"), FHKAtomicCatalog::FindByCode(TEXT("D04"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::BeginSuspendableDraw")));
+	TestEqual(TEXT("C05 归属 FHKCardMoveWritePoint::CommitMoveBatch"), FHKAtomicCatalog::FindByCode(TEXT("C05"))->WritePointOwner, FString(TEXT("FHKCardMoveWritePoint::CommitMoveBatch")));
+	TestEqual(TEXT("C06 归属 FHKCardMoveWritePoint::CommitMoveBatch"), FHKAtomicCatalog::FindByCode(TEXT("C06"))->WritePointOwner, FString(TEXT("FHKCardMoveWritePoint::CommitMoveBatch")));
+	TestEqual(TEXT("L11 归属 StepDeathFrame"), FHKAtomicCatalog::FindByCode(TEXT("L11"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::StepDeathFrame")));
+	TestEqual(TEXT("H14 归属 ExecuteRecoverHpInCurrentRoot"), FHKAtomicCatalog::FindByCode(TEXT("H14"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot")));
+	TestEqual(TEXT("J11 归属 StepDelayedSettleFrame"), FHKAtomicCatalog::FindByCode(TEXT("J11"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::StepDelayedSettleFrame")));
 	TestEqual(TEXT("S10 归属 OpenFlowRequest"), FHKAtomicCatalog::FindByCode(TEXT("S10"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::OpenFlowRequest")));
 	TestEqual(TEXT("S11 归属 RecordRequestMoment"), FHKAtomicCatalog::FindByCode(TEXT("S11"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::RecordRequestMoment")));
 	TestEqual(TEXT("P02 归属 RecordLoadoutConfirmOutcome"), FHKAtomicCatalog::FindByCode(TEXT("P02"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::RecordLoadoutConfirmOutcome")));

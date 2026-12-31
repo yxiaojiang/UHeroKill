@@ -54,10 +54,10 @@ namespace HKAtomicCatalogInternal
 		// G 族：开局与局轮 (8)
 		List.Add(MakeEntry(M::G01, F::G, C::Record, TEXT("G01"), TEXT("初始化完成"), TEXT("每局"), TEXT("FHKBattleFlowKernel::TryStart"), TEXT("M2"), TEXT("Common")));
 		List.Add(MakeEntry(M::G02, F::G, C::Before, TEXT("G02"), TEXT("初始发牌前"), TEXT("每局"), TEXT("FHKBattleFlowKernel::PrepareOpeningStateAndFacts"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::G03, F::G, C::After,  TEXT("G03"), TEXT("初始发牌完成"), TEXT("每局"), TEXT("HKCardMoveWritePoint::CommitOpeningDeal"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::G03, F::G, C::After,  TEXT("G03"), TEXT("初始发牌完成"), TEXT("每局"), TEXT("FHKCardMoveWritePoint::CommitOpeningDeal"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::G04, F::G, C::After,  TEXT("G04"), TEXT("游戏开始"), TEXT("每局"), TEXT("FHKBattleFlowKernel::PrepareOpeningStateAndFacts"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::G05, F::G, C::After,  TEXT("G05"), TEXT("轮开始"), TEXT("每轮"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::G06, F::G, C::After,  TEXT("G06"), TEXT("轮末"), TEXT("每轮"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::G06, F::G, C::After,  TEXT("G06"), TEXT("轮末"), TEXT("每轮"), TEXT("FHKBattleFlowKernel::RotateToNextAliveTurnOwner"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::G07, F::G, C::Record, TEXT("G07"), TEXT("胜负确定"), TEXT("每局"), TEXT("FHKBattleFlowKernel::CheckAndTriggerImmediateTerminal"), TEXT("M2"), TEXT("Common")));
 		List.Add(MakeEntry(M::G08, F::G, C::Record, TEXT("G08"), TEXT("对局结束"), TEXT("每局"), TEXT("FHKBattleFlowKernel::CheckAndTriggerImmediateTerminal"), TEXT("M2"), TEXT("Common")));
 
@@ -66,7 +66,7 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::T02, F::T, C::After,  TEXT("T02"), TEXT("回合开始"), TEXT("每回合"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T03, F::T, C::Before, TEXT("T03"), TEXT("阶段进入前"), TEXT("每阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T04, F::T, C::After,  TEXT("T04"), TEXT("阶段开始"), TEXT("每实际进入"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("31G")));
-		List.Add(MakeEntry(M::T05, F::T, C::Before, TEXT("T05"), TEXT("阶段结束前"), TEXT("每实际阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::T05, F::T, C::Before, TEXT("T05"), TEXT("阶段结束前"), TEXT("每实际阶段"), TEXT("FHKBattleFlowKernel::TryAdvancePhase"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T06, F::T, C::After,  TEXT("T06"), TEXT("阶段结束"), TEXT("每已结束阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T07, F::T, C::After,  TEXT("T07"), TEXT("阶段跳过"), TEXT("每跳过"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("29D")));
 		List.Add(MakeEntry(M::T08, F::T, C::Before, TEXT("T08"), TEXT("回合结束前"), TEXT("每正常回合"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
@@ -74,54 +74,54 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::T10, F::T, C::After,  TEXT("T10"), TEXT("整回合跳过"), TEXT("每到点"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("32G")));
 		List.Add(MakeEntry(M::T11, F::T, C::After,  TEXT("T11"), TEXT("回合中断"), TEXT("每次"), TEXT("FHKBattleFlowKernel::FinishInterruptedTurnIfIdle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T12, F::T, C::Query,  TEXT("T12"), TEXT("手牌上限"), TEXT("每持有者"), TEXT("FHKBattleFlowKernel::GetHandLimit"), TEXT("M3"), TEXT("31B")));
-		List.Add(MakeEntry(M::T13, F::T, C::Before, TEXT("T13"), TEXT("弃牌阶段选牌"), TEXT("每弃牌要求"), TEXT("FHKBattleFlowKernel::TryDiscardForTurn"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::T14, F::T, C::After,  TEXT("T14"), TEXT("正常弃牌完成"), TEXT("每批"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32A")));
+		List.Add(MakeEntry(M::T13, F::T, C::Before, TEXT("T13"), TEXT("弃牌阶段选牌"), TEXT("每弃牌要求"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::T14, F::T, C::After,  TEXT("T14"), TEXT("正常弃牌完成"), TEXT("每批"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32A")));
 
 		// D 族：摸牌与回收 (8)
 		List.Add(MakeEntry(M::D01, F::D, C::Before, TEXT("D01"), TEXT("正常摸牌替代"), TEXT("每正常阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("32C")));
 		List.Add(MakeEntry(M::D02, F::D, C::After,  TEXT("D02"), TEXT("替代成立"), TEXT("每阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("32C")));
 		List.Add(MakeEntry(M::D03, F::D, C::Before, TEXT("D03"), TEXT("正常摸数修正"), TEXT("每未替代阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("31B")));
-		List.Add(MakeEntry(M::D04, F::D, C::Before, TEXT("D04"), TEXT("摸牌请求"), TEXT("每次"), TEXT("FHKBattleFlowKernel::CommitDrawCards"), TEXT("M3"), TEXT("29C")));
-		List.Add(MakeEntry(M::D05, F::D, C::After,  TEXT("D05"), TEXT("摸牌完成"), TEXT("每次"), TEXT("HKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("29C")));
-		List.Add(MakeEntry(M::D06, F::D, C::After,  TEXT("D06"), TEXT("摸牌堆耗尽"), TEXT("每次转空"), TEXT("HKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::D07, F::D, C::After,  TEXT("D07"), TEXT("回收重洗完成"), TEXT("每次"), TEXT("HKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::D08, F::D, C::Record, TEXT("D08"), TEXT("牌不足"), TEXT("每请求"), TEXT("HKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::D04, F::D, C::Before, TEXT("D04"), TEXT("摸牌请求"), TEXT("每次"), TEXT("FHKBattleFlowKernel::BeginSuspendableDraw"), TEXT("M3"), TEXT("29C")));
+		List.Add(MakeEntry(M::D05, F::D, C::After,  TEXT("D05"), TEXT("摸牌完成"), TEXT("每次"), TEXT("FHKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("29C")));
+		List.Add(MakeEntry(M::D06, F::D, C::After,  TEXT("D06"), TEXT("摸牌堆耗尽"), TEXT("每次转空"), TEXT("FHKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::D07, F::D, C::After,  TEXT("D07"), TEXT("回收重洗完成"), TEXT("每次"), TEXT("FHKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::D08, F::D, C::Record, TEXT("D08"), TEXT("牌不足"), TEXT("每请求"), TEXT("FHKCardMoveWritePoint::CommitDraw"), TEXT("M3"), TEXT("Common")));
 
 		// M 族：移牌与归属 (19)
 		List.Add(MakeEntry(M::M01, F::M, C::Query,  TEXT("M01"), TEXT("拟移牌"), TEXT("每批"), TEXT("FHKPrecheckService::ValidateMoveBatch"), TEXT("M3"), TEXT("32D")));
-		List.Add(MakeEntry(M::M02, F::M, C::After,  TEXT("M02"), TEXT("整批提交"), TEXT("每批"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M2"), TEXT("29I")));
-		List.Add(MakeEntry(M::M03, F::M, C::After,  TEXT("M03"), TEXT("离开区域"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::M04, F::M, C::After,  TEXT("M04"), TEXT("进入区域"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::M05, F::M, C::After,  TEXT("M05"), TEXT("失去牌"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::M06, F::M, C::After,  TEXT("M06"), TEXT("手牌数变化"), TEXT("每席每批"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::M07, F::M, C::After,  TEXT("M07"), TEXT("正变零"), TEXT("每席每批"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M2"), TEXT("29I")));
-		List.Add(MakeEntry(M::M08, F::M, C::After,  TEXT("M08"), TEXT("弃置"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M2"), TEXT("29K")));
-		List.Add(MakeEntry(M::M09, F::M, C::After,  TEXT("M09"), TEXT("被取走"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
-		List.Add(MakeEntry(M::M10, F::M, C::After,  TEXT("M10"), TEXT("赠送"), TEXT("每次"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32B")));
-		List.Add(MakeEntry(M::M11, F::M, C::After,  TEXT("M11"), TEXT("获得牌"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
-		List.Add(MakeEntry(M::M12, F::M, C::After,  TEXT("M12"), TEXT("批次获得"), TEXT("每受益席每业务批"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::M13, F::M, C::After,  TEXT("M13"), TEXT("失去装备"), TEXT("每件"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29H")));
-		List.Add(MakeEntry(M::M14, F::M, C::After,  TEXT("M14"), TEXT("装备入槽"), TEXT("每件"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29H")));
-		List.Add(MakeEntry(M::M15, F::M, C::After,  TEXT("M15"), TEXT("装备替换完成"), TEXT("每槽"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29H")));
-		List.Add(MakeEntry(M::M16, F::M, C::After,  TEXT("M16"), TEXT("延时入区"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29D")));
-		List.Add(MakeEntry(M::M17, F::M, C::After,  TEXT("M17"), TEXT("延时离区"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29D")));
-		List.Add(MakeEntry(M::M18, F::M, C::After,  TEXT("M18"), TEXT("结算区暂存"), TEXT("每实体"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32E")));
-		List.Add(MakeEntry(M::M19, F::M, C::After,  TEXT("M19"), TEXT("整批交换"), TEXT("每次"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32A")));
+		List.Add(MakeEntry(M::M02, F::M, C::After,  TEXT("M02"), TEXT("整批提交"), TEXT("每批"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M2"), TEXT("29I")));
+		List.Add(MakeEntry(M::M03, F::M, C::After,  TEXT("M03"), TEXT("离开区域"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::M04, F::M, C::After,  TEXT("M04"), TEXT("进入区域"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::M05, F::M, C::After,  TEXT("M05"), TEXT("失去牌"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::M06, F::M, C::After,  TEXT("M06"), TEXT("手牌数变化"), TEXT("每席每批"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::M07, F::M, C::After,  TEXT("M07"), TEXT("正变零"), TEXT("每席每批"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M2"), TEXT("29I")));
+		List.Add(MakeEntry(M::M08, F::M, C::After,  TEXT("M08"), TEXT("弃置"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M2"), TEXT("29K")));
+		List.Add(MakeEntry(M::M09, F::M, C::After,  TEXT("M09"), TEXT("被取走"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
+		List.Add(MakeEntry(M::M10, F::M, C::After,  TEXT("M10"), TEXT("赠送"), TEXT("每次"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32B")));
+		List.Add(MakeEntry(M::M11, F::M, C::After,  TEXT("M11"), TEXT("获得牌"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
+		List.Add(MakeEntry(M::M12, F::M, C::After,  TEXT("M12"), TEXT("批次获得"), TEXT("每受益席每业务批"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::M13, F::M, C::After,  TEXT("M13"), TEXT("失去装备"), TEXT("每件"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29H")));
+		List.Add(MakeEntry(M::M14, F::M, C::After,  TEXT("M14"), TEXT("装备入槽"), TEXT("每件"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29H")));
+		List.Add(MakeEntry(M::M15, F::M, C::After,  TEXT("M15"), TEXT("装备替换完成"), TEXT("每槽"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29H")));
+		List.Add(MakeEntry(M::M16, F::M, C::After,  TEXT("M16"), TEXT("延时入区"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29D")));
+		List.Add(MakeEntry(M::M17, F::M, C::After,  TEXT("M17"), TEXT("延时离区"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29D")));
+		List.Add(MakeEntry(M::M18, F::M, C::After,  TEXT("M18"), TEXT("结算区暂存"), TEXT("每实体"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32E")));
+		List.Add(MakeEntry(M::M19, F::M, C::After,  TEXT("M19"), TEXT("整批交换"), TEXT("每次"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("32A")));
 
 		// C 族：出牌与响应 (15)
 		List.Add(MakeEntry(M::C01, F::C, C::Query,  TEXT("C01"), TEXT("使用资格"), TEXT("每意图"), TEXT("FHKBattleFlowKernel::PreviewStrikeEligibility"), TEXT("M3"), TEXT("31B")));
 		List.Add(MakeEntry(M::C02, F::C, C::Before, TEXT("C02"), TEXT("使用即将提交"), TEXT("每次合法使用"), TEXT("FHKBattleFlowKernel::PublishActionPreflight"), TEXT("M3"), TEXT("Common")));
-		List.Add(MakeEntry(M::C03, F::C, C::After,  TEXT("C03"), TEXT("使用已提交"), TEXT("每逻辑牌"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
+		List.Add(MakeEntry(M::C03, F::C, C::After,  TEXT("C03"), TEXT("使用已提交"), TEXT("每逻辑牌"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29C")));
 		List.Add(MakeEntry(M::C04, F::C, C::Before, TEXT("C04"), TEXT("响应机会"), TEXT("每请求"), TEXT("FHKBattleFlowKernel::OpenResponseRequest"), TEXT("M4"), TEXT("29F")));
-		List.Add(MakeEntry(M::C05, F::C, C::After,  TEXT("C05"), TEXT("响应打出"), TEXT("每次合法打出"), TEXT("FHKBattleFlowKernel::HandleStrikeDecision"), TEXT("M4"), TEXT("29F")));
-		List.Add(MakeEntry(M::C06, F::C, C::After,  TEXT("C06"), TEXT("提供完成"), TEXT("每次"), TEXT("FHKBattleFlowKernel::HandleStrikeDecision"), TEXT("M4"), TEXT("Common")));
-		List.Add(MakeEntry(M::C07, F::C, C::After,  TEXT("C07"), TEXT("转化成立"), TEXT("每逻辑牌"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29I")));
-		List.Add(MakeEntry(M::C08, F::C, C::After,  TEXT("C08"), TEXT("仿用成立"), TEXT("每新事件"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("31E")));
-		List.Add(MakeEntry(M::C09, F::C, C::After,  TEXT("C09"), TEXT("费用支付"), TEXT("每笔"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29J")));
+		List.Add(MakeEntry(M::C05, F::C, C::After,  TEXT("C05"), TEXT("响应打出"), TEXT("每次合法打出"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29F")));
+		List.Add(MakeEntry(M::C06, F::C, C::After,  TEXT("C06"), TEXT("提供完成"), TEXT("每次"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("Common")));
+		List.Add(MakeEntry(M::C07, F::C, C::After,  TEXT("C07"), TEXT("转化成立"), TEXT("每逻辑牌"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("29I")));
+		List.Add(MakeEntry(M::C08, F::C, C::After,  TEXT("C08"), TEXT("仿用成立"), TEXT("每新事件"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("31E")));
+		List.Add(MakeEntry(M::C09, F::C, C::After,  TEXT("C09"), TEXT("费用支付"), TEXT("每笔"), TEXT("FHKCardMoveWritePoint::CommitMoveBatch"), TEXT("M3"), TEXT("29J")));
 		List.Add(MakeEntry(M::C10, F::C, C::After,  TEXT("C10"), TEXT("单目标开始"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::C11, F::C, C::After,  TEXT("C11"), TEXT("单目标完成"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("Common")));
-		List.Add(MakeEntry(M::C12, F::C, C::After,  TEXT("C12"), TEXT("牌被抵消"), TEXT("每项"), TEXT("FHKBattleFlowKernel::StepNullifyFrame"), TEXT("M4"), TEXT("29B")));
-		List.Add(MakeEntry(M::C13, F::C, C::After,  TEXT("C13"), TEXT("牌结算结束"), TEXT("每逻辑牌"), TEXT("FHKBattleFlowKernel::RecycleSettlementCardsForEvent"), TEXT("M4"), TEXT("31E")));
+		List.Add(MakeEntry(M::C12, F::C, C::After,  TEXT("C12"), TEXT("牌被抵消"), TEXT("每项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29B")));
+		List.Add(MakeEntry(M::C13, F::C, C::After,  TEXT("C13"), TEXT("牌结算结束"), TEXT("每逻辑牌"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("31E")));
 		List.Add(MakeEntry(M::C14, F::C, C::After,  TEXT("C14"), TEXT("响应放弃"), TEXT("每请求"), TEXT("FHKBattleFlowKernel::SubmitDecision"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::C15, F::C, C::Query,  TEXT("C15"), TEXT("有效属性"), TEXT("每用途"), TEXT("FHKBattleFlowKernel::QueryEffectiveSuit"), TEXT("M4"), TEXT("29I")));
 
@@ -130,21 +130,21 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::A02, F::A, C::After,  TEXT("A02"), TEXT("目标列表锁定"), TEXT("每张"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29I")));
 		List.Add(MakeEntry(M::A03, F::A, C::Before, TEXT("A03"), TEXT("被指定或接管"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("31H")));
 		List.Add(MakeEntry(M::A04, F::A, C::Before, TEXT("A04"), TEXT("防御前转移"), TEXT("每链项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("31G")));
-		List.Add(MakeEntry(M::A05, F::A, C::After,  TEXT("A05"), TEXT("目标改变"), TEXT("每次"), TEXT("FHKBattleFlowKernel::HandleStrikeDecision"), TEXT("M4"), TEXT("31G")));
+		List.Add(MakeEntry(M::A05, F::A, C::After,  TEXT("A05"), TEXT("目标改变"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("31G")));
 		List.Add(MakeEntry(M::A06, F::A, C::After,  TEXT("A06"), TEXT("最终目标确定"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("31C")));
 		List.Add(MakeEntry(M::A07, F::A, C::After,  TEXT("A07"), TEXT("攻击开始"), TEXT("每攻击"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29C")));
 		List.Add(MakeEntry(M::A08, F::A, C::Before, TEXT("A08"), TEXT("强命检查"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("30B")));
 		List.Add(MakeEntry(M::A09, F::A, C::Before, TEXT("A09"), TEXT("免杀检查"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("30B")));
 		List.Add(MakeEntry(M::A10, F::A, C::After,  TEXT("A10"), TEXT("整杀免除"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("30B")));
 		List.Add(MakeEntry(M::A11, F::A, C::Before, TEXT("A11"), TEXT("需要一闪"), TEXT("每独立闪需"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29H")));
-		List.Add(MakeEntry(M::A12, F::A, C::After,  TEXT("A12"), TEXT("闪提供成功"), TEXT("每闪"), TEXT("FHKBattleFlowKernel::HandleStrikeDecision"), TEXT("M4"), TEXT("29C")));
+		List.Add(MakeEntry(M::A12, F::A, C::After,  TEXT("A12"), TEXT("闪提供成功"), TEXT("每闪"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29C")));
 		List.Add(MakeEntry(M::A13, F::A, C::After,  TEXT("A13"), TEXT("闪不足"), TEXT("每次失败"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::A14, F::A, C::After,  TEXT("A14"), TEXT("完全闪避"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29J")));
 		List.Add(MakeEntry(M::A15, F::A, C::After,  TEXT("A15"), TEXT("攻击命中"), TEXT("每目标项"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29J")));
 		List.Add(MakeEntry(M::A16, F::A, C::Before, TEXT("A16"), TEXT("杀伤替换"), TEXT("每命中"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M2"), TEXT("29K")));
 		List.Add(MakeEntry(M::A17, F::A, C::After,  TEXT("A17"), TEXT("攻击完成"), TEXT("每攻击"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("29C")));
 		List.Add(MakeEntry(M::A18, F::A, C::Before, TEXT("A18"), TEXT("防御前宣告"), TEXT("每张"), TEXT("FHKBattleFlowKernel::StepStrikeFrame"), TEXT("M4"), TEXT("32D")));
-		List.Add(MakeEntry(M::A19, F::A, C::After,  TEXT("A19"), TEXT("额外攻击机会"), TEXT("每触发来源"), TEXT("FHKBattleFlowKernel::HandleStrikeDecision"), TEXT("M4"), TEXT("29J")));
+		List.Add(MakeEntry(M::A19, F::A, C::After,  TEXT("A19"), TEXT("额外攻击机会"), TEXT("每触发来源"), TEXT("FHKBattleFlowKernel::BeginStrikeInternal"), TEXT("M4"), TEXT("29J")));
 
 		// H 族：伤害与体力 (17)
 		List.Add(MakeEntry(M::H01, F::H, C::Before, TEXT("H01"), TEXT("伤害创建"), TEXT("每笔"), TEXT("FHKBattleFlowKernel::StepDamageFrame"), TEXT("M4"), TEXT("29D")));
@@ -160,7 +160,7 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::H11, F::H, C::After,  TEXT("H11"), TEXT("体力直接流失"), TEXT("每笔"), TEXT("FHKBattleFlowKernel::LoseHpInternal"), TEXT("M4"), TEXT("31I")));
 		List.Add(MakeEntry(M::H12, F::H, C::After,  TEXT("H12"), TEXT("支付体力"), TEXT("每笔"), TEXT("FHKBattleFlowKernel::TryPayHp"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::H13, F::H, C::After,  TEXT("H13"), TEXT("体力减少"), TEXT("每笔附点序"), TEXT("FHKBattleFlowKernel::StepDamageFrame"), TEXT("M4"), TEXT("32E")));
-		List.Add(MakeEntry(M::H14, F::H, C::Before, TEXT("H14"), TEXT("回复尝试"), TEXT("每次"), TEXT("FHKBattleFlowKernel::CommitRecovery"), TEXT("M4"), TEXT("30D")));
+		List.Add(MakeEntry(M::H14, F::H, C::Before, TEXT("H14"), TEXT("回复尝试"), TEXT("每次"), TEXT("FHKBattleFlowKernel::ExecuteRecoverHpInCurrentRoot"), TEXT("M4"), TEXT("30D")));
 		List.Add(MakeEntry(M::H15, F::H, C::After,  TEXT("H15"), TEXT("实际回血"), TEXT("每笔"), TEXT("FHKBattleFlowKernel::CommitRecovery"), TEXT("M2"), TEXT("29C")));
 		List.Add(MakeEntry(M::H16, F::H, C::After,  TEXT("H16"), TEXT("上限变化"), TEXT("每次"), TEXT("FHKBattleFlowKernel::TestOnly_ChangeMaxHp"), TEXT("M4"), TEXT("Fixture"), true));
 		List.Add(MakeEntry(M::H17, F::H, C::After,  TEXT("H17"), TEXT("伤害结束"), TEXT("每笔"), TEXT("FHKBattleFlowKernel::StepDamageFrame"), TEXT("M4"), TEXT("32F")));
@@ -170,40 +170,40 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::L02, F::L, C::Before, TEXT("L02"), TEXT("求药开始前"), TEXT("每过程"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("32B")));
 		List.Add(MakeEntry(M::L03, F::L, C::After,  TEXT("L03"), TEXT("救援轮开始"), TEXT("每轮"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::L04, F::L, C::Before, TEXT("L04"), TEXT("轮到救援者"), TEXT("每席机会"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("31I")));
-		List.Add(MakeEntry(M::L05, F::L, C::After,  TEXT("L05"), TEXT("救援实际生效"), TEXT("每张或技能"), TEXT("FHKBattleFlowKernel::HandleDyingDecision"), TEXT("M4"), TEXT("Common")));
+		List.Add(MakeEntry(M::L05, F::L, C::After,  TEXT("L05"), TEXT("救援实际生效"), TEXT("每张或技能"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::L06, F::L, C::After,  TEXT("L06"), TEXT("救援轮结束"), TEXT("每轮"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::L07, F::L, C::After,  TEXT("L07"), TEXT("脱离濒死"), TEXT("每过程"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("31I")));
 		List.Add(MakeEntry(M::L08, F::L, C::After,  TEXT("L08"), TEXT("求药失败或被截断"), TEXT("每过程"), TEXT("FHKBattleFlowKernel::StepDyingFrame"), TEXT("M4"), TEXT("32B")));
 		List.Add(MakeEntry(M::L09, F::L, C::After,  TEXT("L09"), TEXT("死亡确认"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepDeathFrame"), TEXT("M4"), TEXT("31H")));
 		List.Add(MakeEntry(M::L10, F::L, C::Before, TEXT("L10"), TEXT("死亡特殊移交"), TEXT("每死亡"), TEXT("FHKBattleFlowKernel::StepDeathFrame"), TEXT("M4"), TEXT("32B")));
-		List.Add(MakeEntry(M::L11, F::L, C::After,  TEXT("L11"), TEXT("死亡清理完成"), TEXT("每死亡"), TEXT("HKCardMoveWritePoint::CommitMoveBatch"), TEXT("M4"), TEXT("Common")));
+		List.Add(MakeEntry(M::L11, F::L, C::After,  TEXT("L11"), TEXT("死亡清理完成"), TEXT("每死亡"), TEXT("FHKBattleFlowKernel::StepDeathFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::L12, F::L, C::After,  TEXT("L12"), TEXT("复活"), TEXT("每死转活"), TEXT("FHKBattleFlowKernel::TestOnly_SetSeatAliveTransition"), TEXT("M4"), TEXT("Fixture"), true));
 
 		// J 族：判定及延时 (11)
 		List.Add(MakeEntry(M::J01, F::J, C::Before, TEXT("J01"), TEXT("判定请求"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::J02, F::J, C::Before, TEXT("J02"), TEXT("翻前干预"), TEXT("每请求"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("31D")));
-		List.Add(MakeEntry(M::J03, F::J, C::After,  TEXT("J03"), TEXT("判定取消"), TEXT("每次"), TEXT("FHKBattleFlowKernel::HandleJudgmentDecision"), TEXT("M4"), TEXT("31D")));
+		List.Add(MakeEntry(M::J03, F::J, C::After,  TEXT("J03"), TEXT("判定取消"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("31D")));
 		List.Add(MakeEntry(M::J04, F::J, C::After,  TEXT("J04"), TEXT("判定翻牌"), TEXT("每实体"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("Common")));
 		List.Add(MakeEntry(M::J05, F::J, C::Before, TEXT("J05"), TEXT("改判机会"), TEXT("每顺位"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("32H")));
-		List.Add(MakeEntry(M::J06, F::J, C::After,  TEXT("J06"), TEXT("改判成功"), TEXT("每替换"), TEXT("FHKBattleFlowKernel::HandleJudgmentDecision"), TEXT("M4"), TEXT("32H")));
+		List.Add(MakeEntry(M::J06, F::J, C::After,  TEXT("J06"), TEXT("改判成功"), TEXT("每替换"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("32H")));
 		List.Add(MakeEntry(M::J07, F::J, C::After,  TEXT("J07"), TEXT("最终判定"), TEXT("每请求"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("29D")));
 		List.Add(MakeEntry(M::J08, F::J, C::After,  TEXT("J08"), TEXT("判定牌处置"), TEXT("每请求"), TEXT("FHKBattleFlowKernel::StepJudgmentFrame"), TEXT("M4"), TEXT("32C")));
 		List.Add(MakeEntry(M::J09, F::J, C::Before, TEXT("J09"), TEXT("延时待生效"), TEXT("每项"), TEXT("FHKBattleFlowKernel::PublishDelayedMoment"), TEXT("M4"), TEXT("29D")));
 		List.Add(MakeEntry(M::J10, F::J, C::After,  TEXT("J10"), TEXT("延时生效或失效"), TEXT("每项"), TEXT("FHKBattleFlowKernel::PublishDelayedMoment"), TEXT("M4"), TEXT("29D")));
-		List.Add(MakeEntry(M::J11, F::J, C::After,  TEXT("J11"), TEXT("延时传递完成"), TEXT("每次"), TEXT("FHKBattleFlowKernel::PassThunder"), TEXT("M4"), TEXT("29D")));
+		List.Add(MakeEntry(M::J11, F::J, C::After,  TEXT("J11"), TEXT("延时传递完成"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepDelayedSettleFrame"), TEXT("M4"), TEXT("29D")));
 
 		// N 族：锦囊与反制 (15)
 		List.Add(MakeEntry(M::N01, F::N, C::Before, TEXT("N01"), TEXT("锦囊目标审查"), TEXT("每项"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29C")));
 		List.Add(MakeEntry(M::N02, F::N, C::Before, TEXT("N02"), TEXT("无懈询问"), TEXT("每席每层"), TEXT("FHKBattleFlowKernel::StepNullifyFrame"), TEXT("M4"), TEXT("29B")));
-		List.Add(MakeEntry(M::N03, F::N, C::After,  TEXT("N03"), TEXT("无懈提交"), TEXT("每张"), TEXT("FHKBattleFlowKernel::HandleNullifyDecision"), TEXT("M4"), TEXT("29B")));
+		List.Add(MakeEntry(M::N03, F::N, C::After,  TEXT("N03"), TEXT("无懈提交"), TEXT("每张"), TEXT("FHKBattleFlowKernel::StepNullifyFrame"), TEXT("M4"), TEXT("29B")));
 		List.Add(MakeEntry(M::N04, F::N, C::After,  TEXT("N04"), TEXT("反制链关闭"), TEXT("每窗口"), TEXT("FHKBattleFlowKernel::StepNullifyFrame"), TEXT("M4"), TEXT("29B")));
 		List.Add(MakeEntry(M::N05, F::N, C::Before, TEXT("N05"), TEXT("群锦囊威力"), TEXT("每逻辑牌"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("30F")));
 		List.Add(MakeEntry(M::N06, F::N, C::Before, TEXT("N06"), TEXT("群体目标受效"), TEXT("每项"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29E")));
 		List.Add(MakeEntry(M::N07, F::N, C::Before, TEXT("N07"), TEXT("群攻响应"), TEXT("每项"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29E")));
 		List.Add(MakeEntry(M::N08, F::N, C::Before, TEXT("N08"), TEXT("决斗换边"), TEXT("每轮"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29G")));
-		List.Add(MakeEntry(M::N09, F::N, C::After,  TEXT("N09"), TEXT("决斗失败"), TEXT("每次"), TEXT("FHKBattleFlowKernel::HandleTrickDecision"), TEXT("M4"), TEXT("29G")));
+		List.Add(MakeEntry(M::N09, F::N, C::After,  TEXT("N09"), TEXT("决斗失败"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29G")));
 		List.Add(MakeEntry(M::N10, F::N, C::Before, TEXT("N10"), TEXT("借刀指令"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29G")));
-		List.Add(MakeEntry(M::N11, F::N, C::After,  TEXT("N11"), TEXT("借刀结果"), TEXT("每次"), TEXT("FHKBattleFlowKernel::FinishCollateral"), TEXT("M4"), TEXT("29G")));
+		List.Add(MakeEntry(M::N11, F::N, C::After,  TEXT("N11"), TEXT("借刀结果"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29G")));
 		List.Add(MakeEntry(M::N12, F::N, C::After,  TEXT("N12"), TEXT("五谷亮牌"), TEXT("每池"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29E")));
 		List.Add(MakeEntry(M::N13, F::N, C::Before, TEXT("N13"), TEXT("五谷选牌"), TEXT("每受益者"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29E")));
 		List.Add(MakeEntry(M::N14, F::N, C::After,  TEXT("N14"), TEXT("五谷收尾"), TEXT("每池"), TEXT("FHKBattleFlowKernel::StepTrickFrame"), TEXT("M4"), TEXT("29E")));
@@ -223,10 +223,10 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::S11, F::S, C::Record, TEXT("S11"), TEXT("选择结束"), TEXT("每请求"), TEXT("FHKBattleFlowKernel::RecordRequestMoment"), TEXT("M2"), TEXT("Common")));
 		List.Add(MakeEntry(M::S12, F::S, C::After,  TEXT("S12"), TEXT("拼点暗付完成"), TEXT("每双方"), TEXT("FHKBattleFlowKernel::StepSpecialInterFrame"), TEXT("M5"), TEXT("31C")));
 		List.Add(MakeEntry(M::S13, F::S, C::After,  TEXT("S13"), TEXT("拼点结果"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepSpecialInterFrame"), TEXT("M5"), TEXT("31C")));
-		List.Add(MakeEntry(M::S14, F::S, C::After,  TEXT("S14"), TEXT("猜花色确定"), TEXT("每次"), TEXT("FHKBattleFlowKernel::HandleSpecialInterDecision"), TEXT("M5"), TEXT("32D")));
+		List.Add(MakeEntry(M::S14, F::S, C::After,  TEXT("S14"), TEXT("猜花色确定"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepSpecialInterFrame"), TEXT("M5"), TEXT("32D")));
 		List.Add(MakeEntry(M::S15, F::S, C::After,  TEXT("S15"), TEXT("攻心揭示"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepSpecialInterFrame"), TEXT("M5"), TEXT("32D")));
 		List.Add(MakeEntry(M::S16, F::S, C::Before, TEXT("S16"), TEXT("分配选择"), TEXT("每次"), TEXT("FHKBattleFlowKernel::StepSpecialInterFrame"), TEXT("M5"), TEXT("32I")));
-		List.Add(MakeEntry(M::S17, F::S, C::After,  TEXT("S17"), TEXT("分配完成"), TEXT("每批"), TEXT("FHKBattleFlowKernel::HandleSpecialInterDecision"), TEXT("M5"), TEXT("32I")));
+		List.Add(MakeEntry(M::S17, F::S, C::After,  TEXT("S17"), TEXT("分配完成"), TEXT("每批"), TEXT("FHKBattleFlowKernel::StepSpecialInterFrame"), TEXT("M5"), TEXT("32I")));
 
 		// P 族：概率与统计 (4)
 		List.Add(MakeEntry(M::P01, F::P, C::Query,  TEXT("P01"), TEXT("概率资格"), TEXT("每候选"), TEXT("FHKProbabilityRuntime::CheckEligibility"), TEXT("M5"), TEXT("Common")));

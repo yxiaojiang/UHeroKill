@@ -184,11 +184,12 @@ bool FHeroKillS28C01_05Test::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("死亡清区 L11 有归属"), DeathClear);
 	if (Draw && Deal && Replace && DeathClear)
 	{
-		TestTrue(TEXT("四路均归属 HKCardMoveWritePoint"),
-			Draw->WritePointOwner.StartsWith(TEXT("HKCardMoveWritePoint::"))
-			&& Deal->WritePointOwner.StartsWith(TEXT("HKCardMoveWritePoint::"))
-			&& Replace->WritePointOwner.StartsWith(TEXT("HKCardMoveWritePoint::"))
-			&& DeathClear->WritePointOwner.StartsWith(TEXT("HKCardMoveWritePoint::")));
+		// 按 HK-CORE-012 E 项已采纳决定：补齐完整 F 类名前缀，且死亡清区完成 L11 实际由 StepDeathFrame 发布（即使空区亦发出）。
+		TestTrue(TEXT("三路移牌写点均归属 FHKCardMoveWritePoint，L11 归属 StepDeathFrame"),
+			Draw->WritePointOwner.StartsWith(TEXT("FHKCardMoveWritePoint::"))
+			&& Deal->WritePointOwner.StartsWith(TEXT("FHKCardMoveWritePoint::"))
+			&& Replace->WritePointOwner.StartsWith(TEXT("FHKCardMoveWritePoint::"))
+			&& DeathClear->WritePointOwner == TEXT("FHKBattleFlowKernel::StepDeathFrame"));
 	}
 	return true;
 }
