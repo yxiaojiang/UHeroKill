@@ -111,7 +111,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 				if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(C->CardId)))
 				{
 					FHKRequestOption Opt;
-					Opt.OpaqueToken = RequestState.NextPrivateOpaqueToken++;
 					Opt.bPublicCard = false;
 					Opt.PublicEntityCardId = CId;
 					Opt.PublicLabel = C->CardId;

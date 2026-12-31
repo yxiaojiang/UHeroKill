@@ -1,6 +1,6 @@
 # 执行记录（IMPLEMENTATION）
 
-> 步骤 0 与第 1 步（1A + 1B）已归档至 [第 1 步归档记录](archive/2026-12-30_HK-CORE-012_第1步职责拆分与重开清理审核/IMPLEMENTATION.md)；切片 2A 初审（`REJECTED`）已归档至 [切片 2A 初审归档](archive/2026-12-30_HK-CORE-012_切片2A统一异步摸牌初审/IMPLEMENTATION.md)；切片 2A 复审（`APPROVED`）已归档至 [切片 2A 复审归档](archive/2026-12-30_HK-CORE-012_切片2A复审通过/IMPLEMENTATION.md)；切片 2B（`APPROVED`）已归档至 [切片 2B 归档](archive/2026-12-30_HK-CORE-012_切片2B其余入口与舍身验收/IMPLEMENTATION.md)；切片 3A 初审（`REJECTED`，含 5+3 `false` 分支逐项留证表）已归档至 [切片 3A 初审归档](archive/2026-12-30_HK-CORE-012_切片3A初审打回与B项留证/IMPLEMENTATION.md)；切片 3A 复审（`APPROVED`）已归档至 [切片 3A 复审归档](archive/2026-12-30_HK-CORE-012_切片3A复审通过/IMPLEMENTATION.md)。下方保留全轮批准底账表及最近 2 轮活动记录（3B 初版、3B 整改），为切片 3C 预留槽位。
+> 步骤 0 与第 1 步（1A + 1B）已归档至 [第 1 步归档记录](archive/2026-12-30_HK-CORE-012_第1步职责拆分与重开清理审核/IMPLEMENTATION.md)；切片 2A 初审（`REJECTED`）已归档至 [切片 2A 初审归档](archive/2026-12-30_HK-CORE-012_切片2A统一异步摸牌初审/IMPLEMENTATION.md)；切片 2A 复审（`APPROVED`）已归档至 [切片 2A 复审归档](archive/2026-12-30_HK-CORE-012_切片2A复审通过/IMPLEMENTATION.md)；切片 2B（`APPROVED`）已归档至 [切片 2B 归档](archive/2026-12-30_HK-CORE-012_切片2B其余入口与舍身验收/IMPLEMENTATION.md)；切片 3A 初审（`REJECTED`，含 5+3 `false` 分支逐项留证表）已归档至 [切片 3A 初审归档](archive/2026-12-30_HK-CORE-012_切片3A初审打回与B项留证/IMPLEMENTATION.md)；切片 3A 复审（`APPROVED`）已归档至 [切片 3A 复审归档](archive/2026-12-30_HK-CORE-012_切片3A复审通过/IMPLEMENTATION.md)；切片 3B 初审（`REJECTED`）已归档至 [切片 3B 初审归档](archive/2026-12-30_HK-CORE-012_切片3B初审打回与C项主体/IMPLEMENTATION.md)。下方保留全轮批准底账表及最近 2 轮活动记录（3B 整改、3C 审核），为切片 3D 预留槽位。
 
 ## HK-CORE-012 全轮批准依据与待核底账（锁定，严禁按输出倒推期望）
 
@@ -12,43 +12,8 @@
 | **A 其余 8 处入口与两段式舍身（切片 2B）** | `HK-CORE-012` A、`012-R3-N1`、`009-R2-N1` | 监听摸牌、杀之贪、配装、普通主动技、追加、判中、受限延时、舍身、五谷无 `D05` | 全数接可挂起摸牌与回执消费；闭合 4 处同步断点；五谷/舍身无普通 `D05`；`StepWindowFrame` 恢复先于 `S08` | **已批准变化**（独审 **`APPROVED`**，`518/518` 全绿） | **`APPROVED`** |
 | **B 结算底牌、`M09` 与 5+3 `false` 分支** | `HK-CORE-012` B、`B354～360`、`HeroKillS28C12FullChainA_Test.cpp:560-617`、`HeroKillM4KernelHardeningA_Test.cpp:814-835` | `ClaimSettlementBaseCard`、探囊/借刀 `M09`、5 处 `CommitCardMove(..., false)` + 3 处 `RecycleSettlementCardsForEvent(..., false)` | 单底伤害只取一次并走真实获得子树；`M09` 要求有效异席原主；5+3 分支逐项留证 | 禁止机械全改 `true`；禁止五谷/承接/结算底牌发 `M09`；禁止回取外层牌 | **`APPROVED`**（第 3A 复审，`524/524`） |
 | **C 五谷池帧栈化与群攻拆窗** | `HK-CORE-012` C、`B74`/`B413～416`/`32F-11`/`11.09`、`012-R3-N2/N3`、`HeroKillS28BRound3FixesTest.cpp:249-294`、`HeroKillS28C12FullChainA_Test.cpp:238` | 两席存活 + 被动妙计 + 原生五谷（A/B/C）；烽火/万箭 + 匹配/错印来源 | 五谷先摸 A 再亮 B/C，删全局 `ActiveHarvestPool` 改栈顶五谷帧；群攻写前多预留 1 格、`M07/M13→N05 锁威力→冻结 C03 延迟窗→逐目标反制` | 严禁提前写 `PublishedFacts`/`DispatchedFactIndices`；锁后变更不重掷；不伪造仿用五谷 | **`APPROVED`**（第 3B 复审，`528/528`） |
-| **D 逐席私密选项派生令牌** | `HK-CORE-012` D、`008 B4`、`012-R3-N4`、`HeroKillM5R3VerificationTest.cpp:296-331` | 三席双局差分（席 1 暗牌与未公开无懈互换），`NullifyRespond`/`DirectAssignSelect` | `OpenFlowRequest` 按 `(uint64(RequestSeq) << 16) \| (OptionIdx + 1)` 派生，删 `NextPrivateOpaqueToken`，含 48 位/65535 项越界报错 | 禁止静默截断；不新增私密令牌鉴权；拒旧局/旧号/旧盲选令牌 | 后续（第 3C） |
+| **D 逐席私密选项派生令牌** | `HK-CORE-012` D、`008 B4`、`012-R3-N4`、`HeroKillM5R3VerificationTest.cpp:296-331` | 三席双局差分（席 1 暗牌与未公开无懈互换），`NullifyRespond`/`DirectAssignSelect` | `OpenFlowRequest` 按 `(uint64(RequestSeq) << 16) \| (OptionIdx + 1)` 派生，删 `NextPrivateOpaqueToken`，含 48 位/65535 项越界报错 | 禁止静默截断；不新增私密令牌鉴权；拒旧局/旧号/旧盲选令牌 | **`APPROVED`**（第 3C 审核，`531/531`） |
 | **E 164 项真实归属与 `C06` 边界** | `HK-CORE-012` E、`011` 第 7 批、`012-R3-N5`、`HeroKillM6Batch7AuditTest.cpp:135-154` | `HKAtomicCatalog.cpp` 164 项 | 修 29 处缺 `F` 与全部错指，单字符串代表+全分支期望表自动守门；`C06` 如实单列未完成边界 | 禁止虚构 `C06` 或仅改字符串核销 | 后续（第 3D） |
-
-### 第 3 步切片 3B 执行明细与门禁证据（2026-12-30｜初审 `REJECTED`）
-
-#### 修前失败证据（规则第 9 条：先于修改生产代码捕获）
-
-- 新增 `Source/HeroKillTests/Private/HeroKillHK012GroupHarvest3BTest.cpp`（507 行，3 个专项测试：`HarvestMiaojiOrderAndAlivePool`、`HarvestNestedFramePoolIsolation`、`GroupTrickSplitOrderLockAndBudget`）。
-- 修前运行：`RunHeadlessTests.bat --filter StartsWith:HeroKill.HK012.3B`，退出码 **`255`**，报告 `AutomationReports/Run_20261230_191211_eb5782/index.json`（`19:13:00`，`succeeded=0 / failed=3`）：
-  1. `HarvestMiaojiOrderAndAlivePool`：妙计未先摸走 `A`、挂起期间已提前取池并公开（`0 != 2`）、且仅按固定 2 而非存活人数 3 亮池；
-  2. `HarvestNestedFramePoolIsolation`：子五谷公开期间未隔离父池（`1 != 2` 且混入父池 `B`），退出后父池未恢复（`0 != 1`）；
-  3. `GroupTrickSplitOrderLockAndBudget`：`3A` 首停 `C03` 早于 `M07` 与 `N05` 且全程重掷、`3B` `C07` 早于 `M07` 提前发布、`3C` 差一（`2 < 3`）未拒绝写前移牌、`3D` 非群攻 `C03` 仍早于 `M07`。
-
-#### C 项治本改动（12 个 `Kernel/` 文件，零新增业务帧，全 `Kernel/` 81 文件严格 `< 800` 行）
-
-1. **五谷池帧栈化（`012-R3-N3`）**：
-   - `HKBattleFlowContexts.h`（634 行）：`FHKTrickContext` 新增 `bHarvestPoolDrawn`、`bDeferredUseDispatched`、`bHasReservedDeferredC03`、`DeferredUseCardProjections`、`DeferredUseCardCandidates` 并计入 `GetInnerAllocatedBytes()`。
-   - `HKBattleFlowKernel.h`（742 行）：删除全局成员 `ActiveHarvestPool`，将 `GetActiveHarvestPool() const` 改为非内联声明（无公开未关五谷帧时返回 `static const TArray<int32> Empty`，零破坏既有 8+ 处测试调用方签名）。
-   - `HKTrickFlow.cpp`（693 行）、`HKTrickDecision.cpp`（260 行）、`HKBattleFlowStartup.cpp`（417 行）、`HKBattleFlowKernel.cpp`（650 行）、`HKBattleFlowDiagnostics.cpp`（561 行）：移除全部旧版预取池与 `ActiveHarvestPool` 读写，`BuildObserverView` 改为调用 `GetActiveHarvestPool()` 从 `FrameStack` 栈顶向下读取最近仍公开且未关闭的五谷帧。
-   - `HKTrickResolve.cpp`（621 行）：实现栈顶 `GetActiveHarvestPool() const`；在 `StepTrickFrame` 顶部按 `!bHarvestPoolDrawn` 以存活人数（`IsSeatAlive`）与 `HarvestOrderSeats` 调 `CommitDrawCards(..., true, ...)`（含 `Faulted / Terminal / HasPushedChildAbove` 守卫），之后再发 `N12`；清空池时改为 `Ctx->HarvestPoolCardIds.Reset()`。保留先妙计后亮池、空池 `N12(0)`、普通子锦囊不动父池、子五谷退出恢复父池。
-   - `HKWindowListenerExecution.cpp`（419 行）：嵌套 `BeginTrick` 在 `Spec.NestedTrickKind == EHKTrickKind::Harvest` 时传 `TIn.TargetSeats = {}`，沿用 `HKTrickFlow` 既定规则自动按逆时针生成全部存活目标席（测试 `2B` 通过合法 `N13` 监听嵌套，不伪造仿用五谷）。
-2. **群攻冻结 `C03` 拆窗与 `012-R3-N2` 配对延后、非群攻顺序收敛**：
-   - `HKCardMoveWritePoint.cpp`（623 行）：当 `LogicalMoment == EHKAtomicMoment::C03` 时，将 `C03` 及其配对 `C07/C08` 推迟至 `M03..M06/M07` 循环之后发射（`C05/C06/C09` 不变），使非群攻 `UseCard` 同样保持同包内 `M07/M13` 排在 `C03` 前。
-   - `HKBattleFlowWindows.cpp`（626 行）：`PreviewCardMoveNeedsWindow` 在传入 `bOutDeferredUseNeedsWin != nullptr` 时分离即时移牌事实与延迟 `C03/C07/C08` 事实分别预演是否需要窗口。
-   - `HKBattleFlowCardIO.cpp`（744 行）：`CommitCardMove` 支持可选 `OutDeferredUseFacts` / `OutDeferredUseCandidates`，在提交瞬间经 `CollectFilteredCandidatesForFact` 冻结 `C03/C07/C08` 候选并暂存本帧，**绝不提前写入 `PublishedFacts` / `DispatchedFactIndices`**，仅投递即时移动批次。
-   - `HKTrickFlow.cpp`（693 行）+ `HKTrickResolve.cpp`（621 行）+ `HKBattleFlowKernel.cpp`（650 行）：群攻写前联合预留 `1 + bMoveNeedsWin + bDeferredC03NeedsWin` 并在 `PushFrame` / `CommitCardMove` 失败及 `ReleasePoolSlot(TrickResolve)` 时回收未消费的 `bHasReservedDeferredC03` 槽位；`StepTrickFrame` 严格按「必要移动（含 `M07/M13`）→ `N05` → `EvaluateCombatGroupTrickProb` 锁威力 → `!bDeferredUseDispatched` 投递冻结 `C03/C07/C08` 延迟窗 → 逐目标反制」推进，确保锁后变更不重掷。
-   - **`012-R3-N2` 显式结论**：转化/仿用 `C07/C08` 与冻结 `C03` 同批延后至 `N05` 锁威力之后投递，不归入即时物理移动批，亦不会被 `DispatchedFactIndices` 吞掉或重复发布（`3B` 专项验证）。
-
-#### 3B 同版门禁核验结果
-
-1. **时间戳同版链**：核心与测试源码最新 `19:18:43`（`HKWindowListenerExecution.cpp`、`HeroKillHK012GroupHarvest3BTest.cpp`；其余 11 个核心文件 `19:14:03`～`19:14:18`）→ `UnrealEditor-HeroKillCore.dll` `19:19:02` → `UnrealEditor-HeroKillTests.dll` `19:19:03` → 定向 `Run_20261230_191916_fd0fe8`（`19:19:34`）→ 全量 `Run_20261230_191949_4eb184`（`19:20:40`）。
-2. **UE 5.4.3 编译门禁**：`Tools\Scripts\BuildEditor.bat` 退出码 **`0`**（全量 52/52 与增量 7/7 均 0 错误 0 警告）。
-3. **无头回归门禁**：
-   - 定向 `RunHeadlessTests.bat --filter StartsWith:HeroKill.HK012.3B`：退出码 **`0`**，报告 `AutomationReports/Run_20261230_191916_fd0fe8/index.json`：**`3/3`** 全绿（0 失败 0 警告 0 漏跑）。
-   - 全量 `RunHeadlessTests.bat --filter StartsWith:HeroKill`：退出码 **`0`**，报告 `AutomationReports/Run_20261230_191949_4eb184/index.json`：**`527/527`** 全 `Success`（`succeeded=527 / succeededWithWarnings=0 / failed=0 / notRun=0 / inProcess=0`，相对 3A 复审基线 `Run_20261230_180850_e7e692` 的 `524` 精确新增 3 项 `HeroKill.HK012.3B.*`、`REMOVED: []`、`NON-OK: []`）。
-4. **静态红线与 `< 800` 行门禁**：`Tools\Scripts\StaticGuard.bat` 退出码 **`0`**（扫描 **294** 文件，最长 **990** 行，`ERROR 0 / WARN 0 / INFO 13`）；全 `Kernel/` **81** 文件编辑器末行严格 `< 800` 行（最长 `HKKernelWritePoints.cpp` **781**、`HKBattleFlowTurns.cpp` **780**、`HKSpecialInteractionFlow.cpp` **772**、`HKStrikeResolve.cpp` **771**、`HKTurnPhaseKernel.cpp` **768**；本次修改文件最长 `HKBattleFlowCardIO.cpp` **744**、`HKBattleFlowKernel.h` **742**）。
-5. **三轮归档与后续边界**：写入本轮前已将最旧一轮 `切片 2B` 完整归档至 [`archive/2026-12-30_HK-CORE-012_切片2B其余入口与舍身验收/`](archive/2026-12-30_HK-CORE-012_切片2B其余入口与舍身验收/INDEX.md) 并同步更新 `archive/INDEX.md` 与 `REVIEW.md`。`git diff --check` 与 `git diff --cached --check` 均为 **`0`**；**未进入 3C～3D，未执行 `git commit`**。
 
 ### 切片 3B 打回整改明细与门禁证据（2026-12-30｜复审 `APPROVED`）
 
@@ -80,6 +45,42 @@
    - 全量 `RunHeadlessTests.bat --filter StartsWith:HeroKill`：退出码 **`0`**，报告 `AutomationReports/Run_20261230_193112_78c27c/index.json`：**`528/528`** 全 `Success`（`succeeded=528 / succeededWithWarnings=0 / failed=0 / notRun=0 / inProcess=0`，相对 3B 初版基线 `Run_20261230_191949_4eb184` 的 `527` 精确新增 1 项 `HeroKill.HK012.3B.GroupTrickDeferredC03CostShortageBudget`、`REMOVED: []`、`NON-OK: []`）。
 4. **静态红线与 `< 800` 行门禁**：`Tools\Scripts\StaticGuard.bat` 退出码 **`0`**（扫描 **294** 文件，最长 **990** 行，`ERROR 0 / WARN 0 / INFO 13`）；全 `Kernel/` **81** 文件编辑器末行严格 `< 800` 行（最长 `HKKernelWritePoints.cpp` **781**、`HKBattleFlowTurns.cpp` **780**、`HKSpecialInteractionFlow.cpp` **772**、`HKStrikeResolve.cpp` **771**、`HKTurnPhaseKernel.cpp` **768**；本次修改 `HKTrickFlow.cpp` **693**、`HKBattleFlowWindows.cpp` **639**）。
 5. **三轮归档与后续边界**：写入本轮前已将最旧一轮 `切片 3A 初审` 完整归档至 [`archive/2026-12-30_HK-CORE-012_切片3A初审打回与B项留证/`](archive/2026-12-30_HK-CORE-012_切片3A初审打回与B项留证/INDEX.md) 并同步更新 `archive/INDEX.md` 与 `REVIEW.md`。`git diff --check` 与 `git diff --cached --check` 均为 **`0`**；**未进入 3C～3D，未执行 `git commit`**。
+
+### 第 3 步切片 3C 执行明细与门禁证据（2026-12-30｜独立 L2 `APPROVED`）
+
+#### 修前失败证据（规则第 9 条：先于修改生产代码捕获）
+
+- 新增 `Source/HeroKillTests/Private/HeroKillHK012PrivateToken3CTest.cpp`，先编写两项无需改生产头文件的反例：`ThreeSeatNullifyDerivedTokenDiff`（三席双局差分：席 0 留 1 普通手牌，席 1 普通暗牌与未公开无懈互换，席 2 持 2 张无懈，覆盖多层无懈与后续舍身分配）与 `NullifyC04ResumeAssignsNewSeqAndToken`（`C04` 挂起恢复重开）。
+- 修前报告（基线提交 `94cc2b4`，修改任何生产代码前捕获）：`AutomationReports/Run_20261230_194344_471fa2/index.json`（`19:43:59`，退出码 `255`，`ok=0 / fail=2`）：
+  1. `NullifyC04ResumeAssignsNewSeqAndToken`：`C04 恢复后选项按自身 RequestSeq 派生` 期望 `65536131073`，实得共享旧流 `10000002`；
+  2. `ThreeSeatNullifyDerivedTokenDiff`：
+     - **A 局（席 1 暗牌 `CARD_OTHER`）**：第 0 层席 2 为 `10000001/10000002`（期望 `65536196609/65536196610`），第 1 层席 2 为 `10000003`（期望 `65536393217`），舍身分配席 0 为 `10000004/10000005`（期望 `65536458753/65536458754`）；
+     - **B 局（席 1 暗牌 `CARD_NULLIFY`）**：第 0 层席 2 漂移为 `10000002/10000003`（+1 泄密），第 1 层席 2 漂移为 `10000005`（+2 泄密），舍身分配席 0 漂移为 `10000006/10000007`（+2 泄密）；
+     - 双局差分断言 `Seat2Step2: OptionTokens`、`Seat2Step5: OptionTokens`、`双局第0层席2令牌完全一致`、`双局第1层席2令牌完全一致`、`双局舍身分配令牌完全一致` 全部失败。
+
+#### D 项与 `012-R3-N4` 治本改动（7 个 `Kernel/` 文件，零新增业务帧，全 `Kernel/` 81 文件严格 `< 800` 行）
+
+1. **彻底删除 `NextPrivateOpaqueToken`**：
+   - `Source/HeroKillCore/Public/Kernel/HKBattleFlowContexts.h`（633 行）：从 `FHKFlowRequestState` 删除 `uint64 NextPrivateOpaqueToken = 10000001ULL;`；保留独立 `NextPrivateRequestSeq` 与公共盲选 `NextOpaqueToken`。
+   - `Source/HeroKillCore/Private/Kernel/HKNullifyFlow.cpp`（241 行）与 `Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp`（771 行）：删除两处 `Opt.OpaqueToken = RequestState.NextPrivateOpaqueToken++;` 赋值。全 `Source/` 检索 `NextPrivateOpaqueToken` 命中 **`0`** 处。
+2. **统一在 `OpenFlowRequest` 派生令牌并落地 `012-R3-N4` 越界报错通道**：
+   - `Source/HeroKillCore/Private/Kernel/HKBattleFlowRequests.cpp`（188 行）：仅对 `NullifyRespond` 与 `DirectAssignSelect` 在分配请求号前校验 `ProspectiveSeq` 位于 `1 ~ ((1ULL << 48) - 1ULL)` 且 `Options.Num() <= 65535`；越界时立即 `SealFault(EHKFaultCode::InvalidFrameState, TEXT("OpenFlowRequest"), ErrMsg)` 并直接返回（不递增序号、不截断、不留静默空请求）。正常分配 `AssignedSeq` 后，仅对 `!Options[OptIdx].bPublicCard` 按 `(AssignedSeq << 16) | static_cast<uint64>(OptIdx + 1)` 派生 `OpaqueToken`。
+   - `Source/HeroKillCore/Private/Kernel/HKBattleFlowWindows.cpp`（644 行）：`OpenResponseRequest` 直开分支与 `C04` 挂起恢复 lambda 均检查 `Outcome == EHKBattleOutcome::Faulted`，将越界封口原样向上返回（`EHKStepOutcome::Faulted` / `Reason` + `false`）。
+   - `Source/HeroKillCore/Private/Kernel/HKSpecialInteractionFlow.cpp`（771 行）：`DirectAssignSelect` 调用 `OpenFlowRequest` 后同样按 `Outcome == EHKBattleOutcome::Faulted` 回传 `EHKStepOutcome::Faulted`。
+   - 不新增私密令牌鉴权：`HKNullifyFlow.cpp` 仍仅验实体授权，`HKSpecialInteractionDecision.cpp` 仍仅验接收者与暂存牌；旧局/旧请求号校验与公共盲选 `NextOpaqueToken` 保持不变。
+3. **测试态边界探针与 `012-R3-N4` 专项测试**：
+   - `Source/HeroKillCore/Public/Kernel/HKBattleFlowKernel.h`（746 行）与 `Source/HeroKillCore/Private/Kernel/HKBattleFlowTestSupport.cpp`（404 行）：在 `#if WITH_DEV_AUTOMATION_TESTS` 下新增 `TestOnly_SetNextPrivateRequestSeq` 与 `TestOnly_ProbeOpenFlowRequest`（纯测试态隔离，生产零影响）。
+   - `Source/HeroKillTests/Private/HeroKillHK012PrivateToken3CTest.cpp` 新增 `BoundsCheck48BitAnd65535Options`：实测 `2^48 - 1` 真实无懈通过且无截断、`0` 与 `2^48` 真实无懈/舍身均返回失败并封口为 `InvalidFrameState`（`LastSource == "OpenFlowRequest"`，`!HasOpenRequest()`）、`65535` 选项双入口通过且末项为 `(Seq << 16) | 65535`、`65536` 选项双入口封口 `InvalidFrameState` 禁止截断。
+
+#### 3C 同版门禁核验结果
+
+1. **时间戳同版链**：核心源码 `19:44:17`（6 文件）与 `19:44:30`（`HKBattleFlowKernel.h`）、测试源码 `19:44:30` → `UnrealEditor-HeroKillCore.dll` `19:48:07` → `UnrealEditor-HeroKillTests.dll` `19:49:13` → 定向 `Run_20261230_194914_707087`（`19:49:29`）→ 全量 `Run_20261230_194930_3c3c20`（`19:50:20`）。
+2. **UE 5.4.3 编译门禁**：`Tools\Scripts\BuildEditor.bat` 退出码 **`0`**（50/50 动作，0 错误 0 警告）。
+3. **无头回归门禁**：
+   - 定向 `RunHeadlessTests.bat --filter StartsWith:HeroKill.HK012.3C`：退出码 **`0`**，报告 `AutomationReports/Run_20261230_194914_707087/index.json`：**`3/3`** 全绿（`ok=3 / warn=0 / fail=0 / notRun=0 / inProc=0`）。
+   - 全量 `RunHeadlessTests.bat --filter StartsWith:HeroKill`：退出码 **`0`**，报告 `AutomationReports/Run_20261230_194930_3c3c20/index.json`：**`531/531`** 全 `Success`（`ok=531 / warn=0 / fail=0 / notRun=0 / inProc=0`，相对 3B 复审基线 `Run_20261230_193112_78c27c` 的 `528` 精确新增 3 项 `HeroKill.HK012.3C.*`、`REMOVED: []`、`NON-OK: []`）。
+4. **静态红线与 `< 800` 行门禁**：`Tools\Scripts\StaticGuard.bat` 退出码 **`0`**（末两行：`[静态红线] 扫描 295 个手写文件，最长 990 行（Source/HeroKillTests/Private/HeroKillS22CoverageTest.cpp）。` / `[静态红线] ERROR 0 / WARN 0 / INFO 13`）；全 `Kernel/` **81** 文件编辑器末行严格 `< 800` 行（`Over>=800: 0`，最长 `HKKernelWritePoints.cpp` **781**、`HKBattleFlowTurns.cpp` **780**、`HKStrikeResolve.cpp` **771**、`HKSpecialInteractionFlow.cpp` **771**、`HKTurnPhaseKernel.cpp` **768**；其余本次修改：`HKBattleFlowKernel.h` **746**、`HKBattleFlowWindows.cpp` **644**、`HKBattleFlowContexts.h` **633**、`HKBattleFlowTestSupport.cpp` **404**、`HKNullifyFlow.cpp` **241**、`HKBattleFlowRequests.cpp` **188**）。
+5. **三轮归档与后续边界**：最旧一轮 `切片 3A 复审` 已在提交 `94cc2b4` 归档至 [`archive/2026-12-30_HK-CORE-012_切片3A复审通过/`](archive/2026-12-30_HK-CORE-012_切片3A复审通过/INDEX.md)，本轮为第 3 条活动记录。`git diff --check` 与 `git diff --cached --check` 均为 **`0`**；**未进入 3D 与第 4 步，未提交 3C 代码，置 `READY_FOR_REVIEW` 送 L2 审核**。
 
 ---
 

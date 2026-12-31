@@ -605,7 +605,7 @@ EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, in
 	if (FrameStack.Num() == Depth)
 	{
 		OpenFlowRequest(SourceEventId, Seat, Kind, true, Key, MoveTemp(Options));
-		return EHKStepOutcome::WaitingInput;
+		return (Outcome == EHKBattleOutcome::Faulted) ? EHKStepOutcome::Faulted : EHKStepOutcome::WaitingInput;
 	}
 	auto& Top = FrameStack.Last();
 	auto* Window = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration);
@@ -632,6 +632,11 @@ EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, in
 			}
 		}
 		Battle.OpenFlowRequest(SourceEventId, Seat, Kind, true, Key, MoveTemp(Options));
+		if (Battle.Outcome == EHKBattleOutcome::Faulted)
+		{
+			Reason = Battle.Diagnostic.Reason;
+			return false;
+		}
 		return true;
 	};
 	return EHKStepOutcome::PushedChild;

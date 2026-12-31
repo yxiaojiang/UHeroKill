@@ -550,7 +550,6 @@ struct FHKFlowRequestState
 	uint64 NextRequestSeq = 1ULL;
 	uint64 NextPrivateRequestSeq = 1000001ULL;
 	uint64 NextOpaqueToken = 9001ULL;
-	uint64 NextPrivateOpaqueToken = 10000001ULL;
 	uint64 LastClosedRequestSeq = 0ULL;
 	FHKDecisionRequest OpenRequest;
 	EHKFlowRequestKind OpenFlowRequestKind = EHKFlowRequestKind::None;

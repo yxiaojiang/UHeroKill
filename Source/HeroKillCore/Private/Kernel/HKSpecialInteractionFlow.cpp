@@ -687,7 +687,6 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 				for (int32 CardId : Ctx->PendingDrawnIds)
 				{
 					FHKRequestOption Opt;
-					Opt.OpaqueToken = RequestState.NextPrivateOpaqueToken++;
 					Opt.PublicLabel = TEXT("PrivateAssignCard");
 					Opt.Zone = EHeroKillCardZone::Settlement;
 					Opt.bPublicCard = false;
@@ -697,7 +696,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepSpecialInterFrame(int32 FrameIdx)
 				Ctx->bWaitingDecision = true;
 				Ctx->WaitingSeat = Ctx->Input.ActorSeat;
 				OpenFlowRequest(FrameEventId, Ctx->Input.ActorSeat, EHKFlowRequestKind::DirectAssignSelect, false, TEXT("DirectAssignSelect"), MoveTemp(Options));
-				return EHKStepOutcome::WaitingInput;
+				return (Outcome == EHKBattleOutcome::Faulted) ? EHKStepOutcome::Faulted : EHKStepOutcome::WaitingInput;
 			}
 			FrameStack[FrameIdx].Step = 3U;
 		}

@@ -332,6 +332,10 @@ public:
 	bool TestOnly_AddTempStatusContributor(int32 Seat, const FString& SkillId, const FString& StatusId, EHeroKillSameNameConflictPolicy Policy, int32 BonusBp, uint64& OutSourceId, FString& OutError);
 	bool TestOnly_RemoveTempStatusContributor(int32 Seat, const FString& SkillId, const FString& StatusId, FString& OutError);
 	void TestOnly_AddEffectiveSuitRule(const FHKEffectiveSuitRule& Rule) { EffectiveSuitRules.Add(Rule); }
+	/** 仅测试态：覆写下一个私密请求序号，用于 48 位边界与越界保护验证。 */
+	void TestOnly_SetNextPrivateRequestSeq(uint64 NewSeq);
+	/** 仅测试态：以指定私密选项数量调用 OpenFlowRequest，用于 65535 上限与越界保护验证。 */
+	void TestOnly_ProbeOpenFlowRequest(EHKFlowRequestKind FlowKind, int32 OptionCount);
 #endif
 
 	/**

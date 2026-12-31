@@ -40,11 +40,41 @@ void FHKBattleFlowKernel::OpenFlowRequest(
 	const FString& PromptKey,
 	TArray<FHKRequestOption> Options)
 {
+	// 仅对无懈响应与舍身直接分配的私密编号选项按 (RequestSeq << 16) | (OptionIdx + 1) 派生令牌，
+	// 消除前席选项数量对后席编号的影响，同时避免截断后产生冲突或静默空请求。
+	const bool bDerivePrivateTokens = (FlowKind == EHKFlowRequestKind::NullifyRespond
+		|| FlowKind == EHKFlowRequestKind::DirectAssignSelect);
+	if (bDerivePrivateTokens)
+	{
+		constexpr uint64 MaxPrivateDerivedRequestSeq = (1ULL << 48) - 1ULL;
+		constexpr int32 MaxPrivateDerivedOptionCount = 65535;
+		const uint64 ProspectiveSeq = IsSecretHandRequestKind(FlowKind) ? RequestState.NextPrivateRequestSeq : RequestState.NextRequestSeq;
+		if (ProspectiveSeq == 0ULL || ProspectiveSeq > MaxPrivateDerivedRequestSeq || Options.Num() > MaxPrivateDerivedOptionCount)
+		{
+			const FString ErrMsg = FString::Printf(
+				TEXT("私密选项派生令牌越界（请求号 %llu，有效范围 1~%llu，选项数 %d，上限 %d），拒绝开放并禁止截断"),
+				ProspectiveSeq, MaxPrivateDerivedRequestSeq, Options.Num(), MaxPrivateDerivedOptionCount);
+			SealFault(EHKFaultCode::InvalidFrameState, TEXT("OpenFlowRequest"), ErrMsg);
+			return;
+		}
+	}
+
 	RequestState.ResetOpen();
 	RequestState.OpenRequest.bOpen = true;
 	RequestState.OpenRequest.BattleId = BattleId;
 	// 涉暗手牌窗口使用独立私密序号流，防止后续公开请求序号暴露此前私密询问次数（B4 零泄密）。
-	RequestState.OpenRequest.RequestSeq = IsSecretHandRequestKind(FlowKind) ? RequestState.NextPrivateRequestSeq++ : RequestState.NextRequestSeq++;
+	const uint64 AssignedSeq = IsSecretHandRequestKind(FlowKind) ? RequestState.NextPrivateRequestSeq++ : RequestState.NextRequestSeq++;
+	RequestState.OpenRequest.RequestSeq = AssignedSeq;
+	if (bDerivePrivateTokens)
+	{
+		for (int32 OptIdx = 0; OptIdx < Options.Num(); ++OptIdx)
+		{
+			if (!Options[OptIdx].bPublicCard)
+			{
+				Options[OptIdx].OpaqueToken = (AssignedSeq << 16) | static_cast<uint64>(OptIdx + 1);
+			}
+		}
+	}
 	RequestState.OpenRequest.ResponderSeat = ResponderSeat;
 	RequestState.OpenRequest.SourceEventId = SourceEventId;
 	RequestState.OpenRequest.Kind = HKBattleFlowRequestInternal::MapToBaseRequestKind(FlowKind);

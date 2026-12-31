@@ -384,4 +384,20 @@ bool FHKBattleFlowKernel::TestOnly_TriggerCounterStrikeOpportunity(
 	}
 	return true;
 }
+
+void FHKBattleFlowKernel::TestOnly_SetNextPrivateRequestSeq(uint64 NewSeq)
+{
+	RequestState.NextPrivateRequestSeq = NewSeq;
+}
+
+void FHKBattleFlowKernel::TestOnly_ProbeOpenFlowRequest(EHKFlowRequestKind FlowKind, int32 OptionCount)
+{
+	TArray<FHKRequestOption> Opts;
+	Opts.SetNum(FMath::Max(0, OptionCount));
+	for (FHKRequestOption& Opt : Opts)
+	{
+		Opt.bPublicCard = false;
+	}
+	OpenFlowRequest(CurrentRootEventId, 0, FlowKind, true, TEXT("ProbeOpenFlowRequest"), MoveTemp(Opts));
+}
 #endif
