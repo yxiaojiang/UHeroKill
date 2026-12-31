@@ -563,6 +563,7 @@ bool FHKTurnPhaseKernel::TryCommitMoveBatch(
 		return false;
 	}
 
+	bAnyProgressThisRound |= OutResult.bStateMutated;
 	Budget.ReservedCount = FMath::Max(0, Budget.ReservedCount - 1);
 	++Budget.UsedCount;
 	if (!OutResult.Projections.IsEmpty())

@@ -159,7 +159,7 @@ bool FHeroKillM6B7CatalogAlignTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("仅 L12 与 H16 两项测试夹具预留"), FixtureCount, 2);
 	TestEqual(TEXT("G03 归属 FHKCardMoveWritePoint::CommitOpeningDeal"), FHKAtomicCatalog::FindByCode(TEXT("G03"))->WritePointOwner, FString(TEXT("FHKCardMoveWritePoint::CommitOpeningDeal")));
 	TestEqual(TEXT("G06 归属 RotateToNextAliveTurnOwner"), FHKAtomicCatalog::FindByCode(TEXT("G06"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::RotateToNextAliveTurnOwner")));
-	TestEqual(TEXT("T05 代表归属 TryAdvancePhase"), FHKAtomicCatalog::FindByCode(TEXT("T05"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::TryAdvancePhase")));
+	TestEqual(TEXT("T05 代表归属 BeginPhaseExit"), FHKAtomicCatalog::FindByCode(TEXT("T05"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::BeginPhaseExit")));
 	TestEqual(TEXT("T13 归属 PumpTurnLifecycle"), FHKAtomicCatalog::FindByCode(TEXT("T13"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::PumpTurnLifecycle")));
 	TestEqual(TEXT("D04 归属 BeginSuspendableDraw"), FHKAtomicCatalog::FindByCode(TEXT("D04"))->WritePointOwner, FString(TEXT("FHKBattleFlowKernel::BeginSuspendableDraw")));
 	TestEqual(TEXT("C05 归属 FHKCardMoveWritePoint::CommitMoveBatch"), FHKAtomicCatalog::FindByCode(TEXT("C05"))->WritePointOwner, FString(TEXT("FHKCardMoveWritePoint::CommitMoveBatch")));

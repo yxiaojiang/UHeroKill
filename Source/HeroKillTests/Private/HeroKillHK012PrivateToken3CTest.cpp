@@ -185,7 +185,6 @@ bool FHK012ThreeSeatNullifyDerivedTokenDiffTest::RunTest(const FString& Paramete
 		uint64 Seat2Layer1Seq = 0ULL;
 		TArray<uint64> AssignTokens;
 		uint64 AssignSeq = 0ULL;
-		uint64 BlindTok = 0ULL;
 	};
 
 	auto RunScenario = [&](const TCHAR* Seat1HiddenCard, FRunResult& Out) -> bool
@@ -333,6 +332,11 @@ bool FHK012ThreeSeatNullifyDerivedTokenDiffTest::RunTest(const FString& Paramete
 	for (int32 i = 0; i < ResA.Seat2Snaps.Num(); ++i)
 	{
 		CheckSnapshotsEqual(*this, *FString::Printf(TEXT("Seat2Step%d"), i), ResA.Seat2Snaps[i], ResB.Seat2Snaps[i]);
+	}
+	if (!TestEqual(TEXT("双局席0舍身观察采样数一致"), ResA.Seat0AssignSnaps.Num(), ResB.Seat0AssignSnaps.Num())) return false;
+	for (int32 i = 0; i < ResA.Seat0AssignSnaps.Num(); ++i)
+	{
+		CheckSnapshotsEqual(*this, *FString::Printf(TEXT("Seat0AssignStep%d"), i), ResA.Seat0AssignSnaps[i], ResB.Seat0AssignSnaps[i]);
 	}
 	TestEqual(TEXT("双局第0层席2令牌完全一致"), ResA.Seat2Layer0Tokens, ResB.Seat2Layer0Tokens);
 	TestEqual(TEXT("双局第1层席2令牌完全一致"), ResA.Seat2Layer1Tokens, ResB.Seat2Layer1Tokens);

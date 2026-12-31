@@ -27,8 +27,6 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 		return Res;
 	}
 
-	const int32 DrawBefore = Zones.GetDrawPile().Num();
-	const int32 DiscardBefore = Zones.GetDiscardPile().Num();
 	const int32 HandBefore = Zones.GetHandCards(TargetSeat).Num();
 
 	const bool bToSettlement = (Input.DestinationKind == EHKDrawDestinationKind::SettlementPublicPool
@@ -53,11 +51,8 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 
 	Res.DrawnEntityIds = RawDraw.DrawnEntityIds;
 	Res.DrawAvailability = RawDraw.Availability;
-	// 摸牌堆非空且恰好抽空（RequestedCount >= DrawBefore）即视为本次由非空转空，发布一次 D06
-	const bool bNeedMoreThanInitial = Input.RequestedCount > DrawBefore;
-	const bool bWasNonEmptyAndDepleted = (DrawBefore > 0 && Input.RequestedCount >= DrawBefore);
-	const bool bDidRecycle = bNeedMoreThanInitial && Zones.AllowsDiscardRecycle() && DiscardBefore > 0;
-	Res.bRecycled = bDidRecycle;
+	Res.bStateMutated = RawDraw.bStateMutated;
+	Res.bRecycled = RawDraw.RecycledCount > 0;
 	Res.bDrawPileExhausted = (Zones.GetDrawPile().Num() == 0);
 
 	FHKFactParticipants Parts;
@@ -97,21 +92,24 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 		Res.Projections.Add(MoveTemp(Frozen));
 	};
 
-	if (bWasNonEmptyAndDepleted)
+	// 同一摸牌批内可能两次转空，按各自事实号区分机会，避免按批合并监听。
+	auto EmitExhaustion = [&](int32 Remaining)
 	{
-		EmitDrawFact(EHKAtomicMoment::D06, EHKUnitKind::PerBatch, Input.BusinessBatchId, [&](FHKAtomicFactRecord& F)
+		if (Remaining == INDEX_NONE) return;
+		EmitDrawFact(EHKAtomicMoment::D06, EHKUnitKind::PerOpportunity, InOutNextFactId, [&](FHKAtomicFactRecord& F)
 		{
-			F.Amount = FMath::Max(0, Input.RequestedCount - DrawBefore);
+			F.Amount = Remaining;
 		});
-	}
-
-	if (bDidRecycle)
+	};
+	EmitExhaustion(RawDraw.FirstExhaustionRemaining);
+	if (Res.bRecycled)
 	{
 		EmitDrawFact(EHKAtomicMoment::D07, EHKUnitKind::PerBatch, Input.BusinessBatchId, [&](FHKAtomicFactRecord& F)
 		{
-			F.Amount = DiscardBefore;
+			F.Amount = RawDraw.RecycledCount;
 		});
 	}
+	EmitExhaustion(RawDraw.SecondExhaustionRemaining);
 
 	for (const int32 CardId : RawDraw.DrawnEntityIds)
 	{
@@ -182,7 +180,6 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitDraw(
 
 	if (bFactBuildFailed)
 	{
-		Res.bStateMutated = RawDraw.bStateMutated;
 		Res.ErrorReason = FactBuildError;
 		Res.Projections.Reset();
 		return Res;

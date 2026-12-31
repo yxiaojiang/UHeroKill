@@ -398,7 +398,6 @@ bool FHKBattleFlowKernel::TryActivateActiveSkill(int32 ActorSeat, const FString&
 		}
 		return false;
 	}
-	bAnyProgressThisRound = true;
 	if (CostCardIds.Num() > 0)
 	{
 		CostIn.RootEventId = CurrentRootEventId;
@@ -514,7 +513,6 @@ bool FHKBattleFlowKernel::TryActivateLoadoutSkill(int32 ActorSeat, const FHKSour
 	{
 		return false;
 	}
-	bAnyProgressThisRound = true;
 	if (CostCardIds.Num() > 0)
 	{
 		CostIn.RootEventId = CurrentRootEventId;

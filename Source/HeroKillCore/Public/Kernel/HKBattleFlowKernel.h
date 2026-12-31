@@ -538,6 +538,9 @@ private:
 	bool ExecuteRecoverHpInCurrentRoot(int32 TargetSeat, int32 Amount, const FString& ReasonTag, uint64 ParentEventId, int32& OutActualRecovered, FString& OutError);
 	bool BeginFreshRootScope(const FString& CommandStr, const TArray<FString>& Inputs, bool bChargeInitialRootBudget, FString& OutError, bool bMarkTurnLifecycle = false);
 	void PumpTurnLifecycle();
+	bool BeginPhaseExit(FString& OutError);
+	void RecordPhaseSkip(int32 Seat, EHeroKillTurnPhase Phase, const FString& Reason);
+	void RecordFullTurnSkip(int32 Seat);
 	void CleanupInterruptedTurnState();
 	void FinishInterruptedTurnIfIdle();
 	void RotateToNextAliveTurnOwner();
@@ -549,7 +552,8 @@ private:
 	void ReleasePoolSlot(EHKFlowFrameKind Kind, int32 PoolIdx, uint32 PoolGen);
 	void AbortAllFramesForTerminal(EHKBattleOutcome NewOutcome);
 	bool CheckAndTriggerImmediateTerminal();
-	EHKStepOutcome OpenResponseRequest(uint64 SourceEventId, int32 Seat, EHKFlowRequestKind Kind, const FString& Key, TArray<FHKRequestOption> Options = {});
+	EHKStepOutcome OpenResponseRequest(uint64 SourceEventId, int32 Seat, EHKFlowRequestKind Kind, const FString& Key);
+	bool OpenResponseAfterC04(uint64 SourceEventId, int32 Seat, EHKFlowRequestKind Kind, const FString& Key, FString& OutError);
 	bool PublishActionPreflight(EHKAtomicMoment Moment, int32 Actor, int32 Target, const FString& Key,
 		TFunction<bool(FHKBattleFlowKernel&, FString&)> Resume, bool& bDeferred, FString& Error);
 	bool PublishSkillMoment(EHKAtomicMoment Moment, int32 Actor, int32 Target, uint64 SourceId,
@@ -609,6 +613,9 @@ private:
 	EHKStepOutcome StepTrickFrame(int32 FrameIdx);
 	bool HandleTrickDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 	EHKStepOutcome StepNullifyFrame(int32 FrameIdx);
+	bool TryCollectNullifyCards(const FNullifyContext& Context, const FHKFlowDecisionSubmission& Sub,
+		TArray<const FHeroKillEntityCard*>& OutCards, uint64& OutAuthId, FString& OutError) const;
+	void CollectNativeNullifyOptions(const FNullifyContext& Context, int32 Seat, TArray<FHKRequestOption>& Options) const;
 	bool HandleNullifyDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError);
 
 	EHKStepOutcome StepSeqDiscardFrame(int32 FrameIdx);

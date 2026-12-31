@@ -135,6 +135,7 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 		MoveRes.bSuccess = true;
 	}
 
+	Res.bStateMutated = !MoveRes.Records.IsEmpty();
 	if (NewBinding)
 	{
 		DelayedBindings.Add(NewBinding->EntityCardId, *NewBinding);
@@ -557,7 +558,6 @@ FHKCardMoveWriteResult FHKCardMoveWritePoint::CommitMoveBatch(
 
 	if (bFactBuildFailed)
 	{
-		Res.bStateMutated = true;
 		Res.ErrorReason = FactBuildError;
 		Res.Projections.Reset();
 		return Res;

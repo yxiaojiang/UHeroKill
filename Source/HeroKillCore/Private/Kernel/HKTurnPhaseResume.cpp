@@ -35,10 +35,7 @@ bool FHKTurnPhaseKernel::FinishDrawWrite(FHKCardMoveWriteResult& OutResult, FStr
 		return false;
 	}
 	LastCompletedDrawError.Reset();
-	if (!OutResult.DrawnEntityIds.IsEmpty())
-	{
-		bAnyProgressThisRound = true;
-	}
+	bAnyProgressThisRound |= OutResult.bStateMutated;
 	if (bCountTurnDraw && Players.IsValidIndex(Input.ActorSeat))
 	{
 		++Players[Input.ActorSeat].PerTurnCounter;
@@ -171,7 +168,6 @@ bool FHKTurnPhaseKernel::FinishPlayCommit(int32 Seat, uint64& OutRootEventId, FS
 	}
 	OutRootEventId = RootId;
 	bLastPlayCommitSuccess = true;
-	bAnyProgressThisRound = true;
 	CloseRootBudgetIfIdle();
 	return true;
 }

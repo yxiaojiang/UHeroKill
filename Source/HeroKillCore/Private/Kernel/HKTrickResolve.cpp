@@ -507,7 +507,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 				continue;
 			}
 			Ctx->bWaitingDecision = true;
-			return OpenResponseRequest(FrameEventId, Ctx->DuelTurnSeat, EHKFlowRequestKind::DuelResponseSlash, TEXT("DuelSlash"), {});
+			return OpenResponseRequest(FrameEventId, Ctx->DuelTurnSeat, EHKFlowRequestKind::DuelResponseSlash, TEXT("DuelSlash"));
 		}
 
 		if (Ctx->Input.Kind == EHKTrickKind::Collateral)
@@ -529,13 +529,13 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 				continue;
 			}
 			Ctx->bWaitingDecision = true;
-			return OpenResponseRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::CollateralStrikeOrYield, TEXT("CollateralChoice"), {});
+			return OpenResponseRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::CollateralStrikeOrYield, TEXT("CollateralChoice"));
 		}
 
 		if (Ctx->Input.Kind == EHKTrickKind::GroupSavage || Ctx->Input.Kind == EHKTrickKind::GroupArrows)
 		{
 			Ctx->bWaitingDecision = true;
-			return OpenResponseRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::GroupTrickRespond, Ctx->Input.Kind == EHKTrickKind::GroupSavage ? TEXT("SavageRespondSlash") : TEXT("ArrowsRespondDodge"), {});
+			return OpenResponseRequest(FrameEventId, TargetSeat, EHKFlowRequestKind::GroupTrickRespond, Ctx->Input.Kind == EHKTrickKind::GroupSavage ? TEXT("SavageRespondSlash") : TEXT("ArrowsRespondDodge"));
 		}
 
 		if (Ctx->Input.Kind == EHKTrickKind::Harvest)

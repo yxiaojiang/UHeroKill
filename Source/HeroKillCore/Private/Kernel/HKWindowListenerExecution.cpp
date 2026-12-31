@@ -224,7 +224,7 @@ bool FHKBattleFlowKernel::ExecuteWindowListenerAction(const FHKCandidateEntry& C
 	}
 	else if (Spec.Action == EHKFlowListenerAction::ScheduleSkipSeatFullTurn)
 	{
-		ScheduledSkipFullTurns.Add(Spec.IntParam);
+		RecordFullTurnSkip(Spec.IntParam);
 		bActionSucceeded = true;
 	}
 	else if (Spec.Action == EHKFlowListenerAction::ModifyNormalDrawDelta)

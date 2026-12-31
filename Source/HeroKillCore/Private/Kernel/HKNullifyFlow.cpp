@@ -5,16 +5,6 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
-namespace HKNullifyFlowInternal
-{
-	static bool IsNullifyCardAllowed(const FString& CardId, const TArray<FString>& Whitelist, EHKCardRole NativeRole)
-	{
-		if (Whitelist.Num() == 0) { return NativeRole == EHKCardRole::Nullify; }
-		for (const FString& Allowed : Whitelist) { if (Allowed.Len() == CardId.Len() && Allowed.Equals(CardId, ESearchCase::CaseSensitive)) return true; }
-		return false;
-	}
-}
-
 EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 {
 	if (!FrameStack.IsValidIndex(FrameIdx)) return EHKStepOutcome::Faulted;
@@ -102,26 +92,9 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 			continue;
 		}
 
-		// 私密选项仅下发给当前应答席自身（旁观者视图脱敏清空），不暴露给其他席位。
-		TArray<FHKRequestOption> PrivateOpts;
-		for (int32 CId : Zones.GetHandCards(CandSeat))
-		{
-			if (const FHeroKillEntityCard* C = Zones.FindEntityCard(CId))
-			{
-				if (HKNullifyFlowInternal::IsNullifyCardAllowed(C->CardId, Ctx->AllowedNullifyCardIds, ResolveNativeCardRole(C->CardId)))
-				{
-					FHKRequestOption Opt;
-					Opt.bPublicCard = false;
-					Opt.PublicEntityCardId = CId;
-					Opt.PublicLabel = C->CardId;
-					PrivateOpts.Add(MoveTemp(Opt));
-				}
-			}
-		}
-
 		Ctx->bWaitingDecision = true;
 		Ctx->WaitingResponderSeat = CandSeat;
-		return OpenResponseRequest(FrameEventId, CandSeat, EHKFlowRequestKind::NullifyRespond, FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount), MoveTemp(PrivateOpts));
+		return OpenResponseRequest(FrameEventId, CandSeat, EHKFlowRequestKind::NullifyRespond, FString::Printf(TEXT("NullifyLayer=%d"), Ctx->LayerCount));
 	}
 
 	if (!Ctx->bClosePublished)
@@ -139,6 +112,32 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	FrameStack[FrameIdx].ChildNumericValue = LastSummary.bLastNullifyNegated ? 1 : 0;
 	ExecutionLog.Add(FString::Printf(TEXT("NullifyResolved:Layers=%d:Negated=%d"), Ctx->LayerCount, LastSummary.bLastNullifyNegated ? 1 : 0));
 	return EHKStepOutcome::Completed;
+}
+
+bool FHKBattleFlowKernel::TryCollectNullifyCards(const FNullifyContext& Context, const FHKFlowDecisionSubmission& Sub,
+	TArray<const FHeroKillEntityCard*>& OutCards, uint64& OutAuthId, FString& OutError) const
+{
+	return TryCollectAuthorizedResponseBackingCards(
+		Sub.ResponderSeat, Sub, EHKCardRole::Nullify, EHKSourceAuthPurpose::NullifyResponse,
+		TEXT("CARD_NULLIFY"), true, OutCards, OutAuthId, OutError, 0ULL, &Context.AllowedNullifyCardIds);
+}
+
+void FHKBattleFlowKernel::CollectNativeNullifyOptions(const FNullifyContext& Context, int32 Seat, TArray<FHKRequestOption>& Options) const
+{
+	// 原生选项仅列单张手牌。转化另由来源、世代和完整底牌组合授权。
+	FHKFlowDecisionSubmission Choice;
+	Choice.ResponderSeat = Seat;
+	TArray<const FHeroKillEntityCard*> Cards;
+	uint64 AuthId = 0;
+	FString Error;
+	for (int32 Id : Zones.GetHandCards(Seat))
+	{
+		Choice.ChosenEntityCardId = Id;
+		if (!TryCollectNullifyCards(Context, Choice, Cards, AuthId, Error)) continue;
+		FHKRequestOption& Option = Options.AddDefaulted_GetRef();
+		Option.PublicEntityCardId = Id;
+		Option.PublicLabel = Cards[0]->CardId;
+	}
 }
 
 bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDecisionSubmission& Sub, FString& OutError)
@@ -161,10 +160,7 @@ bool FHKBattleFlowKernel::HandleNullifyDecision(int32 FrameIdx, const FHKFlowDec
 
 	TArray<const FHeroKillEntityCard*> NullifyCards;
 	uint64 MatchedNullifyAuthId = 0ULL;
-	const TArray<FString>* NullifyWl = (Ctx->AllowedNullifyCardIds.Num() > 0) ? &Ctx->AllowedNullifyCardIds : nullptr;
-	if (!TryCollectAuthorizedResponseBackingCards(
-		Sub.ResponderSeat, Sub, EHKCardRole::Nullify, EHKSourceAuthPurpose::NullifyResponse,
-		TEXT("CARD_NULLIFY"), true, NullifyCards, MatchedNullifyAuthId, OutError, 0ULL, NullifyWl))
+	if (!TryCollectNullifyCards(*Ctx, Sub, NullifyCards, MatchedNullifyAuthId, OutError))
 	{
 		return false;
 	}

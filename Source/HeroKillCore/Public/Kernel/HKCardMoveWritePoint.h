@@ -140,6 +140,7 @@ struct HEROKILLCORE_API FHKCardMoveWriteResult
 	EHeroKillDrawAvailability DrawAvailability = EHeroKillDrawAvailability::Exact;
 	bool bRecycled = false;
 	bool bDrawPileExhausted = false;
+	/** 实际牌区写入已发生，含写后失败。零底牌和零实得不计。 */
 	bool bStateMutated = false;
 	TArray<int32> EmptiedHandSeats;
 	TArray<int32> LuckyEligibleEmptySeats;

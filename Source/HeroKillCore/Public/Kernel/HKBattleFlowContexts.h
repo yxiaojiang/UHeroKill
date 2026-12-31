@@ -445,6 +445,7 @@ struct FHKSpecialInterContext
 enum class EHKFlowTurnResumeStep : uint8
 {
 	None = 0,
+	Discard_AfterT14,
 	Phase_AfterT05,
 	Phase_AfterT06,
 	Phase_AfterT07,

@@ -639,7 +639,6 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		}
 		LastVirtualCard = MoveTemp(Virtual);
 	}
-	bAnyProgressThisRound = true;
 
 	PreviewMoveIn.RootEventId = CurrentRootEventId;
 	PreviewMoveIn.ParentEventId = ParentEv;

@@ -66,7 +66,7 @@ namespace HKAtomicCatalogInternal
 		List.Add(MakeEntry(M::T02, F::T, C::After,  TEXT("T02"), TEXT("回合开始"), TEXT("每回合"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T03, F::T, C::Before, TEXT("T03"), TEXT("阶段进入前"), TEXT("每阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T04, F::T, C::After,  TEXT("T04"), TEXT("阶段开始"), TEXT("每实际进入"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("31G")));
-		List.Add(MakeEntry(M::T05, F::T, C::Before, TEXT("T05"), TEXT("阶段结束前"), TEXT("每实际阶段"), TEXT("FHKBattleFlowKernel::TryAdvancePhase"), TEXT("M3"), TEXT("Common")));
+		List.Add(MakeEntry(M::T05, F::T, C::Before, TEXT("T05"), TEXT("阶段结束前"), TEXT("每实际阶段"), TEXT("FHKBattleFlowKernel::BeginPhaseExit"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T06, F::T, C::After,  TEXT("T06"), TEXT("阶段结束"), TEXT("每已结束阶段"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));
 		List.Add(MakeEntry(M::T07, F::T, C::After,  TEXT("T07"), TEXT("阶段跳过"), TEXT("每跳过"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("29D")));
 		List.Add(MakeEntry(M::T08, F::T, C::Before, TEXT("T08"), TEXT("回合结束前"), TEXT("每正常回合"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("M3"), TEXT("Common")));

@@ -593,7 +593,7 @@ bool FHKBattleFlowKernel::PublishSkillMoment(EHKAtomicMoment Moment, int32 Actor
 }
 
 EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, int32 Seat, EHKFlowRequestKind Kind,
-	const FString& Key, TArray<FHKRequestOption> Options)
+	const FString& Key)
 {
 	const int32 Depth = FrameStack.Num();
 	FHKFactParticipants P;
@@ -604,40 +604,44 @@ EHKStepOutcome FHKBattleFlowKernel::OpenResponseRequest(uint64 SourceEventId, in
 		static_cast<int32>(Kind), Key, SourceEventId, 0, 0, true, true, Error)) return EHKStepOutcome::Faulted;
 	if (FrameStack.Num() == Depth)
 	{
-		OpenFlowRequest(SourceEventId, Seat, Kind, true, Key, MoveTemp(Options));
-		return (Outcome == EHKBattleOutcome::Faulted) ? EHKStepOutcome::Faulted : EHKStepOutcome::WaitingInput;
+		if (!OpenResponseAfterC04(SourceEventId, Seat, Kind, Key, Error)) return EHKStepOutcome::Faulted;
+		return RequestState.OpenRequest.bOpen ? EHKStepOutcome::WaitingInput : EHKStepOutcome::Progressed;
 	}
 	auto& Top = FrameStack.Last();
 	auto* Window = Pools.Window.Find(Top.PoolIndex, Top.PoolGeneration);
-	Window->ResumeAfterWindow = [SourceEventId, Seat, Kind, Key, Options = MoveTemp(Options)](FHKBattleFlowKernel& Battle, FString& Reason) mutable
+	Window->ResumeAfterWindow = [SourceEventId, Seat, Kind, Key](FHKBattleFlowKernel& Battle, FString& Reason)
 	{
-		const auto& Parent = Battle.FrameStack.Last();
-		const int32 Slot = Parent.PoolIndex;
-		const auto Generation = Parent.PoolGeneration;
-		if (!Battle.IsSeatAlive(Seat))
-		{
-			if (Kind == EHKFlowRequestKind::StrikeDodge) Battle.Pools.Strike.Find(Slot, Generation)->bWaitingDecision = false;
-			else if (Kind == EHKFlowRequestKind::NullifyRespond) Battle.Pools.Nullify.Find(Slot, Generation)->bWaitingDecision = false;
-			else Battle.Pools.Trick.Find(Slot, Generation)->bWaitingDecision = false;
-			return true;
-		}
-		if (Kind == EHKFlowRequestKind::NullifyRespond)
-		{
-			const auto& Hand = Battle.Zones.GetHandCards(Seat);
-			Options.RemoveAll([&](const auto& Option){return !Hand.Contains(Option.PublicEntityCardId);});
-			if (Hand.IsEmpty() && !Battle.HasAnyNullifyAuthSource(Seat))
-			{
-				Battle.Pools.Nullify.Find(Slot, Generation)->bWaitingDecision = false;
-				return true;
-			}
-		}
-		Battle.OpenFlowRequest(SourceEventId, Seat, Kind, true, Key, MoveTemp(Options));
-		if (Battle.Outcome == EHKBattleOutcome::Faulted)
-		{
-			Reason = Battle.Diagnostic.Reason;
-			return false;
-		}
-		return true;
+		return Battle.OpenResponseAfterC04(SourceEventId, Seat, Kind, Key, Reason);
 	};
 	return EHKStepOutcome::PushedChild;
+}
+
+bool FHKBattleFlowKernel::OpenResponseAfterC04(uint64 SourceEventId, int32 Seat, EHKFlowRequestKind Kind,
+	const FString& Key, FString& OutError)
+{
+	const auto& Parent = FrameStack.Last();
+	const int32 Slot = Parent.PoolIndex;
+	const uint32 Generation = Parent.PoolGeneration;
+	TArray<FHKRequestOption> Options;
+	if (Kind == EHKFlowRequestKind::NullifyRespond)
+	{
+		auto* Context = Pools.Nullify.Find(Slot, Generation);
+		if (!IsSeatAlive(Seat) || (Zones.GetHandCards(Seat).IsEmpty() && !HasAnyNullifyAuthSource(Seat)
+			&& Context->AllowedNullifyCardIds.IsEmpty()))
+		{
+			Context->bWaitingDecision = false;
+			return true;
+		}
+		CollectNativeNullifyOptions(*Context, Seat, Options);
+	}
+	else if (!IsSeatAlive(Seat))
+	{
+		if (Kind == EHKFlowRequestKind::StrikeDodge) Pools.Strike.Find(Slot, Generation)->bWaitingDecision = false;
+		else Pools.Trick.Find(Slot, Generation)->bWaitingDecision = false;
+		return true;
+	}
+	OpenFlowRequest(SourceEventId, Seat, Kind, true, Key, MoveTemp(Options));
+	if (Outcome != EHKBattleOutcome::Faulted) return true;
+	OutError = Diagnostic.Reason;
+	return false;
 }

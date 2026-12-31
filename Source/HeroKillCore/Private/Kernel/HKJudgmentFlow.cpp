@@ -349,9 +349,8 @@ EHKStepOutcome FHKBattleFlowKernel::StepJudgmentFrame(int32 FrameIdx)
 			if (Ctx->Input.SourceInstanceId != 0ULL)
 			{
 				// B191：技能来源判定被翻前取消时，本回合内封锁该持有者该来源，回合末自动解除。
-				bool bLockChanged = false;
 				FString LockErr;
-				Registry.TryAddDisableToken(Ctx->Input.SourceInstanceId, TEXT("JudgeCancelTurnLock"), bLockChanged, LockErr);
+				TryDisableSourceByToken(Ctx->Input.SourceInstanceId, TEXT("JudgeCancelTurnLock"), LockErr);
 			}
 			FHKFactParticipants P; P.ActorSeat = JudgeSeatVal; P.AffectedSeat = JudgeSeatVal;
 			FString IgnErr;

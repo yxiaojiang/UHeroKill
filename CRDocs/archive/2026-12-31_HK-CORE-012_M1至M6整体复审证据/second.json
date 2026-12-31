@@ -1,0 +1,257 @@
+﻿{
+	"devices": [
+		{
+			"deviceName": "DESKTOP-L4AMHKJ",
+			"instance": "846203ED48307772DAC81EB63ECD8A36",
+			"instanceName": "DESKTOP-L4AMHKJ-18804",
+			"platform": "WindowsEditor",
+			"oSVersion": "Windows 10 (22H2) [10.0.19045.6456] ",
+			"model": "Default",
+			"gPU": "NVIDIA Quadro RTX 3000",
+			"cPUModel": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz",
+			"rAMInGB": 16,
+			"renderMode": "SM5",
+			"rHI": "",
+			"appInstanceLog": ""
+		}
+	],
+	"reportCreatedOn": "2026.12.31-11.43.33",
+	"succeeded": 0,
+	"succeededWithWarnings": 0,
+	"failed": 4,
+	"notRun": 0,
+	"inProcess": 0,
+	"totalDuration": 0.073869504034519196,
+	"comparisonExported": false,
+	"comparisonExportDirectory": "",
+	"tests": [
+		{
+			"testDisplayName": "C04Draw",
+			"fullTestPath": "HeroKill.Recheck.C04Draw",
+			"state": "Fail",
+			"deviceInstance": [
+				"846203ED48307772DAC81EB63ECD8A36"
+			],
+			"duration": 0.024101398885250092,
+			"dateTime": "0001.01.01-00.00.00",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "手牌数=3 无懈实际张数=1 观察选项数=0 成功提交新牌=1",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Error",
+						"message": "Expected '响应本人应能在列表中看到所有可用原生无懈' to be 1, but it was 0.",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "D:\\UserTemp\\HeroKillReview-281853c1\\Source\\HeroKillTests\\Private\\HeroKillProbe.cpp",
+					"lineNumber": 414,
+					"timestamp": "2026.12.31-03.43.33"
+				}
+			],
+			"warnings": 0,
+			"errors": 1,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "DiscardExit",
+			"fullTestPath": "HeroKill.Recheck.DiscardExit",
+			"state": "Fail",
+			"deviceInstance": [
+				"846203ED48307772DAC81EB63ECD8A36"
+			],
+			"duration": 0.016515102237462997,
+			"dateTime": "0001.01.01-00.00.00",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "超限=0 T14=0 T05=1 T06=1 已进结束阶段=1",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "超限=1 T14=1 T05=0 T06=1 已进结束阶段=1",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Error",
+						"message": "Expected '实际弃牌阶段必须有一次阶段结束前' to be 1, but it was 0.",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "D:\\UserTemp\\HeroKillReview-281853c1\\Source\\HeroKillTests\\Private\\HeroKillProbe.cpp",
+					"lineNumber": 498,
+					"timestamp": "2026.12.31-03.43.33"
+				}
+			],
+			"warnings": 0,
+			"errors": 1,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "DrawDepletion",
+			"fullTestPath": "HeroKill.Recheck.DrawDepletion",
+			"state": "Fail",
+			"deviceInstance": [
+				"846203ED48307772DAC81EB63ECD8A36"
+			],
+			"duration": 0.016486302018165588,
+			"dateTime": "0001.01.01-00.00.00",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "摸堆=0 弃堆=2 需求=2 实得=2 最终摸堆=0 事实= D07(2)",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Error",
+						"message": "Expected '每次非空转空都应发布耗尽事实' to be 1, but it was 0.",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "D:\\UserTemp\\HeroKillReview-281853c1\\Source\\HeroKillTests\\Private\\HeroKillProbe.cpp",
+					"lineNumber": 543,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "摸堆=1 弃堆=1 需求=2 实得=2 最终摸堆=0 事实= D06(1) D07(1)",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Error",
+						"message": "Expected '每次非空转空都应发布耗尽事实' to be 2, but it was 1.",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "D:\\UserTemp\\HeroKillReview-281853c1\\Source\\HeroKillTests\\Private\\HeroKillProbe.cpp",
+					"lineNumber": 543,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "摸堆=0 弃堆=0 需求=2 实得=0 最终摸堆=0 事实= D08(2)",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "摸堆=1 弃堆=2 需求=2 实得=2 最终摸堆=1 事实= D06(1) D07(2)",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				}
+			],
+			"warnings": 0,
+			"errors": 2,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "RoundProgress",
+			"fullTestPath": "HeroKill.Recheck.RoundProgress",
+			"state": "Fail",
+			"deviceInstance": [
+				"846203ED48307772DAC81EB63ECD8A36"
+			],
+			"duration": 0.016766700893640518,
+			"dateTime": "0001.01.01-00.00.00",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "装武器=0 双空=1 轮末耗尽判平=1",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "装武器=1 双空=1 轮末耗尽判平=1",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.12.31-03.43.33"
+				},
+				{
+					"event":
+					{
+						"type": "Error",
+						"message": "Expected '装备成功是移牌，本轮不应以零进展结束' to be true.",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "D:\\UserTemp\\HeroKillReview-281853c1\\Source\\HeroKillTests\\Private\\HeroKillProbe.cpp",
+					"lineNumber": 461,
+					"timestamp": "2026.12.31-03.43.33"
+				}
+			],
+			"warnings": 0,
+			"errors": 1,
+			"artifacts": []
+		}
+	]
+}

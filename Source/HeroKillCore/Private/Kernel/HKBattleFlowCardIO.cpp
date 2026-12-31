@@ -164,6 +164,7 @@ bool FHKBattleFlowKernel::CommitCardMove(FHKCardMoveWriteInput Input, bool bPush
 		}
 		return false;
 	}
+	bAnyProgressThisRound |= OutResult.bStateMutated;
 	// 判定重洗与移牌共用一次预算预检，完整洗牌后才允许监听读取新牌堆。
 	if (Input.Reason == EHKCardMoveReason::RecycleShuffle && !Zones.ShuffleDrawPile(Rng, OutError))
 	{
@@ -258,6 +259,7 @@ bool FHKBattleFlowKernel::CommitDrawCards(FHKDrawWriteInput Input, bool bPushWin
 		}
 		return false;
 	}
+	bAnyProgressThisRound |= OutResult.bStateMutated;
 	if (Input.Reason == EHKCardMoveReason::NormalDraw && Players.IsValidIndex(Input.ActorSeat))
 	{
 		++Players[Input.ActorSeat].PerTurnCounter;

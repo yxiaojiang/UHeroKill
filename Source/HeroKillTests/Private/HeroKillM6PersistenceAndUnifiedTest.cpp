@@ -841,4 +841,80 @@ bool FHeroKillM6SameMatchM1ToM3ClosureTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHKRoundSkipProgress, "HeroKill.Recheck.RoundSkipProgress", HeroKillM6D04Tests::Flags)
+bool FHKRoundSkipProgress::RunTest(const FString&)
+{
+	FString Err;
+	for (int32 Mode = 0; Mode < 3; ++Mode)
+	{
+		auto Config = HKLoadoutParity::MakeConfig(HeroKillS21TestInternal::MakeBaseRequest(120315, 120315, {}, {}, {}), false);
+		Config.SeatLoadouts.Reset();
+		Config.OpeningCardsPerSeat = 1;
+		Config.MaxRounds = 100;
+		Config.Deck.bShuffle = false;
+		Config.Deck.Entries.SetNum(2);
+		Config.Deck.ExpectedTotalCount = 2;
+		for (auto& Entry : Config.Deck.Entries) Entry.Count = 1;
+		FHKFlowListenerSpec Hook;
+		Hook.Registration.OwnerSeat = 1;
+		Hook.Registration.SkillId = TEXT("SK_END_SKIP");
+		Hook.Registration.HandlerId = TEXT("EFF_PHASE");
+		Hook.Registration.ListenMoment = EHKAtomicMoment::T08;
+		Hook.Registration.SubscriptionRelation = EHKSubscriptionRelation::Actor;
+		Hook.Registration.EffectTargetRule = EHKEffectTargetRule::DeferredSelect;
+		Hook.bAskConfirm = true;
+		Hook.Action = EHKFlowListenerAction::ScheduleSkipSeatFullTurn;
+		Config.Listeners.Add(Hook);
+		const bool bSchedule = Mode != 0;
+		if (Mode == 2)
+		{
+			Hook.Registration.OwnerSeat = 0;
+			Hook.Registration.SkillId = TEXT("SK_FIRST_SKIP");
+			Config.Listeners.Add(Hook);
+		}
+		FHKBattleFlowKernel B;
+		if (!TestTrue(TEXT("双空开局"), B.TryStart(Config, Err))) return false;
+		for (int32 Step = 0; Step < 40 && B.GetOutcome() == EHKBattleOutcome::InProgress; ++Step)
+		{
+			if (B.HasOpenRequest())
+			{
+				if (!TestEqual(TEXT("回合结束选席"), B.GetOpenRequest().PromptKey,
+					FString(B.GetTurnOwnerSeat() == 1 ? TEXT("SK_END_SKIP") : TEXT("SK_FIRST_SKIP")))) return false;
+				auto Choice = HKLoadoutParity::Reply(B, bSchedule && B.GetCompletedRounds() == 0);
+				if (Choice.bAccept)
+				{
+					const auto Seq = Choice.RequestSeq;
+					TestFalse(TEXT("缺目标拒绝"), B.SubmitDecision(Choice, Err));
+					TestEqual(TEXT("保留原问"), B.GetOpenRequest().RequestSeq, Seq);
+					Choice.ChosenTargetSeat = Mode == 2 ? 0 : 1;
+				}
+				if (!TestTrue(TEXT("确认或放弃预约"), B.SubmitDecision(Choice, Err))) return false;
+				if (Choice.bAccept)
+				{
+					// 首席在新轮开始立即到期，末席则要等下一次轮转。
+					const bool bConsumed = Choice.ResponderSeat == 1 && Choice.ChosenTargetSeat == 0;
+					TestEqual(TEXT("预约按目标到点消费"), B.IsFullTurnScheduledToSkip(Choice.ChosenTargetSeat), !bConsumed);
+					TestEqual(TEXT("新增持续状态后不判耗尽"), B.GetOutcome(), EHKBattleOutcome::InProgress);
+				}
+			}
+			else if (B.GetPhase() == EHeroKillTurnPhase::Play)
+			{
+				if (!B.TryEndPlay(B.GetTurnOwnerSeat(), Err)) return false;
+			}
+			else if (!B.TryAdvancePhase(Err)) return false;
+		}
+		TestEqual(TEXT("预约生效及到期分别计入当轮"), B.GetCompletedRounds(), bSchedule ? 3 : 1);
+		TestEqual(TEXT("跳过次数"), B.CountFactsByMoment(EHKAtomicMoment::T10), bSchedule ? 1 : 0);
+		TestFalse(TEXT("预约已清理"), B.IsFullTurnScheduledToSkip(0) || B.IsFullTurnScheduledToSkip(1));
+		TestEqual(TEXT("无变化整轮才耗尽"), B.GetOutcome(), EHKBattleOutcome::DrawExhausted);
+		for (auto Stream : {EHeroKillRngStream::Shuffle, EHeroKillRngStream::Skill, EHeroKillRngStream::AI})
+		{
+			TestEqual(TEXT("排程不取数"), B.GetRng().GetStreamConsumedDraws(Stream), 0ULL);
+		}
+		TestTrue(TEXT("双空期间无移牌"), B.GetZones().GetDrawPile().IsEmpty() && B.GetZones().GetDiscardPile().IsEmpty());
+		TestTrue(TEXT("牌区守恒"), B.GetZones().VerifyConservation(Err));
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -68,8 +68,6 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 	FHeroKillBattleRng& Rng,
 	uint64 BatchEventId)
 {
-	using namespace HeroKillDrawRecycleInternal;
-
 	FHeroKillDrawResult Outcome;
 	Outcome.RequestedCount = RequestedCount;
 	if (SeatCount <= 0)
@@ -88,8 +86,35 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 		return Outcome;
 	}
 
+	return DrawTo(FHeroKillCardLocation::MakeHand(Seat), RequestedCount, Rng, BatchEventId);
+}
+
+FHeroKillDrawResult FHeroKillCardZoneManager::DrawCardsToSettlement(
+	int32 Seat,
+	int32 RequestedCount,
+	FHeroKillBattleRng& Rng,
+	uint64 BatchEventId,
+	uint64 SettlementEventId)
+{
+	FHeroKillDrawResult Outcome;
+	Outcome.RequestedCount = RequestedCount;
+	if (SeatCount <= 0 || Seat < 0 || Seat >= SeatCount || RequestedCount <= 0 || SettlementEventId == 0ULL)
+	{
+		Outcome.ErrorReason = TEXT("结算区摸牌参数非法");
+		return Outcome;
+	}
+
+	return DrawTo(FHeroKillCardLocation::MakeSettlement(SettlementEventId), RequestedCount, Rng, BatchEventId);
+}
+
+FHeroKillDrawResult FHeroKillCardZoneManager::DrawTo(
+	const FHeroKillCardLocation& Destination, int32 RequestedCount, FHeroKillBattleRng& Rng, uint64 BatchEventId)
+{
+	using namespace HeroKillDrawRecycleInternal;
+	FHeroKillDrawResult Outcome;
+	Outcome.RequestedCount = RequestedCount;
 	const int32 FirstTake = FMath::Min(RequestedCount, DrawPile.Num());
-	if (!DrawPrefixInto(*this, FHeroKillCardLocation::MakeHand(Seat), FirstTake, BatchEventId, Outcome.DrawnEntityIds, Outcome.MoveResult, Outcome.ErrorReason))
+	if (!DrawPrefixInto(*this, Destination, FirstTake, BatchEventId, Outcome.DrawnEntityIds, Outcome.MoveResult, Outcome.ErrorReason))
 	{
 		// 第一段移牌是原子的。失败时手牌还没有这些牌，实得列表必须清空。
 		Outcome.DrawnEntityIds.Reset();
@@ -102,6 +127,10 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 	}
 
 	const int32 StillNeeded = RequestedCount - Outcome.DrawnEntityIds.Num();
+	if (FirstTake > 0 && DrawPile.IsEmpty())
+	{
+		Outcome.FirstExhaustionRemaining = StillNeeded;
+	}
 	if (StillNeeded == 0)
 	{
 		Outcome.bSuccess = true;
@@ -166,7 +195,8 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 		return Outcome;
 	}
 
-	if (bTestFailAfterRecycle)
+	Outcome.RecycledCount = DrawPile.Num();
+	if (Destination.Zone == EHeroKillCardZone::Hand && bTestFailAfterRecycle)
 	{
 		// 仅用于 19A 故障注入测试：模拟回收移牌并洗牌完成后、第二段补摸前失败。
 		bTestFailAfterRecycle = false;
@@ -176,109 +206,18 @@ FHeroKillDrawResult FHeroKillCardZoneManager::DrawCards(
 	}
 
 	const int32 SecondTake = FMath::Min(StillNeeded, DrawPile.Num());
-	if (!DrawPrefixInto(*this, FHeroKillCardLocation::MakeHand(Seat), SecondTake, BatchEventId, Outcome.DrawnEntityIds, Outcome.MoveResult, Outcome.ErrorReason))
-	{
-		Outcome.bSuccess = false;
-		return Outcome;
-	}
-
-	Outcome.bSuccess = true;
-	// 只回收一次。补摸后仍不够就 Exhausted，不再把刚形成的空弃牌堆又洗一遍。
-	Outcome.Availability = (Outcome.DrawnEntityIds.Num() == RequestedCount)
-		? EHeroKillDrawAvailability::Exact
-		: EHeroKillDrawAvailability::Exhausted;
-	return Outcome;
-}
-
-FHeroKillDrawResult FHeroKillCardZoneManager::DrawCardsToSettlement(
-	int32 Seat,
-	int32 RequestedCount,
-	FHeroKillBattleRng& Rng,
-	uint64 BatchEventId,
-	uint64 SettlementEventId)
-{
-	using namespace HeroKillDrawRecycleInternal;
-
-	FHeroKillDrawResult Outcome;
-	Outcome.RequestedCount = RequestedCount;
-	if (SeatCount <= 0 || Seat < 0 || Seat >= SeatCount || RequestedCount <= 0 || SettlementEventId == 0ULL)
-	{
-		Outcome.ErrorReason = TEXT("结算区摸牌参数非法");
-		return Outcome;
-	}
-
-	const FHeroKillCardLocation Destination = FHeroKillCardLocation::MakeSettlement(SettlementEventId);
-	const int32 FirstTake = FMath::Min(RequestedCount, DrawPile.Num());
-	if (!DrawPrefixInto(*this, Destination, FirstTake, BatchEventId, Outcome.DrawnEntityIds, Outcome.MoveResult, Outcome.ErrorReason))
-	{
-		Outcome.DrawnEntityIds.Reset();
-		Outcome.bSuccess = false;
-		return Outcome;
-	}
-	if (FirstTake > 0)
-	{
-		Outcome.bStateMutated = true;
-	}
-
-	const int32 StillNeeded = RequestedCount - Outcome.DrawnEntityIds.Num();
-	if (StillNeeded == 0)
-	{
-		Outcome.bSuccess = true;
-		Outcome.Availability = EHeroKillDrawAvailability::Exact;
-		return Outcome;
-	}
-	if (!bAllowDiscardRecycle)
-	{
-		Outcome.bSuccess = true;
-		Outcome.Availability = EHeroKillDrawAvailability::RecycleDisabled;
-		return Outcome;
-	}
-	if (DiscardPile.Num() == 0)
-	{
-		Outcome.bSuccess = true;
-		Outcome.Availability = EHeroKillDrawAvailability::Exhausted;
-		return Outcome;
-	}
-	if (DrawPile.Num() != 0)
-	{
-		Outcome.bSuccess = false;
-		Outcome.ErrorReason = TEXT("回收前摸牌堆仍有余牌，拒绝打乱尚未抽尽的牌顶");
-		return Outcome;
-	}
-
-	FHeroKillCardMoveBatchRequest RecycleRequest;
-	RecycleRequest.BatchEventId = BatchEventId;
-	RecycleRequest.ReasonTag = TEXT("Recycle");
-	for (const int32 EntityCardId : DiscardPile)
-	{
-		FHeroKillCardMoveItem Item;
-		Item.EntityCardId = EntityCardId;
-		Item.FromLocation = FHeroKillCardLocation::MakeDiscardPile();
-		Item.ToLocation = FHeroKillCardLocation::MakeDrawPile();
-		RecycleRequest.Items.Add(Item);
-	}
-	Outcome.MoveResult = MoveCards(RecycleRequest);
-	if (!Outcome.MoveResult.bSuccess)
-	{
-		Outcome.bSuccess = false;
-		Outcome.ErrorReason = Outcome.MoveResult.ErrorReason;
-		return Outcome;
-	}
-	Outcome.bStateMutated = true;
-	FString ShuffleError;
-	if (!ShuffleDrawPile(Rng, ShuffleError))
-	{
-		Outcome.bSuccess = false;
-		Outcome.ErrorReason = ShuffleError;
-		return Outcome;
-	}
-	const int32 SecondTake = FMath::Min(StillNeeded, DrawPile.Num());
 	if (!DrawPrefixInto(*this, Destination, SecondTake, BatchEventId, Outcome.DrawnEntityIds, Outcome.MoveResult, Outcome.ErrorReason))
 	{
 		Outcome.bSuccess = false;
 		return Outcome;
 	}
+
 	Outcome.bSuccess = true;
+	if (SecondTake > 0 && DrawPile.IsEmpty())
+	{
+		Outcome.SecondExhaustionRemaining = StillNeeded - SecondTake;
+	}
+	// 只回收一次。补摸后仍不够就 Exhausted，不再把刚形成的空弃牌堆又洗一遍。
 	Outcome.Availability = (Outcome.DrawnEntityIds.Num() == RequestedCount)
 		? EHeroKillDrawAvailability::Exact
 		: EHeroKillDrawAvailability::Exhausted;

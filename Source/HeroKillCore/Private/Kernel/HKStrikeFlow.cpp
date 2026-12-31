@@ -561,7 +561,6 @@ bool FHKBattleFlowKernel::BeginStrikeInternal(const FHKStrikeActionInput& Input,
 		}
 		LastVirtualCard = MoveTemp(Virtual);
 	}
-	bAnyProgressThisRound = true;
 
 	if (Input.UsageKind == EHKStrikeUsageKind::ActivePlay)
 	{

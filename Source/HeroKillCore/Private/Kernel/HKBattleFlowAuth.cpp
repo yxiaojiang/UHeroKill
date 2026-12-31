@@ -271,13 +271,17 @@ bool FHKBattleFlowKernel::IsCardAuthorizedForRole(
 bool FHKBattleFlowKernel::TryDisableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError)
 {
 	bool bChanged = false;
-	return Registry.TryAddDisableToken(SourceInstanceId, Token, bChanged, OutError);
+	const bool bOk = Registry.TryAddDisableToken(SourceInstanceId, Token, bChanged, OutError);
+	bAnyProgressThisRound |= bChanged;
+	return bOk;
 }
 
 bool FHKBattleFlowKernel::TryEnableSourceByToken(uint64 SourceInstanceId, const FString& Token, FString& OutError)
 {
 	bool bRestored = false;
-	return Registry.TryRemoveDisableToken(SourceInstanceId, Token, bRestored, OutError);
+	const bool bOk = Registry.TryRemoveDisableToken(SourceInstanceId, Token, bRestored, OutError);
+	bAnyProgressThisRound |= bRestored;
+	return bOk;
 }
 
 EHeroKillCardSuit FHKBattleFlowKernel::ResolveEffectiveSuitForSeat(EHeroKillCardSuit RawSuit, int32 Seat) const

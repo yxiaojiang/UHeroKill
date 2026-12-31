@@ -74,6 +74,7 @@ void FHKTurnPhaseKernel::PumpTurnStateMachine()
 			}
 			if (ScheduledSkipFullTurns.Remove(ActiveSeat) > 0)
 			{
+				bAnyProgressThisRound = true;
 				ResumeStep = EHKTurnResumeStep::Turn_AfterT10;
 				DispatchSingleFact(EHKAtomicMoment::T10, EHKUnitKind::PerTurn, static_cast<uint64>(TurnNumber + 1), ActiveSeat, ActiveSeat, 0, TEXT("SkipFullTurn"), false);
 			}
@@ -113,6 +114,7 @@ void FHKTurnPhaseKernel::PumpTurnStateMachine()
 			{
 				if (SkipSet->Remove(CurrentPhase) > 0)
 				{
+					bAnyProgressThisRound = true;
 					ResumeStep = EHKTurnResumeStep::Phase_AfterT07;
 					DispatchSingleFact(EHKAtomicMoment::T07, EHKUnitKind::PerPhase, static_cast<uint64>(CurrentPhase), ActiveSeat, ActiveSeat, static_cast<int32>(CurrentPhase), TEXT("SkipPhase"), false);
 					break;
@@ -476,7 +478,6 @@ bool FHKTurnPhaseKernel::TryDiscardForTurn(int32 Seat, const TArray<int32>& Enti
 	{
 		return false;
 	}
-	bAnyProgressThisRound = true;
 	if (HasBlockingWindow())
 	{
 		PendingDiscard.bActive = true;
@@ -633,7 +634,9 @@ bool FHKTurnPhaseKernel::ScheduleSkipPhase(int32 Seat, EHeroKillTurnPhase Phase,
 		OutError = TEXT("跳过阶段目标席位越界。");
 		return false;
 	}
-	ScheduledSkipPhases.FindOrAdd(Seat).Add(Phase);
+	bool bAlreadyScheduled = false;
+	ScheduledSkipPhases.FindOrAdd(Seat).Add(Phase, &bAlreadyScheduled);
+	bAnyProgressThisRound |= !bAlreadyScheduled;
 	return true;
 }
 
@@ -645,7 +648,9 @@ bool FHKTurnPhaseKernel::ScheduleSkipFullTurn(int32 Seat, const FString& Reason,
 		OutError = TEXT("跳整回合目标席位越界。");
 		return false;
 	}
-	ScheduledSkipFullTurns.Add(Seat);
+	bool bAlreadyScheduled = false;
+	ScheduledSkipFullTurns.Add(Seat, &bAlreadyScheduled);
+	bAnyProgressThisRound |= !bAlreadyScheduled;
 	return true;
 }
 
@@ -658,6 +663,7 @@ bool FHKTurnPhaseKernel::TryAddStatus(const FHKTurnScopedStatus& Status, FString
 		return false;
 	}
 	ActiveStatuses.Add(Status);
+	bAnyProgressThisRound = true;
 	DispatchSingleFact(EHKAtomicMoment::S04, EHKUnitKind::PerOpportunity, static_cast<uint64>(ActiveStatuses.Num()), Status.OwnerSeat, Status.OwnerSeat, 1, Status.StatusId, false);
 	return true;
 }
@@ -687,6 +693,7 @@ bool FHKTurnPhaseKernel::ExpireStatusesOnTurnArrive(int32 Seat)
 		{
 			const FHKTurnScopedStatus Removed = ActiveStatuses[i];
 			ActiveStatuses.RemoveAt(i);
+			bAnyProgressThisRound = true;
 			DispatchSingleFact(EHKAtomicMoment::S05, EHKUnitKind::PerOpportunity, static_cast<uint64>(i + 1), Removed.OwnerSeat, Removed.OwnerSeat, 0, Removed.StatusId, false);
 			if (HasBlockingWindow() || MatchEndKind != EHKMatchEndKind::InProgress)
 			{
@@ -705,6 +712,7 @@ bool FHKTurnPhaseKernel::ClearTurnEndStatuses(int32 Seat)
 		{
 			const FHKTurnScopedStatus Removed = ActiveStatuses[i];
 			ActiveStatuses.RemoveAt(i);
+			bAnyProgressThisRound = true;
 			DispatchSingleFact(EHKAtomicMoment::S05, EHKUnitKind::PerOpportunity, static_cast<uint64>(i + 1), Removed.OwnerSeat, Removed.OwnerSeat, 0, Removed.StatusId, false);
 			if (HasBlockingWindow() || MatchEndKind != EHKMatchEndKind::InProgress)
 			{

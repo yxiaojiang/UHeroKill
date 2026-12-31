@@ -574,14 +574,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 			JudgeCode == EHKJudgmentOutcome::Unmatched &&
 			Ctx->OwnerSeat == TurnOwnerSeat && CurrentPhase == EHeroKillTurnPhase::Judgment && !RootCont.bCurrentTurnInterruptedByDeath)
 		{
-			ScheduledSkipPhases.FindOrAdd(TurnOwnerSeat).FindOrAdd(EHeroKillTurnPhase::Play).AddUnique(Ctx->CurrentBinding.EffectiveCardId);
+			RecordPhaseSkip(TurnOwnerSeat, EHeroKillTurnPhase::Play, Ctx->CurrentBinding.EffectiveCardId);
 		}
 #if WITH_DEV_AUTOMATION_TESTS
 		if (Ctx->CurrentBinding.bTestCustomPredicate && Ctx->CurrentBinding.bTestSkipPlayOnFail
 			&& JudgeCode == EHKJudgmentOutcome::Unmatched &&
 			Ctx->OwnerSeat == TurnOwnerSeat && CurrentPhase == EHeroKillTurnPhase::Judgment && !RootCont.bCurrentTurnInterruptedByDeath)
 		{
-			ScheduledSkipPhases.FindOrAdd(TurnOwnerSeat).FindOrAdd(EHeroKillTurnPhase::Play).AddUnique(Ctx->CurrentBinding.EffectiveCardId);
+			RecordPhaseSkip(TurnOwnerSeat, EHeroKillTurnPhase::Play, Ctx->CurrentBinding.EffectiveCardId);
 		}
 		if (Ctx->CurrentBinding.bTestCustomPredicate && JudgeCode == EHKJudgmentOutcome::Matched
 			&& Ctx->CurrentBinding.TestDrawOnSuccess > 0 && IsSeatAlive(Ctx->OwnerSeat))

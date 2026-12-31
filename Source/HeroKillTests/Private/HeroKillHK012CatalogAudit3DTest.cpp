@@ -38,7 +38,7 @@ namespace HK012CatalogAudit3DTests
 		{ TEXT("T02"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
 		{ TEXT("T03"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
 		{ TEXT("T04"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
-		{ TEXT("T05"), TEXT("FHKBattleFlowKernel::TryAdvancePhase"), TEXT("FHKBattleFlowKernel::TryAdvancePhase,FHKBattleFlowKernel::TryEndPlay") },
+		{ TEXT("T05"), TEXT("FHKBattleFlowKernel::BeginPhaseExit"), TEXT("FHKBattleFlowKernel::BeginPhaseExit") },
 		{ TEXT("T06"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
 		{ TEXT("T07"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
 		{ TEXT("T08"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
@@ -185,7 +185,7 @@ namespace HK012CatalogAudit3DTests
 
 		// S 族：技能、交互与状态 (17)
 		{ TEXT("S01"), TEXT("FHKSourceRegistry::TryRegisterSource"), TEXT("FHKSourceRegistry::TryRegisterSource,FHKSourceRegistry::TryRegisterInternal") },
-		{ TEXT("S02"), TEXT("FHKSourceRegistry::TryDeactivateSource"), TEXT("FHKSourceRegistry::TryDeactivateSource,FHKSourceRegistry::MarkOwnerDead,FHKSourceRegistry::TryRemoveContributor,FHKSourceRegistry::TryRegisterInternal") },
+		{ TEXT("S02"), TEXT("FHKSourceRegistry::TryDeactivateSource"), TEXT("FHKSourceRegistry::TryDeactivateSource,FHKSourceRegistry::MarkOwnerDead,FHKSourceRegistry::TryRemoveContributor,FHKSourceRegistry::TryReplaceAnchorInternal") },
 		{ TEXT("S03"), TEXT("FHKSourceRegistry::TryAddDisableToken"), TEXT("FHKSourceRegistry::TryAddDisableToken,FHKSourceRegistry::TryRemoveDisableToken") },
 		{ TEXT("S04"), TEXT("FHKBattleFlowKernel::TryAddTurnStatus"), TEXT("FHKBattleFlowKernel::TryAddTurnStatus") },
 		{ TEXT("S05"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle"), TEXT("FHKBattleFlowKernel::PumpTurnLifecycle") },
@@ -245,6 +245,13 @@ bool FHeroKillHK012Catalog164AuditTest::RunTest(const FString& Parameters)
 		ExpectedByCode.Add(Row.Code, &Row);
 		TArray<FString> Branches;
 		FString(Row.BranchesCsv).ParseIntoArray(Branches, TEXT(","), true);
+		TSet<FString> SeenBranches;
+		for (const FString& Branch : Branches)
+		{
+			TestTrue(FString::Printf(TEXT("%s 分支符号必须含完整 F 前缀与限定名: %s"), Row.Code, *Branch), IsQualifiedWithLeadingF(Branch));
+			TestFalse(FString::Printf(TEXT("%s 分支符号不得重复: %s"), Row.Code, *Branch), SeenBranches.Contains(Branch));
+			SeenBranches.Add(Branch);
+		}
 		TestTrue(FString::Printf(TEXT("%s 代表符号必须属于分支集合"), Row.Code), Branches.Contains(Row.RepresentativeOwner));
 		TestTrue(FString::Printf(TEXT("%s 期望代表符号必须含完整 F 前缀与限定名"), Row.Code), IsQualifiedWithLeadingF(Row.RepresentativeOwner));
 	}

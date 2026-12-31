@@ -187,6 +187,13 @@ struct HEROKILLCORE_API FHeroKillDrawResult
 	/** 调用方请求的张数。 */
 	int32 RequestedCount = 0;
 
+	/** 两段实抽各自从非空转空时的剩余需求，未发生时为 INDEX_NONE。 */
+	int32 FirstExhaustionRemaining = INDEX_NONE;
+	int32 SecondExhaustionRemaining = INDEX_NONE;
+
+	/** 本次实际回收并洗入摸牌堆的张数。 */
+	int32 RecycledCount = 0;
+
 	/** 按牌顶第一张先入的顺序，实际移入手牌的实体牌 ID。不足时也保留已摸到的部分。 */
 	TArray<int32> DrawnEntityIds;
 
@@ -397,6 +404,8 @@ public:
 	void TestOnly_SetFailAfterRecycle(bool bEnable) { bTestFailAfterRecycle = bEnable; }
 
 private:
+	FHeroKillDrawResult DrawTo(const FHeroKillCardLocation& Destination, int32 RequestedCount,
+		FHeroKillBattleRng& Rng, uint64 BatchEventId);
 	/**
 	 * 单个座位的私有牌区容器集合（手牌、判定、四槽装备）。
 	 * 职责：按座位物理隔离手牌区、判定区与装备子槽映射，防止跨座位串改。
