@@ -1,17 +1,9 @@
 # 当前代码审查状态（STATUS）
 
-**`APPROVED` · Step 29A 已解冻**　2026-12-31 · HK-CORE-012 第 4 步 R01 补验与整体复审 · Review Tier `L2`
+**APPROVED · Step 29A · L2**　2026-12-31 · codex/architecture-eval · 基线 1662077 加送审工作树。
 
-- **候选**　`codex/architecture-eval` 的 `8f74895` 加第 4 步与 R01～R04 工作树。[独立同版门禁](REVIEW.md#r01-final-l2)定向 10/10、全量 542/542，五项通过。
-- **结论**　R01 的 T08 首次、重复、放弃及消费对照通过，R01～R04 内核问题全部核销。无 P0、P1 或工程阻断。证据限编辑器内核与受限监听。C06 未完成，正式无懈交 29B，蓄谋交 32H，T10 复验步标注偏差列非阻断 P2。原[延期项](DEFERRED.md)保留。
-- **下一步**　第 4 步与 R01～R04 以本次独立提交收口。下一步按 [Step 29A 任务单](../PlanDocs/HK-CORE-005/Steps/29A.md)实施，开工时按三轮规则归档本任务活动记录。
+- [第 1 轮独审](REVIEW.md) 13/13 等价，五项门禁通过。四表独立装载、106 实体映射与分移、七对授予、原子拒载及演示隔离通过。S29 原名 1/1、S29A 2/2，两次全量均 [545/545](../AutomationReports/Run_20261231_223208_d6a916/index.json)，542 基线零缺失。无新增 P0/P1/P2。
+- 30 种正式牌均待玩法验收。S29-A09 交 29L，A10 待手游实机核对。保留 C06 与原延期边界。
+- 下一步为 Step 29A 独立提交并核销计划。提交后再进入 29B，按延期表复验 R04 正式无懈组合。
 
-## 最近轮次
-
-| 任务 | 日期 | L2 结论 | 记录 |
-| --- | --- | --- | --- |
-| 第 4 步 R01 补验与整体复审 | 2026-12-31 | `APPROVED`，R01～R04 核销 | [最新独审](REVIEW.md#r01-final-l2) · [整改记录](IMPLEMENTATION.md) |
-| 第 4 步追加整改后独立复审 | 2026-12-31 | `REJECTED`，R01 同类状态漏记 | [上轮独审](REVIEW.md#recheck-l2) · [整改记录](IMPLEMENTATION.md) |
-| 第 4 步追加整体复审 | 2026-12-31 | `REJECTED`，R01～R04，暂缓 29A | [原独审](REVIEW.md#hk-core-012-第-4-步追加整体复审m1m62026-12-31l2) · [复现证据](archive/2026-12-31_HK-CORE-012_M1至M6整体复审证据/INDEX.md) |
-
-[第 4 步原终审](archive/2026-12-31_HK-CORE-012_第4步原全量终审/INDEX.md) · [3D 归档](archive/2026-12-31_HK-CORE-012_切片3D审核通过/INDEX.md) · [3C 归档](archive/2026-12-30_HK-CORE-012_切片3C审核通过/INDEX.md) · [历史索引](archive/INDEX.md)
+[执行证据](IMPLEMENTATION.md) · [逐牌底账](../docs/Manifests/S29ADeckLedger.md) · [独审](REVIEW.md) · [延期](DEFERRED.md) · [前序三轮](archive/2026-12-31_HK-CORE-012_第4步整体复审与R01补验/INDEX.md)

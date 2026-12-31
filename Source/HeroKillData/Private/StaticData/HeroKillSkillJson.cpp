@@ -177,8 +177,7 @@ namespace HeroKillDataLoaderInternal
 	void LoadSkillDefinitions(
 		const FString& SkillsFullPath,
 		const FString& LogicalPath,
-		const TSet<FString>& KnownHandlers,
-		TMap<FString, FHeroKillSkillDefinition>& InOutSkills,
+		FHeroKillGameDataSnapshot& Snapshot,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics)
 	{
 		const int32 DiagnosticsBefore = Diagnostics.Num();
@@ -189,6 +188,15 @@ namespace HeroKillDataLoaderInternal
 		if (!LoadAndValidateJsonFile(SkillsFullPath, LogicalPath, Diagnostics, Root, FormatVersion, ContentVersion, DataScope))
 		{
 			return;
+		}
+
+		if (!ContentVersion.Equals(Snapshot.ContentVersion, ESearchCase::CaseSensitive))
+		{
+			AddDiagnostic(Diagnostics, LogicalPath, TEXT("<root>"), TEXT("contentVersion"), TEXT("技能文件版本与规则批次不一致"));
+		}
+		if (!DataScope.Equals(Snapshot.DataScope, ESearchCase::CaseSensitive))
+		{
+			AddDiagnostic(Diagnostics, LogicalPath, TEXT("<root>"), TEXT("dataScope"), TEXT("技能文件作用域与规则批次不一致"));
 		}
 
 		TMap<FString, FHeroKillSkillDefinition> Parsed;
@@ -439,7 +447,7 @@ namespace HeroKillDataLoaderInternal
 						{
 							AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("技能禁止引用测试保留效果处理器 %s"), *EffectSpec.HandlerId));
 						}
-						else if (!KnownHandlers.Contains(EffectSpec.HandlerId))
+						else if (!Snapshot.RegisteredEffectHandlers.Contains(EffectSpec.HandlerId))
 						{
 							AddDiagnostic(Diagnostics, LogicalPath, SkillId, TEXT("handlerId"), FString::Printf(TEXT("未知效果 %s"), *EffectSpec.HandlerId));
 						}
@@ -463,6 +471,6 @@ namespace HeroKillDataLoaderInternal
 			// 整批失败时不替换调用方已有的技能表。
 			return;
 		}
-		InOutSkills = MoveTemp(Parsed);
+		Snapshot.SkillsById = MoveTemp(Parsed);
 	}
 }

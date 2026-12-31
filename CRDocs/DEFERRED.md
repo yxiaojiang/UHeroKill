@@ -4,9 +4,13 @@
 
 <a id="t10-step"></a>
 
+## Step 29A · S29-A10
+
+[B439](../.claude/contexts/requirements-2026-12-18.md#L414) 暂用表保留 ♠2、♣2 各二，♥Q、♦Q 各三。按 [29L-11](../PlanDocs/HK-CORE-005/Steps/29L.md#L50) 保留待手游实机逐张核对标记。实机核定后仅调整数据并复跑分布与实体映射。
+
 ## HK-CORE-012 整体复审 · T10 复验步标注 · 2026-12-31
 
-**T10 · P2 · DEFERRED**　[目录](../Source/HeroKillCore/Private/Kernel/HKAtomicCatalog.cpp#L74)标注 32G，[006 映射](../PlanDocs/HK-CORE-006/MAPPING.md#L68)与[正式任务](../PlanDocs/HK-CORE-005/Steps/32H.md#L53)指定 32H。该索引偏差可能误导后续复验排期。[内核复审](REVIEW.md#r01-final-l2)已核 T10 实际写点与跳过次数，本步非阻断。
+**T10 · P2 · DEFERRED**　[目录](../Source/HeroKillCore/Private/Kernel/HKAtomicCatalog.cpp#L74)标注 32G，[006 映射](../PlanDocs/HK-CORE-006/MAPPING.md#L68)与[正式任务](../PlanDocs/HK-CORE-005/Steps/32H.md#L53)指定 32H。该索引偏差可能误导后续复验排期。[内核复审](archive/2026-12-31_HK-CORE-012_第4步整体复审与R01补验/REVIEW.md#r01-final-l2)已核 T10 实际写点与跳过次数，本步非阻断。
 
 进入 32H 前核对并修正 `FormalReverifyStep` 标注。按 32H-11、32H-12 用正式蓄谋核弃后摸三、下回合跳过一次、延时顺延、到期清理与再下一回合恢复，记录正式复验结果后核销。
 
@@ -14,7 +18,7 @@
 
 ## HK-CORE-012 整体复审 · R04 正式组合复验 · 2026-12-31
 
-**R04 · P2**　受限监听下的选项偏差已由[独立复审](REVIEW.md#recheck-l2)核销为 `RESOLVED`，保留 [C04Draw 原始结果](archive/2026-12-31_HK-CORE-012_M1至M6整体复审证据/index.json)。[29B](../PlanDocs/HK-CORE-005/Steps/29B.md) 的正式无懈与父窗口复验仍为 `DEFERRED`，尚无正式英雄组合可达的证据，单独不阻断 29A。
+**R04 · P2**　受限监听下的选项偏差已由[独立复审](archive/2026-12-31_HK-CORE-012_第4步整体复审与R01补验/REVIEW.md#recheck-l2)核销为 `RESOLVED`，保留 [C04Draw 原始结果](archive/2026-12-31_HK-CORE-012_M1至M6整体复审证据/index.json)。[29B](../PlanDocs/HK-CORE-005/Steps/29B.md) 的正式无懈与父窗口复验仍为 `DEFERRED`，尚无正式英雄组合可达的证据，单独不阻断 29A。
 
 - 在 29B 用正式无懈对照本人可见选项、实体授权、公开询问节奏、恢复与重提。覆盖放弃、监听后摸入或离手、旧号和错席拒绝及跨席差分。沿用 008 原生提交策略，后续转化入口按 29B 分工复验。
 - 如届时仍缺正式来源，列明核查过的配置、后续具体承接步和触发条件，保留未完成边界。正式可达且影响正常选择时立即重评分级。修复后以正反例和独审结论核销，或以正式范围明确排除的批准依据收口，不得把降级写成修复。

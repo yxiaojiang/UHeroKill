@@ -58,6 +58,15 @@ struct HEROKILLDATA_API FHeroKillDataBatchRequest
 
 	/** 辅印定义 JSON 相对路径。 */
 	FString SupportSealsRelativePath = TEXT("Seals/Support/demo_support_seals.json");
+
+	/** 是否加载英雄定义文件（默认 true；分步增量加载正式牌库时可显式置 false）。 */
+	bool bLoadHeroes = true;
+
+	/** 是否加载主印定义文件（默认 true）。 */
+	bool bLoadMainSeals = true;
+
+	/** 是否加载辅印定义文件（默认 true）。 */
+	bool bLoadSupportSeals = true;
 };
 
 /**

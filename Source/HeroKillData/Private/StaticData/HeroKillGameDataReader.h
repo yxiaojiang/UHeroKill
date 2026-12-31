@@ -118,12 +118,11 @@ namespace HeroKillDataLoaderInternal
 		TMap<FString, FHeroKillHeroDefinition>& OutHeroes,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics);
 
-	/** 解析并校验技能定义文件。 */
+	/** 解析并校验技能定义文件，按快照的版本、作用域和已注册处理器校验，通过后写入技能字典。 */
 	void LoadSkillDefinitions(
 		const FString& SkillsFullPath,
 		const FString& LogicalPath,
-		const TSet<FString>& KnownHandlers,
-		TMap<FString, FHeroKillSkillDefinition>& InOutSkills,
+		FHeroKillGameDataSnapshot& Snapshot,
 		TArray<FHeroKillDataDiagnostic>& Diagnostics);
 
 	/** 解析主印文件，按批次版本、作用域及英雄和技能表校验；成功写入 OutMainSeals，错误加入 Diagnostics。 */
