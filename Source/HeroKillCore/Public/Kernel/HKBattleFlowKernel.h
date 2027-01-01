@@ -651,6 +651,8 @@ private:
 	bool EvaluateCombatGroupTrickProb(FTrickContext& Ctx, uint64 TrickEventId);
 	bool ExecuteNextAppendedSubEffectInBattle(const FHKSealEffectiveSnapshot& Snap, int32& InOutCursor, int32 ActorSeat, int32 TargetSeat, uint64 ParentEventId, bool& bOutPushedChild, FString& OutStopReason, EHKFlowFrameKind OwnerKind = EHKFlowFrameKind::None, int32 OwnerPoolIdx = INDEX_NONE, uint32 OwnerPoolGen = 0U);
 	bool HandleStrikeAppendedSubEffectStep(int32 FrameIdx, int32 PoolIdx, uint32 PoolGen, uint64 FrameEventId, bool bStartOrContinue, bool& bOutPushedChild, bool& bOutFinishedTarget);
+	// 首问及 C04 恢复共用公开资格，私密候选只在确认可询问后生成。
+	bool CanAskNullifySeat(const FNullifyContext& Context, int32 Seat) const;
 	bool HasAnyNullifyAuthSource(int32 Seat) const;
 
 	// 配装技能装配、确认锁定与效果队列（HKLoadoutFlow / HKActiveSkillFlow）

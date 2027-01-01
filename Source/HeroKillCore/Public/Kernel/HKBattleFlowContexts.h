@@ -271,6 +271,8 @@ struct FHKTrickContext
 	TArray<int32> TargetDrawCounts;
 	bool bDerivedStealToActor = false;
 	bool bDerivedCanBeNullified = true;
+	// 受限白名单夹具可显式要求空手询问，正式白名单只校验响应牌种。
+	bool bAskEmptyHand = false;
 	TArray<int32> ResolvedTargets;
 	int32 CurrentTargetIdx = 0;
 	bool bCurrentTargetNegated = false;
@@ -328,6 +330,7 @@ struct FHKNullifyContext
 	int32 TargetSeat = INDEX_NONE;
 	FString TargetCardId;
 	TArray<FString> AllowedNullifyCardIds;
+	bool bAskEmptyHand = false;
 	int32 LayerCount = 0;
 	int32 PublishedLayer = 0;
 	int32 PendingResponder = INDEX_NONE;

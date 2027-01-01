@@ -368,6 +368,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 				const int32 ActorSeatVal = Ctx->Input.ActorSeat;
 				const FString TargetCardVal = Ctx->ResolvedEffectiveCardId;
 				const TArray<FString> AllowedNullifyVal = Ctx->Input.AllowedNullifyCardIds;
+				const bool bAskEmptyHand = Ctx->bAskEmptyHand;
 				Ctx->bWaitingNullify = true;
 
 				int32 NIdx = INDEX_NONE;
@@ -377,6 +378,7 @@ EHKStepOutcome FHKBattleFlowKernel::StepTrickFrame(int32 FrameIdx)
 				NCtx.TargetSeat = TargetSeat;
 				NCtx.TargetCardId = TargetCardVal;
 				NCtx.AllowedNullifyCardIds = AllowedNullifyVal;
+				NCtx.bAskEmptyHand = bAskEmptyHand;
 				uint64 NEv = 0ULL;
 				FString Err;
 				if (!PushFrame(EHKFlowFrameKind::NullifyChain, FrameEventId, NIdx, NGen, true, NEv, Err))

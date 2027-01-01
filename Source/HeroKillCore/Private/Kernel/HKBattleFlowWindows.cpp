@@ -626,8 +626,7 @@ bool FHKBattleFlowKernel::OpenResponseAfterC04(uint64 SourceEventId, int32 Seat,
 	if (Kind == EHKFlowRequestKind::NullifyRespond)
 	{
 		auto* Context = Pools.Nullify.Find(Slot, Generation);
-		if (!IsSeatAlive(Seat) || (Zones.GetHandCards(Seat).IsEmpty() && !HasAnyNullifyAuthSource(Seat)
-			&& Context->AllowedNullifyCardIds.IsEmpty()))
+		if (!CanAskNullifySeat(*Context, Seat))
 		{
 			Context->bWaitingDecision = false;
 			return true;

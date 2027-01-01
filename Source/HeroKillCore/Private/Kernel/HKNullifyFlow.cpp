@@ -63,19 +63,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	}
 
 	// B4 零泄密轮询：仅依据公开状态（存活、手牌数 > 0 或存在公开无懈转化授权/测试白名单）决定是否询问，绝不窥探暗手牌内容跳过无牌席。
-	while (Ctx->PendingResponder != INDEX_NONE || Ctx->CursorOffset < SeatCount)
+	// 询问子树可能使发起者或本项目标阵亡，恢复时必须停止本项的后续询问。
+	while (IsSeatAlive(Ctx->OriginActorSeat) && IsSeatAlive(Ctx->TargetSeat)
+		&& (Ctx->PendingResponder != INDEX_NONE || Ctx->CursorOffset < SeatCount))
 	{
 		const bool bRecheck = Ctx->PendingResponder != INDEX_NONE;
 		const int32 CandSeat = bRecheck ? Ctx->PendingResponder : GetSeatOffsetOrder(TurnOwnerSeat, Ctx->CursorOffset++);
 		Ctx->PendingResponder = INDEX_NONE;
-		if (!IsSeatAlive(CandSeat) || Ctx->DeclinedCurrentLayer.Contains(CandSeat))
-		{
-			continue;
-		}
-		const bool bPublicCanPotentiallyRespond = (Zones.GetHandCards(CandSeat).Num() > 0)
-			|| HasAnyNullifyAuthSource(CandSeat)
-			|| (Ctx->AllowedNullifyCardIds.Num() > 0);
-		if (!bPublicCanPotentiallyRespond)
+		if (!CanAskNullifySeat(*Ctx, CandSeat))
 		{
 			continue;
 		}
@@ -100,6 +95,11 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	if (!Ctx->bClosePublished)
 	{
 		Ctx->bClosePublished = true;
+		if (!IsSeatAlive(Ctx->OriginActorSeat) || !IsSeatAlive(Ctx->TargetSeat))
+		{
+			ExecutionLog.Add(FString::Printf(TEXT("NullifyInterrupted:Actor=%d:Target=%d:Death"),
+				Ctx->OriginActorSeat, Ctx->TargetSeat));
+		}
 		Parts.ResponderSeat = INDEX_NONE;
 		if (!PublishSingleFact(EHKAtomicMoment::N04, EHKUnitKind::PerOpportunity, FrameEventId, Parts, Ctx->LayerCount,
 			Ctx->TargetCardId, Parent, FrameEventId, 0, true, true, Error)) return EHKStepOutcome::Faulted;
@@ -112,6 +112,13 @@ EHKStepOutcome FHKBattleFlowKernel::StepNullifyFrame(int32 FrameIdx)
 	FrameStack[FrameIdx].ChildNumericValue = LastSummary.bLastNullifyNegated ? 1 : 0;
 	ExecutionLog.Add(FString::Printf(TEXT("NullifyResolved:Layers=%d:Negated=%d"), Ctx->LayerCount, LastSummary.bLastNullifyNegated ? 1 : 0));
 	return EHKStepOutcome::Completed;
+}
+
+bool FHKBattleFlowKernel::CanAskNullifySeat(const FNullifyContext& Context, int32 Seat) const
+{
+	return IsSeatAlive(Context.OriginActorSeat) && IsSeatAlive(Context.TargetSeat)
+		&& IsSeatAlive(Seat) && !Context.DeclinedCurrentLayer.Contains(Seat)
+		&& (!Zones.GetHandCards(Seat).IsEmpty() || HasAnyNullifyAuthSource(Seat) || Context.bAskEmptyHand);
 }
 
 bool FHKBattleFlowKernel::TryCollectNullifyCards(const FNullifyContext& Context, const FHKFlowDecisionSubmission& Sub,

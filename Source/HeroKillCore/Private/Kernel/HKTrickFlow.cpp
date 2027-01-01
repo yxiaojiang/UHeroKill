@@ -22,7 +22,7 @@ namespace HKTrickFlowInternal
 	static bool TryResolveTrickCardRule(const FString& CardId, FHKTrickCardRuleSpec& OutRule)
 	{
 		OutRule = FHKTrickCardRuleSpec{};
-		if (CardId == TEXT("CARD_DRAW"))
+		if (CardId == TEXT("CARD_DRAW") || CardId == TEXT("CARD_EX_NIHILO"))
 		{
 			OutRule.Kind = EHKTrickKind::NormalDraw;
 			OutRule.bSelfOnly = true;
@@ -138,6 +138,11 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			OutError = TEXT("群体锦囊目标必须覆盖全部合法存活席并按逆时针座次顺序排列，禁止遗漏、附加或乱序");
 			return false;
 		}
+	}
+	// 正式无中没有外选目标，内部仍按单个自身目标推进审查与反制。
+	if (Input.EffectiveCardId == TEXT("CARD_EX_NIHILO") && EffectiveTargetSeats.IsEmpty())
+	{
+		EffectiveTargetSeats.Add(Input.ActorSeat);
 	}
 	const int32 ScopeSeat = EffectiveTargetSeats.Num() == 1 ? EffectiveTargetSeats[0] : INDEX_NONE;
 	const auto* Claimed = Registry.FindInstance(Input.SourceInstanceId);
@@ -276,7 +281,23 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	}
 	// 优先读取开局牌定义目录中的原定义参数（如 DrawCount / Damage），再叠加局内显式覆盖。
 	TArray<int32> DrawByTarget;
-	if (const FHeroKillCardDefinition* CatalogCard = LoadoutRuntime.FindCardDefinition(ResolvedCardId))
+	const auto* CatalogCard = LoadoutRuntime.FindCardDefinition(ResolvedCardId);
+	const bool bOfficialDraw = ResolvedCardId == TEXT("CARD_EX_NIHILO");
+	if (bOfficialDraw)
+	{
+		const auto* Response = LoadoutRuntime.FindCardDefinition(TEXT("CARD_NULLIFY"));
+		if (!CatalogCard || CatalogCard->Category != EHeroKillCardCategory::Trick
+			|| CatalogCard->Timing != TEXT("PlayPhase") || CatalogCard->MinTargets != 0 || CatalogCard->MaxTargets != 0
+			|| CatalogCard->ResponseCardIds.Num() != 1 || CatalogCard->ResponseCardIds[0] != TEXT("CARD_NULLIFY")
+			|| !Response || !Response->bEnabled || Response->Category != EHeroKillCardCategory::Trick
+			|| Response->Timing != TEXT("ResponseToTrick") || Response->Effects.Num() != 1
+			|| Response->Effects[0].HandlerId != TEXT("EFF_NULLIFY_TRICK"))
+		{
+			OutError = TEXT("正式无中缺少有效的无懈响应配置，写前拒绝");
+			return false;
+		}
+	}
+	if (CatalogCard)
 	{
 		if (!CatalogCard->bEnabled)
 		{
@@ -318,6 +339,11 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 				}
 			}
 		}
+	}
+	if (bOfficialDraw && (RuleSpec.FixedAmount != 2 || CatalogCard->Effects.Num() != 1))
+	{
+		OutError = TEXT("正式无中必须配置摸二");
+		return false;
 	}
 	// 应用局内数据驱动的牌定义参数覆盖（禁用的牌或弃取 Count!=1 的非法定义在写前零副作用拒绝）。
 	if (const FHKCardEffectParamOverride* Override = CardEffectParamsByCardId.Find(ResolvedCardId))
@@ -557,7 +583,8 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		return false;
 	}
 
-	const TArray<FString> EffAllowedNullify = bInternalCall ? Input.AllowedNullifyCardIds : TArray<FString>{};
+	const TArray<FString> EffAllowedNullify = bOfficialDraw
+		? CatalogCard->ResponseCardIds : Input.AllowedNullifyCardIds;
 	const int32 EffectiveAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : 1;
 	const bool bCanNullify = RuleSpec.bDefaultNullifiable && !(Input.Kind == EHKTrickKind::Duel && ActorProf.bHasUnnullifiableDuel);
 	if (bIsNewRoot)
@@ -602,6 +629,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	FTrickContext& Ctx = Pools.Trick.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.Input.AllowedNullifyCardIds = EffAllowedNullify;
+	Ctx.bAskEmptyHand = !bOfficialDraw && bInternalCall && !Input.AllowedNullifyCardIds.IsEmpty();
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
 	Ctx.DerivedAmount = EffectiveAmount;
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;

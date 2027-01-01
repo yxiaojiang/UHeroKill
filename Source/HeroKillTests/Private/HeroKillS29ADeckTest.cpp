@@ -10,27 +10,9 @@
 #include "StaticData/HeroKillGameDataStore.h"
 
 #include "Decks/HeroKillCardZoneManager.h"
-#include "StaticData/HeroKillGameDataLoader.h"
+#include "HeroKillS29OfficialData.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-
-namespace HeroKillS29ADeck
-{
-	/** 加载正式 106 张牌库与正式装备技能批次（增量关闭英雄与主辅印加载）。 */
-	FHeroKillDataBatchRequest OfficialRequest()
-	{
-		FHeroKillDataBatchRequest Req;
-		Req.RulesRelativePath = TEXT("Rules/official_rules.json");
-		Req.CardsRelativePath = TEXT("Cards/official_cards.json");
-		Req.DecksRelativePath = TEXT("Decks/official_deck.json");
-		Req.SkillsRelativePath = TEXT("Skills/official_skills.json");
-
-		Req.bLoadHeroes = false;
-		Req.bLoadMainSeals = false;
-		Req.bLoadSupportSeals = false;
-		return Req;
-	}
-}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FHeroKillS29OfficialDeckTest,
@@ -39,10 +21,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FHeroKillS29OfficialDeckTest::RunTest(const FString& Parameters)
 {
-	using namespace HeroKillS29ADeck;
-
-	const FHeroKillDataLoadResult Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(
-		FHeroKillGameDataPathResolver::GetDefaultGameDataRootDir(), OfficialRequest());
+		const FHeroKillDataLoadResult Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(
+		FHeroKillGameDataPathResolver::GetDefaultGameDataRootDir(), HeroKillS29OfficialData::OfficialRequest());
 	TestTrue(TEXT("正式 106 张牌库整批原子加载应成功"), Loaded.bSuccess && Loaded.Snapshot.IsValid());
 	if (!Loaded.bSuccess || !Loaded.Snapshot.IsValid())
 	{
@@ -201,7 +181,7 @@ bool FHeroKillS29AEntitiesTest::RunTest(const FString& Parameters)
 {
 	using namespace HeroKillS29ADeck;
 	const auto Loaded = FHeroKillGameDataLoader::LoadAndValidateBatch(
-		FHeroKillGameDataPathResolver::GetDefaultGameDataRootDir(), OfficialRequest());
+		FHeroKillGameDataPathResolver::GetDefaultGameDataRootDir(), HeroKillS29OfficialData::OfficialRequest());
 	if (!TestTrue(TEXT("正式四表装载"), Loaded.bSuccess && Loaded.Snapshot.IsValid())) { return false; }
 	const auto& Snap = *Loaded.Snapshot;
 	const auto* Deck = Snap.DecksById.Find(TEXT("DECK_OFFICIAL_106_V1"));
@@ -311,7 +291,7 @@ bool FHeroKillS29ABatchTest::RunTest(const FString& Parameters)
 	using namespace HeroKillS29ADeck;
 	const FString Root = FHeroKillGameDataPathResolver::GetDefaultGameDataRootDir();
 	const FString Temp = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("S29A"), FGuid::NewGuid().ToString());
-	const auto Request = OfficialRequest();
+	const auto Request = HeroKillS29OfficialData::OfficialRequest();
 	const FString Files[] = {Request.RulesRelativePath, Request.CardsRelativePath,
 		Request.DecksRelativePath, Request.SkillsRelativePath};
 	TMap<FString, FString> Originals;
