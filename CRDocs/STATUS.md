@@ -1,14 +1,12 @@
 # 当前代码审查状态（STATUS）
 
-**APPROVED · Step 29B · L2**　2027-01-01 · codex/architecture-eval · c110937 加送审工作树。
+**IDLE · Step 29C 已收口归档**　2027-01-01 · codex/architecture-eval。
 
-- 第 2 轮独立复审通过，11/11 等价。29B-05、06 已补 M02、N03、N04 六个挂起恢复分支。S29-A07 在本步范围内及 S29B-R1-01 均已核销，无新增问题。
-- 独审[定向 10/10](../AutomationReports/Run_20270101_154222_c04234/index.json)、[全量 555/555](../AutomationReports/Run_20270101_154301_07beaf/index.json)，首轮 554 项无缺失，仅新增 PublishResume。静态、构建与两类差异检查通过。
-- R04 正式牌和受限监听复验通过，正式英雄与印组合仍待验证。保留 29C/D/E/G 同号复跑及 29L 转化。下一步为 29B 独立提交和计划核销，完成后再进入 29C。
+- 前序 [Step 29C 第 2 轮独立 L2](archive/2027-01-01_Step29C_基本牌与普通锦囊/REVIEW.md#s29c-r2) 已 `APPROVED`（13/13 等价，旧名前缀 2/2、定向 11/11、全量 567/567，`S29C-R1-01～04` 全部核销），完整材料已归档。
+- 活动延期项见 [DEFERRED.md](DEFERRED.md)。
+- 下一步：启动 [Step 29D（画地与手捧雷的判定生命周期）](../PlanDocs/HK-CORE-005/Steps/29D.md)。
 
-| 轮次 | 状态 | 索引 |
+| 归档步骤 | 状态 | 索引 |
 | --- | --- | --- |
-| 第 2 轮独审 | APPROVED | [复审](REVIEW.md#s29b-r2) · [执行证据](IMPLEMENTATION.md#第-2-轮整改--2027-01-01) |
-| 第 1 轮独审 | REJECTED | [独审](REVIEW.md#s29b-r1) · [第 1 轮执行](IMPLEMENTATION.md#第-1-轮执行记录--2026-12-31) |
-
-[延期](DEFERRED.md) · [前序 29A](archive/2026-12-31_Step29A_正式牌表与底账独立L2/INDEX.md)
+| Step 29C（第 1～2 轮） | APPROVED（已归档） | [归档 INDEX](archive/2027-01-01_Step29C_基本牌与普通锦囊/INDEX.md) |
+| Step 29B（第 1～2 轮） | APPROVED（已归档） | [归档 INDEX](archive/2027-01-01_Step29B_逐目标无懈与父窗口恢复/INDEX.md) |

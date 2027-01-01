@@ -2,7 +2,7 @@
 
 > - **基准定稿**　[已采纳决定](../PlanDocs/DECISIONS.md) · [HK-CORE-001 核心计划](../PlanDocs/HK-CORE-001/PROPOSAL.md) · [HK-CORE-002 前置加固定稿](../PlanDocs/HK-CORE-002/PROPOSAL.md) · [HK-CORE-003 重排定稿](../PlanDocs/HK-CORE-003/PROPOSAL.md) · [HK-CORE-004 局部重构定稿](../PlanDocs/HK-CORE-004/PROPOSAL.md) · [HK-CORE-006 原子时刻定稿](../PlanDocs/HK-CORE-006/STATUS.md) · [HK-CORE-005 39 步定稿](../PlanDocs/HK-CORE-005/STATUS.md) · **[HK-CORE-007 战斗内核重构定稿](../PlanDocs/HK-CORE-007/STATUS.md)** · **[HK-CORE-011 M6 复盘与切流门禁定稿](../PlanDocs/HK-CORE-011/STATUS.md)** · **[HK-CORE-012 战斗内核复核与 29A 准入定稿](../PlanDocs/HK-CORE-012/STATUS.md)**。2026-12-23 用户采纳 `HK-CORE-007` 第 3 轮及终审调整顺序（路线 B-Clean），以 **M0 + M1～M6（7 个独立验收点）** 替代原 `28C-01～12`（12 点）；006 159 行与 005 573 行（合计 732 行）正式验收及 174 项既有批准测试名与有效断言全部继承、一条不减。
 > - **核销规则**：每完成并通过验收一步，将该步标题从 `- [ ] **Step XX｜...**` 更新为 `- [x] ~~**Step XX｜...**~~（YYYY-MM-DD 验收通过，Commit: <短哈希>）`，并按“每完成一步 = 一次带步骤号的独立 Git 提交”留痕；整阶段全部划掉并同步在 [`Plan-archive.md`](Plan-archive.md) 追加阶段完成快照后，将本文件中该已完成阶段的细项折叠为一行阶段摘要，保持活跃计划精简。
-> - **当前活跃焦点**　已验收至 **Step 28B**（`e9f2c18`）、**Step M0～M6 与 HK-CORE-008 全套战斗内核重建与同版切流拆旧**（2026-12-29 Step M6 第 6 轮独立 L2 终审 **`APPROVED`**，双树全量 **508/508** 全绿，`StaticGuard` 0 错 0 警，`Kernel/` 全 77 文件 `< 800` 行，`FHKBattleFlowKernel` 成为唯一战斗内核；详见 [M6 终审归档](../CRDocs/archive/2026-12-29_StepM6_第4至6轮整改切流与终审通过审核/INDEX.md)）。总计 **85 个验收点，41 已完成、44 待执行**（005 剩余 37 点 + 33～39 共 7 点）。**HK-CORE-012 第 4 步已通过独立 L2，R01～R04 全部核销。Step 29A、Step 29B 已通过独立 L2，当前活跃步骤为 29C。** [审查结论](../CRDocs/archive/2027-01-01_Step29B_逐目标无懈与父窗口恢复/REVIEW.md#s29b-r2) · [任务单](../PlanDocs/HK-CORE-005/Steps/29C.md)。
+> - **当前活跃焦点**　已验收至 **Step 28B**（`e9f2c18`）、**Step M0～M6 与 HK-CORE-008 全套战斗内核重建与同版切流拆旧**（2026-12-29 Step M6 第 6 轮独立 L2 终审 **`APPROVED`**，双树全量 **508/508** 全绿，`StaticGuard` 0 错 0 警，`Kernel/` 全 77 文件 `< 800` 行，`FHKBattleFlowKernel` 成为唯一战斗内核；详见 [M6 终审归档](../CRDocs/archive/2026-12-29_StepM6_第4至6轮整改切流与终审通过审核/INDEX.md)）。总计 **85 个验收点，42 已完成、43 待执行**（005 剩余 36 点 + 33～39 共 7 点）。**HK-CORE-012 第 4 步已通过独立 L2，R01～R04 全部核销。Step 29A、Step 29B、Step 29C 均已通过独立 L2，当前活跃步骤为 29D。** [审查结论](../CRDocs/archive/2027-01-01_Step29C_基本牌与普通锦囊/REVIEW.md#s29c-r2) · [任务单](../PlanDocs/HK-CORE-005/Steps/29D.md)。
 
 ---
 
@@ -166,7 +166,7 @@
     - 完整更新 `CRDocs/IMPLEMENTATION.md`（逐项标明「等价 / 已批准变化 / 未完成」与全部报告定位），将 `CRDocs/STATUS.md` 置为 `READY_FOR_REVIEW` 交独立 L2 代码审核（**严禁执行者自行写 `APPROVED`、未经用户授权不得提交 Git**）。
   - **单步最终退出门槛**：`HK-CORE-012` 第 1～4 步及同版五项硬门禁获独立 L2 终审 `APPROVED` 并完成独立 Git 提交后，方可解冻并启动 [Step 29A](../PlanDocs/HK-CORE-005/Steps/29A.md#L40)。
 
-### 正式牌、英雄、印及后续步骤（HK-CORE-005 已采纳，39 个独立 L2 验收点｜已准入，当前为 `Step 29C`）
+### 正式牌、英雄、印及后续步骤（HK-CORE-005 已采纳，39 个独立 L2 验收点｜已准入，当前为 `Step 29D`）
 
 [任务总目录](../PlanDocs/HK-CORE-005/README.md) · [执行契约](../PlanDocs/HK-CORE-005/GUIDE.md) · [审计及复验对照](../PlanDocs/HK-CORE-005/TRACE.md) · [006 正式对象映射](../PlanDocs/HK-CORE-006/MAPPING.md)。**M6 与 HK-CORE-012 均独立 L2 通过并提交后才开始 29A**。39 份任务单、573 行矩阵为本 Plan 的分文件详细实施及验收正文，逐步保留全部既有断言和正式来源复验。四个父步骤仅汇总，不另计验收或提交。旧 28C 的 30 行由 M1～M6 承接 006 保留复验，绝不以隔离夹具充抵正式对象验收。
 
@@ -193,13 +193,14 @@
   - **实施内容**　用 28A 栈顶帧和 28B 只读预检，先用正式无中生有建立可编译的无懈与恢复路径。
   - **单步验收**　`HeroKill.S29B.*`，11 行，逐行执行任务单与 TRACE 的适用复验，累计通过五项门禁。
 
-- [ ] **Step 29C｜基本牌与普通锦囊（Review Tier: `L2`）**
-  - **当前活跃下一步**　按 [29C 任务单](../PlanDocs/HK-CORE-005/Steps/29C.md) 接入 29B 无懈与 28B 观察者视图，逐项验杀、闪、药、釜底、探囊、无中、无懈。
+- [x] ~~**Step 29C｜基本牌与普通锦囊（Review Tier: `L2`）**~~（2027-01-01 验收通过，提交定位 `git log -1 --format=%h -- CRDocs/archive/2027-01-01_Step29C_基本牌与普通锦囊/INDEX.md`）
+  - **验收证据**　第 2 轮独立 L2 通过，13/13 等价，旧名前缀 2/2、定向 11/11、全量 567/567。`S29C-R1-01～04` 全部核销，无新增问题。见[独审归档](../CRDocs/archive/2027-01-01_Step29C_基本牌与普通锦囊/REVIEW.md#s29c-r2)。
   - **详细任务单**　[29C](../PlanDocs/HK-CORE-005/Steps/29C.md)，含源码入口、前置、实施顺序、验收矩阵和停点。
   - **实施内容**　接入 29B 的无懈和 28B 的观察者视图，逐项证明前三种基本牌和四种普通锦囊可从正式手牌使用。
   - **单步验收**　`HeroKill.S29C.*`，13 行，逐行执行任务单与 TRACE 的适用复验，累计通过五项门禁。
 
 - [ ] **Step 29D｜画地与手捧雷的判定生命周期（Review Tier: `L2`）**
+  - **当前活跃下一步**　在 29B 反制后由正式回合自然进入判定阶段，完整走过取消、改判、伤害、传递和收尾，核销 29D 13 行矩阵。
   - **详细任务单**　[29D](../PlanDocs/HK-CORE-005/Steps/29D.md)，含源码入口、前置、实施顺序、验收矩阵和停点。
   - **实施内容**　在 29B 反制后由正式回合自然进入判定阶段，完整走过取消、改判、伤害、传递和收尾。
   - **单步验收**　`HeroKill.S29D.*`，13 行，逐行执行任务单与 TRACE 的适用复验，累计通过五项门禁。

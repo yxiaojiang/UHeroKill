@@ -1,0 +1,5 @@
+# Step 29C 基本牌与普通锦囊
+
+2027-01-01，第 2 轮独立 L2 通过（APPROVED），13/13 等价，旧名前缀 2/2、定向 11/11、全量 567/567，提交定位 `git log -1 --format=%h -- CRDocs/archive/2027-01-01_Step29C_基本牌与普通锦囊/INDEX.md`。检索关键词 S29C-R1-01、S29C-R1-02、S29C-R1-03、S29C-R1-04、CARD_STRIKE、CARD_DODGE、CARD_PEACH、CARD_DISMANTLE、CARD_SNATCH、CARD_EX_NIHILO、CARD_NULLIFY、B127、C04、M02、N03、N04。
+
+[状态](STATUS.md) · [独审](REVIEW.md) · [执行](IMPLEMENTATION.md) · [当时延期](DEFERRED.md)

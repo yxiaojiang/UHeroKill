@@ -30,8 +30,8 @@ namespace HKTrickFlowInternal
 			return true;
 		}
 		if (CardId == TEXT("CARD_DEMO_DRAW_TWO") || CardId == TEXT("CARD_WUZHONG")) { OutRule.Kind = EHKTrickKind::NormalDraw; OutRule.bSelfOnly = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 2; return true; }
-		if (CardId == TEXT("CARD_DEMO_DISCARD_ONE") || CardId == TEXT("CARD_FUDI")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true; }
-		if (CardId == TEXT("CARD_DEMO_STEAL_ONE") || CardId == TEXT("CARD_TANNANG")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bIsSteal = true; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.MaxDistance = 1; OutRule.FixedAmount = 1; return true; }
+		if (CardId == TEXT("CARD_DEMO_DISCARD_ONE") || CardId == TEXT("CARD_FUDI") || CardId == TEXT("CARD_DISMANTLE")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true; }
+		if (CardId == TEXT("CARD_DEMO_STEAL_ONE") || CardId == TEXT("CARD_TANNANG") || CardId == TEXT("CARD_SNATCH")) { OutRule.Kind = EHKTrickKind::NormalDiscardOrSteal; OutRule.bIsSteal = true; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.MaxDistance = 1; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_DUEL") || CardId == TEXT("CARD_JUEDOU")) { OutRule.Kind = EHKTrickKind::Duel; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; return true; }
 		if (CardId == TEXT("CARD_COLLATERAL") || CardId == TEXT("CARD_COLL") || CardId == TEXT("CARD_JIEDAO")) { OutRule.Kind = EHKTrickKind::Collateral; OutRule.bRequireOtherTarget = true; OutRule.bSingleTargetOnly = true; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_SAVAGE") || CardId == TEXT("CARD_FENGHUO") || CardId == TEXT("CARD_BEACON_FIRE")) { OutRule.Kind = EHKTrickKind::GroupSavage; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
@@ -40,6 +40,49 @@ namespace HKTrickFlowInternal
 		if (CardId == TEXT("CARD_PEACH_GARDEN") || CardId == TEXT("CARD_XIUYANG")) { OutRule.Kind = EHKTrickKind::PeachGarden; OutRule.FixedAmount = 1; return true; }
 		if (CardId == TEXT("CARD_DEMO_TRICK_DAMAGE")) { OutRule.Kind = EHKTrickKind::NormalDamage; OutRule.bRequireOtherTarget = true; OutRule.FixedAmount = 1; return true; }
 		return false;
+	}
+
+	static bool IsOfficialNormalTrick(const FString& CardId)
+	{
+		return CardId == TEXT("CARD_EX_NIHILO") || CardId == TEXT("CARD_DISMANTLE") || CardId == TEXT("CARD_SNATCH");
+	}
+
+	// 统一校验正式普通锦囊（无中/釜底/探囊）的目标、距离、无懈响应配置及唯一效果参数。
+	static bool ValidateOfficialNormalTrickDefinition(
+		const FString& CardId,
+		const FHeroKillCardDefinition* CatalogCard,
+		const FHeroKillCardDefinition* NullifyCard,
+		FString& OutError)
+	{
+		const bool bDraw = CardId == TEXT("CARD_EX_NIHILO");
+		const bool bSnatch = CardId == TEXT("CARD_SNATCH");
+		const int32 ExpectedTargets = bDraw ? 0 : 1;
+		const int32 ExpectedDistance = bSnatch ? 1 : 0;
+		const TCHAR* ExpectedHandler = bDraw ? TEXT("EFF_DRAW_CARDS")
+			: (bSnatch ? TEXT("EFF_TRANSFER_TARGET_CARD") : TEXT("EFF_DISCARD_TARGET_CARD"));
+		const TCHAR* ExpectedParam = bDraw ? TEXT("DrawCount") : TEXT("Count");
+		const int32 ExpectedValue = bDraw ? 2 : 1;
+		if (!CatalogCard || !CatalogCard->bEnabled || CatalogCard->Category != EHeroKillCardCategory::Trick
+			|| CatalogCard->Timing != TEXT("PlayPhase")
+			|| CatalogCard->MinTargets != ExpectedTargets || CatalogCard->MaxTargets != ExpectedTargets
+			|| CatalogCard->BaseDistance != ExpectedDistance
+			|| CatalogCard->ResponseCardIds.Num() != 1 || CatalogCard->ResponseCardIds[0] != TEXT("CARD_NULLIFY")
+			|| !NullifyCard || !NullifyCard->bEnabled || NullifyCard->Category != EHeroKillCardCategory::Trick
+			|| NullifyCard->Timing != TEXT("ResponseToTrick") || NullifyCard->Effects.Num() != 1
+			|| NullifyCard->Effects[0].HandlerId != TEXT("EFF_NULLIFY_TRICK"))
+		{
+			OutError = TEXT("正式普通锦囊缺少有效的无懈响应配置，写前拒绝");
+			return false;
+		}
+		int32 ParamVal = 0;
+		const auto* Param = CatalogCard->Effects.Num() == 1 ? CatalogCard->Effects[0].Params.Find(ExpectedParam) : nullptr;
+		if (CatalogCard->Effects.Num() != 1 || CatalogCard->Effects[0].HandlerId != ExpectedHandler
+			|| !Param || !Param->TryGetInt(ParamVal) || ParamVal != ExpectedValue)
+		{
+			OutError = bDraw ? TEXT("正式无中必须配置摸二") : TEXT("正式普通锦囊效果定义或数量参数非法，写前拒绝");
+			return false;
+		}
+		return true;
 	}
 
 	// 受信来源解析具体锦囊生效牌名与规则：拒绝无法唯一确定效果的通用名 CARD_TRICK。
@@ -282,20 +325,12 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	// 优先读取开局牌定义目录中的原定义参数（如 DrawCount / Damage），再叠加局内显式覆盖。
 	TArray<int32> DrawByTarget;
 	const auto* CatalogCard = LoadoutRuntime.FindCardDefinition(ResolvedCardId);
-	const bool bOfficialDraw = ResolvedCardId == TEXT("CARD_EX_NIHILO");
-	if (bOfficialDraw)
+	const bool bOfficialNormalTrick = HKTrickFlowInternal::IsOfficialNormalTrick(ResolvedCardId);
+	if (bOfficialNormalTrick
+		&& !HKTrickFlowInternal::ValidateOfficialNormalTrickDefinition(
+			ResolvedCardId, CatalogCard, LoadoutRuntime.FindCardDefinition(TEXT("CARD_NULLIFY")), OutError))
 	{
-		const auto* Response = LoadoutRuntime.FindCardDefinition(TEXT("CARD_NULLIFY"));
-		if (!CatalogCard || CatalogCard->Category != EHeroKillCardCategory::Trick
-			|| CatalogCard->Timing != TEXT("PlayPhase") || CatalogCard->MinTargets != 0 || CatalogCard->MaxTargets != 0
-			|| CatalogCard->ResponseCardIds.Num() != 1 || CatalogCard->ResponseCardIds[0] != TEXT("CARD_NULLIFY")
-			|| !Response || !Response->bEnabled || Response->Category != EHeroKillCardCategory::Trick
-			|| Response->Timing != TEXT("ResponseToTrick") || Response->Effects.Num() != 1
-			|| Response->Effects[0].HandlerId != TEXT("EFF_NULLIFY_TRICK"))
-		{
-			OutError = TEXT("正式无中缺少有效的无懈响应配置，写前拒绝");
-			return false;
-		}
+		return false;
 	}
 	if (CatalogCard)
 	{
@@ -340,7 +375,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 			}
 		}
 	}
-	if (bOfficialDraw && (RuleSpec.FixedAmount != 2 || CatalogCard->Effects.Num() != 1))
+	if (ResolvedCardId == TEXT("CARD_EX_NIHILO") && (RuleSpec.FixedAmount != 2 || CatalogCard->Effects.Num() != 1))
 	{
 		OutError = TEXT("正式无中必须配置摸二");
 		return false;
@@ -583,7 +618,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 		return false;
 	}
 
-	const TArray<FString> EffAllowedNullify = bOfficialDraw
+	const TArray<FString> EffAllowedNullify = bOfficialNormalTrick
 		? CatalogCard->ResponseCardIds : Input.AllowedNullifyCardIds;
 	const int32 EffectiveAmount = RuleSpec.FixedAmount > 0 ? RuleSpec.FixedAmount : 1;
 	const bool bCanNullify = RuleSpec.bDefaultNullifiable && !(Input.Kind == EHKTrickKind::Duel && ActorProf.bHasUnnullifiableDuel);
@@ -629,7 +664,7 @@ bool FHKBattleFlowKernel::BeginTrickInternal(const FHKTrickActionInput& Input, b
 	FTrickContext& Ctx = Pools.Trick.Acquire(PoolIdx, PoolGen);
 	Ctx.Input = Input;
 	Ctx.Input.AllowedNullifyCardIds = EffAllowedNullify;
-	Ctx.bAskEmptyHand = !bOfficialDraw && bInternalCall && !Input.AllowedNullifyCardIds.IsEmpty();
+	Ctx.bAskEmptyHand = !bOfficialNormalTrick && bInternalCall && !Input.AllowedNullifyCardIds.IsEmpty();
 	Ctx.ResolvedEffectiveCardId = ResolvedCardId;
 	Ctx.DerivedAmount = EffectiveAmount;
 	Ctx.bDerivedStealToActor = RuleSpec.bIsSteal;
