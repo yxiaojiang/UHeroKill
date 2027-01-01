@@ -165,3 +165,111 @@
   - **归档与核销**：[Step M6 第 4～6 轮终审归档](../CRDocs/archive/2026-12-29_StepM6_第4至6轮整改切流与终审通过审核/INDEX.md) · [终审记录](../CRDocs/archive/2026-12-29_StepM6_第4至6轮整改切流与终审通过审核/REVIEW.md) · [HK-CORE-011 定稿](../PlanDocs/HK-CORE-011/PROPOSAL.md)。`M6-R1-01 / 02 / 03 / 04 / 06` 全部核销为 `RESOLVED`（`M6-R1-05` 与 `M2-D04` 维持 `RESOLVED`）；2026-12-26 首次主树拆旧历史时序缺证事实如实独立保留不追认。
   - **全量等价与切流结果**：累计完成第 1～8 批全部验收——174 原名（47 正文一致 + 46 原等价 + 5 批准变化 + 76/76 逐项补证与用户批准 `1A～7A`）、原例 `69` 原 PCG 流号 199 驱动与 12 类业务帧全层只读快照、隔离 Pair 逐种子对账（`OriginalFuzzDiff` 30/30、`SeededTurns` 30/30、`ExtendedActions` 12/12 零未解释差异）、`HKAtomicCatalog.cpp` 全部 164 项对齐 58 个统一内核真实生产符号、`P02` 放弃/取消/`ConditionSkipped` 漏斗与正式 `SettleAndRecordBattleOutcome` 冷读、`S10/S11`、`Q01～05`、重开隔离（`B7-R1-01`）、真实 `M02` 防重（`B7-R1-03`）、`06.02`/`05.28`/`07.10` 同局闭环及 159 行矩阵/原 30 行/05-A～F；冻结同版 `297` 份文件（SHA-256 `16794eb4...`）先在隔离副本完成 `8.3` 先验 `516/516` 全绿，再于 `8.4` 同副本彻底移除 64 个旧战斗文件 + 3 份 Pair 探针并还原 `HeroKillTests.Build.cs`（拆后双树 297 文件 100% 字节一致），`8.5` 及独立 L2 复跑双树均 **`508/508` 全绿**（483 基线 0 缺失 + 25 项增量，含 `S19B.Fuzz`、10 万次移牌守恒、3500bp 10 万次 5σ `35153`、`M6.Bench`、`KP08` 与热路径零 `UObject`），`StaticGuard` `286` 文件 `ERROR 0 / WARN 0`，`Kernel/` 全 77 文件严格 `< 800` 行（最长 `HKBattleFlowKernel.h` `798` 行）。
   - **第 3～8 批原清单留档**：第 3 批（14 项：`36, 66～68, 97～102, 104, 105, 107, 110` + `106` 随组复验）、第 4 批（14 项：`115, 116, 118～124, 128～131, 142` 含 `7A`）、第 5 批（18 项：`150, 151, 153～156, 158, 160, 162～169, 171, 172`）、第 6 批（原例 `69` + 固定策略 `SeededTurns` 逐种子对账与 `ExtendedActions` 扩展动作池）、第 7 批（7A 生产写点与 164 目录符号对齐 + 7B 159 行矩阵/06.02/05.28/07.10/M1～M3 同局 + `B7-R1-01/02/03` 短补漏）、第 8 批（`8.1～8.5` 同版切流门禁、同副本拆旧与双树五项门禁复验）均已闭环。
+
+## 2027-01-01 · HK-CORE-012 折叠归档（Step 29A 准入前战斗内核有限整改，已于 2026-12-31 验收通过）
+
+> 折叠前原文（原 .claude/Plan.md 第 65～167 行），已于 375bc37 独立提交核销 R01～R04 并解冻 Step 29A。
+
+- [x] ~~**HK-CORE-012｜Step 29A 准入前战斗内核有限整改（第 3 轮定稿｜L2｜不新增正式验收点）**~~（2026-12-31 验收通过，见第 4 步独立提交）
+  - **权威依据与底账**：[HK-CORE-012 第 3 轮定稿](../PlanDocs/HK-CORE-012/PROPOSAL.md) · [独立终审与提示 N1～N5](../PlanDocs/HK-CORE-012/REVIEW.md) · [已采纳决定](../PlanDocs/DECISIONS.md#hk-core-012) · [原体检记录](../docs/BattleKernelM1M6Audit.md) · [006 执行契约](../PlanDocs/HK-CORE-006/GUIDE.md) · [010 单机口径](../PlanDocs/HK-CORE-010/PROPOSAL.md) · [项目规则第 9 条](Rules.md#L68) · [延期清单](../CRDocs/DEFERRED.md)。
+  - **基线与准入边界**：基线 `codex/architecture-eval` 的 `143f868`（508 个既有唯一成功名零回退、M6 历史归档不追改、005 后续 573 行不减）。仅对已成立的玩法 P1（五谷与被动妙计）及四类工程门禁（A 统一异步摸牌 `D04` 与入手顺序 / B 结算区底牌取得与 `M09` 及同类移牌核查 / C 五谷帧内取池嵌套池与群攻拆窗锁威力 / D 逐席私密选项派生令牌 / E 164 项真实归属与 `C06` 边界）+ 并入的 `TryStart` 重开清理做有限整改。降级项（原 P1-04 改判撤销阻断、扩目标、拼点畸形字段、规模测试注释）与正式英雄/牌/印内容不提前塞入本轮。
+
+  #### HK-CORE-012 执行者防跑偏八条铁律（升级优化自 M6 六条铁律，开工前逐条必读，任一条均不可违背）
+  1. **严禁跨步/跨段连跑与跳过停点**：严格按下方「步骤 0 → 第 1 步 → 第 2 步（先 2A 再 2B）→ 第 3 步（3A → 3B → 3C → 3D）→ 第 4 步」受控推进。每次会话**只执行用户明确指定的 1 个步骤（或 1 个字母子段）**；跑完本步自检并更新 `CRDocs/IMPLEMENTATION.md` 后**立即停下汇报**，绝不自行连跑下一步、绝不提前触碰 `Step 29A` 及任何正式牌/印/英雄资产。
+  2. **严禁顶爆 `Kernel < 800` 行硬红线与机械伪拆分**：一律按 `Tools/Scripts/StaticGuard.py` 编辑器末行号口径（`count('\n') + 1`）核算。当前基线：`HKBattleFlowKernel.h` **799**、`HKStrikeResolve.cpp` **791**、`HKBattleFlowKernel.cpp` **788**、`HKKernelWritePoints.cpp` **781**、`HKDelayedFlow.cpp` **780**、`HKCardMoveWritePoint.cpp` **769**、`HKTrickResolve.cpp` **763**。**第 1 步完成职责迁出并验明余量前，禁止改动任何业务规则**；此后每改完一个 `Kernel/` 文件即复核末行，任一达到 800 行立即停手调整职责；**严禁向 `HKStrikeResolve.cpp`（791）与 `HKKernelWritePoints.cpp`（781）直接追加**；严禁把单个函数截半、严禁新建 `Utils/MiscHelper` 垃圾桶类。
+  3. **严禁篡改旧断言、绕路凑测或擅改既定架构**：
+     - 保留全部 508 个既有测试名、174 原名、159 编号与有效断言零回退；若发现旧断言与已批准新顺序冲突，**必须先停下举证对照已采纳决定**，严禁顺手改期望迎合实现；
+     - 每个新增反例/缺口**必须先留修前失败证据（或等价反证）**再改生产代码，严禁手填修正、伪造替身时点、旁路状态凑测或拿总数全绿抵扣；
+     - **严禁新增第 13 种业务帧**（保持现有 11 类业务帧池与原例 69 全层只读快照兼容）；
+     - **严禁虚构 `C06` 提供动作、把拼点当提供，或仅改 `HKAtomicCatalog.cpp` 字符串核销 `C06`**；若批准范围内统一核确实缺真实提供通道与双方身份，必须如实标明「未完成」并报告。
+  4. **严禁半异步与栈引用悬垂（A 项专项防坑，含 `012-R3-N1`）**：
+     - 必须横查并覆盖全内核全部 **11 处 `CommitDrawCards` 调用方**，任何等待挂起期间**严禁引用栈上 `OutResult`**，子树退出后必须按 `(PoolIndex, PoolGeneration)` 重取对象池上下文（旧局、失效帧不得回填）；
+     - 必须将 **4 处同步断点**（舍身 `PendingDrawnIds`、监听摸牌 `bActionSucceeded / bSkillApplied / S08` 及 `bCountOnSuccessOnly` 预占、杀之贪 `FinalizeDeferredEffect` 核实际实得张数而非仅验存活、配装 `bLoadoutApplied`）以及无中生有 `CurrentTargetIdx` 游标全数改为回执消费；
+     - **执行提示 `012-R3-N1`**：`ExecuteNextAppendedSubEffectInBattle` 除 `Advance()` 根续点（`HKBattleFlowKernel.cpp:563`）外还在 `HKStrikeResolve.cpp:82,103`（791 行）调用，接入 `APPEND_DRAW` 回执时必须走公共推进助手防止撑爆 800 行；`StepWindowFrame`（`HKBattleFlowWindowStep.cpp:20-120`）中监听/配装摸牌的回执消费**必须排在第 110 行 `!SettlingSkill.IsEmpty()` 发布 `S08` 之前**，严禁 `D04` 恢复时提前结清技能。
+  5. **严守 4 条已拍板口径与终审避坑提示（`012-R3-N2～N5`）**：
+     - **两类暂存无普通 `D05`**：五谷公开亮池绝不发普通 `D04/D05`（仅按条件发 `D06/D07/D08`、`M03/M04/M18` 与 `N12`）；舍身发待分配 `D04`，私密暂存不发 `D05/M11/M12` 或发动者 `OnDraw`，最终交付按实际接收席发 `M11/M12/M06` 与唯一 `S17` 且不补普通 `D05`；
+     - **群攻拆窗与防重放（`012-R3-N2`）**：按 `StepDamageFrame` 冻结模式（`HKDamageResolve.cpp:241-322`），`CommitCardMove` 提交时构造必要移动事实与冻结 `C03`（含历史候选与空集）暂存锦囊帧，**严禁提前写入 `PublishedFacts` 或 `DispatchedFactIndices`**（防被 `HKBattleFlowWindows.cpp:362` 防重放误吞）；`HKTrickFlow.cpp:592` 写前联合预留 `1 + 必要移动有窗 + 延后 C03 有窗`（`N05` 独立核算）；实施记录须明确转化/仿用群攻 `C07/C08`（`HKCardMoveWritePoint.cpp:252-261`）归属并核 `11.09`；非群攻 `UseCard` 保持同包且必要移牌（含末手 `M07` 与适用 `M13`）排在 `C03` 前；
+     - **五谷池帧栈化兼容（`012-R3-N3`）**：删除全局 `ActiveHarvestPool` 成员，观察视图从栈顶向下取最近仍公开的五谷帧；`GetActiveHarvestPool()`（`HKBattleFlowKernel.h:257`）返回栈顶最近已公开五谷帧的 `HarvestPoolCardIds` 常量引用（无公开池时返回静态空数组引用），兼容 8 处既有测试签名；
+     - **D 项派生令牌与越界保护（`012-R3-N4`）**：仅在 `OpenFlowRequest` 分配 `RequestSeq` 后对 `NullifyRespond`/`DirectAssignSelect` 原私密选项写 `(uint64(RequestSeq) << 16) | (OptionIdx + 1)`，删除 `NextPrivateOpaqueToken`；因 `OpenFlowRequest` 现返回 `void`，48 位 / 65535 项越界保护须显式走 `SealFault(EHKFaultCode::InvalidFrameState, ...)` 或改为返回 `bool` 并由调用方检查，禁止静默空请求或截断；不新增私密令牌鉴权。
+  6. **严禁机械开窗、越权降级或扩大架构**：B 项 5 处 `CommitCardMove(..., false)` 与 3 处 `RecycleSettlementCardsForEvent(..., false)` 必须**逐项查明原因、事实、恢复点与排除依据**，确认合法后置漏调度才修，严禁一刀切全改 `true`；不以受限监听冒充正式英雄收益，不为假想作弊加鉴权，不引入通用解析框架，不把原 P1-04（改判）、扩目标、拼点夹带字段或规模测试注释扩写成新架构。
+  7. **严禁越界收口与连续试错打补丁**：严禁自行将 `CRDocs/STATUS.md` 标为 `APPROVED`；未经用户明确指令禁止 `git commit`、`git reset`、`git checkout` 还原工作树；严禁修改 `PlanDocs/DECISIONS.md` 或回改 M6 历史归档；同一阻断缺陷或同类根因若连续 **2 轮** 被独立审核打回，按 [Rules 第 9 条](Rules.md#L77)立即停工复盘，先确认统一治本方案再编码。
+  8. **每步固定 6 步工作闭环（缺一不可）**：
+     - ① 在 `CRDocs/IMPLEMENTATION.md` 先锁定本步批准依据、原断言位置、正式输入、真实时点、预期结果、负例与禁止副作用，并记录修前失败或等价反证；
+     - ② 动手前核算所有待改及接收文件的 `StaticGuard` 末行号余量（严守 `< 800`）；
+     - ③ 执行最小共用治本修改，全部手写注释使用中文（遵守 [Rules 第 6 条](Rules.md#L55)，生产代码注释严禁写审查轮次号）；
+     - ④ 补齐正反例：每项拒绝/取消/跳过核手牌与归属、费用、额度、三流、预算、续点及同窗后续；可重试先拒绝再原号重提；锁定后效果前改变条件再恢复；最后额度对照同实例竞争、独立来源、失败与重入；
+     - ⑤ 运行本步门禁：`BuildEditor.bat` 0 错 + 定向无头回归（第 4 步跑全量）+ `StaticGuard.bat` 0 错 0 警 + 全 `Kernel/` 编辑器末行严格 `< 800` + `git diff --check` 与 `git diff --cached --check` 0 错；
+     - ⑥ 逐项更新 `CRDocs/IMPLEMENTATION.md`（标明「等价 / 已批准变化 / 未完成」、退出码、当次报告路径与末行快照）→ **立即停下汇报，等用户指令**。
+
+  #### HK-CORE-012 轨道执行清单（步骤 0 + 第 1～4 步，逐项勾选）
+
+  - [x] ~~**步骤 0｜新会话开工登记与基线锁定（修改第 1 行源码前必完）**~~（2026-12-30 `APPROVED`，见 [第 1 步归档](../CRDocs/archive/2026-12-30_HK-CORE-012_第1步职责拆分与重开清理审核/INDEX.md)）
+    - 核对 `git rev-parse --short HEAD` 为 `143f868`（或用户指定的采纳收口提交）、`git status --short` 洁净无脏构建产物；确认已读取 `.claude/Rules.md`、`SessionBrief.md`、`Plan.md`、`CRDocs/README.md`、`CRDocs/RULES.md`、`CRDocs/STATUS.md`、`CRDocs/DEFERRED.md` 与 `PlanDocs/HK-CORE-012/{PROPOSAL,REVIEW}.md`。
+    - 在 `CRDocs/STATUS.md` 开启 `HK-CORE-012` 第 1 轮（`Review Tier: L2`，状态设在途开发/勿写 `APPROVED`），在 `CRDocs/IMPLEMENTATION.md` 写入本轮开工登记、基线提交、依据定稿与待核清单底账（锁定 A～E 批准依据、原断言、正式输入、真实时点、预期、负例与禁止副作用）。
+
+  - [x] ~~**第 1 步｜前置职责拆分（1A）与开局重开清理（1B）**~~（2026-12-30 `APPROVED`，509/509 全绿，见 [第 1 步归档](../CRDocs/archive/2026-12-30_HK-CORE-012_第1步职责拆分与重开清理审核/INDEX.md)）
+    - **1A 前置职责迁出与余量核验（必先验收通过，才准动 1B 及后续任何业务）**：
+      - `HKBattleFlowKernel.h`（799 → **≤759，先净减 ≥60 行，后续新增接口 ≤20 行，留 ≥40 行余量**）：将主动技快照与游标、桃、判中补摸、回合续点连同重置和待办判断归入 `HKBattleFlowContexts.h`（431 → ≤611，预计 +≤180 行）的根续点值结构；将同生命周期的请求序号与开放请求状态另行归组；迁出内联查询实现至 cpp。
+      - `HKCardMoveWritePoint.cpp`（769 → 约 614）：将完整 `CommitDraw`（现 183 行）及摸牌投影迁入同类的摸牌写点实现文件（约 −180 行，为后续移牌重排与 `M09` 预留约 +25 行）。
+      - `HKTrickResolve.cpp`（763 → 约 613）：迁出独立的 `HandleTrickDecision`（现 258 行）输入校验与提交（约 −250 行，为后续帧内亮池、分窗与回执预留约 +100 行）。
+      - `HKDelayedFlow.cpp`（780 → 约 675）：迁出受限延时布置与测试注入（现 161 行，保留 `#if WITH_DEV_AUTOMATION_TESTS` 隔离，约 −150 行，为补摸与回收恢复预留约 +45 行）。
+      - `HKBattleFlowKernel.cpp`（788）：先迁出请求生命周期职责；`HKStrikeResolve.cpp`（791）与 `HKKernelWritePoints.cpp`（781）不直接追加；全部接收文件同受 `< 800` 行红线约束。
+      - 迁移前后对照原例 `56`、`69`、重开与嵌套恢复，证明**纯重构行为 100% 等价**。
+    - **1B 开局 `TryStart` 重开清理并入**：
+      - 在 `HKBattleFlowStartup.cpp:332-461` 所有拒绝检查通过后、安装新局状态前，复用 `ClearAllPendingContinuations()`（`HKBattleFlowKernel.cpp:130-157`），确保彻底清零 `PendingActiveSource`、`bPendingActiveSkillStart`、主动技快照及游标、待消费回执、`LastGroupTurn`、`LastGroupActor` 与开发宏内 `bTestFailAfterDecisionCommit`；区分故障中断与新局初始化，保留新装配与 `bResumingAction`/`bResumingOpportunity` 的 `TGuardValue` 作用域保护。
+      - 补正反例：在主动技费用等待（可能尚欠 `S07`）与摸后等待（`S07` 已发可能欠 `S08`）分别触发非法重开与合法重开——非法重开零副作用且原号可继续提交；合法重开拒旧问，且首推进、三流、预算、事实、审计与全新实例 100% 一致（Step 34 正式会话复用留后续复验）。
+    - **【第 1 步收口门禁与停点】**：`BuildEditor.bat` 0 错 + 定向回归全绿（含原例 56/69/重开/嵌套）+ `StaticGuard.bat` 0 错 0 警 + 全 `Kernel/` 编辑器末行 `< 800`（`HKBattleFlowKernel.h` 须腾出 ≥60 行余量）+ `git diff --check` & `git diff --cached --check` 0 错 + 更新 `CRDocs/IMPLEMENTATION.md` → **立即停下汇报**。
+
+  - [x] ~~**第 2 步｜A 项：唯一可挂起摸牌请求、回执闭环、顺序修正与两类暂存口径**~~（2026-12-30 `2A` `514/514`、`2B` `518/518` 均 `APPROVED`，见 [2B 归档](../CRDocs/archive/2026-12-30_HK-CORE-012_切片2B其余入口与舍身验收/INDEX.md)）
+    - **2A 核心承载与首验（正常摸二 + 无中生有 + 原例 56 故障传播）**（✅ 2026-12-30 复审 `APPROVED`，514/514 全绿，见 [REVIEW.md](../CRDocs/REVIEW.md)）：
+      - 采用现有栈顶推进与父帧回执，给每个发起帧或根续点持有独立摸牌值状态（**不增第 13 种业务帧**）；存父事件、池索引与世代、原因、受益席或待分配、请求数及阶段再开窗；统一 `D04` 与普通 `D05` 为 `PerBatch / BusinessBatchId`（对齐 `HKTurnPhaseKernel.cpp:635`），一请求一批号、嵌套另号、恢复不重分，实提交分配 `CommitSeq`。
+      - 写前校验及预留所需窗口，先置等待态再发一次 `D04`；正常摸由 `Draw_AfterD03`（`HKBattleFlowTurns.cpp:242-285`）在替代与修正后发起，移除原 `PerPhase` 发布，`Draw_AfterD04` 只续跑同一请求并重读 `PendingDrawModifierDelta`（杜绝双发），额外摸不走正常修正。
+      - 恢复后重验资格、数量、牌堆与后窗预算，按最新状态预演（`PreviewDrawNeedsWindow` 同源且不开窗、不耗真随机流、屏蔽测试故障标志）并释放多余预留；区分未发起、失效中止、完成零张、完成有牌、故障五态。
+      - 实摸阶段同步调用 `CommitDrawCards → CommitDraw` 仅一次，保存实际实体、有序明细与数量；修正 `HKCardMoveWritePoint.cpp:623-694` 顺序为「真实移牌 → 按张 `M11` → 按席 `M12` → 手牌变化 `M06` → `D05`」；后窗整棵子树结束才交回执，父方一次消费后推进（正常摸实得才标 `bAnyProgressThisRound`；无中 `HKTrickResolve.cpp:292-305` 消费回执后才推进 `CurrentTargetIdx` 一次且不再开无懈）。
+      - 死亡中断、终局或封口清未用预留与续点，不重新进根，不重复支付/抽样/耗预算。
+      - 复验**原例 56 写后故障**：`D04` 等待恢复后重洗改区且补摸失败，沿 `bStateMutated → SealFault(InternalWriteFailure) → Faulted` 传回帧推进、根循环及本次应答调用，清请求和未消费回执，禁续跑/假成功/回滚重抽；覆盖直接推进、应答续体与三层嵌套，对照写前拒绝零改区与合法双空零张。
+      - 首验正反例：正常摸二与无妙计/未抵消无中——`D04` 等待时抽牌尚未发生；实摸后同一请求核 `M11(A) → M11(B) → M12(A,B) → M06 → D05(2)`；首张监听等待时两牌已入手且后续监听未执行（区分整包事实入账与逐项执行）；替代原请求/无中被抵消/未发起均无 `D04`；双空零张无获得、完成一次、无欠债；跨重洗只算一批且 `D06/D07` 与明细一致。
+    - **2B 其余 8 处摸牌入口 + 两段式舍身 + 五谷/舍身无 `D05` 唯一口径（闭合 4 处同步断点与 `012-R3-N1`）**：
+      - **监听摸牌（`HKWindowListenerExecution.cpp:77-110`）**：等回执实际数量决定 `bActionSucceeded`、`bSkillApplied` 与 `S08`；`bCountOnSuccessOnly` 成功计次先预占（复用 `PendingOnSuccessQuotaReservations`），实得扣一次、零张释放、发动计次不退；核同来源最后一次额度嵌套竞争；**严守 `012-R3-N1`**（`StepWindowFrame` 消费回执排在 `HKBattleFlowWindowStep.cpp:110` 发 `S08` 之前）。
+      - **杀之贪（`HKBattleFlowCombatProb.cpp:301`）**：保存本次抽样与效果标识，`FinalizeDeferredEffect` 依真实回执结 `P04`（不可仅验存活）；等待中牌堆被取尽时命中仍在、效果未成功。
+      - **配装（`HKLoadoutFlow.cpp:688`）**：等回执实得再合并 `bLoadoutApplied`，零张不得覆盖此前成功或制造成功，主效果与追加游标各推一次（同守 `012-R3-N1`）。
+      - **普通主动技（`HKBattleFlowKernel.cpp:537-554`）、追加（`HKBattleFlowCombatProb.cpp:502` 含 `HKStrikeResolve.cpp:82,103` 守 `012-R3-N1`）、判中补摸（`HKJudgmentFlow.cpp:698-711`）、受限延时补摸（`HKDelayedFlow.cpp:666`）**：各自保存来源、效果序号与父事件，回执完成后才续跑追加/判定/延时收尾；逐入口对照有牌、耗尽与等待恢复，核 `S07/S08`、次数与牌区、无二次伤害或重发。
+      - **两段式舍身（`HKSpecialInteractionFlow.cpp:592-723`）与两类暂存唯一口径**：
+        - **五谷取池**：仅按条件发 `D06/D07/D08`、`M03/M04/M18` 与 `N12`，**绝无普通 `D04/D05`**；
+        - **舍身**：Step 0 发待分配 `D04`（不把行动席当已获得者），等真实暂存回执填 `PendingDrawnIds` 后才进 Step 1（等待不是双空，拒绝不丢牌，收尾无残留）；私密暂存**绝不发 `D05/M11/M12` 或发动者 `OnDraw`**；依 `009-R2-N1` 与 `HeroKillM5R8SpecialAndParityTest.cpp:290`，双空无 `S16/S17`，有牌发 `S16` 且跨回收先拒再原号合法提交；交付按接收席发 `M11/M12/M06`（同席两张 2×`M11`+1×`M12`，异席两张 2×`M11`+2×`M12`），最后获得子树结束后仅一次 `S17`，交付**不补普通 `D05`**；对照发动者未获牌与本人合法受领（`07.08` 预填席只证分牌）。
+    - **【第 2 步收口门禁与停点】**：`BuildEditor.bat` 0 错 + A 项新正反例与受影响既有回归（含 `S10/S19A/S20/S21/S28C06/S28C07/M3/M4/M5/M6`）全绿 + `StaticGuard.bat` 0 错 0 警 + 全 `Kernel < 800` + 两类 `git diff --check` 0 错 + 更新 `CRDocs/IMPLEMENTATION.md` → **立即停下汇报**。
+
+  - [x] ~~**第 3 步｜B / C / D / E 依次收口（可按 3A～3D 逐段执行与停点自检）**~~（2026-12-31 `3A` `524/524`、`3B` `528/528`、`3C` `531/531`、`3D` `532/532` 均已独立 L2 `APPROVED`；`C06` 保留未完成边界，3C/3D 非阻塞 P2 留待第 4 步收口）
+    - **3A｜B 项：结算区底牌取得、`M09` 有效原主与 5+3 处同类移牌核查**（✅ 2026-12-30 复审 `APPROVED`，`524/524`，见 [3A 复审归档](../CRDocs/archive/2026-12-30_HK-CORE-012_切片3A复审通过/INDEX.md)）
+      - `HKWindowListenerExecution.cpp:237-261`（`ClaimSettlementBaseCard`）：沿已有预演、预算、去重和调度入口贯通真实获得子树（传 `true`），保留 `HeroKillS28C12FullChainA_Test.cpp:560-617` 按张三次/按批两次断言及 `HeroKillM4KernelHardeningA_Test.cpp:814-835` 不回取外层牌。单底伤害首验：只取一次、`M11/M12` 按张按批、获得等待结束才恢复父动作、回收不重复；对照前源取尽/无底/阵亡无额外获得（芦叶枪双底/手捧雷/救回后留 32F，不作正式回血 P1）。
+      - `HKCardMoveWritePoint.cpp:328-337`（`M09`）：修正 `StealTake` 要求原主有效（`FromLocation.OwnerSeat != INDEX_NONE`）且异席；正例探囊（`HKBattleFlowCardIO.cpp:374-390`）与借刀夺武器（`HKTrickResolve.cpp:52-61`），负例五谷、弃牌承接、结算底牌 `M09` 为零且保留 `M11/M12`。
+      - **5+3 处 `false` 分支逐项留证（禁止机械全改 `true`）**：登记 5 处 `CommitCardMove(..., false)`（`HKDelayedFlow.cpp:367,527,600,636`、`HKWindowListenerExecution.cpp:261`）与 3 处 `RecycleSettlementCardsForEvent(..., false)`（`HKDelayedFlow.cpp:685`、`HKNullifyFlow.cpp:45`、`HKSpecialInteractionFlow.cpp:362`）的原因、事实、可订阅性、恢复点与排除依据；确认合法后置漏调度（如延时 `M17/M18`、雷余牌回收、无懈/拼点 `SettlementFinish` 的 `M02/M03/M04`，用毕不算 `M08`）按门禁修正并验等待恢复不重复伤害/传递。
+    - **3B｜C 项：五谷帧内取池/嵌套帧栈化 + 群攻拆窗与预算预留（含 `012-R3-N2/N3`）**（✅ 2026-12-30 复审 `APPROVED`，`528/528`，见 [REVIEW.md](../CRDocs/REVIEW.md)）
+      - **五谷（玩法 P1）与池帧栈化**：将取池与亮池从 `HKTrickFlow.cpp:659-705` 迁回 `StepTrickFrame`，在 `C03` 子树结束后按**存活人数**只取一次（免疫过滤只影响可选席），先存续点、实体及归属，必要移动窗结束再于 `N12` 公开（前窗未结不得公开新池，空池有明确状态）；移除全局可变 `ActiveHarvestPool` 成员，观察视图从栈顶向下取最近仍公开五谷帧，`GetActiveHarvestPool()` 返回栈顶池引用或静态空数组引用（**`012-R3-N3`**）；选牌只扣本帧，普通子锦囊退出不动父池，子五谷公开显子池、回收恢复父池剩余明细，终局/故障无残留。
+        - 正反例：两席存活 + 行动席被动妙计 + 原生非黑桃 `CARD_HARVEST`（`Amount=1`、目标留空自动生成），牌顶 A/B/C 实证手 A、池 B/C；另验可选监听等待期间未公开池、无妙计/妙笔红桃手牌（按 `31I-09`）负例、短堆/回收/首人被无懈后余池不减/后席选牌/余牌清理、父池已取一张后嵌套锦囊与拒绝重试恢复（保留 `HeroKillS28BRound3FixesTest.cpp:249-294`；不伪造仿用五谷）。
+      - **群攻拆窗与锁威力（工程门禁，含 `012-R3-N2`）**：
+        - `HKTrickFlow.cpp:592` 写前联合预留按同一预演分别判断两窗：`1 + 必要移动有窗 + 延后 C03 有窗`（两窗均需时 +1 格，扣来源与移牌前完成，延后格归本锦囊帧持有，`N05` 独立核算不得挪用，空窗/失败/中断/清栈各释放未消费部分一次）；对照恰足、差一（禁先移牌/扣次/抽样/留预留）、仅单窗。
+        - `CommitCardMove` 对群攻按伤害冻结模式（`HKDamageResolve.cpp:241-322`）同时构造必要移动事实与 `C03`，冻结使用事实号、有效牌名、有序底牌、来源世代与历史候选（含空集）暂存锦囊帧，**绝不提前写 `PublishedFacts` 或 `DispatchedFactIndices`**；在实施记录明确转化/仿用/零底牌 `C07/C08` 归属（**`012-R3-N2`**）；非群攻 `UseCard` 保持同包，必要移牌（含末手 `M07` 与适用 `M13`）排在 `C03` 之前，投影/预演/监听一致。
+        - `StepTrickFrame` 严格按「必要移动子树结束 → `N05` 窗结束 → 按张判定锁本事件威力 → 带冻结候选调 `PublishAndPushWindow` 一次 → `C03` 子树结束 → 逐目标反制」推进，压窗前存续点，执行重验存活/封锁/世代/剩余额度、后装不追溯。
+        - 正反例：保留 `HeroKillS28C12FullChainA_Test.cpp:238` 与 `11.09`（`HeroKillM5R8SpecialAndParityTest.cpp:586`），新增非空 `RequiredEffectiveCardId` 匹配与错印对照，在其他用牌技等待时核实际判定记录/随机流/本事件威力，锁后受效前改变可变条件再恢复验证不重掷不改锁值，核末手/非末手、失效跳过与同窗后续、自然失败/全抵消不退不重判、合法仿用新事件独立判。
+    - **3C｜D 项：逐席私密选项派生令牌（含 `012-R3-N4`）**（✅ 2026-12-30 独立 L2 `APPROVED`，`531/531`，见 [REVIEW.md](../CRDocs/REVIEW.md)）
+      - 在 `OpenFlowRequest`（`HKBattleFlowKernel.cpp:319`）分配 `RequestSeq` 后，仅对 `NullifyRespond` 与 `DirectAssignSelect` 原私密编号选项按 `(uint64(RequestSeq) << 16) | (OptionIdx + 1)` 生成 `OpaqueToken`；删除 `NextPrivateOpaqueToken` 及初始化；保留独立 `NextPrivateRequestSeq` 与公共盲选映射。
+      - 限定请求号 ≤ 48 位、每问 ≤ 65535 项，越界在开放前报错禁止截断（**`012-R3-N4`**：明确走 `SealFault(EHKFaultCode::InvalidFrameState, ...)` 或改签名返回 `bool` 并由调用点检查，禁止静默）；保留实体授权与目标/暂存牌校验，不新增私密令牌鉴权。
+      - 跨席双局差分：三席从 0 起问，席 0 留一普通手牌，席 1 一张普通暗牌与未公开无懈互换，席 2 固定持一无懈，0/1 放弃；比较本人信息相同观察者在每次等待时的请求、可见手牌、选项、日志、序号与公开节奏完全一致；覆盖 `C04` 挂起重开、非法重提保原号、多层无懈、舍身后续分配、拒旧局旧号与公共盲选旧令牌拒绝。
+    - **3D｜E 项：164 项真实归属全表守门与 `C06` 边界（含 `012-R3-N5`）**（✅ 2026-12-31 独立 L2 `APPROVED`，`532/532`，`C06` 保留未完成边界，2 项非阻塞 P2 留第 4 步前收口，见 [REVIEW.md](../CRDocs/REVIEW.md)）
+      - 修正 `HKAtomicCatalog.cpp` 全部 29 行缺 `F`（第 57、78、85～88、92～109、114、118～120、179 行，含 `L11` 不重复计数）及全部写点错指：`L11`（`StepDeathFrame`）、`D04`（修后共用入口）、`T13`（`PumpTurnLifecycle`）、`A19`（`BeginStrikeInternal`）、`C05/C06`（`FHKCardMoveWritePoint::CommitMoveBatch` 且单列 `C06` 未完成边界）、`C12/C13`（攻击/锦囊主责代表+分支）、`L05/J03/J06`（恢复发布点）、`N03/N09/N11/S14/S17`（对应帧发布点）、`G06`（`RotateToNextAliveTurnOwner`）、`T05`（`TryAdvancePhase` 代表 + `TryEndPlay`）、`A05/A12`（`StepStrikeFrame`）、`H14`（`ExecuteRecoverHpInCurrentRoot`）、`J11`（`StepDelayedSettleFrame`）；核 `G01` 委托与 `H16/L12` 夹具标注。
+      - 单字符串 `WritePointOwner` 规则：共用生产写点填共用点，独立多分支填常规主流程代表（不拼接多符号），在测试期望表与交接表全量登记全部实际分支——覆盖 `T05、C10～13、D07、M03/04/06/11/12/18、S03、S09` 以及 **`012-R3-N5` 补充的 `G05、G07/G08、T01、H13、S02`**。
+      - 升级 `HeroKillM6Batch7AuditTest.cpp:135-154`：以独立审定的 164 项编号到代表及分支集合为期望，自动校验 164 项唯一、无缺漏、完整类名含 `F`、方法名精确相等、代表属于分支集合（改名/漏 `F`/错换无关函数必检出）；动态正反例按族与已批准矩阵执行，不造 164 套新场景。
+      - **`C06` 未完成处置**：核查批准范围下统一核是否缺真实提供通道与提供者/受益者双方身份；若属缺口须补真实通道与正反例才可核销，若确属后续正式对象则列批准依据与复验步，无依据则保留未完成，**严禁虚构或改串核销**。
+    - **【第 3 步收口门禁与停点】**：每子段（3A/3B/3C/3D）完成均跑定向回归 + `StaticGuard` + 全 `Kernel < 800` + 两类 `git diff --check` 并更新 `CRDocs/IMPLEMENTATION.md`；第 3 步全部收口后**立即停下汇报**（降级项 F 除并入的重开与 `M09` 外按原触发点留后续复查，不在本步扩写）。
+
+  - [x] ~~**第 4 步｜同版五项硬门禁全量复验与独立 L2 送审**~~（2026-12-31 验收通过，542/542，提交定位 `git log -1 --format=%h -- Source/HeroKillTests/Private/HeroKillHK012RecheckTest.cpp`）
+    - 2026-12-31 原终审 532/532 后，[追加整体复审](../CRDocs/REVIEW.md#hk-core-012-第-4-步追加整体复审m1m62026-12-31l2)打回 R01 装备后误判耗尽、R02 超限弃牌漏 T05、R03 重洗后漏 D06、R04 C04 后漏无懈选项。按[原始反例](../CRDocs/archive/2026-12-31_HK-CORE-012_M1至M6整体复审证据/INDEX.md)整改，执行者定向 10/10、全量 542/542，首轮独审核销 R02～R04，R01 补验 T08 跨轮预约后[独立 L2 通过](../CRDocs/archive/2026-12-31_HK-CORE-012_第4步整体复审与R01补验/REVIEW.md#r01-final-l2)，四项全部核销。保留 C06、29B 正式组合与 32H 蓄谋复验，T10 标注偏差登记非阻断 P2。
+    - 在同一冻结候选上依次核验并留存同版退出码、日志与报告路径：
+      1. **中文注释与代码规范**：全部新增/改动文件全中文注释、公开契约完整、生产代码注释零审查轮次号；
+      2. **Git 洁净全项检查**：工作树 `git diff --check` 0 错、暂存区 `git diff --cached --check` 0 错、基线至候选提交区间差异检查 0 错、`git status` 未跟踪文件清单核对无构建脏产物；
+      3. **静态红线与 `< 800` 行红线**：`Tools/Scripts/StaticGuard.bat` 退出码 `0`（`ERROR 0 / WARN 0`），贴出末两行摘要；全 `Kernel/` 每个文件按 `count('\n')+1` 编辑器末行号**严格 `< 800` 行**；
+      4. **UE 5.4.3 编译**：`BuildEditor.bat` 零错误，记录引擎路径、工具链版本与警告情况；
+      5. **定向及全量无头回归**：`RunHeadlessTests.bat` 退出码 `0`，逐名核对 508 个既有测试名及有效断言零回退、174 原名齐全、159 编号齐全、164 项归属自动守门通过、A～E 全部增量正反例通过，保留 `HeroKill.S19B.Fuzz.RandomActionsInvariant`、综合模糊、10 万次移牌守恒、5σ、`KP08`、`M6.Bench` 与热路径零 `UObject`，`0` 失败、`0` 警告、`0` 漏跑、`0` 进行中。
+    - 完整更新 `CRDocs/IMPLEMENTATION.md`（逐项标明「等价 / 已批准变化 / 未完成」与全部报告定位），将 `CRDocs/STATUS.md` 置为 `READY_FOR_REVIEW` 交独立 L2 代码审核（**严禁执行者自行写 `APPROVED`、未经用户授权不得提交 Git**）。
+  - **单步最终退出门槛**：`HK-CORE-012` 第 1～4 步及同版五项硬门禁获独立 L2 终审 `APPROVED` 并完成独立 Git 提交后，方可解冻并启动 [Step 29A](../PlanDocs/HK-CORE-005/Steps/29A.md#L40)。

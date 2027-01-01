@@ -5,6 +5,68 @@
 
 #include "Kernel/HKBattleFlowKernel.h"
 
+namespace HKDelayedFlowInternal
+{
+	static bool IsOfficialDelayedTrick(const FString& CardId)
+	{
+		return CardId == TEXT("CARD_IMPRISON") || CardId == TEXT("CARD_LIGHTNING");
+	}
+
+	// 统一校验正式延时锦囊（画地为牢/手捧雷）的目标、响应白名单与效果参数。
+	static bool ValidateOfficialDelayedTrickDefinition(
+		const FString& CardId,
+		const FHeroKillCardDefinition* CatalogCard,
+		const FHeroKillCardDefinition* NullifyCard,
+		FString& OutError)
+	{
+		const bool bThunder = CardId == TEXT("CARD_LIGHTNING");
+		const int32 ExpectedTargets = bThunder ? 0 : 1;
+		const TCHAR* ExpectedHandler = bThunder ? TEXT("EFF_DELAY_JUDGMENT_LIGHTNING") : TEXT("EFF_DELAY_JUDGMENT_SKIP_PLAY");
+		if (!CatalogCard || !CatalogCard->bEnabled || CatalogCard->Category != EHeroKillCardCategory::Trick
+			|| CatalogCard->SubCategory != TEXT("DelayedJudgment") || CatalogCard->Timing != TEXT("PlayPhase")
+			|| CatalogCard->MinTargets != ExpectedTargets || CatalogCard->MaxTargets != ExpectedTargets
+			|| CatalogCard->BaseDistance != 0 || CatalogCard->ResponseCardIds.Num() != 1
+			|| CatalogCard->ResponseCardIds[0] != TEXT("CARD_NULLIFY")
+			|| !NullifyCard || !NullifyCard->bEnabled || NullifyCard->Category != EHeroKillCardCategory::Trick
+			|| NullifyCard->Timing != TEXT("ResponseToTrick") || NullifyCard->Effects.Num() != 1
+			|| NullifyCard->Effects[0].HandlerId != TEXT("EFF_NULLIFY_TRICK"))
+		{
+			OutError = TEXT("正式延时锦囊缺少有效的定义或无懈响应配置，写前拒绝");
+			return false;
+		}
+		if (CatalogCard->Effects.Num() != 1 || CatalogCard->Effects[0].HandlerId != ExpectedHandler)
+		{
+			OutError = TEXT("正式延时锦囊效果定义非法，写前拒绝");
+			return false;
+		}
+		if (bThunder)
+		{
+			FString Suit; int32 MinR = 0, MaxR = 0, Dmg = 0;
+			const auto& P = CatalogCard->Effects[0].Params;
+			const auto* SP = P.Find(TEXT("MatchSuit")); const auto* MinP = P.Find(TEXT("RankMin"));
+			const auto* MaxP = P.Find(TEXT("RankMax")); const auto* DmgP = P.Find(TEXT("Damage"));
+			if (!SP || !SP->TryGetString(Suit) || Suit != TEXT("Spade")
+				|| !MinP || !MinP->TryGetInt(MinR) || MinR != 2 || !MaxP || !MaxP->TryGetInt(MaxR) || MaxR != 9
+				|| !DmgP || !DmgP->TryGetInt(Dmg) || Dmg != 3)
+			{
+				OutError = TEXT("正式手捧雷判定参数非法，写前拒绝");
+				return false;
+			}
+		}
+		else
+		{
+			FString Suit;
+			const auto* SP = CatalogCard->Effects[0].Params.Find(TEXT("SafeSuit"));
+			if (!SP || !SP->TryGetString(Suit) || Suit != TEXT("Heart"))
+			{
+				OutError = TEXT("正式画地为牢判定参数非法，写前拒绝");
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
 bool FHKBattleFlowKernel::TryResolveDelayedCardDefinition(const FString& CardId, bool& bOutIsThunder) const
 {
 	bOutIsThunder = false;
@@ -61,10 +123,27 @@ bool FHKBattleFlowKernel::TryPlaceDelayedTrick(int32 ActorSeat, int32 TargetSeat
 		OutError = TEXT("延时锦囊必须提供生效牌名");
 		return false;
 	}
-	if (EffectiveCardId == TEXT("CARD_DEMO_DELAY_SKIP") && ActorSeat == TargetSeat)
+	if ((EffectiveCardId == TEXT("CARD_DEMO_DELAY_SKIP") || EffectiveCardId == TEXT("CARD_IMPRISON")
+		|| EffectiveCardId == TEXT("CARD_HUADI")) && ActorSeat == TargetSeat)
 	{
-		OutError = TEXT("乐思须指定其他角色");
+		OutError = TEXT("画地为牢须指定其他角色");
 		return false;
+	}
+	if (HKDelayedFlowInternal::IsOfficialDelayedTrick(EffectiveCardId))
+	{
+		if (const FHeroKillCardDefinition* CatalogCard = LoadoutRuntime.FindCardDefinition(EffectiveCardId))
+		{
+			if (!HKDelayedFlowInternal::ValidateOfficialDelayedTrickDefinition(
+				EffectiveCardId, CatalogCard, LoadoutRuntime.FindCardDefinition(TEXT("CARD_NULLIFY")), OutError))
+			{
+				return false;
+			}
+			if (EffectiveCardId == TEXT("CARD_LIGHTNING") && ActorSeat != TargetSeat)
+			{
+				OutError = TEXT("正式手捧雷仅能放置于自身判定区");
+				return false;
+			}
+		}
 	}
 	// 按生效牌名禁重（实体与同名转化延时统一禁重）。
 	for (int32 ExistingId : Zones.GetJudgmentCards(TargetSeat))
@@ -367,7 +446,14 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 		if (Ctx->bWaitingNullify)
 		{
 			Ctx->bWaitingNullify = false;
-			if (Val != 0)
+			if (!IsSeatAlive(Ctx->OwnerSeat))
+			{
+				// 询问无懈期间宿主非终局阵亡，死亡清理已移出判定牌，直接跳过翻牌与弃置防故障。
+				Ctx->ProcessedEntityIds.Add(Ctx->CurrentBinding.EntityCardId);
+				ExecutionLog.Add(FString::Printf(TEXT("DelayedAbortedOwnerDeadAfterNullify:Seat=%d:Card=%d"),
+					Ctx->OwnerSeat, Ctx->CurrentBinding.EntityCardId));
+			}
+			else if (Val != 0)
 			{
 
 				if (Ctx->CurrentBinding.bIsThunder)
@@ -628,7 +714,11 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 			if (!PublishSingleFact(EHKAtomicMoment::J11, EHKUnitKind::PerEntity, Card->EntityCardId, P,
 				Card->EntityCardId, Ctx->CurrentBinding.EffectiveCardId, FrameEventId, Ctx->ItemEventId, 0, true, true, Error))
 				return EHKStepOutcome::Faulted;
+			if (Outcome == EHKBattleOutcome::Faulted) return EHKStepOutcome::Faulted;
+			if (Outcome != EHKBattleOutcome::InProgress) return EHKStepOutcome::Terminal;
 			if (HasPushedChildAbove(FrameIdx, FrameEventId)) return EHKStepOutcome::PushedChild;
+			Ctx = Pools.Delayed.Find(PoolIdx, PoolGen);
+			if (!Ctx) return EHKStepOutcome::Faulted;
 		}
 		const uint64 ItemEvent = Ctx->ItemEventId;
 		Ctx->bThunderPassPending = false;
@@ -688,6 +778,13 @@ EHKStepOutcome FHKBattleFlowKernel::StepDelayedSettleFrame(int32 FrameIdx)
 		NCtx.OriginActorSeat = Ctx->OwnerSeat;
 		NCtx.TargetSeat = Ctx->OwnerSeat;
 		NCtx.TargetCardId = Ctx->CurrentBinding.EffectiveCardId;
+		if (HKDelayedFlowInternal::IsOfficialDelayedTrick(Ctx->CurrentBinding.EffectiveCardId))
+		{
+			if (const FHeroKillCardDefinition* CatalogCard = LoadoutRuntime.FindCardDefinition(Ctx->CurrentBinding.EffectiveCardId))
+			{
+				NCtx.AllowedNullifyCardIds = CatalogCard->ResponseCardIds;
+			}
+		}
 		uint64 NEv = 0ULL;
 		FString Err;
 		if (!PushFrame(EHKFlowFrameKind::NullifyChain, FrameEventId, NIdx, NGen, true, NEv, Err))

@@ -1,112 +1,118 @@
 # 独立审核记录（REVIEW）
 
-<a id="s29c-r2"></a>
+<a id="s29d-r2"></a>
 
-## Step 29C 第 2 轮独立 L2 · 2027-01-01
+## Step 29D 第 2 轮独立 L2 · 2027-01-01
 
-**APPROVED**　codex/architecture-eval，3d14f44 加送审工作树。[任务单](../PlanDocs/HK-CORE-005/Steps/29C.md) 13/13 等价，四项工程门禁缺口全部核销。未发现新的正常可达 P0、P1 或独立 P2。原第 1 轮结论与失败记录保留在下方。
+**APPROVED**　codex/architecture-eval，51a1361 加送审工作树。[任务单](../PlanDocs/HK-CORE-005/Steps/29D.md) 13/13 等价，S29-A01 在 29D 范围核销。首轮五项均已解决，未发现正常路径 P0/P1。另有非阻断测试维护建议，见下文。第 1 轮原文保留。
 
-### 逐项复核
+### 逐项核销
 
-- **S29C-R1-01 · RESOLVED**　对照 0ea266e 的 HeroKillS29OfficialCardsTest.cpp 282～364 与[旧名迁移](../Source/HeroKillTests/Private/HeroKillS29CLegacyTest.cpp#L70)。种子 29001，三席各五张按轮交错，实际推进到出牌阶段。持闪、无懈、满血药均拒绝，首问席 0，席 1 抵消后手牌减一。探囊与釜底分别过三席，盲选令牌替代下标，席 0 净数不变、席 2 减一，杀后席 1 体力 3 且守恒。旧名在专项与全量均唯一成功。
-- **S29C-R1-02 · RESOLVED**　[局 29340](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L697) 席 0 手持实体 1 无懈、4 无中，席 1 手持 2 无懈。无请求时拒绝原因命中牌种不匹配。窗内错席拒绝后按原号放弃再由席 1 支付。两次拒绝均经 138～168 比对牌区、请求、次数、预算和三流。
-- **S29C-R1-03 · RESOLVED**　对照[三牌同号表](IMPLEMENTATION.md#第-2-轮整改--2027-01-01)和 29B-01～11。无中十项全量保留。釜底、探囊[复跑 116～280](../Source/HeroKillTests/Private/HeroKillS29CReverifyTest.cpp#L116)覆盖远席代答、七席跳死、非终局目标死亡、预算、0～3 层。席 1 先过再付，席 2 两次支付后跳空手，N02 分别 3/6/8/10 次，奇数抵消，偶数实际弃一或夺一。主测试 793～949 核配置、探囊锁后失马、C03 付款挂起及真人死亡停问。无中与釜底无距离限制。
-- **S29C-R1-04 · RESOLVED**　[逐区差集](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L348)每次新增弃牌恰为釜底和所选区实体，另局 C04 费用清空后仅费用与底牌入弃。[局 29338](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L654)核原堆末张与回收无懈入手，D07 数量二、无 D08，仅无中留弃。该例 Contains 只证明组成，顺序另由[实际分段抽牌](../Source/HeroKillCore/Private/Decks/HeroKillDrawRecycle.cpp#L110)、[写点](../Source/HeroKillCore/Private/Kernel/HKCardDrawWritePoint.cpp#L104)及[既有 D06(1) → D07(2) 顺序回归](../Source/HeroKillTests/Private/HeroKillHK012RecheckTest.cpp#L430)交叉确认。
+- **S29D-R1-01 · RESOLVED**　逐项对照[两牌同号表](IMPLEMENTATION.md#第-2-轮整改--2027-01-01)。[复跑 192～451](../Source/HeroKillTests/Private/HeroKillS29DReverifyTest.cpp#L192)中 29B-01～04 验第三席、0～3 层、改答和两牌从席 6 跨零跳过死席 1。07 由席 1 正式自挂雷或席 0 放画地，N02 宿主非终局死亡后原牌入弃，无 J04，推进到席 2。08 两牌均无限距，限距由 29C 承担。09 [两牌分别清空响应表](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L302)均写前拒绝。11 两牌均在 N02 真人宿主阵亡后 EnemyWin，停问且无 J04/J11。05、06、10 的实测见下。
+- **S29D-R1-02 · RESOLVED**　[恢复测试 453～593](../Source/HeroKillTests/Private/HeroKillS29DReverifyTest.cpp#L453)命中两牌共 14 个子窗，原无懈提交重放、错席、旧子窗均拒绝，核请求、栈、次数、牌区、预算及三流。原号确认后席 2 仅摸一。N03 逐张，N04 一次，奇数 J04 为零，偶数一次。画地本回合分别进出牌或弃牌，雷分别传递或炸三弃置。逐实体实付和回收另由独审补测确认。
+- **S29D-R1-03 · RESOLVED**　[连续改判 621～714](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L621)按花色点数选牌。画地首改红桃 9，末改梅花 8，跳过出牌。雷首改黑桃 6，末改红桃 9，不伤且传席 1。次位看到首改实体，旧牌立弃，唯一 J07 绑定末改实体与 Unmatched，结算区清空。[求值写点](../Source/HeroKillCore/Private/Kernel/HKJudgmentFlow.cpp#L611)读取最后实体。画地局原翻为红桃 3，雷局席 1 先摸两张才原翻黑桃 5。
+- **S29D-R1-04 · RESOLVED**　[双雷 326～342](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L326)按正式黑桃 A、红桃 Q 首挂后拒第二张，原实体仍在判定区，禁重在[绑定写前](../Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp#L148)返回。主测试 232～241、460、601、803 均锁同一回合与宿主，逐步从判定进摸牌和出牌。501～504 翻后拒绝再用原改判请求收尾，588～589 无费取消拒绝后原号支付。
+- **S29D-R1-05 · RESOLVED**　五份源码 SHA256 逐项匹配。按换行数加一，Startup 422、DelayedFlow 799、Legacy 263、DelayedTest 975、Reverify 594。两份内核与首轮哈希相同。相对 51a1361 仍有启动解析、正式配置与目标校验、反制白名单、宿主死亡及 J11 恢复差异。[旧聚合](../Source/HeroKillTests/Private/HeroKillS29DLegacyTest.cpp#L160)局 A 补两次双席计数，两个 0ea266e 旧名及首轮有效结果保留。
 
-### 挂起与矩阵
+### 独立恢复与预算证据
 
-[恢复用例](../Source/HeroKillTests/Private/HeroKillS29CReverifyTest.cpp#L283)与[独审轨迹](../AutomationReports/Run_20270101_170403_f8a1bf/index.json)相符。两牌均由席 0 对席 1 使用，根 2。C03 付款子窗席 1、请求 1、预算 4/0。以下各行两牌分别执行，子窗席 2，先拒旧无懈号和错席，再以原号确认并拒旧子窗号。
+[定向挂起记录](../AutomationReports/Run_20270101_173455_a0e642/index.json)与[独审补测 2/2](../AutomationReports/Run_20270101_173614_1dfd03/index.json)互证。复用本轮局面，在独立测试副本增加恢复快照，按实体 2、4 统计 C03、M03 手牌到结算、M03 结算到弃牌。14 局共 28 组对照，使用者三项均为 1，未使用者均为 0。下表子窗均为席 2，数字依次为子事件、父事件、请求号。
 
-| 挂起时点与最终层数 | 链 / 父 / 子窗 / 请求 | 已付无懈 / 已弃 / 预算已用与预留 | 恢复动作 |
+| 时点与最终层数 | 画地挂起 | 雷挂起 | 原号确认后 |
 | --- | --- | --- | --- |
-| M02 一、二层 | 5 / 10 / 11 / 3 | 1 / 1 / 6 与 0 | 完成回收后原链从席 0 重问，无重复弃置 |
-| N03 一、二层 | 4 / 4 / 9 / 1 | 1 / 1 / 4 与 0 | 席 0 重问，每张只发一次 N03 |
-| N04 零层 | 4 / 4 / 8 / 1 | 0 / 0 / 3 与 0 | 不重问，提交手牌令牌后弃一或夺一 |
-| N04 一层 | 4 / 4 / 12 / 1 | 1 / 1 / 4 与 0 | 不重问，不选牌，抵消结清 |
+| C03 一层 | 34/33/1 | 113/112/1 | 原链 31、109 重问 |
+| M02 一、二层 | 37/36/3 | 116/115/3 | 原链 32、110 重问 |
+| N03 一、二层 | 35/31/1 | 114/109/1 | 原链 31、109 重问 |
+| N04 零层 | 35/31/1 | 113/109/1 | 不重问，翻一次 |
+| N04 一层 | 38/31/1 | 117/109/1 | 不重问，不翻牌 |
 
-[主测试](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp)行号按本轮更新，逐项承接首轮依据。
+前三行画地恢复到席 1 请求 1000002，雷恢复到席 0 请求 1000003。29B-10 两局付款前已用预算 3，支付实体 2 后进入子事件 35、114，确认请求 2、3 时均已用 5。BudgetExceeded 时预留为零、C03 一次、已付无懈入弃、N03 尚未发布。对应[无懈回收先于 N03](../Source/HeroKillCore/Private/Kernel/HKNullifyFlow.cpp#L28)。
 
-| 29C | 判定 | 断言位置与结果 |
+### 矩阵和工程门禁
+
+| 29D | 本轮判定 | 复核位置 |
 | --- | --- | --- |
-| 01、02、03 | 各等价 | 205～266 首杀命中，超距与再杀拒绝，主动闪拒绝、响应闪不退次 |
-| 04、05 | 各等价 | 268～324 满血拒绝、受伤回一、队友负一经零回一 |
-| 06、08 | 各等价 | 326～485 三区弃置、全空禁发、费用清空安全收尾 |
-| 07、13 | 各等价 | 487～594 超距拒绝，队友牌解绑可重挂，分局盲取、夺马、取判定，M09 增一且 M08 不变 |
-| 09、10 | 各等价 | 596～737 反制奇偶、缺口、回收、窗内外。无中非法他席另见 [29B 预检](../Source/HeroKillTests/Private/HeroKillS29BNullifyTest.cpp#L256) |
-| 11 | 等价 | 739～791 旁观不可见，裸实体、冲突及旧令牌拒绝，新令牌成功 |
-| 12 | 等价 | 793～949 及复跑 116～390，见 R1-03 与上表 |
+| 01、02 | 各等价 | 主测试 256～401，转化后禁重、双雷及后放先判 |
+| 03、04、05 | 各等价 | 403～619，奇偶、翻后关闭、红桃与非红桃、取消留置再判 |
+| 06、07、08 | 各等价 | 621～809，末改求值、黑桃 1/2/9/10、双空不改判 |
+| 09、10 | 各等价 | 811～878，跳死亡、同名、免疫，留回或弃置不循环 |
+| 11、12 | 各等价 | 880～974，救回取得与真人雷伤终局停判 |
+| 13 | 等价 | 复跑 192～593 与上述独审补测，29B 适用行已覆盖 |
 
-### 独立门禁与边界
+- StaticGuard.bat 退出 0，306 文件，最长 990 行。两类 git diff --check 通过，仅换行提示。未跟踪仅三份送审测试。
+  - [静态红线] ERROR 0 / WARN 0 / INFO 17
+  - [静态红线通过] 无阻断项。
+- BuildEditor.bat 退出 0，D:/Ga/UEEngine/UnrealEngine-5.4.3-release，Win64 Development，目标已最新。独审临时测试已移除，Build.bat -gather 以 VS2022 14.38.33145、SDK 10.0.19041.0 重新链接测试模块，退出 0。核对链接输入和 DLL 无临时测试，[恢复后定向 13/13](../AutomationReports/Run_20270101_173659_c1aed4/index.json)。
+- RunHeadlessTests.bat [旧名 4/4](../AutomationReports/Run_20270101_173441_ca4980/index.json)、[定向 13/13](../AutomationReports/Run_20270101_173455_a0e642/index.json)、[全量 582/582](../AutomationReports/Run_20270101_173510_94e920/index.json)。UE、脚本与完成日志均为 0，无警告、失败、未跑或进行中。与首轮独审及本轮执行报告逐名相同，29C 的 567 项、174 原名、159 项 S28C 和 S19B.Fuzz 全保留。
+- **非阻断维护建议**　复跑 553 行比较两个本地计数，不能单独证明实际扣牌。下次维护可固化上述逐实体统计。主测试 631～632、659～660 注释及实施记录中的原翻牌面与实际牌序部分不符，后续按本轮核对值校正。两次改判的结果相反，未影响判定结论。
+- 范围限编辑器内核、正式牌定义、受控牌序与受限监听。天香、变法、集权、免疫及转化仿用按后步复验，未验 UI、AI 真人实机或发布包。[延期](DEFERRED.md)不变。
 
-- 四份源码 SHA256 与交接一致。对基线仅 [HKTrickFlow](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L45) 改生产代码，三牌在付款前校验正式定义与响应，反制后进入[摸牌或逐区选择](../Source/HeroKillCore/Private/Kernel/HKTrickResolve.cpp#L408)。本轮整改仅测试变化。中文注释、两类 git diff --check 通过，仅换行提示，未跟踪仅三份测试。
-- StaticGuard.bat 退出 0，303 文件最长 990 行，主测试 952 行，HKTrickFlow.cpp 755 行。
+<a id="s29d-r1"></a>
+
+## Step 29D 第 1 轮独立 L2 · 2027-01-01
+
+**REJECTED**　codex/architecture-eval，51a1361 加送审工作树。玩家与 AI 都可能连续改判、重复持雷或在判定前反制。当前正式入口未发现已证实的正常玩法 P0/P1。以下四项均属[必交验收门禁](README.md#分级和收口)，不能据此推断生产结算错误。保留已通过的旧名和分项断言。
+
+### S29D-R1-01 · OPEN · 29D-13 两牌跨步复验缺项
+
+[TRACE 第 62 行](../PlanDocs/HK-CORE-005/TRACE.md#L62)要求两牌分别对照 [29B-01～11](../PlanDocs/HK-CORE-005/Steps/29B.md#L39)。[复跑](../Source/HeroKillTests/Private/HeroKillS29DReverifyTest.cpp#L238)第 238 行注释写了真人宿主 N02 阵亡，实际 285～315 只杀非真人席 1。主测试 864～889 的真人死亡发生在雷伤中，此时无懈链已经结束。以下为两牌同号核查，整改时附用例、断言与报告。
+
+| 29B | 画地与雷的独审结果 |
+| --- | --- |
+| 01、03、04 | 160～232 两牌均有第三席支付、0～3 层与改答。保留 N02、N03、N04 计数，画地奇数层同回合结果见 R1-04。 |
+| 02 | 246～283 画地从 0 起至 6 结束，未跨 6→0。雷从 6 起跨零。画地改为对非零宿主放置，核跨零跳死。 |
+| 05、06 | 两牌已有 M02、N03、N04 挂起，恢复缺证见 R1-02。 |
+| 07 | 两牌非终局停问且无 J04。雷在 304 行由测试入口直接从席 0 手牌放入席 1 判定区。补席 1 正式自挂后自然轮转，核死亡清理后原实体去向、不退款和继续推进。 |
+| 08 | 两牌均无距离上限，限距正例由 29C 探囊承担。 |
+| 09 | [主测试 278～298](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L278)仅画地清空响应表，雷只改点数、伤害。补雷缺响应配置拒绝及状态守恒。 |
+| 10 | 317～332 只测雷，推进至判定即失败，无实际无懈提交，仅核 Faulted 与手牌。两牌均须在真实请求跨挂起累计预算，核 BudgetExceeded、付款前后实体、N03 与预留。 |
+| 11 | 两牌均缺反制期间真人死亡。用受限子事件触发，核终局原因、停问、无后续翻牌或传递。 |
+
+### S29D-R1-02 · OPEN · 挂起轨迹没有证明恢复只结算一次
+
+[PublishResume 370～418](../Source/HeroKillTests/Private/HeroKillS29DReverifyTest.cpp#L370)记录挂起快照，未断言最终 Paid、下一应询席、无懈实体的支付与回收次数或 J04 次数。411 与 416 两行对画地奇偶层都只检查弃牌堆包含原牌。若恢复时少付一层或多翻一张同花色牌，该判断仍可通过。另一个无挂起用例的计数无法覆盖这里。
+
+- 参照 [29B 原断言](../Source/HeroKillTests/Private/HeroKillS29BNullifyTest.cpp#L405)，两牌补无懈支付 C03 子窗，保留回收 M02、逐张 N03 与关闭 N04。核实命中指定事实、层数、按实体支付与回收各一次、N03 逐张、N04 一次。M02/N03 恢复从宿主重问，N04 不重开。奇数不翻，偶数仅翻一次，再验当回合阶段或雷的实际去向。
+- 按[共用断言](../PlanDocs/HK-CORE-005/GUIDE.md#L77)保留原提交，拒旧号、错席后比较请求、牌区、费用次数、预算与随机流，再用原号继续。补恢复后的事件、席位、目标、游标与付款记录。当前 392、399 行从新窗拼旧序号，只能证明序号拒绝。
+
+### S29D-R1-03 · OPEN · 29D-06 不能区分首次与最终改判
+
+[局 29460、29461](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L580)按逐轮发牌，席 1 先得实体 2 梅花 4，再得 4 红桃 9。[FindHand](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L75)取首张杀，593 行实际选梅花 4。画地首次与末次均非红桃，雷两次均非黑桃，误用第一次替换牌也能得到当前预期。已证明次位可见新牌和旧牌立即入弃。
+
+按 B102 锁定改判席序及实体花色点数，令两次替换的命中结果相反。两牌均核[唯一 J07 的实体与判定结果](../Source/HeroKillCore/Private/Kernel/HKJudgmentFlow.cpp#L611)、最终牌去向及实际跳过、伤害或传递。保留逐次旧牌立即弃置检查。
+
+### S29D-R1-04 · OPEN · 同名雷自挂及当回合阶段证据
+
+- [TRACE 第 95 行](../PlanDocs/HK-CORE-005/TRACE.md#L95)要求同名雷自挂拒绝。主测试 267～276 只有雷放他席与转化画地禁重，双雷留回例为不同席各挂一张。[旧 S28A](../Source/HeroKillTests/Private/HeroKillS28AResumeAndJudgmentTest.cpp#L569)两次放他席不经过正式自挂规则。用正式定义让同席持两张雷，先自挂，再拒第二张，核原绑定、手牌、费用、预算与三流不变。
+- [AdvanceUntilSeatPlay 192～217](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp#L192)可结束当前回合并跨其他席再找出牌阶段。417、550、721 行无法排除本回合误跳、下回合才出牌。对一层抵消、翻前取消、无牌可判三局，直接从本次判定逐步断言摸牌和出牌，保持同一回合。537 行无费取消拒绝后补状态比较，使用原请求支付。457 行翻后拒绝后继续原改判请求并核收尾。
+
+### 矩阵逐项判定
+
+行号见[主测试](../Source/HeroKillTests/Private/HeroKillS29DDelayedTest.cpp)与[复跑](../Source/HeroKillTests/Private/HeroKillS29DReverifyTest.cpp)。
+
+| 29D | 判定 | 证据 |
+| --- | --- | --- |
+| 01 | 等价 | 232～299 授权转化杀为画地后原生同名禁重。另交 TRACE 雷自挂见 R1-04。 |
+| 02 | 等价 | 304～355 后放画地先问，再判雷，J09/J10 各二。 |
+| 03 | 未完成 | 360～459 两牌支付一、二层，画地不跳与翻后重试见 R1-04。 |
+| 04 | 等价 | 462～500 红桃可杀，非红桃跳至弃牌，摸牌与结束阶段保留。 |
+| 05 | 未完成 | 506～564 留置、无翻无传与下次重判通过，同回合与拒绝见 R1-04。 |
+| 06 | 未完成 | 570～630 见 R1-03。 |
+| 07 | 等价 | 635～678 黑桃 2、9 无源 H09 三伤，无 H08，1、10 传递。 |
+| 08 | 未完成 | 681～723 双空不问改判、雷传递通过，画地见 R1-04。 |
+| 09、10 | 各等价 | 729～792 跳死亡、已有雷和免疫席，留回或弃置不循环。 |
+| 11 | 等价 | 798～862 两药救回后 H09 取得雷，判定牌独立弃置。 |
+| 12 | 等价 | 864～889 底层画地受限预置，正式雷伤终局，J09 一次，无后续取得。 |
+| 13 | 未完成 | 复跑 160～421，见 R1-01、02。 |
+
+### 独立证据与边界
+
+- 五份 SHA256 与[交接](IMPLEMENTATION.md)一致。检查 [启动解析](../Source/HeroKillCore/Private/Kernel/HKBattleFlowStartup.cpp#L34)、[放置与绑定](../Source/HeroKillCore/Private/Kernel/HKDelayedFlow.cpp#L126)、[自然判定](../Source/HeroKillCore/Private/Kernel/HKBattleFlowTurns.cpp#L222)、无懈后宿主死亡保护、判定、雷伤与 J11/J10 收尾。正式配置校验在目录命中时执行，未把无目录旧夹具视作正式输入。
+- 对照 0ea266e 的 HeroKillS29OfficialCardsTest.cpp 第 493 行起与 HeroKillS29DelayedFormalTest.cpp 第 21 行起。[旧名迁移](../Source/HeroKillTests/Private/HeroKillS29DLegacyTest.cpp#L124)恢复自然阶段、禁自放、禁重、跳出牌、双雷留回和默认两席询问后黑桃五炸三。聚合例两次固定放弃改用 DeclineAll，建议显式保留两席计数。默认雷例已核两席。S29-A01 待上述缺口复审后整体核销。
+- [定向轨迹](../AutomationReports/Run_20270101_172423_f8b300/index.json)确认 12 条子窗记录。画地 M02、N03、N04 零层及一层的窗号为 35、35、35、38，雷为 114、114、113、117。应答席 2，M02 请求 2，其余请求 1。证据仅限所记录的挂起点。
+- StaticGuard.bat 退出 0，306 文件最长 990 行。**P2 · S29D-R1-05**　交接行数不符。按换行数加一实测 HKDelayedFlow.cpp **799**、HKBattleFlowStartup.cpp 422，Legacy、Delayed、Reverify 分别 243、893、424。修正交接，延时文件仍低于 800，后续扩展先评估职责余量。
   - [静态红线] ERROR 0 / WARN 0 / INFO 16
   - [静态红线通过] 无阻断项。
-- BuildEditor.bat 退出 0，D:/Ga/UEEngine/UnrealEngine-5.4.3-release，Win64 Development，SDK 10.0.19041.0。目标已最新，无新增错误或警告，未强制重编。
-- RunHeadlessTests.bat [旧名前缀 S29. 2/2](../AutomationReports/Run_20270101_170341_e9cf1f/index.json)、[S29C 11/11](../AutomationReports/Run_20270101_170403_f8a1bf/index.json)、[全量 567/567](../AutomationReports/Run_20270101_170419_cfcaaa/index.json)，完成日志与脚本均退出 0，无警告、失败、未跑或进行中。逐名对照 07beaf、816cb9 零缺失，较首轮只增加旧聚合名和 ThreeLayerAndRedecide。174 原名、159 项 S28C、S19B.Fuzz 均在。
-- 仅验编辑器内核、正式牌定义、受控牌序与受限监听。旧聚合沿用历史构造牌组。判定区摆局不代替 29D，转化仿用留 29L，英雄、印、UI、AI 实机和[延期](DEFERRED.md)未核销。
-
-<a id="s29c-r1"></a>
-
-## Step 29C 第 1 轮独立 L2 · 2027-01-01
-
-**REJECTED**。codex/architecture-eval，基线 3d14f44 加送审工作树。未发现已证实的正常玩法 P0/P1，未新增独立 P2。以下为批准用例和本步必交断言缺失，按[门禁](README.md#分级和收口)单列。已发现的 565 项均成功，仍不能核销缺失的正式路径。
-
-### S29C-R1-01 · OPEN · 旧聚合用例未接入
-
-[TRACE 第 43～48 行](../PlanDocs/HK-CORE-005/TRACE.md#L43)明确要求 29C 恢复 HeroKill.S29.BasicAndSingleTricks.LegalAndIllegal 原名与完整断言。[历史 186 项](../AutomationReports/Run_20261221_224731_7b18cb/index.json)有此名，当前源码和独审全量均无。单独执行 RunHeadlessTests.bat --filter StartsWith:HeroKill.S29.BasicAndSingleTricks.LegalAndIllegal，Run_20270101_155743_ca7ddd 无 index.json，UE 和脚本退出 255。保留原始输出如下。
-
-> LogAutomationCommandLine: Error: No automation tests matched 'StartsWith:HeroKill.S29.BasicAndSingleTricks.LegalAndIllegal'
->
-> **** TEST COMPLETE. EXIT CODE: -1 ****
-
-反查 0ea266e 的 Source/HeroKillTests/Private/HeroKillS29OfficialCardsTest.cpp 第 282～364 行。按统一内核恢复三席同局的出牌阶段、主动闪和无懈及满血药拒绝、无中首问与席 1 反制后手牌减一、探囊取席 1 手牌净数不变、釜底拆席 2 手牌减一、杀命中后席 1 体力为 3 和牌区守恒。按现有发牌顺序构造实体，用当前盲选令牌替代旧下标。逐项列出新旧断言与交互变化，保留新增分项测试。
-
-### S29C-R1-02 · OPEN · 29C-10 窗外拒绝未使用持有的无懈
-
-[局 29340](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L625)按[逐轮发牌](../Source/HeroKillCore/Private/Decks/HeroKillCardZoneManager.cpp#L651)，席 0 持实体 1 无中、4 杀，唯一无懈为席 1 的实体 2。第 632 行却取席 0 的无懈，[查找失败](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L75)返回 0。[预检](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L276)先以底牌不存在拒绝，未走到真实牌种判定。窗内错席拒绝、原号改答与合法反制通过。
-
-让当前出牌席实际持有无懈，先断言实体、牌名、所有者、区域及无开放请求，再核窗外拒绝原因与状态不变。保留合法响应对照。横查同类负例，避免无效实体提前返回。此项只说明必测分支缺证，没有证明可在窗外打出无懈。
-
-### S29C-R1-03 · OPEN · 29C-12 跨步复跑缺项
-
-[29C-12](../PlanDocs/HK-CORE-005/Steps/29C.md#L51)和[TRACE](../PlanDocs/HK-CORE-005/TRACE.md#L62)要求逐模式对照 29B-01～11。[主测试 781～835](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L781)两牌均只跑 0～2 层。席 1、2 各持一张，遇合法付款即出，无法证明第三层或同席先放弃后反制。[复跑 205～272](../Source/HeroKillTests/Private/HeroKillS29CReverifyTest.cpp#L205)只在一层抵消时挂起 N03/N04，未走 N04 恢复后实际选牌，也未复跑[无懈回收 M02 续点](archive/2027-01-01_Step29B_逐目标无懈与父窗口恢复/REVIEW.md#s29b-r2)。现有偶数层只专门断言探囊 M09，釜底未断言目标实际弃牌。
-
-按 S29-A07 补两牌三层、跨层改答、回收等待、关闭后生效与抵消对照。验证旧号拒绝后原号继续，记录父子事件、请求号、游标、底牌、预算和目标区变化。列三牌同号表，无中可逐行引用本次全量中保留的 29B 用例，不适用项注明依据。
-
-### S29C-R1-04 · OPEN · 29C-06 弃牌去向与 B127 回收
-
-- [三区选弃 331～378](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L331)核了选项、装备和判定区为空、M17、无 M09 与守恒。未逐次核原手牌减少和所选实体确实入弃牌堆。后续空区例也只核来源变空。分别对比源区差集和弃牌堆，区分釜底自身回收、额外费用与目标被弃实体。
-- [任务单实施顺序第 5 条](../PlanDocs/HK-CORE-005/Steps/29C.md#L28)要求核无中反制后的牌堆回收。[564～621](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp#L564)两层时原堆足两张，短堆时没有弃牌可洗。矩阵 09 的实得与 D08 已通过。另补两层后原堆余一张、已付无懈可洗的正例，核先摸原堆再补足、结算中无中不入洗、无错误缺口及守恒。
-
-### 矩阵逐项复核
-
-行号见[主测试](../Source/HeroKillTests/Private/HeroKillS29COfficialCardsTest.cpp)和[复跑](../Source/HeroKillTests/Private/HeroKillS29CReverifyTest.cpp)。
-
-| 编号 | 判定 | 独审依据 |
-| --- | --- | --- |
-| 29C-01 | 等价 | 205～231，首杀挂闪、放弃扣一血，底牌回收且计次。 |
-| 29C-02 | 等价 | 205～235，超距和同回合再杀拒绝，核牌区、次数、预算及三流。 |
-| 29C-03 | 等价 | 236～266，持闪主动提交拒绝，响应闪不伤、不退杀次数。 |
-| 29C-04 | 等价 | 268～295，满血拒绝，受伤自用 3→4，满血再拒。 |
-| 29C-05 | 等价 | 296～324，队友 −1→0 仍求药，第二次回到 1 结清。 |
-| 29C-06 | 未完成 | 326～455，三区候选与全空禁发通过，逐区弃置去向见 R1-04。 |
-| 29C-07 | 等价 | 457～496，超距拒绝，取队友画地后 M17、M09 各一次，可重挂。判定区初态由受限入口布置。 |
-| 29C-08 | 等价 | 379～410，C04 费用清空唯一手牌，反制结束后无选牌请求、空栈、无结算残留。 |
-| 29C-09 | 等价 | 564～621，一层零张、两层两张，余一和双空的 D08 分别为 1、2。另见 R1-04。 |
-| 29C-10 | 未完成 | 623～653，窗外底牌为 0，见 R1-02。 |
-| 29C-11 | 等价 | 655～707，目标与旁观席无候选，裸 ID、冲突声明、旧令牌拒绝后新令牌成功。 |
-| 29C-12 | 未完成 | 709～866 及复跑 116～272，锁后失马、七席跨零、死亡、超限与部分挂起通过，见 R1-03。 |
-| 29C-13 | 等价 | 497～561，三局盲取、夺马、取画地，M09 加一、M08 不变。防马入手且槽空，[距离预检](../Source/HeroKillCore/Private/Kernel/HKPrecheckService.cpp#L89)实时读槽，画地可重挂。 |
-
-### 独立门禁与边界
-
-- 复核三份源码摘要与[交接](IMPLEMENTATION.md)一致。正式普通锦囊在 [HKTrickFlow](../Source/HeroKillCore/Private/Kernel/HKTrickFlow.cpp#L49)统一验证定义与响应后才支付，经逐目标反制进入[实时三区选择](../Source/HeroKillCore/Private/Kernel/HKBattleFlowCardIO.cpp#L601)。中文注释、两类 git diff --check 通过，仅换行提示，未跟踪仅两份新测试。
-- StaticGuard.bat 退出 0，302 文件最长 990 行，Kernel 81 文件最长 794 行，HKTrickFlow.cpp 755 行。
-  - [静态红线] ERROR 0 / WARN 0 / INFO 15
-  - [静态红线通过] 无阻断项。
-- BuildEditor.bat 退出 0，D:/Ga/UEEngine/UnrealEngine-5.4.3-release，目标已是最新，无新增错误或警告，未强制重编。UBT 日志记录 VS2022 14.38.33145、SDK 10.0.19041.0。
-- RunHeadlessTests.bat [S29C 定向 10/10](../AutomationReports/Run_20270101_155609_7c767d/index.json)、[全量 565/565](../AutomationReports/Run_20270101_155624_816cb9/index.json)，完成日志正常，编辑器和脚本退出 0，警告、失败、未跑、进行中均为 0。相对 07beaf 的 555 项只新增上述十项，174 原名、159 项 S28C 和 S19B.Fuzz 保留。旧名专项另跑失败见 R1-01。
-- 两牌付款 C03 窗均为根 2、席 1、请求 1、预算 4/0。N03、N04 依次核到链 4 下的窗 9、12，席 2、请求 1、付款一次。仅证明对应分支。证据限编辑器内核、正式牌子集和受限监听。保留 29D 延时、29L 转化仿用与[既有延期](DEFERRED.md)。
-
-- 前序 [Step 29B 第 2 轮独立 L2](archive/2027-01-01_Step29B_逐目标无懈与父窗口恢复/REVIEW.md#s29b-r2) 已 `APPROVED` 并提交于 `3d14f44`。
+- BuildEditor.bat 退出 0，D:/Ga/UEEngine/UnrealEngine-5.4.3-release，Win64 Development，SDK 10.0.19041.0，目标已最新，无新增错误警告，未强制重编。中文注释与两类 Git 差异检查通过，仅换行提示，未跟踪仅三份测试。
+- RunHeadlessTests.bat [旧名 4/4](../AutomationReports/Run_20270101_172408_14c35a/index.json)、[定向 13/13](../AutomationReports/Run_20270101_172423_f8b300/index.json)、[全量 582/582](../AutomationReports/Run_20270101_172438_052702/index.json)。完成日志、UE 与脚本退出 0，无警告、失败、未跑或进行中。与执行报告逐名一致，较 29C 的 cfcaaa 仅增两个旧名和十三项定向，174 原名、159 项 S28C 与 S19B.Fuzz 均保留。
+- 仅验编辑器内核、正式定义与构造牌序，未验正式英雄、印、UI 或 AI 实机。天香、变法、集权、免疫与转化按后步复验。[延期](DEFERRED.md)不变。

@@ -35,6 +35,11 @@ namespace
 				{
 					Entry.bIsDelayedTrick = true;
 				}
+				else if (Effect.HandlerId == TEXT("EFF_DELAY_JUDGMENT_LIGHTNING"))
+				{
+					Entry.bIsDelayedTrick = true;
+					Entry.bIsDelayedThunder = true;
+				}
 				else if (Effect.HandlerId == TEXT("EFF_DEAL_DAMAGE") && Card.Category == EHeroKillCardCategory::Basic)
 				{
 					if (const auto* Value = Effect.Params.Find(TEXT("Damage")); Value && Entry.Damage == 0)
